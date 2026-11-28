@@ -162,7 +162,11 @@ final class StreamMapper {
 
     private void history(final String line) {
         final JsonNode e = parse(line);
-        if (e == null || e.path("isMeta").asBoolean(false)) {
+        if (e == null) {
+            return;
+        }
+        final Optional<String> relayed = DeliveredPrompts.relayed(e);
+        if (e.path("isMeta").asBoolean(false) && relayed.isEmpty()) {
             return;
         }
         final String type = e.path("type").asString("");
@@ -186,7 +190,13 @@ final class StreamMapper {
                     turnEndingMessage = messageId;
                 }
             }
-            case "user" -> user(e, true);
+            case "user" -> {
+                if (relayed.isPresent()) {
+                    relayedPrompt(relayed.get());
+                } else {
+                    user(e, true);
+                }
+            }
             case "system" -> {
                 if (e.path("subtype").asString("").equals("compact_boundary")) {
                     transcript.append(new Block.Note(Block.NoteKind.COMPACT, "Conversation compacted", ""));
@@ -624,6 +634,18 @@ final class StreamMapper {
             transcript.append(new Block.UserPrompt(t, "subagent", parent, lineMillis));
         }
         // a live main-conversation prompt was appended by prompt() when comando sent it
+    }
+
+    /**
+     * A stored prompt comando sent as synthetic: delivered whatever the record says, as only comando marks one. It
+     * still takes its delivery from the record, so that a later typed prompt with the same text is not matched to it.
+     */
+    private void relayedPrompt(final String text) {
+        final String t = text.strip();
+        if (!t.isEmpty()) {
+            deliveries.delivered(t, lineMillis);
+            transcript.append(new Block.UserPrompt(t, "", "", lineMillis, true));
+        }
     }
 
     private void toolResult(final JsonNode block) {

@@ -1,5 +1,6 @@
 package dev.marregui.comando.claude;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -9,6 +10,7 @@ import java.util.Optional;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.state.BackgroundTask;
@@ -293,6 +295,44 @@ class StreamMapperTest {
         assertThat(blocks()).containsExactly(
                 new Block.UserPrompt("why is it slow", "", ""),
                 new Block.Note(Block.NoteKind.COMMAND, "/compact focus", ""));
+    }
+
+    /// A prompt comando sent as synthetic is stored as a meta line under Claude Code's non-user line, as 2.1.332 stores
+    /// it: the replay shows it as delivered, without that line; a meta line without it stays hidden.
+    @Test
+    void historyShowsARelayedPromptStoredAsMeta() {
+        mapper.acceptHistory("""
+                {"type":"user","isMeta":true,"origin":{"kind":"unclassified"},"message":{"role":"user",\
+                "content":"[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\\n[from session cdb]\\nrun it"}}""");
+        mapper.acceptHistory("""
+                {"type":"user","isMeta":true,"message":{"role":"user",\
+                "content":"Caveat: [MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\\nx"}}""");
+        mapper.acceptHistory("""
+                {"type":"user","isMeta":true,"isSidechain":true,"message":{"role":"user",\
+                "content":"[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\\nsub"}}""");
+        assertThat(blocks()).singleElement().isInstanceOfSatisfying(Block.UserPrompt.class, p -> {
+            assertThat(p.text()).isEqualTo("[from session cdb]\nrun it");
+            assertThat(p.delivered()).isTrue();
+        });
+    }
+
+    /// A relay read from its stored meta line takes its delivery from the record, so the same text typed a minute later
+    /// stays the user's.
+    @Test
+    void aRelayStoredAsMetaTakesItsDelivery(@TempDir final Path tmp) {
+        final long sentMillis = Instant.parse("2026-11-28T18:00:00Z").toEpochMilli();
+        final DeliveredPrompts record = DeliveredPrompts.read(DeliveredPrompts.fileOf(tmp, "work"));
+        record.add(sentMillis, "[from session cdb]\nrun it");
+        mapper.deliveries(record.matcher());
+        mapper.acceptHistory("""
+                {"type":"user","isMeta":true,"timestamp":"2026-11-28T18:00:00.020Z","message":{"role":"user",\
+                "content":"[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\\n[from session cdb]\\nrun it"}}""");
+        mapper.acceptHistory("""
+                {"type":"user","timestamp":"2026-11-28T18:01:00.000Z","message":{"role":"user",\
+                "content":"[from session cdb]\\nrun it"}}""");
+        assertThat(blocks()).filteredOn(Block.UserPrompt.class::isInstance)
+                .extracting(b -> ((Block.UserPrompt) b).delivered())
+                .containsExactly(true, false);
     }
 
     /// A stored turn ends after the last line of the message that stopped at its end, not after the earlier lines of a

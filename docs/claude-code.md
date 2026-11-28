@@ -409,6 +409,14 @@ its panel, so its user sees the question. It replies when the turn ends, with on
 The deny list trusts the name an asker gives; frontear does not check it. So the list refuses an instance
 that names itself truly, and is not access control.
 
+A prompt relayed by another session or instance carries `isSynthetic: true` on its stream-JSON user message.
+Claude Code 2.1.332 uses that marker to exclude the relay from human attribution at its trust checks.
+Prompts entered directly in comando keep their normal attribution. Claude Code still runs the relay's turn and its
+`UserPromptSubmit` hooks. A relay that starts a turn is stored as a meta line headed
+`[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]`: a reloaded transcript shows it without that line, as a delivered
+prompt, and the transcript search finds it. A prompt sent while a turn runs, relayed or typed, is stored only as a
+queued-command attachment, which a reloaded transcript does not show.
+
 **The audit log.** comando appends every tool call and approval decision to `audit/audit-<UTC date>.jsonl` in the
 data root: time, session, event, tool, the arguments clipped to 2 000 characters, the outcome. It never reads the
 log back.

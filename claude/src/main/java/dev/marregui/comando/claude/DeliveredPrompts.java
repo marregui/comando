@@ -12,8 +12,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 import dev.marregui.comando.core.files.OwnerOnly;
+import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.model.VersionedLines;
 import dev.marregui.comando.core.transcript.Block;
 
@@ -59,6 +61,11 @@ final class DeliveredPrompts {
     private static final String HEADER = "[from ";
     /** The line that says when the file began, ahead of the deliveries. */
     private static final String BEGAN = "began\t";
+    /**
+     * The line Claude Code puts ahead of a prompt sent with {@code isSynthetic}, which it stores as {@code isMeta}:
+     * read from a conversation stored by Claude Code 2.1.332 (2026-11-28).
+     */
+    private static final String NON_USER_LINE = "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\n";
 
     /** Null when nothing is written: no file could be read, or it is of a later version. */
     private final Path file;
@@ -86,6 +93,23 @@ final class DeliveredPrompts {
     static Path fileOf(final Path dir, final String session) {
         // the encoder leaves '.' and '*': a name ".." must not name the folder above
         return dir.resolve(URLEncoder.encode(session, StandardCharsets.UTF_8).replace(".", "%2E").replace("*", "%2A"));
+    }
+
+    /**
+     * The text comando delivered, when {@code line} is a stored prompt comando sent as synthetic: a main-conversation
+     * {@code user} line marked {@code isMeta} whose text opens with Claude Code's non-user line; empty for any other
+     * line, so a line Claude Code wrote for itself stays hidden.
+     */
+    static Optional<String> relayed(final JsonNode line) {
+        final JsonNode content = line.path("message").path("content");
+        if (!line.path("type").asString("").equals("user") || !line.path("isMeta").asBoolean(false)
+                || line.path("isSidechain").asBoolean(false) || !content.isString()) {
+            return Optional.empty();
+        }
+        final String text = content.asString("");
+        return text.startsWith(NON_USER_LINE)
+                ? Optional.of(text.substring(NON_USER_LINE.length()))
+                : Optional.empty();
     }
 
     /** {@code file}'s record; none kept yet when it is missing, and one read as none when it cannot be read. */

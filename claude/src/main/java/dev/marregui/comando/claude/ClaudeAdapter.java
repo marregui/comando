@@ -333,7 +333,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 // before the line: Claude Code may store it before the write returns
                 delivered(s).add(System.currentTimeMillis(), preface + text);
             }
-            sendLine(s, preface + text);
+            sendLine(s, preface + text, delivered);
         });
     }
 
@@ -354,9 +354,12 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     }
 
     /** Writes one user message to the running process; on the session's strand. */
-    private void sendLine(final Session s, final String text) {
+    private void sendLine(final Session s, final String text, final boolean delivered) {
         final ObjectNode line = Json.object();
         line.put("type", "user");
+        if (delivered) {
+            line.put("isSynthetic", true);
+        }
         final ObjectNode message = line.putObject("message");
         message.put("role", "user");
         message.put("content", text);

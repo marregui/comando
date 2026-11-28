@@ -117,6 +117,18 @@ class TranscriptSearchTest {
         assertThat(hits).isEmpty();
     }
 
+    /// A prompt comando sent as synthetic, stored as a meta line under Claude Code's non-user line, gives its hit
+    /// without that line.
+    @Test
+    void aRelayedPromptStoredAsMetaCounts() throws Exception {
+        store(ID, """
+                {"type":"user","isMeta":true,"origin":{"kind":"unclassified"},"message":{"role":"user",\
+                "content":"[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\\n[from session cdb]\\nzebra"}}
+                """);
+        assertThat(search("zebra")).isZero();
+        assertThat(hits).singleElement().satisfies(h -> assertThat(h.context()).doesNotContain("NON-USER"));
+    }
+
     /// A tool's input and result, the model's thinking and a line Claude Code wrote for itself hold the word and give
     /// no hit.
     @Test

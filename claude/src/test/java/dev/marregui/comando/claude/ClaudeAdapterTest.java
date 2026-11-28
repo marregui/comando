@@ -490,6 +490,36 @@ class ClaudeAdapterTest {
         assertThat(sink.of(Intent.SessionStarted.class)).isEmpty();
     }
 
+    /// The wire flag identifies a relayed prompt, even with the same text as a directly typed prompt.
+    @Test
+    void onlyRelayedPromptsAreSynthetic() throws Exception {
+        final Path exe = tmp.resolve("read-prompts.sh");
+        Files.writeString(exe, """
+                #!/bin/sh
+                n=0
+                while IFS= read -r line; do
+                  case "$line" in
+                    *'"type":"user"'*)
+                      printf '%s\\n' "$line" >> prompts.jsonl
+                      n=$((n+1))
+                      if [ "$n" -eq 2 ]; then exit 0; fi ;;
+                  esac
+                done
+                """);
+        exe.toFile().setExecutable(true);
+        final ClaudeAdapter a = adapterAt(exe.toString(), runDir);
+        a.start(SessionSpec.fresh("work", tmp.toString()));
+        sink.await(Intent.SessionStarted.class, WAIT);
+        a.send("work", "same message", "panel", "", false);
+        a.send("work", "same message", "relay", "", true);
+        sink.await(Intent.SessionExited.class, WAIT);
+
+        final List<String> lines = Files.readAllLines(tmp.resolve("prompts.jsonl"));
+        assertThat(lines).hasSize(2);
+        assertThat(Json.readTree(lines.getFirst()).has("isSynthetic")).isFalse();
+        assertThat(Json.readTree(lines.getLast()).path("isSynthetic").asBoolean()).isTrue();
+    }
+
     /// A prompt comando delivered keeps its mark after comando restarts; the same text the user typed does not. The
     /// session gets `[from session x]` as a delivered prompt, its first, which begins its record; its stored
     /// conversation holds that text three times: a minute before the send, from before the record, stored 20 ms after

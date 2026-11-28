@@ -145,6 +145,10 @@ public final class TranscriptSearch implements SearchPort.Source {
 
     /** The messages a line holds; none when Claude Code wrote it for itself or a sub-agent's run. */
     private static List<String> messages(final JsonNode line) {
+        final Optional<String> relayed = DeliveredPrompts.relayed(line);
+        if (relayed.isPresent()) {
+            return List.of(relayed.get());
+        }
         if (line.path("isMeta").asBoolean(false) || line.path("isSidechain").asBoolean(false)
                 || line.path("isCompactSummary").asBoolean(false)) {
             return List.of();
