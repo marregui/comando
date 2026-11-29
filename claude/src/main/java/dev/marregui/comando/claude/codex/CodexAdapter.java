@@ -56,10 +56,15 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private static final System.Logger LOG = System.getLogger(CodexAdapter.class.getName());
     /** The version comando's client reports in {@code initialize}, as the plan-usage read does. */
     private static final String CLIENT_VERSION = "1";
-    private static final String PERMISSION_PROFILE = "scratch-only";
+    /** A Claude Code session's rights: the whole disk written, the network on, the kit's guards on commands. */
+    private static final String PERMISSION_PROFILE = "peer";
     private static final String MCP_SERVERS_TABLE = "[mcp_servers.";
-    /** The kit's guards a session's commands pass, each at {@code <kit>/hooks/<name>/<name>.py}. */
-    private static final List<String> GUARD_HOOKS = List.of("kill-guard", "instance-guard");
+    /**
+     * The kit's guards a session's commands pass, each at {@code <kit>/hooks/<name>/<name>.py}, with its arguments: the
+     * ones the kit's settings run on a Claude session's shell commands, the commit gate among them (ADR 0197 §4).
+     */
+    private static final List<List<String>> GUARD_HOOKS = List.of(List.of("kill-guard"), List.of("instance-guard"),
+            List.of("pr-assign-guard"), List.of("day-folder-guard"), List.of("standard-gate", "commit"));
     /** The tool names Codex gives its shell commands, as the probe of 2026-11-27 on 0.172.0 matched them. */
     private static final String SHELL_MATCHER = "Bash|shell|exec_command";
     /** Codex's limit on one guard run; the value the probe of 2026-11-27 ran kill-guard with. */
@@ -166,11 +171,17 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 sink.dispatch(new Intent.SessionTurnEnded(name, 0, -1.0, -1L, 0L, true, "session not running"));
                 return;
             }
-            if (command(s, text.strip())) {
-                sink.dispatch(new Intent.SessionTurnEnded(name, pending(s), -1.0, -1L, 0L, false, ""));
-                return;
+            final String reflect = reflectPrompt(text.strip());
+            if (reflect.isEmpty()) {
+                final String refused = command(s, text.strip());
+                if (refused != null) {
+                    // a command Codex lacks ends its turn in error, so no checkpoint takes it for one that ran
+                    sink.dispatch(new Intent.SessionTurnEnded(name, pending(s), -1.0, -1L, 0L, !refused.isEmpty(),
+                            refused));
+                    return;
+                }
             }
-            final String prompt = (preface == null ? "" : preface) + text;
+            final String prompt = (preface == null ? "" : preface) + (reflect.isEmpty() ? text : reflect);
             if (!s.ready || s.turnRunning) {
                 if (s.queued.size() >= QUEUED_PROMPTS) {
                     note(s, "Not sent: " + QUEUED_PROMPTS + " prompts already wait for the running turn");
@@ -489,9 +500,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         config.put("default_permissions", PERMISSION_PROFILE);
         final ObjectNode profile = config.putObject("permissions").putObject(PERMISSION_PROFILE);
         final ObjectNode filesystem = profile.putObject("filesystem");
-        filesystem.put(":root", "read");
-        filesystem.put(settings.scratchpadDir().toString(), "write");
-        profile.putObject("network").put("enabled", false);
+        filesystem.put(":root", "write");
+        profile.putObject("network").put("enabled", true);
         config.putObject("features").put("plugins", false).put("apps", false);
         final List<String> guards = guardCommands();
         if (!guards.isEmpty()) {
@@ -528,10 +538,16 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final Path launcher = kit.resolve("bin").resolve("kit-python");
         // without the kit's launcher the guard still runs, on the PATH's python3, rather than failing open in Codex
         final String python = Files.isExecutable(launcher) ? shellQuoted(launcher.toString()) : "python3";
-        for (final String name : GUARD_HOOKS) {
+        for (final List<String> guard : GUARD_HOOKS) {
+            final String name = guard.getFirst();
             final Path script = kit.resolve("hooks").resolve(name).resolve(name + ".py");
             if (Files.isRegularFile(script)) {
-                commands.add(python + " " + shellQuoted(script.toString()));
+                final StringBuilder command = new StringBuilder(python).append(' ')
+                        .append(shellQuoted(script.toString()));
+                for (final String arg : guard.subList(1, guard.size())) {
+                    command.append(' ').append(arg);
+                }
+                commands.add(command.toString());
             }
         }
         return commands;
@@ -844,17 +860,37 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     }
 
     /**
-     * Handles {@code /model}, {@code /effort}, {@code /compact}, {@code /clear} and the Claude commands Codex lacks;
-     * false for a prompt.
+     * The turn {@code /reflect [args]} runs as: the kit's reflect skill, read and followed as Claude Code follows it;
+     * empty for any other text, or with no kit.
      */
-    private boolean command(final Session s, final String text) {
+    private String reflectPrompt(final String text) {
+        final Path kit = settings.kitRoot();
+        if (kit == null || !(text.equals("/reflect") || text.startsWith("/reflect "))) {
+            return "";
+        }
+        final Path skill = kit.resolve("skills").resolve("reflect").resolve("SKILL.md");
+        if (!Files.isRegularFile(skill)) {
+            return ""; // refused as a command Codex lacks, so no checkpoint compacts after a reflection that never ran
+        }
+        final String args = text.substring("/reflect".length()).strip();
+        return "Run the kit's reflect skill: read " + skill
+                + " and follow it" + (args.isEmpty() ? "" : ", with the arguments: " + args)
+                + ". Where it names a Claude Code tool you lack, use the nearest you have and say so in the report.";
+    }
+
+    /**
+     * Handles {@code /model}, {@code /effort}, {@code /compact}, {@code /clear} and the Claude commands Codex lacks:
+     * null for a prompt, empty for a command it handled (a refusal it notes, as a {@code /compact} between turns only,
+     * included), else why Codex lacks the command: that turn ends in error.
+     */
+    private String command(final Session s, final String text) {
         if (!text.startsWith("/")) {
-            return false;
+            return null;
         }
         final int space = text.indexOf(' ');
         final String word = space < 0 ? text : text.substring(0, space);
         if (word.length() < 2 || word.indexOf('/', 1) >= 0) {
-            return false; // a path, not a command
+            return null; // a path, not a command
         }
         final String arg = space < 0 ? "" : text.substring(space + 1).strip();
         switch (word) {
@@ -877,11 +913,13 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             case "/compact" -> compact(s, s.current);
             case "/clear" -> clear(s, s.current);
-            case "/reflect" -> note(s, "/reflect is a Claude Code command; a Codex session cannot write memory; ask a "
-                    + "Claude session to reflect");
-            default -> note(s, word + " is a Claude Code command; Codex sessions do not have it");
+            default -> {
+                final String refused = word + " is a Claude Code command; Codex sessions do not have it";
+                note(s, refused);
+                return refused;
+            }
         }
-        return true;
+        return "";
     }
 
     /** Asks Codex to compact the thread; its {@code contextCompaction} item reaches the mapper as any item does. */

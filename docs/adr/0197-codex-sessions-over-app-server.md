@@ -2,14 +2,13 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-27 | accepted; built in task 258 | Miguel and Claude |
+| 2026-11-27 | accepted; built in task 258; amended 2026-11-29 (task 281, §4) | Miguel and Claude |
 
 ## 1. Context
 
 Miguel's ChatGPT Pro plan makes OpenAI's Codex a second agent beside Claude Code. A Codex session must feel like a
 Claude session: its own panel, the same transcript blocks, the session list, start and stop, model and effort, prompts
-from other sessions, comando's MCP tools and metrics. Codex reads everything and writes only the brain's scratchpad;
-Claude verifies what it proposes.
+from other sessions, comando's MCP tools and metrics. Since task 281 it holds a Claude Code session's rights (§4).
 
 ## 2. Decision
 
@@ -19,12 +18,10 @@ Claude verifies what it proposes.
    `CodexAdapter`; the reducer and `EffectRouter` stay engine-blind.
 3. **One `codex app-server` process per session**, JSON-RPC over stdio. `thread/start` carries the model (`sol` →
    `gpt-6.2-sol`, effort `medium` by default), approval `never`, developer instructions, and a `config` map with a
-   permission profile that reads the whole disk and writes only `BRAIN/SCRATCHPAD`, no network, plugins and apps off,
+   permission profile, `peer`, that writes the whole disk and reaches the network (§4), plugins and apps off,
    the user's MCP servers off and comando's MCP server on with the session's bearer ticket and its tools approved
    (`default_tools_approval_mode = "approve"`: under approval `never` a tool that needs approval fails; comando's
-   write tools ask the user through its own cards). Probed 2026-11-27 on 0.172.0:
-   the thread reports `workspaceWrite` with the scratchpad as its only writable root and `networkAccess: false`; a
-   write to `/tmp` or `$HOME` and a `curl` fail.
+   write tools ask the user through its own cards).
    Before the thread call, `skills/extraRoots/set` gives Codex the kit's `skills/` folder, when the kit has one, to
    list beside its own; a refusal is a note in the session, not a failed start.
    The `config` map also carries `bypass_hook_trust` and a `PreToolUse` hook on the shell tools
@@ -35,7 +32,8 @@ Claude verifies what it proposes.
    thread, with a note; its `contextCompaction` item shows as the compaction note a Claude session shows, and a refusal
    is a note. `/clear` starts a new thread on the running server with the parameters the session started with, between
    turns only: the transcript empties and the new thread's id reaches the session as its conversation id. A Claude
-   command Codex lacks is answered with a note; the checkpoint's `/reflect` says a Codex session cannot write memory.
+   command Codex lacks is answered with a note and ends its turn in error, so no checkpoint takes it for one that ran;
+   `/reflect [args]` (the checkpoint's) is a turn that reads the kit's `skills/reflect/SKILL.md` and follows it.
    A stopped session's history is its stored thread, read by a short-lived `codex app-server` of its own (no MCP
    ticket): `thread/read` with `includeTurns`, each stored item shown as the live turn showed it and a turn end per
    turn, without a turn event or an intent; a thread that cannot be read is a log line and a note. Notifications
@@ -66,3 +64,21 @@ Claude verifies what it proposes.
   arrives.
 - `thread/read` with `includeTurns` is deprecated for paginated threads in 0.172.0
   (`thread/turns/list` and `thread/items/list` replace it); the history moves to them when `includeTurns` goes.
+
+## 4. Amendment: Codex as a peer (2026-11-29, task 281)
+
+Miguel: a Codex session is a first-class peer of a Claude Code session, with the same rights, tools, metrics, cdb
+access and checks.
+
+- **Rights.** The profile `peer` writes `:root` and enables the network: a Claude Code session under the kit runs in
+  bypass mode with the same reach. Every shell command passes the guards the kit runs on a Claude session's:
+  `kill-guard`, `instance-guard`, `pr-assign-guard`, `day-folder-guard` and the commit gate (`standard-gate commit`).
+  Not matched yet: Codex's file-edit tool (the kit's Write/Edit guards) and `code-intel` (Codex in comando has no
+  IntelliJ server); the developer instructions carry those rules.
+- **Reflect.** `/reflect` runs the kit's reflect skill as a turn, so the checkpoint's reflect → compact → continue runs
+  in order on Codex too; the turn's end, from `turn/completed`, is what the checkpoint waits for.
+- **Refusals.** A slash command Codex lacks ends its turn with `error` and the reason: before, it ended without one and
+  the checkpoint read a refused `/reflect` as a finished one and sent its carry-on prompt.
+- **Voice.** The developer instructions ask for clear British English with dry wit, errors and incidents plain.
+- **Unchanged.** cdb and the comando MCP tools reach Codex through the session's MCP ticket as before; its turns write
+  the same metrics `turn` event, engine named by the model.

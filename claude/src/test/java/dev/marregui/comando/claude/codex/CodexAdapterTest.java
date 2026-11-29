@@ -66,19 +66,19 @@ class CodexAdapterTest {
     Path tmp;
     private CodexAdapter adapter;
     private Path work;
-    private Path scratch;
     private Path log;
     private Path kit;
 
     @BeforeEach
     void setUp() throws IOException {
         work = Files.createDirectories(tmp.resolve("work"));
-        scratch = Files.createDirectories(tmp.resolve("SCRATCHPAD"));
         log = tmp.resolve("received.jsonl");
         kit = Files.createDirectories(tmp.resolve("kit"));
-        Files.createDirectories(kit.resolve("skills"));
+        Files.createDirectories(kit.resolve("skills").resolve("reflect"));
+        Files.writeString(kit.resolve("skills/reflect/SKILL.md"), "reflect\n");
         guard(kit, "kill-guard");
         guard(kit, "instance-guard");
+        guard(kit, "standard-gate");
         final Path launcher = Files.createDirectories(kit.resolve("bin")).resolve("kit-python");
         Files.writeString(launcher, "#!/bin/sh\nexec python3 \"$@\"\n");
         assertThat(launcher.toFile().setExecutable(true)).isTrue();
@@ -91,11 +91,11 @@ class CodexAdapterTest {
         }
     }
 
-    /// The thread starts on the session's model with approval `never`, the scratch-only profile (the whole disk read,
-    /// the scratchpad the one place written, no network), plugins and apps off, the user's MCP servers off and
-    /// comando's on with the session's ticket; the thread's id reaches the session as its conversation id.
+    /// The thread starts on the session's model with approval `never`, the peer profile (a Claude Code session's
+    /// rights: the whole disk written, the network on), plugins and apps off, the user's MCP servers off and comando's
+    /// on with the session's ticket; the thread's id reaches the session as its conversation id.
     @Test
-    void threadStartCarriesTheScratchOnlyProfile() throws IOException {
+    void threadStartCarriesThePeerProfile() throws IOException {
         final Path config = tmp.resolve("config.toml");
         Files.writeString(config, """
                 model = "gpt-6.2-sol"
@@ -120,19 +120,18 @@ class CodexAdapterTest {
         assertThat(params.path("model").asString()).isEqualTo("gpt-6.2-sol");
         assertThat(params.path("cwd").asString()).isEqualTo(work.toString());
         assertThat(params.path("approvalPolicy").asString()).isEqualTo("never");
-        assertThat(params.path("developerInstructions").asString()).isEqualTo("Write only the scratchpad.");
+        assertThat(params.path("developerInstructions").asString()).isEqualTo("Be a peer.");
         final JsonNode cfg = params.path("config");
-        assertThat(cfg.path("default_permissions").asString()).isEqualTo("scratch-only");
-        final JsonNode profile = cfg.path("permissions").path("scratch-only");
+        assertThat(cfg.path("default_permissions").asString()).isEqualTo("peer");
+        final JsonNode profile = cfg.path("permissions").path("peer");
         final List<String> writable = new ArrayList<>();
         for (final Map.Entry<String, JsonNode> e : profile.path("filesystem").properties()) {
             if ("write".equals(e.getValue().asString())) {
                 writable.add(e.getKey());
             }
         }
-        assertThat(writable).containsExactly(scratch.toString());
-        assertThat(profile.path("filesystem").path(":root").asString()).isEqualTo("read");
-        assertThat(profile.path("network").path("enabled").asBoolean()).isFalse();
+        assertThat(writable).containsExactly(":root");
+        assertThat(profile.path("network").path("enabled").asBoolean()).isTrue();
         assertThat(profile.path("network").path("enabled").isBoolean()).isTrue();
         assertThat(cfg.path("features").path("plugins").asBoolean(true)).isFalse();
         assertThat(cfg.path("features").path("apps").asBoolean(true)).isFalse();
@@ -151,7 +150,8 @@ class CodexAdapterTest {
     }
 
     /// After `initialized` and before the thread, Codex is given the kit's `skills/` to list; the thread's config runs
-    /// the kit's kill-guard and instance-guard, through the kit's Python, on every shell command, trusted unreviewed.
+    /// the kit's shell guards (kill-guard, instance-guard, the commit gate), through the kit's Python, on every shell
+    /// command, trusted unreviewed.
     @Test
     void theKitsSkillsAndGuardsReachTheThread() throws IOException {
         start("", null);
@@ -175,7 +175,8 @@ class CodexAdapterTest {
         final String python = "'" + kit.resolve("bin").resolve("kit-python") + "'";
         assertThat(guardCommands(cfg)).containsExactly(
                 python + " '" + kit.resolve("hooks/kill-guard/kill-guard.py") + "'",
-                python + " '" + kit.resolve("hooks/instance-guard/instance-guard.py") + "'");
+                python + " '" + kit.resolve("hooks/instance-guard/instance-guard.py") + "'",
+                python + " '" + kit.resolve("hooks/standard-gate/standard-gate.py") + "' commit");
         for (final JsonNode hook : pre.get(0).path("hooks").values()) {
             assertThat(hook.path("type").asString()).isEqualTo("command");
             assertThat(hook.path("timeout").asInt()).isEqualTo(5);
@@ -234,7 +235,7 @@ class CodexAdapterTest {
         assertThat(received("thread/start")).isEmpty();
         final ObjectNode params = received("thread/resume").getFirst();
         assertThat(params.path("threadId").asString()).isEqualTo("thr-old");
-        assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("scratch-only");
+        assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
     }
 
     /// An imported or copied session forks the thread, so the original's stays as it was, with the same profile.
@@ -247,7 +248,7 @@ class CodexAdapterTest {
         assertThat(received("thread/resume")).isEmpty();
         final ObjectNode params = received("thread/fork").getFirst();
         assertThat(params.path("threadId").asString()).isEqualTo("thr-old");
-        assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("scratch-only");
+        assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
     }
 
     /// An execpolicy rule would run a command outside the sandbox, and app-server cannot skip it: no server starts.
@@ -358,7 +359,12 @@ class CodexAdapterTest {
                 "note /cost is a Claude Code command; Codex sessions do not have it",
                 "note opus is a Claude model; a Codex session runs Codex models (sol, astra, luna): make a Claude "
                         + "session for it");
-        assertThat(sink.of(Intent.SessionTurnEnded.class)).hasSize(4).allMatch(t -> !t.error());
+        final List<Intent.SessionTurnEnded> ended = sink.of(Intent.SessionTurnEnded.class);
+        assertThat(ended).hasSize(4);
+        assertThat(ended).filteredOn(Intent.SessionTurnEnded::error).singleElement()
+                .satisfies(t -> assertThat(t.message())
+                        .as("a command Codex lacks ends its turn in error, so no checkpoint takes it for one that ran")
+                        .isEqualTo("/cost is a Claude Code command; Codex sessions do not have it"));
     }
 
     /// What the server asks reaches the events and is declined.
@@ -472,15 +478,34 @@ class CodexAdapterTest {
                 "note New Codex thread thr-2; the previous one, thr-1, stays stored");
     }
 
-    /// Reflect, the checkpoint, gets a note that a Codex session cannot write memory, and no turn.
+    /// Reflect, the checkpoint, runs as a turn that follows the kit's reflect skill with its arguments; its end comes
+    /// from the turn's own completion, as any turn's, so the checkpoint compacts only after a reflection that ran.
     @Test
-    void reflectSaysACodexSessionCannotWriteMemory() throws IOException {
+    void reflectRunsTheKitsSkillAsATurn() throws IOException {
         start("", null);
         adapter.start(SessionSpec.fresh("s", work.toString()));
-        adapter.send("s", "/reflect --no-ask", "user", "");
+        adapter.send("s", "/reflect --auto", "user", "");
 
-        awaitLine("note /reflect is a Claude Code command; a Codex session cannot write memory; ask a Claude session "
-                + "to reflect");
+        awaitLine("notification turn/completed");
+        assertThat(received("turn/start")).singleElement().satisfies(t -> assertThat(
+                t.path("input").get(0).path("text").asString()).isEqualTo("Run the kit's reflect skill: read "
+                + kit.resolve("skills/reflect/SKILL.md") + " and follow it, with the arguments: --auto. Where it "
+                + "names a Claude Code tool you lack, use the nearest you have and say so in the report."));
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).as("the mapper ends the turn, not the adapter").isEmpty();
+    }
+
+    /// A kit without the reflect skill refuses `/reflect` as a command Codex lacks: no turn, and a turn end in error,
+    /// so the checkpoint does not compact after a reflection that never ran.
+    @Test
+    void reflectWithoutTheSkillEndsInError() throws IOException {
+        kit = Files.createDirectories(tmp.resolve("no-reflect-kit"));
+        start("", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        adapter.send("s", "/reflect --auto", "user", "");
+
+        final Intent.SessionTurnEnded ended = sink.await(Intent.SessionTurnEnded.class, WAIT);
+        assertThat(ended.error()).isTrue();
+        assertThat(ended.message()).isEqualTo("/reflect is a Claude Code command; Codex sessions do not have it");
         assertThat(received("turn/start")).isEmpty();
     }
 
@@ -636,7 +661,7 @@ class CodexAdapterTest {
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
-                new CodexSettings(codex.toString(), scratch, kit, "Write only the scratchpad."), _ -> events, config);
+                new CodexSettings(codex.toString(), kit, "Be a peer."), _ -> events, config);
     }
 
     private void awaitLine(final String line) {
