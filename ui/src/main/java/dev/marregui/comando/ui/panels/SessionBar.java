@@ -77,8 +77,7 @@ public final class SessionBar {
     private final JPanel root = new JPanel(new BorderLayout());
     private final JButton session = EditorPanel.chip();
     /** Wrap up's tooltip. */
-    static final String WRAP_UP_TIP = "Wrap up: clear the conversation and this panel, then stop the session and close "
-            + "the panel";
+    static final String WRAP_UP_TIP = "Wrap up: clear the conversation and panel, stop the session, close the panel";
     private final JButton toggle = EditorPanel.iconButton();
     /** Starts a stopped session on a new conversation; greyed out while it runs, shown once it has a conversation. */
     private final JButton fresh = EditorPanel.iconButton();
