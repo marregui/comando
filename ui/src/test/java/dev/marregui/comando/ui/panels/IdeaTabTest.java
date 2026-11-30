@@ -38,7 +38,7 @@ class IdeaTabTest {
 
         try (var files = Files.list(openings)) {
             for (final Path f : files.toList()) {
-                Files.setLastModifiedTime(f, FileTime.from(Instant.now().minus(3, ChronoUnit.MINUTES)));
+                Files.setLastModifiedTime(f, FileTime.from(Instant.now().minus(12, ChronoUnit.MINUTES)));
             }
         }
         assertThat(IdeaTab.read(openings, recent)).containsExactly(new IdeaTab.Project(open, "zulu · repo"));
