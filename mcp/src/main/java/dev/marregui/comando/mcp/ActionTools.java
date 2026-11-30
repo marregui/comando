@@ -481,8 +481,11 @@ final class ActionTools {
      * names the caller.
      */
     private String send(final Intent intent) {
-        final Optional<String> refused = Reducer.refusal(state.get(), intent);
+        final AppState s = state.get();
+        final Optional<String> refused = Reducer.refusal(s, intent);
         if (refused.isPresent()) {
+            Reducer.checkpointRefusal(s, intent)
+                    .ifPresent(n -> sink.dispatch(new Intent.Notify(Notice.Level.WARN, n, false)));
             return "refused: " + refused.get();
         }
         sink.dispatch(intent);

@@ -995,6 +995,21 @@ class McpServerTest {
         assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews") && c.text().contains("Review the diff"));
     }
 
+    /// A `/reflect` `session_send` sends to a session whose checkpoint runs is refused, not queued: no checkpoint
+    /// interrupts or follows another (Miguel, 2026-11-30); the sender's answer and a warning for the user say so.
+    @Test
+    void aReflectToASessionWhoseCheckpointRunsIsRefusedAndTold() throws Exception {
+        reviewsInPanelTwo();
+        state.set(new Reducer(new FakeClock()).apply(state.get(), new Intent.Checkpoint("reviews")).state());
+        final JsonNode r = tool("session_send", "{\"session\":\"reviews\",\"text\":\"/reflect --no-ask\"}");
+        assertThat(r.path("isError").asBoolean()).isTrue();
+        final String told = "work: checkpoint not sent to reviews: its checkpoint is running, and no checkpoint "
+                + "interrupts or follows another (record 130)";
+        assertThat(text(r)).isEqualTo("refused: " + told);
+        assertThat(sink.of(Intent.PromptSession.class)).isEmpty();
+        assertThat(sink.of(Intent.Notify.class)).extracting(Intent.Notify::text).containsExactly(told);
+    }
+
     /// Stopping a session is the user's circuit breaker: a prompt to a stopped session is a tool error saying it is not
     /// running, and nothing runs.
     @Test

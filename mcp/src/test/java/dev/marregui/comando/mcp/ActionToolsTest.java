@@ -459,6 +459,12 @@ class ActionToolsTest {
         }
         assertThat(call("foreman", "session_command", "{\"session\":\"users\",\"command\":\"/cost\"}").text())
                 .contains("record 130");
+        assertThat(call("foreman", "session_command", "{\"session\":\"users\",\"command\":\"/reflect\"}").error())
+                .as("/reflect as a command").isTrue();
+        // the checkpoint asked for, by either tool, is told to the user as well; the other refusals are the agent's
+        final String told = "foreman: checkpoint not sent to users: its checkpoint is running, and no checkpoint "
+                + "interrupts or follows another (record 130)";
+        assertThat(sink.of(Intent.Notify.class)).extracting(Intent.Notify::text).containsExactly(told, told);
         assertThat(sink.of(Intent.Checkpoint.class)).isEmpty();
         assertThat(sink.of(Intent.SessionCommand.class)).isEmpty();
         // a /compact is held for the checkpoint's end, not refused

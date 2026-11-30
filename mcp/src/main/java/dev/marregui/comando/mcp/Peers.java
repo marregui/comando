@@ -1335,10 +1335,14 @@ public final class Peers implements AutoCloseable, InstancesPort {
             final Intent.PromptSession ask = new Intent.PromptSession(session, prompt, PEER + from);
             // asked first, as an action tool asks: a session that is not running starts only for the user or its
             // creator (record 44), and the asker hears so now rather than at its timeout
-            final Optional<String> why = Reducer.refusal(state.get(), ask);
+            final AppState now = state.get();
+            final Optional<String> why = Reducer.refusal(now, ask);
             if (why.isPresent()) {
                 LOG.log(System.Logger.Level.INFO, "question refused by the reducer [id=" + correlation + ", session="
                         + session + ']');
+                // a checkpoint asked of a session whose checkpoint runs is dropped where the user sees it, too
+                Reducer.checkpointRefusal(now, ask)
+                        .ifPresent(n -> sink.dispatch(new Intent.Notify(Notice.Level.WARN, n, false)));
                 return new Reply(REFUSED, "session " + session + " of " + me.name() + " takes no question: "
                         + why.get(), me.name(), session);
             }

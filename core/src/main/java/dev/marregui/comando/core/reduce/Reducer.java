@@ -152,6 +152,15 @@ public final class Reducer {
     }
 
     /**
+     * The notice for {@code intent} when it asks for a checkpoint while the session's runs, empty otherwise. A tool
+     * that refuses such a request before sending it posts this notice, so the user sees it as the reducer's own refusal
+     * shows it (Miguel, 2026-11-30: no checkpoint interrupts or follows another, whoever asks).
+     */
+    public static Optional<String> checkpointRefusal(final AppState s, final Intent intent) {
+        return TurnRules.checkpointRefusal(s, intent);
+    }
+
+    /**
      * Why the reducer would refuse {@code intent} on {@code s}, in the words of its notice; empty when it would apply
      * it. An agent's action tool asks before it sends, so a refusal is the tool's answer and not only a notice the agent
      * never reads: the checkpoint lock (record 130), a session or panel name taken (record 88), a stopped session that
@@ -160,6 +169,10 @@ public final class Reducer {
      * The answer holds for {@code s}; intents queued before this one may still change the outcome.
      */
     public static Optional<String> refusal(final AppState s, final Intent intent) {
+        final Optional<String> checkpoint = TurnRules.checkpointRefusal(s, intent);
+        if (checkpoint.isPresent()) {
+            return checkpoint;
+        }
         if (TurnRules.refused(s, intent)) {
             return Optional.of("the session is running its checkpoint (record 130); only session_interrupt or session_stop act on it until "
                     + "the checkpoint and its compaction end");
@@ -208,6 +221,10 @@ public final class Reducer {
         // intent that its tool let through before the lock began is told, as the agent was answered "sent"
         if (TurnRules.refused(s, intent)) {
             final String from = TurnRules.from(intent);
+            final Optional<String> checkpoint = TurnRules.checkpointRefusal(s, intent);
+            if (checkpoint.isPresent() && !from.isEmpty()) {
+                return Transition.of(Shared.notice(clock, s, Notice.Level.WARN, checkpoint.get(), ""));
+            }
             return Transition.of(from.isEmpty() ? s : Shared.notice(clock, s, Notice.Level.WARN, from + ": "
                     + intent.getClass().getSimpleName() + " not applied: the session is running its checkpoint (record 130)", ""));
         }

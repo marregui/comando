@@ -72,7 +72,9 @@ final class TurnRules {
             effects.add(new Effect.StartClaude(session.spec()));
             session = session.withStatus(Status.OPENING, "");
         }
-        final boolean checkpoint = Reducer.isCheckpoint(prompt, session.spec().checkpoint());
+        // read below a sender's [from …] header too: a reflect another session relays locks the session as the user's
+        // does, so no second one follows it (Miguel, 2026-11-30)
+        final boolean checkpoint = asksCheckpoint(s, session.name(), prompt);
         boolean dropsCompaction = false;
         final String carried = session.spec().carried();
         // a command (the checkpoint, /compact) leaves the carried summary for the next prompt that is not one
@@ -157,10 +159,13 @@ final class TurnRules {
      * checkpoint or a command other than {@code /compact} (held for the checkpoint's end, see {@link #holdCompaction}),
      * a fresh start, its settings, model or effort, removing it or its own panel, clearing its Session tab. Refused
      * without a notice: the window offers none of them meanwhile. An interrupt, a stop and a prompt another session
-     * sends ({@link Intent.PromptSession}, which queues) go through.
+     * sends ({@link Intent.PromptSession}, which queues) go through, unless that prompt is the checkpoint command
+     * itself: no reflect interrupts or follows a running one (Miguel, 2026-11-30).
      */
     static boolean refused(final AppState s, final Intent i) {
         return switch (i) {
+            case Intent.PromptSession(final String session, final String text, final String _) ->
+                    locked(s, session) && asksCheckpoint(s, session, text);
             case Intent.RunText r -> s.panel(r.panel() != null && s.panel(r.panel()).isPresent() ? r.panel()
                     : s.focused()).map(p -> locked(s, p.session())).orElse(false);
             case Intent.Checkpoint c -> locked(s, c.name());
@@ -191,13 +196,78 @@ final class TurnRules {
                     Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
                     Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
                     Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
-                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.PromptSession _, Intent.EditPanel _,
+                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
                     Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
                     Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
                     Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
                     Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _,
                     Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> false;
         };
+    }
+
+    /**
+     * Whether text sent to {@code session} asks for a checkpoint: below the {@code [from …]} lines that head a prompt
+     * from another session or instance, it is the session's checkpoint command or {@code /reflect}, alone or with
+     * arguments. {@code /reflect} counts beside a command of the session's own, as a sender asks for a reflect by it.
+     */
+    static boolean asksCheckpoint(final AppState s, final String session, final String text) {
+        final String checkpoint = s.session(session).map(x -> x.spec().checkpoint()).orElse("");
+        String body = text.strip();
+        int end = body.indexOf('\n');
+        while (body.startsWith("[from ") && end > 0 && body.substring(0, end).strip().endsWith("]")) {
+            body = body.substring(end + 1).strip();
+            end = body.indexOf('\n');
+        }
+        return Reducer.isCheckpoint(body, checkpoint) || Reducer.isCheckpoint(body, SessionSpec.DEFAULT_CHECKPOINT);
+    }
+
+    /**
+     * The notice for a checkpoint request the running checkpoint refuses: the checkpoint itself, the checkpoint
+     * command sent as a session command, or a prompt from another session or instance that asks for it; empty for any
+     * other intent. Every sender is refused alike; the reducer tells all but the window, whose controls are off
+     * (Miguel, 2026-11-30).
+     */
+    static Optional<String> checkpointRefusal(final AppState s, final Intent i) {
+        final boolean refuses = refused(s, i);
+        return switch (i) {
+            case Intent.Checkpoint(final String name, final String from) ->
+                    refuses ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
+            case Intent.SessionCommand(final String name, final String command, final String from) ->
+                    refuses && asksCheckpoint(s, name, command)
+                            ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
+            case Intent.PromptSession(final String session, final String _, final String from) ->
+                    refuses ? Optional.of(checkpointRefusal(session, from)) : Optional.empty();
+            case Intent.RunText _, Intent.StartFresh _, Intent.SaveSession _, Intent.SetSessionModel _,
+                    Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
+                    Intent.ClearTranscript _,
+                    Intent.AddPanel _, Intent.PlacePanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.ClosePanel _,
+                    Intent.RenamePanel _, Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _,
+                    Intent.BindConnection _, Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _,
+                    Intent.RefreshView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
+                    Intent.SqlCompleted _, Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _,
+                    Intent.SaveConnection _, Intent.RemoveConnection _, Intent.AddFolder _, Intent.SaveFolders _,
+                    Intent.FoldersRead _, Intent.LogbookRead _, Intent.OpenConnection _, Intent.CloseConnection _,
+                    Intent.TestConnection _, Intent.ConnectionOpened _, Intent.ConnectionClosed _,
+                    Intent.ConnectionFailed _, Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _,
+                    Intent.ConnectionTested _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
+                    Intent.OrderSessions _, Intent.InterruptSession _, Intent.SessionStarted _, Intent.SessionRanAt _,
+                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
+                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
+                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
+                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
+                    Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
+                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
+                    Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
+                    Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
+                    Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
+                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _,
+                    Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
+        };
+    }
+
+    private static String checkpointRefusal(final String session, final String from) {
+        return (from.isEmpty() ? "" : from + ": ") + "checkpoint not sent to " + session
+                + ": its checkpoint is running, and no checkpoint interrupts or follows another (record 130)";
     }
 
     /**
@@ -264,6 +334,7 @@ final class TurnRules {
             case Intent.RemoveSession r -> r.from();
             case Intent.RemovePanel r -> r.from();
             case Intent.ClearTranscript c -> c.from();
+            case Intent.PromptSession p -> p.from();
             case Intent.AddPanel _, Intent.PlacePanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.ClosePanel _,
                     Intent.RenamePanel _, Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _,
                     Intent.BindConnection _, Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _,
@@ -280,7 +351,7 @@ final class TurnRules {
                     Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
                     Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
                     Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
-                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.PromptSession _, Intent.EditPanel _,
+                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
                     Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
                     Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
                     Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,

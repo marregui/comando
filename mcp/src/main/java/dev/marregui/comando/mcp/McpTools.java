@@ -892,11 +892,19 @@ public final class McpTools {
         input.put("session", to);
         input.put("panel", panel.title());
         input.put("text", prompt);
+        // PromptSession, not RunText: a prompt from another session goes through while the session's checkpoint
+        // runs, and queues behind it (record 130); RunText from a locked session's panel is refused. The checkpoint
+        // command itself is refused, and the user told: no checkpoint interrupts or follows another (2026-11-30)
+        final Intent.PromptSession send = new Intent.PromptSession(to, prompt, session);
+        final Optional<String> checkpoint = Reducer.checkpointRefusal(s, send);
+        if (checkpoint.isPresent()) {
+            audit.record(session, "call", "session_send", input.toString(), "refused");
+            sink.dispatch(new Intent.Notify(Notice.Level.WARN, checkpoint.get(), false));
+            return Outcome.fail("refused: " + checkpoint.get());
+        }
         audit.record(session, "call", "session_send", input.toString(), "sent");
         final int cursor = transcripts.of(to).size();
-        // PromptSession, not RunText: a prompt from another session goes through while the session's checkpoint runs, and
-        // queues behind it (record 130); RunText from a locked session's panel is refused
-        sink.dispatch(new Intent.PromptSession(to, prompt, session));
+        sink.dispatch(send);
         final boolean busy = s.session(to).map(x -> x.isBusy() || x.isCheckpointing()).orElse(false);
         return Outcome.ok("sent to " + to + " in panel " + panel.title() + (busy ? "; it is busy, so the prompt waits for its turn" : "")
                 + "; read what it does with session_read {\"session\": \"" + to + "\", \"after\": " + cursor + ", \"wait_seconds\": 300}");

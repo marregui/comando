@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-31 | accepted; built; amended by [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the Session tab's veil lifts while a card waits) and 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-31 | accepted; built; amended by [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the Session tab's veil lifts while a card waits), 2026-11-01 and 2026-11-30 (no checkpoint interrupts or follows another; see Amendments) | Miguel and Claude |
 
 ## 1. Context
 
@@ -83,3 +83,25 @@ began meanwhile, posts a warning notice naming the agent and the intent not appl
 agent) is no longer refused: it is held, `checkpointCompacts` set, with an info notice, and sent once the checkpoint's
 turn has ended; a checkpoint that fails or is interrupted drops it. Every other refusal is unchanged. Tested in
 `ReducerTest.aCompactionAskedForDuringAReflectRunsOnceTheReflectEnds`.
+
+2026-11-30 (Miguel): no checkpoint interrupts or follows a running one, whoever asks. While the checkpoint runs, a
+request for another is dropped, not queued: a prompt another session (`session_send`), a peer instance or the overseer
+(`instance_ask`) sends whose text, below the `[from …]` lines that head it, is the session's checkpoint command or
+`/reflect`, alone or with arguments (`TurnRules.asksCheckpoint`); the checkpoint command sent as a session command; the
+checkpoint itself (`session_checkpoint`). A warning notice names the sender wherever the refusal is decided; when it
+is decided before the intent is sent (`ActionTools.send`, `McpTools.sessionSend`, `Peers`) the sender is also answered
+"refused". A checkpoint that begins between that check and the reducer is refused by the reducer
+(`TurnRules.checkpointRefusal`) with the notice alone: the sender was answered "sent", and an `instance_ask` waits out
+its answer window. The window's own gesture stays without a notice, as §4 decided. A checkpoint command relayed by
+another session or instance, read below its header, now locks the session as the user's own does
+(`TurnRules.runPrompt`), so no second one follows it. Every other prompt
+from another session still queues; an interrupt, a stop, the held `/compact` above and the compaction that follows a
+reflect which crossed the threshold ([record 129](0129-a-checkpoint-reflects-then-compacts.md), 2026-11-20) are
+unchanged. Asked before building: compact only after the reflect, every sender refused alike (the overseer too),
+dropped with a notice rather than queued, Stop still ends the reflect. The kit's watermark hook, which told a reflect
+that crossed the threshold to end its turn, no longer reminds a reflect turn (kit `056e946`). Tested in
+`ReducerTest.aCheckpointAskedForWhileOneRunsIsDroppedAndTold`,
+`ReducerTest.aRefusedCheckpointLeavesTheRunningOnesCompactionAlone`,
+`ReducerTest.aRelayedReflectLocksTheSessionSoNoSecondOneFollows`,
+`ActionToolsTest.anActionOnASessionWhoseCheckpointRunsIsRefusedAsLockedRecord130` and
+`McpServerTest.aReflectToASessionWhoseCheckpointRunsIsRefusedAndTold`.

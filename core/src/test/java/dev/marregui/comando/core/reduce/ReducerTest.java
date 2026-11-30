@@ -2289,6 +2289,76 @@ class ReducerTest {
         assertThat(state.notice().text()).isEqualTo("foreman: SessionCommand not applied: the session is running its checkpoint (record 130)");
     }
 
+    /// No checkpoint interrupts or follows a running one, whoever asks (Miguel, 2026-11-30): a prompt another session,
+    /// a peer instance or the overseer sends whose text below its `[from …]` header is the checkpoint command, the
+    /// command sent as a session command, and the checkpoint itself are dropped, not queued, with a warning naming the
+    /// sender; the window's own gesture stays silent, as its controls are off (record 130). An ordinary prompt from
+    /// another session still queues.
+    @Test
+    void aCheckpointAskedForWhileOneRunsIsDroppedAndTold() {
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.Checkpoint("work"));
+        assertThat(state.session("work").orElseThrow().isCheckpointing()).isTrue();
+        final int turns = state.session("work").orElseThrow().pendingTurns();
+        final String refused = ": checkpoint not sent to work: its checkpoint is running, and no checkpoint interrupts "
+                + "or follows another (record 130)";
+        final List<Intent> asks = List.of(
+                new Intent.PromptSession("work", "[from session foreman]\n/reflect", "foreman"),
+                new Intent.PromptSession("work", "[from instance main · overseer · session lead]\n/reflect --no-ask",
+                        "peer:main"),
+                new Intent.PromptSession("work", "[from session foreman]\n  /reflect\n", "foreman"),
+                new Intent.SessionCommand("work", "/reflect", "foreman"),
+                new Intent.Checkpoint("work", "foreman"));
+        for (final Intent ask : asks) {
+            final String from = TurnRules.from(ask);
+            assertThat(Reducer.refusal(state, ask)).as("asked first: %s", ask).contains(from + refused);
+            apply(ask);
+            assertThat(effects).as("nothing sent: %s", ask).isEmpty();
+            assertThat(state.notice().text()).as("told: %s", ask).isEqualTo(from + refused);
+            assertThat(state.session("work").orElseThrow().pendingTurns()).as("queued: %s", ask).isEqualTo(turns);
+        }
+        final Notice told = state.notice();
+        apply(new Intent.Checkpoint("work"));
+        assertThat(effects).as("the window's").isEmpty();
+        assertThat(state.notice()).as("the window's").isEqualTo(told);
+
+        final Intent.PromptSession ordinary = new Intent.PromptSession("work", "[from session foreman]\nwhy /reflect?",
+                "foreman");
+        assertThat(Reducer.refusal(state, ordinary)).as("an ordinary prompt").isEmpty();
+        apply(ordinary);
+        assertThat(effects).as("an ordinary prompt queues").anyMatch(e -> e instanceof Effect.SendToClaude);
+    }
+
+    /// A reflect relayed by another session while the session's own reflect runs takes nothing from it: the running
+    /// reflect still ends with its `/compact`, as no prompt arrived to cancel it (Miguel, 2026-11-30).
+    @Test
+    void aRefusedCheckpointLeavesTheRunningOnesCompactionAlone() {
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.Checkpoint("work"));
+        apply(new Intent.PromptSession("work", "[from session foreman]\n/reflect", "foreman"));
+        assertThat(effects).as("the relayed reflect is not queued").isEmpty();
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 30_000L, 200_000L, false, "", "## Reflected"));
+        assertThat(sent(SessionSpec.COMPACT_COMMAND)).isEqualTo(1);
+    }
+
+    /// A reflect another session relays to an idle session locks it as the user's own does, read below the sender's
+    /// header: a second one asked for meanwhile is refused, and a peer's ordinary prompt still queues (Miguel,
+    /// 2026-11-30).
+    @Test
+    void aRelayedReflectLocksTheSessionSoNoSecondOneFollows() {
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.PromptSession("work", "[from session foreman]\n/reflect", "foreman"));
+        assertThat(effects).as("sent").anyMatch(e -> e instanceof Effect.SendToClaude);
+        assertThat(state.session("work").orElseThrow().isCheckpointing()).as("locked").isTrue();
+        final Intent.PromptSession second = new Intent.PromptSession("work", "[from session lead]\n/reflect", "lead");
+        assertThat(Reducer.refusal(state, second)).as("a second reflect").isPresent();
+        apply(second);
+        assertThat(effects).as("a second reflect").isEmpty();
+    }
+
     /// A connection pointed at another host, port, database or user loses its saved password unless the save gives it
     /// again (record 20): a notice says to enter it again; a change of name or flags keeps it.
     @Test
