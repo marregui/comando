@@ -172,7 +172,7 @@ class CodexAdapterTest {
         final JsonNode pre = cfg.path("hooks").path("PreToolUse");
         assertThat(pre.size()).isEqualTo(1);
         assertThat(pre.get(0).path("matcher").asString()).isEqualTo("Bash|shell|exec_command");
-        final String python = "'" + kit.resolve("bin").resolve("kit-python") + "'";
+        final String python = "CLAUDE_CONFIG_DIR='" + kit + "' '" + kit.resolve("bin").resolve("kit-python") + "'";
         assertThat(guardCommands(cfg)).containsExactly(
                 python + " '" + kit.resolve("hooks/kill-guard/kill-guard.py") + "'",
                 python + " '" + kit.resolve("hooks/instance-guard/instance-guard.py") + "'",
@@ -181,6 +181,44 @@ class CodexAdapterTest {
             assertThat(hook.path("type").asString()).isEqualTo("command");
             assertThat(hook.path("timeout").asInt()).isEqualTo(5);
         }
+    }
+
+    /// The kit's IntelliJ server avoids the user's IntelliJ settings, and reads and edits get kit hooks.
+    @Test
+    void theKitsIntelliJAndFileHooksReachTheThread() throws IOException {
+        guard(kit, "code-intel");
+        guard(kit, "codex-edit");
+        guard(kit, "day-folder-guard");
+        Files.writeString(kit.resolve("hooks/code-intel/idea-read-tools.txt"), "search_symbol\nread_file\n");
+        Files.writeString(tmp.resolve("idea.json"), """
+                {"mcpServers":{"idea":{"url":"http://127.0.0.1:42/stream"}}}
+                """);
+        final Path config = tmp.resolve("config.toml");
+        Files.writeString(config, """
+                [mcp_servers.idea]
+                command = "/usr/bin/false"
+                """);
+        start("", config);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        final JsonNode cfg = received("thread/start").getFirst().path("config");
+        final JsonNode servers = cfg.path("mcp_servers");
+        assertThat(servers.path("idea").path("enabled").asBoolean(true)).isFalse();
+        final JsonNode idea = servers.path("comando_idea_1");
+        assertThat(idea.path("url").asString()).isEqualTo("http://127.0.0.1:42/stream");
+        assertThat(idea.path("enabled").asBoolean()).isTrue();
+        assertThat(idea.path("enabled_tools").values()).extracting(JsonNode::asString)
+                .containsExactly("search_symbol", "read_file");
+        final JsonNode hooks = cfg.path("hooks");
+        final JsonNode pre = hooks.path("PreToolUse");
+        assertThat(pre.get(1).path("matcher").asString()).contains("comando_idea_", "__read_file");
+        assertThat(pre.get(1).path("hooks").get(0).path("command").asString()).contains("code-intel.py");
+        assertThat(pre.get(2).path("matcher").asString()).isEqualTo("^apply_patch$");
+        assertThat(pre.get(2).path("hooks").values()).extracting(h -> h.path("command").asString())
+                .allSatisfy(command -> assertThat(command).contains("codex-edit.py"))
+                .anySatisfy(command -> assertThat(command).endsWith("standard-gate pre"));
+        assertThat(hooks.path("PostToolUse").get(0).path("matcher").asString()).isEqualTo("^apply_patch$");
     }
 
     /// A kit without `skills/` sends no skills request, and a guard whose script is missing is left out of the hooks.
@@ -195,7 +233,8 @@ class CodexAdapterTest {
         assertThat(received("skills/extraRoots/set")).isEmpty();
         final JsonNode cfg = received("thread/start").getFirst().path("config");
         assertThat(guardCommands(cfg)).as("no launcher: the PATH's python3")
-                .containsExactly("python3 '" + kit.resolve("hooks/kill-guard/kill-guard.py") + "'");
+                .containsExactly("CLAUDE_CONFIG_DIR='" + kit + "' python3 '"
+                        + kit.resolve("hooks/kill-guard/kill-guard.py") + "'");
         assertThat(cfg.path("bypass_hook_trust").asBoolean()).isTrue();
     }
 
@@ -661,7 +700,7 @@ class CodexAdapterTest {
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
-                new CodexSettings(codex.toString(), kit, "Be a peer."), _ -> events, config);
+                new CodexSettings(codex.toString(), kit, "Be a peer."), _ -> events, config, tmp.resolve("idea.json"));
     }
 
     private void awaitLine(final String line) {

@@ -67,6 +67,12 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             List.of("pr-assign-guard"), List.of("day-folder-guard"), List.of("standard-gate", "commit"));
     /** The tool names Codex gives its shell commands, as the probe of 2026-11-27 on 0.172.0 matched them. */
     private static final String SHELL_MATCHER = "Bash|shell|exec_command";
+    private static final String PATCH_MATCHER = "^apply_patch$";
+    private static final List<List<String>> PATCH_PRE_HOOKS = List.of(
+            List.of("instance-guard"), List.of("day-folder-guard"), List.of("standard-gate", "pre"));
+    private static final List<List<String>> PATCH_POST_HOOKS = List.of(
+            List.of("standard-gate", "post"), List.of("brain-events", "post"),
+            List.of("index-watch"), List.of("task-open"));
     /** Codex's limit on one guard run; the value the probe of 2026-11-27 ran kill-guard with. */
     private static final int HOOK_TIMEOUT_SECONDS = 5; // the kit's settings.json gives its guards 5 s
     /** How long a history read waits for each answer before it gives up; a choice, ample for a slow disk. */
@@ -98,6 +104,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final Function<String, CodexEvents> mapperFactory;
     /** The user's Codex configuration, whose MCP servers each thread turns off; it may not exist. */
     private final Path codexConfig;
+    /** The kit's IntelliJ MCP configuration, which may be absent. */
+    private final Path ideaConfig;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     /** Each run's session, from its start to its end; read by {@link #close} after the strands stop. */
     private final Map<Run, String> started = new ConcurrentHashMap<>();
@@ -113,17 +121,18 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final CodexSettings settings,
             final Function<String, CodexEvents> mapperFactory
     ) {
-        this(sink, transcripts, mcp, settings, mapperFactory, userCodexConfig());
+        this(sink, transcripts, mcp, settings, mapperFactory, userCodexConfig(), userIdeaConfig());
     }
 
-    /** As the public constructor, with the Codex configuration at {@code codexConfig}; for tests. */
+    /** As the public constructor, with explicit configuration paths for tests. */
     CodexAdapter(
             final IntentSink sink,
             final TranscriptRegistry transcripts,
             final McpGateway mcp,
             final CodexSettings settings,
             final Function<String, CodexEvents> mapperFactory,
-            final Path codexConfig
+            final Path codexConfig,
+            final Path ideaConfig
     ) {
         this.sink = sink;
         this.transcripts = transcripts;
@@ -131,6 +140,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         this.settings = settings;
         this.mapperFactory = mapperFactory;
         this.codexConfig = codexConfig;
+        this.ideaConfig = ideaConfig;
     }
 
     @Override
@@ -395,6 +405,28 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return Path.of(System.getProperty("user.home"), ".codex", "config.toml");
     }
 
+    /** The same IntelliJ endpoint source as the kit's code-reading guard. */
+    private static Path userIdeaConfig() {
+        final String configured = System.getenv("CODE_INTEL_CONFIG");
+        final Path home = Path.of(System.getProperty("user.home"));
+        if (configured == null || configured.isBlank()) {
+            return home.resolve(".claude.json");
+        }
+        return configured.startsWith("~/") ? home.resolve(configured.substring(2)) : Path.of(configured);
+    }
+
+    private static void addHookGroup(
+            final ArrayNode groups, final String matcher, final List<String> commands, final int timeoutSeconds
+    ) {
+        if (commands.isEmpty()) {
+            return;
+        }
+        final ArrayNode hooks = groups.addObject().put("matcher", matcher).putArray("hooks");
+        for (final String command : commands) {
+            hooks.addObject().put("type", "command").put("command", command).put("timeout", timeoutSeconds);
+        }
+    }
+
     /** The Codex CLI's version in an {@code initialize} result's user agent ({@code name/version (os...)}). */
     private static String cliVersion(final ObjectNode result) {
         final String agent = result.path("userAgent").asString("");
@@ -503,20 +535,15 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         filesystem.put(":root", "write");
         profile.putObject("network").put("enabled", true);
         config.putObject("features").put("plugins", false).put("apps", false);
-        final List<String> guards = guardCommands();
-        if (!guards.isEmpty()) {
-            // hooks given in the thread's config are untrusted to Codex until reviewed in its own app
-            config.put("bypass_hook_trust", true);
-            final ObjectNode shell = config.putObject("hooks").putArray("PreToolUse").addObject();
-            shell.put("matcher", SHELL_MATCHER);
-            final ArrayNode hooks = shell.putArray("hooks");
-            for (final String command : guards) {
-                hooks.addObject().put("type", "command").put("command", command).put("timeout", HOOK_TIMEOUT_SECONDS);
-            }
-        }
+        kitHooks(config);
         final ObjectNode servers = config.putObject("mcp_servers");
         for (final String name : mcpServers(codexConfig, Path.of(spec.workDir()))) {
             servers.putObject(name).put("enabled", false);
+        }
+        final String ideaName = addIdeaServer(servers);
+        if (!ideaName.isEmpty() && !"idea".equals(ideaName)) {
+            params.put("developerInstructions", settings.developerInstructions()
+                    + "\nThe kit's IntelliJ MCP server is named " + ideaName + " in this session.");
         }
         if (ticket != null) {
             final ObjectNode comando = servers.putObject("comando");
@@ -528,22 +555,90 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return params;
     }
 
-    /** The command of each guard hook whose script the kit has, run by the kit's Python as its own wiring does. */
-    private List<String> guardCommands() {
+    /** Adds the read-only IntelliJ tools shared with the kit's non-interactive Codex runner. */
+    private String addIdeaServer(final ObjectNode servers) {
+        final Path kit = settings.kitRoot();
+        if (kit == null || ideaConfig == null || !Files.isRegularFile(ideaConfig)) {
+            return "";
+        }
+        final Path allowlist = kit.resolve("hooks/code-intel/idea-read-tools.txt");
+        if (!Files.isRegularFile(allowlist)) {
+            return "";
+        }
+        try {
+            final JsonNode source = Json.tryReadTree(Mapped.text(ideaConfig));
+            if (source == null) {
+                return "";
+            }
+            final String url = source.path("mcpServers").path("idea").path("url").asString("").strip();
+            final List<String> tools = Mapped.lines(allowlist).stream().map(String::strip)
+                    .filter(tool -> !tool.isEmpty()).toList();
+            if (!url.isEmpty() && !tools.isEmpty()) {
+                String name = "idea";
+                for (int suffix = 1; !servers.path(name).isMissingNode(); suffix++) {
+                    // The app-server merges MCP tables with the user's configuration.
+                    name = "comando_idea_" + suffix;
+                }
+                final ObjectNode idea = servers.putObject(name).put("url", url).put("enabled", true);
+                idea.put("default_tools_approval_mode", "approve");
+                final ArrayNode allowed = idea.putArray("enabled_tools");
+                for (final String tool : tools) {
+                    allowed.add(tool);
+                }
+                return name;
+            }
+        } catch (final IOException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot configure IntelliJ MCP [file=" + ideaConfig + ']', e);
+        }
+        return "";
+    }
+
+    /** Routes Codex shell, IntelliJ reads and file edits through the active kit's hooks. */
+    private void kitHooks(final ObjectNode config) {
+        final ObjectNode hooks = Json.object();
+        final ArrayNode pre = hooks.putArray("PreToolUse");
+        addHookGroup(pre, SHELL_MATCHER, guardCommands(GUARD_HOOKS, false), HOOK_TIMEOUT_SECONDS);
+        addHookGroup(pre, SHELL_MATCHER + "|^mcp__(idea|comando_idea_[0-9]+)__read_file$",
+                guardCommands(List.of(List.of("code-intel")), false), 10);
+        addHookGroup(pre, PATCH_MATCHER, guardCommands(PATCH_PRE_HOOKS, true), 15);
+        addHookGroup(pre, SHELL_MATCHER, guardCommands(List.of(List.of("standard-gate", "pre")), true), 15);
+        final ArrayNode post = hooks.putArray("PostToolUse");
+        addHookGroup(post, PATCH_MATCHER, guardCommands(PATCH_POST_HOOKS, true), 120);
+        addHookGroup(post, SHELL_MATCHER, guardCommands(List.of(List.of("standard-gate", "post")), true), 120);
+        final ArrayNode start = hooks.putArray("SessionStart");
+        addHookGroup(start, "^compact$", guardCommands(List.of(List.of("standard-gate", "reset")), true), 15);
+        if (pre.size() + post.size() + start.size() > 0) {
+            // These are active kit hooks installed by comando's launcher.
+            config.put("bypass_hook_trust", true);
+            config.set("hooks", hooks);
+        }
+    }
+
+    /** Builds commands for the present kit scripts, optionally through the native file-hook adapter. */
+    private List<String> guardCommands(final List<List<String>> guards, final boolean adaptEdits) {
         final Path kit = settings.kitRoot();
         final List<String> commands = new ArrayList<>();
         if (kit == null) {
             return commands;
         }
         final Path launcher = kit.resolve("bin").resolve("kit-python");
+        final Path adapter = kit.resolve("hooks/codex-edit/codex-edit.py");
+        if (adaptEdits && !Files.isRegularFile(adapter)) {
+            return commands;
+        }
         // without the kit's launcher the guard still runs, on the PATH's python3, rather than failing open in Codex
         final String python = Files.isExecutable(launcher) ? shellQuoted(launcher.toString()) : "python3";
-        for (final List<String> guard : GUARD_HOOKS) {
+        for (final List<String> guard : guards) {
             final String name = guard.getFirst();
             final Path script = kit.resolve("hooks").resolve(name).resolve(name + ".py");
             if (Files.isRegularFile(script)) {
-                final StringBuilder command = new StringBuilder(python).append(' ')
-                        .append(shellQuoted(script.toString()));
+                final StringBuilder command = new StringBuilder("CLAUDE_CONFIG_DIR=")
+                        .append(shellQuoted(kit.toString())).append(' ').append(python).append(' ');
+                if (adaptEdits) {
+                    command.append(shellQuoted(adapter.toString())).append(' ').append(name);
+                } else {
+                    command.append(shellQuoted(script.toString()));
+                }
                 for (final String arg : guard.subList(1, guard.size())) {
                     command.append(' ').append(arg);
                 }

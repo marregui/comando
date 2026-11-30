@@ -73,8 +73,7 @@ access and checks.
 - **Rights.** The profile `peer` writes `:root` and enables the network: a Claude Code session under the kit runs in
   bypass mode with the same reach. Every shell command passes the guards the kit runs on a Claude session's:
   `kill-guard`, `instance-guard`, `pr-assign-guard`, `day-folder-guard` and the commit gate (`standard-gate commit`).
-  Not matched yet: Codex's file-edit tool (the kit's Write/Edit guards) and `code-intel` (Codex in comando has no
-  IntelliJ server); the developer instructions carry those rules.
+  The developer instructions carry the kit's rules.
 - **Reflect.** `/reflect` runs the kit's reflect skill as a turn, so the checkpoint's reflect → compact → continue runs
   in order on Codex too; the turn's end, from `turn/completed`, is what the checkpoint waits for.
 - **Refusals.** A slash command Codex lacks ends its turn with `error` and the reason: before, it ended without one and
@@ -82,3 +81,16 @@ access and checks.
 - **Voice.** The developer instructions ask for clear British English with dry wit, errors and incidents plain.
 - **Unchanged.** cdb and the comando MCP tools reach Codex through the session's MCP ticket as before; its turns write
   the same metrics `turn` event, engine named by the model.
+
+## 5. IntelliJ and native file edits
+
+- **Code reading.** A kit with `hooks/code-intel/idea-read-tools.txt` gives interactive Codex the same read-only
+  IntelliJ tool set as `codex-run`. The endpoint comes from the kit's `CODE_INTEL_CONFIG` or `~/.claude.json`.
+  The `code-intel` hook checks shell reads and IntelliJ `read_file` calls. Other user-configured MCP servers stay
+  disabled by this launcher. If the user already declared an `idea` server in Codex, the kit's server uses an
+  unused name and leaves the user's entry disabled.
+- **File guards.** With the kit's `hooks/codex-edit/codex-edit.py` installed, a native patch's paths pass through
+  the instance, day-folder and coding-standard guards. A whole shell read of the standards file counts for the
+  standard gate. The downstream file hooks check written code and update the brain and scratchpad records.
+- **Remaining differences.** Codex's shell-based file writes still use its shell guards. Claude's shell-write
+  bookkeeping, turn-stop standard check, and some session lifecycle hooks have separate wiring.
