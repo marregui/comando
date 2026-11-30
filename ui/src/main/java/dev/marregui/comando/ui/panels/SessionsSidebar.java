@@ -268,7 +268,7 @@ public final class SessionsSidebar {
     public static final int LOGBOOK = 6;
     public static final int INSTANCES = 7;
     /** The IntelliJ windows comando's sessions opened. */
-    private final IdeaTab intellij = new IdeaTab();
+    private final IdeaTab intellij = new IdeaTab(() -> this.cards);
 
     private final ResourceActions<SessionState> sessionActions;
     /** The Instances tab (record 124) and what it acts through, set by the window once it has it. */
@@ -763,6 +763,7 @@ public final class SessionsSidebar {
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
         instances.render(s);
+        intellij.render(s);
         logbook.render(s);
         tabs.header(LOGBOOK).setToolTipText("Logbook: " + LogbookTab.tip(s.logbook()));
     }

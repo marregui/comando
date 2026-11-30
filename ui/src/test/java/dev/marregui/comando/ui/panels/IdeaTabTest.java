@@ -51,6 +51,18 @@ class IdeaTabTest {
         assertThat(IdeaTab.name(dir.resolve("hivemq-edge2"))).isEqualTo("hivemq-edge2");
     }
 
+    /// A row's branch comes from the project's `.git/HEAD`: the branch's name, or a detached commit's first 9 digits.
+    @Test
+    void theBranchIsReadFromHead(@TempDir final Path dir) throws Exception {
+        final Path git = Files.createDirectories(dir.resolve(".git"));
+        Files.writeString(git.resolve("HEAD"), "ref: refs/heads/feature/EDG-1261/unshared-tyne-bridge\n",
+                StandardCharsets.UTF_8);
+        assertThat(IdeaTab.branch(dir)).isEqualTo("feature/EDG-1261/unshared-tyne-bridge");
+        Files.writeString(git.resolve("HEAD"), "0123456789abcdef\n", StandardCharsets.UTF_8);
+        assertThat(IdeaTab.branch(dir)).isEqualTo("012345678");
+        assertThat(IdeaTab.branch(dir.resolve("missing"))).isEmpty();
+    }
+
     private static String entry(final Path root, final boolean opened) {
         return "<entry key=\"" + root + "\"><value><RecentProjectMetaInfo opened=\"" + opened + "\"/></value></entry>";
     }

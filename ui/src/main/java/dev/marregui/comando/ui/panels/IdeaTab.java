@@ -2,6 +2,7 @@ package dev.marregui.comando.ui.panels;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Graphics;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
@@ -19,10 +20,17 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.swing.DefaultListModel;
 import javax.swing.JComponent;
@@ -44,11 +52,14 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 import dev.marregui.comando.core.files.Mapped;
+import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.icon.IconMenus;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.layout.EmptyText;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
+import dev.marregui.comando.ui.kit.theme.Theme;
 
 /**
  * The IntelliJ tab: the IntelliJ windows comando's sessions opened, one row each, from the moment the window opens
@@ -75,6 +86,9 @@ final class IdeaTab {
 
     /** The bound on one launcher or AppleScript run. */
     private static final Duration RUN_BOUND = Duration.ofSeconds(15);
+
+    /** A ticket a branch names: letters, a dash, digits (EDG-1261, edg-1388). */
+    private static final Pattern TICKET = Pattern.compile("(?i)\\b([a-z]{2,10}-\\d+)\\b");
 
     private final DefaultListModel<Project> model = new DefaultListModel<>();
 
@@ -110,12 +124,26 @@ final class IdeaTab {
 
     private final Timer look = new Timer(LOOK_MILLIS, _ -> look());
 
-    IdeaTab() {
+    /** The window's card, which a row's ⓘ shows. */
+    private final Supplier<SessionsSidebar.Cards> cards;
+
+    /** Each shown project's branch, read with the windows off the EDT; written there, read on the EDT. */
+    private volatile Map<Path, String> branches = Map.of();
+
+    /** The sessions, as the last render gave them; EDT only. */
+    private AppState state;
+
+    /** The row the pointer is over, drawn with its ⓘ; -1 for none. EDT only. */
+    private int hovered = -1;
+
+    IdeaTab(final Supplier<SessionsSidebar.Cards> cards) {
+        this.cards = cards;
         list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         list.setToolTipText("");
         list.setCellRenderer((ListCellRenderer<Project>) (l, p, i, selected, focused) -> {
-            row.show(p, l.getBackground(), l.getForeground());
-            row.hovered(false);
+            row.show(p, branches.getOrDefault(p.root(), ""), sessionsIn(p).size(), l.getBackground(),
+                    l.getForeground());
+            row.hovered(i == hovered);
             return row;
         });
         SidebarLook.list(list);
@@ -127,9 +155,14 @@ final class IdeaTab {
                     return;
                 }
                 final Project p = model.get(i);
-                if (row.onIcon(list.getCellBounds(i, i), e.getPoint())) {
+                layOut(i);
+                row.hovered(true);
+                if (row.onInfo(list.getCellBounds(i, i), e.getPoint())) {
+                    showCard(i);
+                } else if (row.onIcon(list.getCellBounds(i, i), e.getPoint())) {
                     close(List.of(p));
                 } else if (e.getClickCount() == 2) {
+                    cards.get().left();
                     open(List.of(p));
                 }
             }
@@ -142,6 +175,28 @@ final class IdeaTab {
             @Override
             public void mouseReleased(final MouseEvent e) {
                 popup(e);
+            }
+
+            @Override
+            public void mouseExited(final MouseEvent e) {
+                hover(-1);
+                cards.get().left();
+            }
+        });
+        list.addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(final MouseEvent e) {
+                final int i = list.locationToIndex(e.getPoint());
+                final boolean on = i >= 0 && list.getCellBounds(i, i).contains(e.getPoint());
+                hover(on ? i : -1);
+                boolean control = false;
+                if (on) {
+                    layOut(i);
+                    row.hovered(true);
+                    control = row.onInfo(list.getCellBounds(i, i), e.getPoint())
+                            || row.onIcon(list.getCellBounds(i, i), e.getPoint());
+                }
+                list.setCursor(control ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
             }
         });
         final JScrollPane scroll = new JScrollPane(EmptyText.over(list,
@@ -171,6 +226,12 @@ final class IdeaTab {
         return component;
     }
 
+    /** The sessions changed: the rows' marks and an open card follow them. */
+    void render(final AppState s) {
+        state = s;
+        list.repaint();
+    }
+
     /** The rows shown, for tests. */
     List<Project> rows() {
         final List<Project> rows = new ArrayList<>();
@@ -188,6 +249,11 @@ final class IdeaTab {
         UiErrands.start("intellij-look", () -> {
             try {
                 final List<Project> found = read(OPENINGS, recentProjects());
+                final Map<Path, String> read = new TreeMap<>();
+                for (final Project p : found) {
+                    read.put(p.root(), branch(p.root()));
+                }
+                branches = Map.copyOf(read);
                 SwingUtilities.invokeLater(() -> show(found));
             } finally {
                 asking.set(false);
@@ -307,6 +373,82 @@ final class IdeaTab {
         }
     }
 
+    /** The sessions that work in {@code p}: the repository they write to, one they wrote to, or their folder. */
+    List<SessionState> sessionsIn(final Project p) {
+        final List<SessionState> in = new ArrayList<>();
+        if (state == null) {
+            return in;
+        }
+        final String root = p.root().toString();
+        for (final SessionState s : state.sessions()) {
+            if (root.equals(s.subject().repository()) || s.subject().others().contains(root)
+                    || root.equals(String.valueOf(s.spec().workDir()))) {
+                in.add(s);
+            }
+        }
+        return in;
+    }
+
+    /** The tickets of {@code p}: the one its branch names, then those of the sessions in it. */
+    Set<String> tickets(final Project p, final String branch) {
+        final Set<String> tickets = new LinkedHashSet<>();
+        final Matcher m = TICKET.matcher(branch);
+        if (m.find()) {
+            tickets.add(m.group(1).toUpperCase(Locale.ROOT));
+        }
+        for (final SessionState s : sessionsIn(p)) {
+            if (!s.subject().ticket().isEmpty()) {
+                tickets.add(s.subject().ticket());
+            }
+        }
+        return tickets;
+    }
+
+    /** {@code root}'s branch from its {@code .git/HEAD}: the branch's name, or a detached commit's first 9 digits. */
+    static String branch(final Path root) {
+        try {
+            final String head = Mapped.text(root.resolve(".git/HEAD")).strip();
+            if (head.startsWith("ref: refs/heads/")) {
+                return head.substring("ref: refs/heads/".length());
+            }
+            return head.length() > 9 ? head.substring(0, 9) : head;
+        } catch (final IOException e) {
+            return "";
+        }
+    }
+
+    /** What {@code command} prints, within the run bound; empty when it fails. */
+    private static String output(final List<String> command) {
+        try {
+            final Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            p.getOutputStream().close();
+            final byte[] out = p.getInputStream().readNBytes(64 * 1024);
+            if (!p.waitFor(RUN_BOUND.toMillis(), TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly();
+                return "";
+            }
+            return p.exitValue() == 0 ? new String(out, StandardCharsets.UTF_8) : "";
+        } catch (final IOException e) {
+            return "";
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
+        }
+    }
+
+    private static String doing(final SessionState s) {
+        if (s.isBusy()) {
+            return "working";
+        }
+        return s.status().isUsable() ? "idle" : "stopped";
+    }
+
+    private static String tilde(final Path p) {
+        final String home = System.getProperty("user.home");
+        final String s = p.toString();
+        return s.startsWith(home + "/") ? "~" + s.substring(home.length()) : s;
+    }
+
     /** IntelliJ's recent-projects file, the one changed last; an empty path when there is none. */
     private static Path recentProjects() {
         final Path jetbrains = Path.of(System.getProperty("user.home"), "Library/Application Support/JetBrains");
@@ -355,8 +497,70 @@ final class IdeaTab {
         }
     }
 
+    /** Shows row {@code i}'s card: its branch, tickets, folder and sessions; git fills the rest. */
+    private void showCard(final int i) {
+        final Project p = model.get(i);
+        final String key = "intellij:" + p.root();
+        final String branch = branches.getOrDefault(p.root(), "");
+        cards.get().showFacts(key, p.name(), facts(p, branch, "reading…", "reading…"), "Sessions", sessionText(p),
+                list, list.getCellBounds(i, i), Math.max(0, row.getPreferredSize().width - 24));
+        UiErrands.start("intellij-card", () -> {
+            final String last = output(List.of("git", "-C", p.root().toString(), "log", "-1", "--format=%s · %cr"));
+            final String status = output(List.of("git", "-C", p.root().toString(), "status", "--porcelain"));
+            final long changed = status.lines().filter(l -> !l.isBlank()).count();
+            final String changes = changed == 0 ? "clean" : changed + (changed == 1 ? " file" : " files") + " changed";
+            SwingUtilities.invokeLater(() -> {
+                if (cards.get().showing(key)) {
+                    cards.get().updateFacts(key, p.name(), facts(p, branch, last.isBlank() ? "none" : last.strip(),
+                            changes), "Sessions", sessionText(p));
+                }
+            });
+        });
+    }
+
+    private List<Map.Entry<String, String>> facts(final Project p, final String branch, final String last,
+                                                  final String changes) {
+        final List<Map.Entry<String, String>> facts = new ArrayList<>();
+        facts.add(Map.entry("Branch", branch.isEmpty() ? "unknown" : branch));
+        final Set<String> tickets = tickets(p, branch);
+        if (!tickets.isEmpty()) {
+            facts.add(Map.entry(tickets.size() == 1 ? "Ticket" : "Tickets", String.join(", ", tickets)));
+        }
+        facts.add(Map.entry("Last commit", last));
+        facts.add(Map.entry("Working tree", changes));
+        facts.add(Map.entry("Folder", tilde(p.root())));
+        facts.add(Map.entry("Window", "open in IntelliJ; double-click the row to bring it forward"));
+        return facts;
+    }
+
+    /** One line per session in {@code p}: its name, what it does now, and its ticket. */
+    private String sessionText(final Project p) {
+        final List<SessionState> in = sessionsIn(p);
+        if (in.isEmpty()) {
+            return "No comando session works here now.";
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (final SessionState s : in) {
+            sb.append(s.name()).append(", ").append(doing(s));
+            if (!s.subject().ticket().isEmpty()) {
+                sb.append(" · ").append(s.subject().ticket());
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private void hover(final int i) {
+        if (i != hovered) {
+            hovered = i;
+            list.repaint();
+        }
+    }
+
     private void layOut(final int i) {
-        row.show(model.get(i), list.getBackground(), list.getForeground());
+        final Project p = model.get(i);
+        row.show(p, branches.getOrDefault(p.root(), ""), sessionsIn(p).size(), list.getBackground(),
+                list.getForeground());
     }
 
     private void popup(final MouseEvent e) {
@@ -400,10 +604,22 @@ final class IdeaTab {
 
     /** One window's row: the IntelliJ glyph, which a click closes the window by, and the project's name. */
     static final class Row extends IconRow {
-        Row show(final Project p, final Color background, final Color foreground) {
+        Row show(final Project p, final String branch, final int sessions, final Color background,
+                 final Color foreground) {
             setOpaque(true);
             setBackground(background);
-            title(new Title(p.name(), null, List.of()), foreground);
+            final Color dim = Theme.MUTED;
+            final List<Mark> marks = new ArrayList<>();
+            final Matcher m = TICKET.matcher(branch);
+            if (m.find()) {
+                marks.add(new Mark(m.group(1).toUpperCase(Locale.ROOT), Theme.tint().body));
+            } else if (!branch.isEmpty()) {
+                marks.add(new Mark(branch.substring(branch.lastIndexOf('/') + 1), dim));
+            }
+            if (sessions > 0) {
+                marks.add(new Mark("· " + sessions + (sessions == 1 ? " session" : " sessions"), dim));
+            }
+            title(new Title(p.name(), null, marks), foreground);
             power.setIcon(Icons.get("code"));
             power.setToolTipText("Open in IntelliJ; click to close the window");
             return this;
