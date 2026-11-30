@@ -84,12 +84,12 @@ access and checks.
 
 ## 5. IntelliJ and native file edits
 
-- **Code reading.** A kit with `hooks/code-intel/idea-read-tools.txt` gives interactive Codex the same read-only
-  IntelliJ tool set as `codex-run`. The endpoint comes from the kit's `CODE_INTEL_CONFIG` or `~/.claude.json`.
-  The `code-intel` hook checks shell reads and IntelliJ `read_file` calls. Other user-configured MCP servers stay
+- **Code reading.** When the kit supplies an IntelliJ endpoint and a read-only tool list, interactive Codex uses
+  IntelliJ for indexed navigation. The kit's guards check shell reads and IntelliJ `read_file` calls.
+  Other user-configured MCP servers stay
   disabled by this launcher. If the user already declared an `idea` server in Codex, the kit's server uses an
   unused name and leaves the user's entry disabled.
-- **File guards.** With the kit's `hooks/codex-edit/codex-edit.py` installed, a native patch's paths pass through
+- **File guards.** When the kit supplies native file hooks, a patch's paths pass through
   the instance, day-folder and coding-standard guards. A whole shell read of the standards file counts for the
   standard gate. The downstream file hooks check written code and update the brain and scratchpad records.
 - **Remaining differences.** Codex's shell-based file writes still use its shell guards. Claude's shell-write
