@@ -109,8 +109,9 @@ public final class App implements AutoCloseable {
     static final Duration FOLDERS_EVERY = Duration.ofSeconds(5);
     /**
      * How often the status bar's plan usage is read; each read is one local {@code claude -p /usage}, about a second.
+     * Miguel's interval: 12 minutes since 2026-11-30 (20 before).
      */
-    static final Duration PLAN_USAGE_EVERY = Duration.ofMinutes(20);
+    static final Duration PLAN_USAGE_EVERY = Duration.ofMinutes(12);
     /** How often the kit's version and its remote's releases are read, on a strand of their own. */
     static final Duration KIT_EVERY = Duration.ofHours(6);
     /** How often the unbounded queues are read for the metrics log; a reading is written only when it changed. */

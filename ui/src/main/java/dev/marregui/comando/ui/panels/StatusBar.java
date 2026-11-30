@@ -289,7 +289,7 @@ public final class StatusBar {
             tip.append(MarkdownHtml.escape("Full resets available: " + u.last.resets())).append("<br>");
         }
         tip.append(MarkdownHtml.escape("Read at " + RESET_UTC.format(Instant.ofEpochMilli(u.last.readAtMillis()))
-                + " UTC from " + u.source + ", every 20 minutes"));
+                + " UTC from " + u.source + ", every 12 minutes"));
         if (stale) {
             tip.append("<br>").append(MarkdownHtml.escape("The read at "
                     + RESET_UTC.format(Instant.ofEpochMilli(read.readAtMillis())) + " UTC failed: " + read.problem()));

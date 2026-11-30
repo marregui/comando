@@ -67,7 +67,7 @@ comando runs Claude Code four more ways, each with a time limit:
 | Run | When | Limit |
 |---|---|---|
 | `claude --version` | once at start | 5 s, and 1 s more for its output |
-| `claude --safe-mode -p /usage` | at start and every 20 minutes, for the plan's usage; no prompt, no saved session | 30 s |
+| `claude --safe-mode -p /usage` | at start and every 12 minutes, for the plan's usage; no prompt, no saved session | 30 s |
 | `claude --safe-mode -p --model haiku --effort low` | the summary on a tab's card, one at a time | 30 s |
 | `codex app-server` | after each usage read, when Codex is installed, for the Codex plan's usage | 10 s |
 

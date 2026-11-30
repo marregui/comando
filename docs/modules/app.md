@@ -118,7 +118,7 @@ The rules of closing:
 | At once | The reducer, then the window |
 | At once | A watch on the git repository of every folder |
 | Every 5 s | A read of the folders open in the folder tabs |
-| Every 20 min | The plans' usage |
+| Every 12 min | The plans' usage |
 | Every 6 h | The kit's version, on a kit root |
 | Every minute | The queues' readings |
 | Last | `Peers`, then `MqttPeerGateway` |
