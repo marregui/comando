@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -24,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
@@ -88,7 +90,7 @@ final class IdeaTab {
     private static final Duration RUN_BOUND = Duration.ofSeconds(15);
 
     /** A ticket a branch names: letters, a dash, digits (EDG-1261, edg-1388). */
-    private static final Pattern TICKET = Pattern.compile("(?i)\\b([a-z]{2,10}-\\d+)\\b");
+    private static final Pattern TICKET = Pattern.compile("(?i)\\b([a-z]{2,10}-\\d{2,})\\b");
 
     private final DefaultListModel<Project> model = new DefaultListModel<>();
 
@@ -226,7 +228,7 @@ final class IdeaTab {
         return component;
     }
 
-    /** The sessions changed: the rows' marks and an open card follow them. */
+    /** The sessions changed: the rows' marks follow them; an open card keeps what it showed when it opened. */
     void render(final AppState s) {
         state = s;
         list.repaint();
@@ -379,10 +381,10 @@ final class IdeaTab {
         if (state == null) {
             return in;
         }
-        final String root = p.root().toString();
+        final Path root = p.root().toAbsolutePath().normalize();
         for (final SessionState s : state.sessions()) {
-            if (root.equals(s.subject().repository()) || s.subject().others().contains(root)
-                    || root.equals(String.valueOf(s.spec().workDir()))) {
+            if (within(root, s.subject().repository()) || s.subject().others().stream().anyMatch(o -> within(root, o))
+                    || within(root, String.valueOf(s.spec().workDir()))) {
                 in.add(s);
             }
         }
@@ -407,32 +409,81 @@ final class IdeaTab {
     /** {@code root}'s branch from its {@code .git/HEAD}: the branch's name, or a detached commit's first 9 digits. */
     static String branch(final Path root) {
         try {
-            final String head = Mapped.text(root.resolve(".git/HEAD")).strip();
+            Path git = root.resolve(".git");
+            if (Files.isRegularFile(git)) {
+                // a linked checkout's .git is a file naming its git folder: "gitdir: <path>"
+                final String pointer = Mapped.text(git).strip();
+                git = pointer.startsWith("gitdir: ") ? root.resolve(pointer.substring("gitdir: ".length())) : git;
+            }
+            final String head = Mapped.text(git.resolve("HEAD")).strip();
             if (head.startsWith("ref: refs/heads/")) {
                 return head.substring("ref: refs/heads/".length());
             }
             return head.length() > 9 ? head.substring(0, 9) : head;
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return "";
         }
     }
 
-    /** What {@code command} prints, within the run bound; empty when it fails. */
-    private static String output(final List<String> command) {
+    /** The working tree's state from {@code git status --porcelain}'s output: clean, or how many files changed. */
+    static String changes(final String porcelain) {
+        final long changed = porcelain.lines().filter(l -> !l.isBlank()).count();
+        return changed == 0 ? "clean" : changed + (changed == 1 ? " file" : " files") + " changed";
+    }
+
+    /**
+     * What {@code command} prints, within the run bound; empty when it cannot start, fails or times out. The output
+     * goes to a file, not a pipe, so neither a hung command nor a long output can hold the caller past the bound.
+     */
+    private static Optional<String> output(final List<String> command) {
+        Path out = null;
         try {
-            final Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            out = Files.createTempFile("comando-intellij-", ".out");
+            final Process p = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(out.toFile())
+                    .start();
             p.getOutputStream().close();
-            final byte[] out = p.getInputStream().readNBytes(64 * 1024);
             if (!p.waitFor(RUN_BOUND.toMillis(), TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly();
-                return "";
+                LOG.log(System.Logger.Level.WARNING, "git timed out [command=" + String.join(" ", command) + ']');
+                return Optional.empty();
             }
-            return p.exitValue() == 0 ? new String(out, StandardCharsets.UTF_8) : "";
+            if (p.exitValue() != 0) {
+                LOG.log(System.Logger.Level.WARNING,
+                        "git failed [command=" + String.join(" ", command) + ", exit=" + p.exitValue() + ']');
+                return Optional.empty();
+            }
+            return Optional.of(Mapped.text(out));
         } catch (final IOException e) {
-            return "";
-        } catch (final InterruptedException e) {
+            LOG.log(System.Logger.Level.WARNING,
+                    "git failed [command=" + String.join(" ", command) + ", cause=" + e.getMessage() + ']');
+            return Optional.empty();
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
-            return "";
+            return Optional.empty();
+        } finally {
+            forget(out);
+        }
+    }
+
+    private static void forget(final Path file) {
+        if (file != null) {
+            try {
+                Files.deleteIfExists(file);
+            } catch (final IOException e) {
+                LOG.log(System.Logger.Level.DEBUG, "cannot delete git output [file=" + file + ']', e);
+            }
+        }
+    }
+
+    /** Whether {@code dir} is {@code root} or a folder inside it; a blank or malformed {@code dir} is not. */
+    private static boolean within(final Path root, final String dir) {
+        if (dir == null || dir.isBlank() || "null".equals(dir)) {
+            return false;
+        }
+        try {
+            return Path.of(dir).toAbsolutePath().normalize().startsWith(root);
+        } catch (final InvalidPathException _) {
+            return false;
         }
     }
 
@@ -505,14 +556,15 @@ final class IdeaTab {
         cards.get().showFacts(key, p.name(), facts(p, branch, "reading…", "reading…"), "Sessions", sessionText(p),
                 list, list.getCellBounds(i, i), Math.max(0, row.getPreferredSize().width - 24));
         UiErrands.start("intellij-card", () -> {
-            final String last = output(List.of("git", "-C", p.root().toString(), "log", "-1", "--format=%s · %cr"));
-            final String status = output(List.of("git", "-C", p.root().toString(), "status", "--porcelain"));
-            final long changed = status.lines().filter(l -> !l.isBlank()).count();
-            final String changes = changed == 0 ? "clean" : changed + (changed == 1 ? " file" : " files") + " changed";
+            final String root = p.root().toString();
+            final String last = output(List.of("git", "-C", root, "log", "-1", "--format=%s · %cr"))
+                    .map(o -> o.isBlank() ? "none" : o.strip()).orElse("unavailable");
+            final String changes = output(List.of("git", "--no-optional-locks", "-C", root, "status", "--porcelain"))
+                    .map(IdeaTab::changes).orElse("unavailable");
             SwingUtilities.invokeLater(() -> {
                 if (cards.get().showing(key)) {
-                    cards.get().updateFacts(key, p.name(), facts(p, branch, last.isBlank() ? "none" : last.strip(),
-                            changes), "Sessions", sessionText(p));
+                    cards.get().updateFacts(key, p.name(), facts(p, branch, last, changes), "Sessions",
+                            sessionText(p));
                 }
             });
         });

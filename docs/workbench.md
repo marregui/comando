@@ -286,8 +286,11 @@ code read (the kit's code-reading hook) or the row's Open opens it until the win
 comando have no row. A double click brings the window forward, opening it again if it closed; a click on the icon
 closes it. The row's menu holds **Open** and **Close**; with several rows selected (⇧-click, ⌘-click) they act on
 all of them. Close asks macOS's System Events to press the window's close button, which needs comando allowed under
-System Settings ▸ Privacy & Security ▸ Accessibility. The tab reads IntelliJ's recent projects every 3 s while it
-shows.
+System Settings ▸ Privacy & Security ▸ Accessibility. Beside its name a row shows the ticket its branch names, else
+the branch's last part, and how many sessions work in the project (a session's repository, one it wrote to, or its
+folder). Its ⓘ opens a card: branch, tickets (the branch's and the sessions'), last commit, working-tree changes,
+folder, window, and the sessions in it; git fills the last commit and the changes a moment after the card opens. The
+tab reads IntelliJ's recent projects and each project's branch every 3 s while it shows.
 
 **The Logbook tab** lists the open tasks of the scratchpad's newest day folder, read from its `INDEX.md`
 ([why](adr/0150-a-card-only-when-a-session-cannot-go-on.md)). **Needs you (N)** comes first: the tasks that hold a

@@ -63,6 +63,33 @@ class IdeaTabTest {
         assertThat(IdeaTab.branch(dir.resolve("missing"))).isEmpty();
     }
 
+    /// A linked checkout's `.git` is a file naming its git folder; the branch is read from that folder's `HEAD`.
+    @Test
+    void theBranchFollowsAGitdirPointer(@TempDir final Path dir) throws Exception {
+        final Path real = Files.createDirectories(dir.resolve("main/.git/worktrees/linked"));
+        Files.writeString(real.resolve("HEAD"), "ref: refs/heads/edg-1387-release\n", StandardCharsets.UTF_8);
+        final Path linked = Files.createDirectories(dir.resolve("linked"));
+        Files.writeString(linked.resolve(".git"), "gitdir: " + real + "\n", StandardCharsets.UTF_8);
+        assertThat(IdeaTab.branch(linked)).isEqualTo("edg-1387-release");
+    }
+
+    /// The ticket comes from the branch, upper-cased; a charset or encoding name in the branch is not a ticket.
+    @Test
+    void aTicketIsTakenFromTheBranchButNotFromUtf8(@TempDir final Path dir) {
+        final IdeaTab tab = new IdeaTab(() -> null);
+        final IdeaTab.Project p = new IdeaTab.Project(dir, "repo");
+        assertThat(tab.tickets(p, "feature/edg-1261/unshared-tyne-bridge")).containsExactly("EDG-1261");
+        assertThat(tab.tickets(p, "fix/utf-8-names")).isEmpty();
+    }
+
+    /// The working tree reads clean when git prints nothing, else counts the changed files.
+    @Test
+    void theWorkingTreeCountsChangedFiles() {
+        assertThat(IdeaTab.changes("")).isEqualTo("clean");
+        assertThat(IdeaTab.changes(" M a.java\n")).isEqualTo("1 file changed");
+        assertThat(IdeaTab.changes(" M a.java\n?? b.java\n")).isEqualTo("2 files changed");
+    }
+
     private static String entry(final Path root, final boolean opened) {
         return "<entry key=\"" + root + "\"><value><RecentProjectMetaInfo opened=\"" + opened + "\"/></value></entry>";
     }
