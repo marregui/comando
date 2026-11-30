@@ -518,6 +518,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         sessionBar.checkpointThreshold(windowLayout::checkpointThreshold);
         // one card at a time: the bar's closes the tabs' and the rows'
         sessionBar.onCard(workspace::hideCard);
+        // Wrap up empties the panel's editor as the panel's own Clear does
+        sessionBar.onClearPanel(workspace::clearText);
         // a panel's "New session ‹title›…": the session dialog, named after the panel, which joins it (record 88)
         sessionBar.onNewSession(name -> sessionsDialog.showNew(deps.state().get(), name));
         kit.attach(sidebar::kitRelease);

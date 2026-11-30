@@ -90,6 +90,50 @@ class SessionBarTest {
         assertThat(label(bar[0], "ETA").isVisible()).isFalse();
     }
 
+    /// Wrap up, beside Clear, does in one click what took four (Miguel, 2026-11-30): it empties the panel's editor and
+    /// sends `/clear`; once the session is idle on the new conversation `/clear` gave it, it stops the session and
+    /// closes the panel, once, whether or not a render saw the clear running. A clear that fails drops the wrap-up with
+    /// nothing stopped or closed.
+    @Test
+    void wrapUpClearsThenStopsTheSessionAndClosesThePanelOnceTheClearHasTaken() throws Exception {
+        final SessionState idle = SessionState.closed(SessionSpec.imported("work", "/w", "c1"))
+                .withStatus(Status.OPEN, "");
+        final PanelState own = new PanelState(A, "work", "", "work");
+        final AppState state = AppState.initial(List.of(own), List.of(), List.of(idle)).withFocused(A);
+        final List<Intent> sent = new ArrayList<>();
+        final List<PanelId> emptied = new ArrayList<>();
+        final SessionBar[] bar = new SessionBar[1];
+        SwingUtilities.invokeAndWait(() -> {
+            bar[0] = new SessionBar(sent::add);
+            bar[0].onClearPanel(emptied::add);
+            bar[0].render(state);
+            button(bar[0], "Wrap up").doClick();
+        });
+        assertThat(button(bar[0], "Wrap up").getToolTipText()).isEqualTo(SessionBar.WRAP_UP_TIP);
+        assertThat(emptied).containsExactly(A);
+        final Intent clear = new Intent.SessionCommand("work", SessionSpec.CLEAR_COMMAND);
+        assertThat(sent).containsExactly(clear);
+        SwingUtilities.invokeAndWait(() -> bar[0].render(state.withSession(idle.withTurns(1, 0L))));
+        assertThat(button(bar[0], "Wrap up").isEnabled()).as("under way").isFalse();
+        SwingUtilities.invokeAndWait(() -> bar[0].render(state));
+        assertThat(sent).as("idle on the old conversation: the clear has not taken").containsExactly(clear);
+        final AppState cleared = state.withSession(idle.withSpec(idle.spec().resumable("c2")));
+        SwingUtilities.invokeAndWait(() -> {
+            bar[0].render(cleared);
+            bar[0].render(cleared);
+        });
+        assertThat(sent).containsExactly(clear, new Intent.StopSession("work"), new Intent.ClosePanel(A));
+
+        sent.clear();
+        SwingUtilities.invokeAndWait(() -> {
+            bar[0].render(state);
+            button(bar[0], "Wrap up").doClick();
+            bar[0].render(state.withSession(idle.withLastTurnError("failed")));
+            bar[0].render(cleared);
+        });
+        assertThat(sent).as("a failed clear stops and closes nothing").containsExactly(clear);
+    }
+
     /// A session going from idle to three turns busy keeps every always-shown control at the same x, shows its ETA
     /// line, and greys out the new-conversation button while it runs.
     @Test

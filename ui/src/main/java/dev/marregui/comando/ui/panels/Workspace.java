@@ -506,6 +506,14 @@ public final class Workspace {
         return tabs;
     }
 
+    /** Empties the panel's editor, as its Clear does; nothing for a panel not shown. */
+    public void clearText(final PanelId id) {
+        final EditorPanel p = panels.get(id);
+        if (p != null) {
+            p.clearText();
+        }
+    }
+
     /**
      * A panel's file changed outside comando (another editor, Claude's Edit tool): the panel shows the new text,
      * unless it has edits not yet saved, whose save keeps the outside version next to the file.

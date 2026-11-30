@@ -1307,6 +1307,11 @@ public final class EditorPanel extends JPanel {
         return panel;
     }
 
+    /** Empties the editor, as the panel's Clear does; the session bar's Wrap up uses it. */
+    public void clearText() {
+        editor.clear();
+    }
+
     /** Runs the selection or the block under the caret; a rendered page has neither. */
     public void runSelection(final Target target) {
         if (!previewing) {

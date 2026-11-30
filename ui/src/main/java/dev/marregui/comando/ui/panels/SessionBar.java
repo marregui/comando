@@ -32,6 +32,7 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.port.IntentSink;
+import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.Reflection;
@@ -75,6 +76,9 @@ public final class SessionBar {
     private final IntentSink intents;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JButton session = EditorPanel.chip();
+    /** Wrap up's tooltip. */
+    static final String WRAP_UP_TIP = "Wrap up: clear the conversation and this panel, then stop the session and close "
+            + "the panel";
     private final JButton toggle = EditorPanel.iconButton();
     /** Starts a stopped session on a new conversation; greyed out while it runs, shown once it has a conversation. */
     private final JButton fresh = EditorPanel.iconButton();
@@ -128,6 +132,16 @@ public final class SessionBar {
     /** Sends {@code /clear} to the session, started first when stopped, which goes on in a new conversation. */
     private final JButton clear = EditorPanel.iconButton();
     /**
+     * Wrap up, beside Clear (Miguel, 2026-11-30): clears the conversation and the panel's editor, then, once the
+     * {@code /clear} turn has ended, stops the session and closes the panel; the four clicks he made by hand.
+     */
+    private final JButton wrapUp = EditorPanel.iconButton();
+    /** Empties a panel's editor; the workspace's. */
+    private Consumer<PanelId> clearPanel = _ -> {
+    };
+    /** The wrap-up waiting for its {@code /clear} to end, if any. */
+    private WrapUp wrapping;
+    /**
      * The blink's phase: while Reflect blinks, the shell's one-second tick turns this over and the bookmark is drawn
      * grey on every other tick; false while it does not blink.
      */
@@ -161,6 +175,9 @@ public final class SessionBar {
         compact.setToolTipText(SessionRow.COMPACT_TIP);
         clear.setIcon(Icons.get("clear-conversation"));
         clear.getAccessibleContext().setAccessibleName("Clear the conversation");
+        wrapUp.setIcon(Icons.get("close"));
+        wrapUp.getAccessibleContext().setAccessibleName("Wrap up");
+        wrapUp.setToolTipText(WRAP_UP_TIP);
         // on a narrow window the ETA gives way first, then the chip's name, each ending in "…"; the buttons stay whole,
         // and a longer ETA while the session runs moves none of them
         final JPanel left = new JPanel(new ShrinkingRow(2, 64, Set.of(session, eta)));
@@ -181,6 +198,7 @@ public final class SessionBar {
         right.add(reflect);
         right.add(compact);
         right.add(clear);
+        right.add(wrapUp);
         context.setBorder(BorderFactory.createEmptyBorder(0, Theme.PAD, 0, 0));
         contextGauge.setBorder(BorderFactory.createEmptyBorder(0, Theme.PAD, 0, 0));
         contextGauge.setVisible(false);
@@ -197,6 +215,16 @@ public final class SessionBar {
         reflect.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(reflectIntent(x))));
         compact.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(compactIntent(x))));
         clear.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(clearIntent(x))));
+        wrapUp.addActionListener(e -> shown().ifPresent(x -> {
+            final Intent clearing = clearIntent(x);
+            // a /clear the reducer would refuse never ends, so it never starts a wrap-up
+            if (Reducer.refusal(state, clearing).isPresent()) {
+                return;
+            }
+            wrapping = new WrapUp(x.name(), panel.id(), x.spec().claudeSessionId());
+            clearPanel.accept(panel.id());
+            intents.dispatch(clearing);
+        }));
         // the console style shows the context as a gauge, in the tint: drawn again on another theme while in a window,
         // whose close stops it
         SidebarLook.whileShown(root, () -> {
@@ -213,6 +241,11 @@ public final class SessionBar {
     /** What closes the tabs' and the session rows' card when the bar's opens. */
     public void onCard(final Runnable closeOthers) {
         othersCard = closeOthers;
+    }
+
+    /** What Wrap up calls to empty the panel's editor. */
+    public void onClearPanel(final Consumer<PanelId> clear) {
+        clearPanel = clear;
     }
 
     /** What "New session ‹title›…" opens: the session dialog with the name filled in. */
@@ -246,6 +279,7 @@ public final class SessionBar {
     public void render(final AppState s) {
         state = s;
         panel = s.focusedPanel();
+        finishWrapUp(s);
         refreshCard();
         final Optional<SessionState> x = shown();
         if (x.isEmpty()) {
@@ -253,7 +287,7 @@ public final class SessionBar {
             session.setText("no session ▾");
             session.setToolTipText("Bind a session");
             for (final JComponent c : new JComponent[]{toggle, fresh, eta, model, effort, context, contextGauge,
-                    reflect, compact, clear}) {
+                    reflect, compact, clear, wrapUp}) {
                 c.setVisible(false);
             }
             return;
@@ -309,6 +343,37 @@ public final class SessionBar {
         clear.setVisible(true);
         clear.setEnabled(canClear(ss));
         clear.setToolTipText(clearTip(ss));
+        wrapUp.setVisible(true);
+        wrapUp.setEnabled(canClear(ss) && (wrapping == null || !wrapping.session().equals(ss.name())));
+    }
+
+    /**
+     * Ends a wrap-up once its {@code /clear} has taken: the session is idle on a conversation other than the one it had
+     * at the click, as {@code /clear} starts a new one; then the session stops and its panel closes. Read from the
+     * state, not from a turn seen running, as renders coalesce. A session removed, stopped or failed, or a clear that
+     * failed, drops the wrap-up with nothing stopped or closed.
+     */
+    private void finishWrapUp(final AppState s) {
+        if (wrapping == null) {
+            return;
+        }
+        final Optional<SessionState> found = s.session(wrapping.session());
+        if (found.isEmpty()) {
+            wrapping = null;
+            return;
+        }
+        final SessionState x = found.get();
+        if (x.isBusy() || x.status() == Status.OPENING) {
+            return;
+        }
+        if (!x.status().isUsable() || !x.lastTurnError().isEmpty()) {
+            wrapping = null;
+        } else if (!x.spec().claudeSessionId().equals(wrapping.conversation())) {
+            final WrapUp done = wrapping;
+            wrapping = null;
+            intents.dispatch(new Intent.StopSession(done.session()));
+            intents.dispatch(new Intent.ClosePanel(done.panel()));
+        }
     }
 
     /**
@@ -785,5 +850,9 @@ public final class SessionBar {
      */
     static boolean blinks(final SessionState ss, final int percent) {
         return showsReflect(ss) && ss.reflection().blinks(ss.contextTokens(), ss.contextWindow(), percent);
+    }
+
+    /** A wrap-up under way: the session, its panel, and the conversation it had at the click. */
+    private record WrapUp(String session, PanelId panel, String conversation) {
     }
 }
