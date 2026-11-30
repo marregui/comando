@@ -33,7 +33,7 @@ window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showCha
 
 | Region | Class | What it holds |
 |---|---|---|
-| Left column | `SessionsSidebar` | Seven tabs: Sessions, Connections, Kit, Brain, Scratchpad, Logbook, Instances. It collapses to a rail. |
+| Left column | `SessionsSidebar` | Eight tabs: Sessions, Connections, IntelliJ, Kit, Brain, Scratchpad, Logbook, Instances. It collapses to a rail. |
 | Centre | `Workspace` | The open panels as tabs. Each is an `EditorPanel`: a header, a `CommandEditor` and an `OutlinePane`. |
 | Right | `SidePane` | The panels and views you place beside the editor. |
 | Below | `LowerPanel` | The tabs Session, Approvals, Terminal and Results, then one tab per view. |
@@ -108,7 +108,7 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 |---|---|---|
 | shell | `ui.shell` | `ComandoUi`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
 | dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections), `FoldersDialog`, `JobsDialog`, `ImportSessionsDialog` |
-| panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `InstancesTab`, `LogbookTab`, `ThemeChooser` |
+| panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `IdeaTab`, `InstancesTab`, `LogbookTab`, `ThemeChooser` |
 | widgets | `ui.widgets.*` | One folder per widget |
 | widget | `ui.widget` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
 | kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `resource`, `vcs` |

@@ -57,7 +57,8 @@ final class WindowLayout {
     static final Set<String> KEPT_SIDE_VIEWS = Set.of("search", "changes");
 
     /** The sidebar's tabs, each kept by its {@link #tabName}. */
-    private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
+    private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.INTELLIJ,
+        SessionsSidebar.KIT,
         SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.LOGBOOK, SessionsSidebar.INSTANCES};
     /** The name the one Files tab was kept by, before it became Kit, Brain and Scratchpad (record 152): Kit's place. */
     private static final String FILES_TAB = "files";
@@ -174,6 +175,7 @@ final class WindowLayout {
     static String tabName(final int tab) {
         return switch (tab) {
             case SessionsSidebar.CONNECTIONS -> "connections";
+            case SessionsSidebar.INTELLIJ -> "intellij";
             case SessionsSidebar.KIT -> "kit";
             case SessionsSidebar.BRAIN -> "brain";
             case SessionsSidebar.SCRATCHPAD -> "scratchpad";
