@@ -213,6 +213,14 @@ may replace a model. So comando reads what each message ran at. `RunSettings` ta
 message's line in the conversation file, and the transcript marks the turn's first message with them. The base
 effort comes from the root's `settings.json`: `modelSettings.<model>.effortLevel`, else `effortLevel`.
 
+### 1.8 Codex sessions
+
+Select a Codex model to start a Codex session. Each session has its own `codex app-server` process. The panel
+shows its tool calls and answers as a turn proceeds. Starting a stopped session with a saved thread resumes it.
+While a session is stopped, comando reads its stored turns to show the transcript. The startup log records the
+executable and the version that process reports. See [Prerequisites](development.md#1-prerequisites) for executable
+selection and [record 197](adr/0197-codex-sessions-over-app-server.md) for the protocol.
+
 ## 2. The checkpoint
 
 ![The checkpoint: a session's context grows turn by turn; when a turn ends at or above the threshold, 40 percent of the context window by default, comando sends the checkpoint command with --auto, then /compact, then one prompt to continue; the session is locked during the first two](images/cc-checkpoint.svg)

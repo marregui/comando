@@ -1,5 +1,6 @@
 package dev.marregui.comando.claude.codex;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -11,13 +12,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import dev.marregui.comando.core.files.Mapped;
@@ -59,6 +65,19 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /** A Claude Code session's rights: the whole disk written, the network on, the kit's guards on commands. */
     private static final String PERMISSION_PROFILE = "peer";
     private static final String MCP_SERVERS_TABLE = "[mcp_servers.";
+    private static final String RULE_STRING = "(?:\"(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*+\""
+            + "|'(?:[^'\\\\\\r\\n]|\\\\[^\\r\\n])*+')";
+    private static final String RULE_TRIVIA = "(?:\\s++|#[^\\r\\n]*+)*+";
+    private static final String RULE_STRINGS = ruleList(RULE_STRING);
+    private static final String RULE_PATTERN = ruleList("(?:" + RULE_STRING + '|' + RULE_STRINGS + ')');
+    private static final Pattern RULE_START = Pattern.compile(RULE_TRIVIA + "prefix_rule" + RULE_TRIVIA + "\\(");
+    private static final Pattern RULE_END = Pattern.compile(RULE_TRIVIA + "\\)");
+    private static final Pattern RULE_TAIL = Pattern.compile(RULE_TRIVIA);
+    private static final Pattern RULE_ARGUMENT = Pattern.compile(RULE_TRIVIA
+            + "(pattern|decision|justification|match|not_match)" + RULE_TRIVIA + '=' + RULE_TRIVIA
+            + '(' + RULE_PATTERN + '|' + RULE_STRING + ')' + RULE_TRIVIA + "(?:,|(?=\\)))");
+    private static final Set<String> RESTRICTIVE_DECISIONS = Set.of(
+            "\"prompt\"", "'prompt'", "\"forbidden\"", "'forbidden'");
     /**
      * The kit's guards a session's commands pass, each at {@code <kit>/hooks/<name>/<name>.py}, with its arguments: the
      * ones the kit's settings run on a Claude session's shell commands, the commit gate among them (ADR 0197 §4).
@@ -68,6 +87,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /** The tool names Codex gives its shell commands, as the probe of 2026-11-27 on 0.172.0 matched them. */
     private static final String SHELL_MATCHER = "Bash|shell|exec_command";
     private static final String PATCH_MATCHER = "^apply_patch$";
+    private static final String HISTORY_METHOD = "thread/turns/list";
+    /** The documented app-server history page size. */
+    private static final int HISTORY_PAGE_SIZE = 50;
+    /** JSON-RPC method not found, and invalid request, which 0.172.0 sends for an unknown method. */
+    private static final Set<Integer> LEGACY_HISTORY_CODES = Set.of(-32601, -32600);
     private static final List<List<String>> PATCH_PRE_HOOKS = List.of(
             List.of("instance-guard"), List.of("day-folder-guard"), List.of("standard-gate", "pre"));
     private static final List<List<String>> PATCH_POST_HOOKS = List.of(
@@ -318,10 +342,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             try (Stream<Path> files = Files.list(dir)) {
                 for (final Path file : files.filter(p -> p.toString().endsWith(".rules")).toList()) {
-                    if (Mapped.lines(file).stream().anyMatch(l -> l.contains("prefix_rule("))) {
-                        return "the execpolicy rules in " + file + " run commands outside the sandbox, and codex "
-                                + "app-server cannot skip them; empty that file (Codex adds a rule each time a command "
-                                + "is approved for always), then start the session again";
+                    if (!restrictiveRules(Mapped.text(file))) {
+                        return "cannot show that the Codex execpolicy rules in " + file + " only restrict commands; "
+                                + "use an isolated CODEX_HOME or keep only literal prompt/forbidden rules there";
                     }
                 }
             } catch (final IOException e) {
@@ -329,6 +352,36 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
         }
         return "";
+    }
+
+    private static String ruleList(final String element) {
+        return "\\[" + RULE_TRIVIA + "(?:" + element + RULE_TRIVIA + "," + RULE_TRIVIA + ")*+"
+                + "(?:" + element + RULE_TRIVIA + ")?\\]";
+    }
+
+    /** Proves the decision of each literal rule. The CLI checks the rule grammar and its example commands. */
+    private static boolean restrictiveRules(final String rules) {
+        final Matcher start = RULE_START.matcher(rules);
+        final Matcher argument = RULE_ARGUMENT.matcher(rules);
+        final Matcher end = RULE_END.matcher(rules);
+        int cursor = 0;
+        while (start.region(cursor, rules.length()).lookingAt()) {
+            cursor = start.end();
+            final Set<String> seen = new LinkedHashSet<>();
+            while (argument.region(cursor, rules.length()).lookingAt()) {
+                final String name = argument.group(1);
+                if (!seen.add(name) || "decision".equals(name) && !RESTRICTIVE_DECISIONS.contains(argument.group(2))) {
+                    return false;
+                }
+                cursor = argument.end();
+            }
+            if (!seen.contains("pattern") || !seen.contains("decision")
+                    || !end.region(cursor, rules.length()).lookingAt()) {
+                return false;
+            }
+            cursor = end.end();
+        }
+        return RULE_TAIL.matcher(rules).region(cursor, rules.length()).matches();
     }
 
     /**
@@ -501,6 +554,72 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return false;
     }
 
+    /** Reads complete turns oldest first; older servers only offer the one-shot history method. */
+    private static CompletableFuture<JsonNode> readTurns(final CodexRpc rpc, final String threadId) {
+        final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(HISTORY_WAIT_SECONDS);
+        final Set<String> seen = new LinkedHashSet<>();
+        return readPage(rpc, threadId, "", Json.array(), seen, deadlineNanos)
+                .exceptionallyCompose(error -> {
+                    final Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+                    if (seen.isEmpty() && cause instanceof CodexRpc.Failure failure
+                            && LEGACY_HISTORY_CODES.contains(failure.code())) {
+                        final ObjectNode params = Json.object().put("threadId", threadId).put("includeTurns", true);
+                        return rpc.request("thread/read", params)
+                                .orTimeout(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS)
+                                .thenApply(result -> {
+                                    if (result.path("thread").path("turns") instanceof ArrayNode legacyTurns) {
+                                        return legacyTurns;
+                                    }
+                                    throw new IllegalStateException("missing Codex history [thread=" + threadId + ']');
+                                });
+                    }
+                    return CompletableFuture.failedFuture(error);
+                });
+    }
+
+    private static CompletableFuture<JsonNode> readPage(
+            final CodexRpc rpc,
+            final String threadId,
+            final String cursor,
+            final ArrayNode turns,
+            final Set<String> seen,
+            final long deadlineNanos
+    ) {
+        final long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0) {
+            return CompletableFuture.failedFuture(new TimeoutException(
+                    "Codex history read timed out [thread=" + threadId + ']'));
+        }
+        final ObjectNode params = Json.object().put("threadId", threadId).put("sortDirection", "asc")
+                .put("itemsView", "full").put("limit", HISTORY_PAGE_SIZE);
+        if (!cursor.isEmpty()) {
+            params.put("cursor", cursor);
+        }
+        final CompletableFuture<ObjectNode> pendingPage = rpc.request(HISTORY_METHOD, params)
+                .orTimeout(remainingNanos, TimeUnit.NANOSECONDS);
+        return pendingPage.thenCompose(result -> {
+            if (!(result.path("data") instanceof ArrayNode page)) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "missing Codex history page [thread=" + threadId + ']'));
+            }
+            final JsonNode nextCursor = result.path("nextCursor");
+            if (!nextCursor.isMissingNode() && !nextCursor.isNull() && !nextCursor.isString()) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "invalid Codex history cursor [thread=" + threadId + ']'));
+            }
+            turns.addAll(page);
+            final String next = nextCursor.asString("");
+            if (next.isEmpty()) {
+                return CompletableFuture.completedFuture(turns);
+            }
+            if (!seen.add(next)) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "repeated Codex history cursor [thread=" + threadId + ']'));
+            }
+            return readPage(rpc, threadId, next, turns, seen, deadlineNanos);
+        });
+    }
+
     /**
      * The session, made on first use; one made during or after {@link #close} takes no task, so no server starts then.
      */
@@ -535,6 +654,16 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         filesystem.put(":root", "write");
         profile.putObject("network").put("enabled", true);
         config.putObject("features").put("plugins", false).put("apps", false);
+        final ObjectNode environment = Json.object();
+        if (settings.kitRoot() != null) {
+            environment.put("CLAUDE_CONFIG_DIR", settings.kitRoot().toString());
+        }
+        if (settings.dataRoot() != null) {
+            environment.put("COMANDO_HOME", settings.dataRoot().toString());
+        }
+        if (!environment.isEmpty()) {
+            config.putObject("shell_environment_policy").set("set", environment);
+        }
         kitHooks(config);
         final ObjectNode servers = config.putObject("mcp_servers");
         for (final String name : mcpServers(codexConfig, Path.of(spec.workDir()))) {
@@ -604,12 +733,19 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 guardCommands(List.of(List.of("code-intel")), false), 10);
         addHookGroup(pre, PATCH_MATCHER, guardCommands(PATCH_PRE_HOOKS, true), 15);
         addHookGroup(pre, SHELL_MATCHER, guardCommands(List.of(List.of("standard-gate", "pre")), true), 15);
+        addHookGroup(pre, SHELL_MATCHER, guardCommands(List.of(List.of("brain-events", "pre")), false), 10);
         final ArrayNode post = hooks.putArray("PostToolUse");
         addHookGroup(post, PATCH_MATCHER, guardCommands(PATCH_POST_HOOKS, true), 120);
         addHookGroup(post, SHELL_MATCHER, guardCommands(List.of(List.of("standard-gate", "post")), true), 120);
+        addHookGroup(post, SHELL_MATCHER, guardCommands(
+                List.of(List.of("brain-events", "post"), List.of("index-watch"), List.of("task-open")), false), 10);
         final ArrayNode start = hooks.putArray("SessionStart");
         addHookGroup(start, "^compact$", guardCommands(List.of(List.of("standard-gate", "reset")), true), 15);
-        if (pre.size() + post.size() + start.size() > 0) {
+        final ArrayNode stop = hooks.putArray("Stop");
+        final Path kit = settings.kitRoot();
+        final boolean bridgedStop = kit != null && Files.isRegularFile(kit.resolve("bin/kit-exec"));
+        addHookGroup(stop, "", guardCommands(List.of(List.of("standard-gate", "stop")), bridgedStop), 15);
+        if (pre.size() + post.size() + start.size() + stop.size() > 0) {
             // These are active kit hooks installed by comando's launcher.
             config.put("bypass_hook_trust", true);
             config.set("hooks", hooks);
@@ -635,7 +771,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final Path script = kit.resolve("hooks").resolve(name).resolve(name + ".py");
             if (Files.isRegularFile(script)) {
                 final StringBuilder command = new StringBuilder("CLAUDE_CONFIG_DIR=")
-                        .append(shellQuoted(kit.toString())).append(' ').append(python).append(' ');
+                        .append(shellQuoted(kit.toString())).append(' ');
+                if (settings.dataRoot() != null) {
+                    command.append("COMANDO_HOME=").append(shellQuoted(settings.dataRoot().toString())).append(' ');
+                }
+                command.append(python).append(' ');
                 if (adaptEdits) {
                     command.append(shellQuoted(adapter.toString())).append(' ').append(name);
                 } else {
@@ -668,12 +808,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         final String threadId = spec.claudeSessionId();
         s.workDir = spec.workDir();
-        final ObjectNode read = Json.object().put("threadId", threadId).put("includeTurns", true);
-        readStored(s, spec.workDir(), read, (result, error) -> showHistory(s, threadId, result, error));
+        readStored(s, spec.workDir(), threadId, (turns, error) -> showHistory(s, threadId, turns, error));
     }
 
     /** Shows each stored turn's items as the live turn showed them, then a turn end. */
-    private void showHistory(final Session s, final String threadId, final ObjectNode result, final Throwable error) {
+    private void showHistory(final Session s, final String threadId, final JsonNode turns, final Throwable error) {
         if (error != null) {
             LOG.log(System.Logger.Level.INFO, "codex history not read [session=" + s.name + ", thread=" + threadId
                     + ']', error);
@@ -686,7 +825,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return; // started meanwhile: the live thread is what the transcript shows
         }
         s.transcript.clear();
-        replay(s.events, result.path("thread").path("turns"), HISTORY_ORIGIN,
+        replay(s.events, turns, HISTORY_ORIGIN,
                 item -> child(s, "item/completed", item, false));
         note(s, "Stored Codex thread " + threadId + " loaded; start the session to continue it");
     }
@@ -755,16 +894,15 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     Placement.LOWER));
             return;
         }
-        final ObjectNode read = Json.object().put("threadId", c.threadId).put("includeTurns", true);
         if (s.current != null && s.current.rpc.isAlive()) {
-            s.current.rpc.request("thread/read", read).orTimeout(HISTORY_WAIT_SECONDS, TimeUnit.SECONDS)
-                    .whenComplete((result, error) -> s.run(() -> showChild(s, c, result, error)));
+            readTurns(s.current.rpc, c.threadId)
+                    .whenComplete((turns, error) -> s.run(() -> showChild(s, c, turns, error)));
             return;
         }
-        readStored(s, s.workDir, read, (result, error) -> showChild(s, c, result, error));
+        readStored(s, s.workDir, c.threadId, (turns, error) -> showChild(s, c, turns, error));
     }
 
-    private void showChild(final Session s, final Child c, final ObjectNode result, final Throwable error) {
+    private void showChild(final Session s, final Child c, final JsonNode turns, final Throwable error) {
         if (error != null) {
             LOG.log(System.Logger.Level.INFO, "codex sub-agent not read [session=" + s.name + ", thread="
                     + c.threadId + ']', error);
@@ -775,8 +913,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return; // it ran again meanwhile: the live transcript is the current one
         }
         c.transcript.clear();
-        replay(new CodexMapper(s.name, c.transcript, _ -> { }), result.path("thread").path("turns"), "subagent",
-                _ -> { });
+        replay(new CodexMapper(s.name, c.transcript, _ -> { }), turns, "subagent", _ -> { });
         c.transcript.changed();
         sink.dispatch(new Intent.ShowView("", c.title, c.spec(AGENT_STORED), Placement.LOWER));
     }
@@ -788,13 +925,12 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private void readStored(
             final Session s,
             final String dir,
-            final ObjectNode read,
-            final BiConsumer<ObjectNode, Throwable> then
+            final String threadId,
+            final BiConsumer<JsonNode, Throwable> then
     ) {
         final CodexRpc rpc;
         try {
-            rpc = CodexRpc.start(s.name + "-read", List.of(settings.codexExecutable(), "app-server"), Path.of(dir),
-                    IGNORED);
+            rpc = CodexRpc.start(s.name + "-read", serverCommand(), Path.of(dir), IGNORED);
         } catch (final IOException | InvalidPathException e) {
             then.accept(null, e);
             return;
@@ -809,7 +945,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         rpc.request("initialize", init).orTimeout(HISTORY_WAIT_SECONDS, TimeUnit.SECONDS)
                 .thenCompose(_ -> {
                     rpc.notify("initialized", null);
-                    return rpc.request("thread/read", read).orTimeout(HISTORY_WAIT_SECONDS, TimeUnit.SECONDS);
+                    return readTurns(rpc, threadId);
                 })
                 .whenComplete((result, error) -> s.run(() -> {
                     try {
@@ -820,6 +956,20 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                         }
                     }
                 }));
+    }
+
+    private List<String> serverCommand() {
+        final Path kit = settings.kitRoot();
+        if (kit != null && File.separatorChar != '\\') {
+            final Path launcher = kit.resolve("bin/kit-exec");
+            final Path python = kit.resolve("bin/kit-python");
+            final Path environment = kit.resolve("hooks/tool-path/tool-path.py");
+            if (Files.isRegularFile(launcher) && Files.isExecutable(python) && Files.isRegularFile(environment)) {
+                return List.of("/usr/bin/env", "CLAUDE_CONFIG_DIR=" + kit, python.toString(), environment.toString(),
+                        "--exec", settings.codexExecutable(), "app-server");
+            }
+        }
+        return List.of(settings.codexExecutable(), "app-server");
     }
 
     private void startServer(final Session s, final SessionSpec spec) {
@@ -850,8 +1000,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         final Run run = new Run(mcp.register(s.name));
         try {
-            run.rpc = CodexRpc.start(s.name, List.of(settings.codexExecutable(), "app-server"), workDir,
-                    listener(s, run));
+            run.rpc = CodexRpc.start(s.name, serverCommand(), workDir, listener(s, run));
         } catch (final IOException e) {
             failStart(s, run, "cannot start " + settings.codexExecutable() + ": " + e.getMessage()
                     + "; install the Codex CLI, or set COMANDO_CODEX to its path");
@@ -952,7 +1101,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final String model = result.path("model").asString(s.model);
         final String effort = result.path("reasoningEffort").asString(s.effort);
         LOG.log(System.Logger.Level.INFO, "codex thread ready [session=" + s.name + ", thread=" + s.threadId
-                + ", model=" + model + ']');
+                + ", model=" + model + ", executable=" + settings.codexExecutable() + ", version=" + cli + ']');
         sink.dispatch(new Intent.SessionInit(s.name, new SessionInfo(s.threadId, model,
                 result.path("cwd").asString(spec.workDir()), cli, result.path("approvalPolicy").asString("never"),
                 List.of(), effort)));

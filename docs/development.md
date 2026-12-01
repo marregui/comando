@@ -16,7 +16,7 @@ organised is in [Architecture](architecture.md).
 |---|---|---|
 | JDK 25 | building, and running from Gradle | The build names a JDK 25 toolchain and provisions none: Gradle finds an installed JDK 25 or stops. |
 | Claude Code CLI | sessions | Looked for at `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, else `claude` on the `PATH`. `COMANDO_CLAUDE` overrides. Tested from 2.1.316 up to, not including, 2.2.0; another version is named in a warning at start. |
-| Codex CLI | Codex's usage in the status bar | Optional. Looked for at `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, else `codex` on the `PATH`. `COMANDO_CODEX` overrides. |
+| Codex CLI | Codex sessions, history and plan usage | Optional. Looked for at `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, else `codex` on the `PATH`. `COMANDO_CODEX` overrides. |
 | Docker | the PostgreSQL adapter test (Testcontainers) | Optional. Without it that test is skipped. |
 | macOS | the login keychain, `:app:dmg` | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has a package, built by the release workflow, and no test run. |
 | IntelliJ IDEA's `idea` launcher | "Open in IntelliJ" | Optional. Without it a file opens in the system's default application. |
@@ -184,7 +184,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `COMANDO_HOME` | environment | `~/.comando` | the data root; a leading `~` is the home folder |
 | `comando.name`, `COMANDO_NAME` | system property, environment | the data root's `instance.json` `name` (written by whoever creates the instance), else its folder: none for `~/.comando`, `b` for `~/.comando_b` | the instance's name: the Dock's, the menu bar's and the window's `comando · b` (a name that says comando, `Comando Expert`, as it is), and the Dock badge, its first letter ([record 122](adr/0122-instances-name-kit-brain-data-root-edge.md)) |
 | `COMANDO_CLAUDE` | environment | the search in [§1](#1-prerequisites) | the Claude Code executable |
-| `COMANDO_CODEX` | environment | the search in [§1](#1-prerequisites) | the Codex executable, read for the status bar's usage |
+| `COMANDO_CODEX` | environment | the search in [§1](#1-prerequisites) | the Codex executable |
 | `CLAUDE_CONFIG_DIR` | environment | unset | the root comando's sessions run on, in place of the folders it looks in (`~/.claude`, `~/comando-kit`, `~/.claude/comando-kit`) ([The kit](kit.md)) |
 | `COMANDO_BRAIN` | environment | unset | the brain's folder, over the manifest's `brain`; used only with a kit ([The kit](kit.md)) |
 | `comando.machineRoot` | system property | the home folder | the folder of the files one machine's instances share (the frontear registry, `.comando-machine/`, `.comando-remotes.json`); another one makes a second comando on this host another machine, paired over loopback |
@@ -421,7 +421,7 @@ becomes a link. A page that is not the owner keeps only what its reader needs to
 | the terminal and Gradle runs | [Workbench](workbench.md) §5 |
 | the Kit, Brain and Scratchpad tabs and git changes | [Workbench](workbench.md) §6 |
 | what is kept on disk: the data root and each file in it | [Workbench](workbench.md) §7 |
-| the `claude -p` process: arguments, MCP configuration, the stream, turns, stop; stored conversations and their search; what a session works on; subagents; models and effort | [Claude Code §1](claude-code.md#1-the-claude-bridge) |
+| the Claude and Codex session processes: arguments, MCP configuration, the stream, turns, stop; stored conversations and their search; what a session works on; subagents; models and effort | [Claude Code §1](claude-code.md#1-the-claude-bridge) |
 | the checkpoint | [Claude Code §2](claude-code.md#2-the-checkpoint) |
 | the MCP server and its tools, the action registry's rules, the audit log, the metrics sessions write | [Claude Code §3](claude-code.md#3-mcp-tools) |
 | approvals, permission rules, read-only SQL, production connections, secrets | [Claude Code §4](claude-code.md#4-approvals-and-safety) |

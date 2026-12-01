@@ -90,8 +90,7 @@ public final class SessionKind implements ResourceKind<SessionSpec> {
                 Attribute.openChoice("model", "Model", orDefault(Engine.sessionModels()), follows)
                         .about("The model the session uses. The default follows the kit's settings.json, so a "
                                 + "later change there reaches the session; a model picked here holds for this session. "
-                                + "sol, astra and luna run the session on Codex: it reads everything and writes only "
-                                + "the brain's scratchpad (ADR 0197).")
+                                + "sol, astra and luna run the session on Codex with the kit's permissions and guards.")
                         .whenEmpty(model),
                 Attribute.choice("effort", "Effort", orDefault(SessionSpec.EFFORTS), follows)
                         .about("How much the model thinks before answering: higher is slower and more thorough. The default follows the kit's "

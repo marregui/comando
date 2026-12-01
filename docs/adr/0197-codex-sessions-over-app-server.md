@@ -35,7 +35,9 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
    command Codex lacks is answered with a note and ends its turn in error, so no checkpoint takes it for one that ran;
    `/reflect [args]` (the checkpoint's) is a turn that reads the kit's `skills/reflect/SKILL.md` and follows it.
    A stopped session's history is its stored thread, read by a short-lived `codex app-server` of its own (no MCP
-   ticket): `thread/read` with `includeTurns`, each stored item shown as the live turn showed it and a turn end per
+    ticket): `thread/turns/list` reads full turns oldest first, paging through history. A first-page invalid-request
+    or method-not-found reply triggers a compatibility read with `thread/read` and `includeTurns`. Each stored item shows as the live
+    turn showed it, and there is a turn end per
    turn, without a turn event or an intent; a thread that cannot be read is a log line and a note. Notifications
    of a thread the session left by `/clear` are dropped, and `/compact`, like `/clear`, runs between turns only. A resume keeps sending the
    whole permission table: without it Codex 0.172.0 refuses the saved profile (probed 2026-11-27).
@@ -47,24 +49,21 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
    `interrupted`. The child thread's notifications arrive on the session's connection with the child's `threadId`
    (probed 2026-11-27, 0.172.0) and go to a mapper of its own, into the transcript the sub-agent view shows, so the view
    follows it live; notifications of any other thread are dropped. A sub-agent of a stored thread is read, when its
-   view opens, from its own stored thread (`thread/read`), by the running server or a short-lived one.
+    view opens, from its own stored thread, by the running server or a short-lived one.
 
 ## 3. Consequences
 
 - Under approval `never`, Codex's own denied writes return to the model. For comando's question cards, see
   [Approval cards](../claude-code.md#41-approval-cards).
-- A session refuses to start while any execpolicy rule exists (`~/.codex/rules/*.rules`, a project's
-  `.codex/rules/`): an `allow` rule runs a command outside the sandbox and `codex app-server`, unlike
-  `codex exec --ignore-rules`, cannot skip them. Codex adds a rule each time a command is approved for always in its
-  own app, so the file may need emptying again. A configuration it cannot read refuses the start too.
+- A session accepts rule files that use literal `prefix_rule` declarations with `prompt` or `forbidden`
+  decisions. An allow rule runs a command outside the sandbox and `codex app-server` cannot skip it.
+  If a file's effect cannot be established, the session reports the file and refuses startup.
 - An imported or copied session forks the thread (`thread/fork`); a restarted one resumes it.
 - A session's engine is fixed by the model it starts with: `/model` of a Claude model on a Codex session is refused
   with a note. Changing the model to another engine's in the session's dialog leaves a conversation id of the other
   engine, and the next start fails; make a new session instead.
 - Known limits: the turn end reports no queued prompts; an interrupt asked before a turn's id arrives is sent once it
   arrives.
-- `thread/read` with `includeTurns` is deprecated for paginated threads in 0.172.0
-  (`thread/turns/list` and `thread/items/list` replace it); the history moves to them when `includeTurns` goes.
 
 ## 4. Amendment: Codex as a peer (2026-11-29, task 281)
 
@@ -93,5 +92,8 @@ access and checks.
 - **File guards.** When the kit supplies native file hooks, a patch's paths pass through
   the instance, day-folder and coding-standard guards. A whole shell read of the standards file counts for the
   standard gate. The downstream file hooks check written code and update the brain and scratchpad records.
-- **Remaining differences.** Codex's shell-based file writes still use its shell guards. Claude's shell-write
-  bookkeeping, turn-stop standard check, and some session lifecycle hooks have separate wiring.
+- **Shell and stop.** Shell-based file writes and turn completion reach the kit's shared checks through
+  Codex's hook events. The kit pairs shell start and completion by tool call to obtain elapsed time.
+- **Launch.** A kit may provide a launcher that adds its tool directories to the process environment.
+  The thread and its hooks receive the active kit and data roots. Comando logs the executable and the version
+  the server reported on successful start.

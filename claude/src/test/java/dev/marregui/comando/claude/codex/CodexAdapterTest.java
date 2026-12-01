@@ -323,7 +323,7 @@ class CodexAdapterTest {
         assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
     }
 
-    /// An execpolicy rule would run a command outside the sandbox, and app-server cannot skip it: no server starts.
+    /// An allow rule would run a command outside the sandbox, and app-server cannot skip it.
     @Test
     void anExecpolicyRuleRefusesTheStart() throws IOException {
         final Path home = Files.createDirectories(tmp.resolve("codex-home"));
@@ -340,6 +340,32 @@ class CodexAdapterTest {
         assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("execpolicy");
         Files.writeString(home.resolve("rules").resolve("default.rules"), "");
         assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).isEmpty();
+    }
+
+    /// Literal restrictive rules can stay in both configuration layers, while an implicit allow prevents launch.
+    @Test
+    void restrictiveExecpolicyRulesAllowTheSessionToStart() throws IOException {
+        final Path home = Files.createDirectories(tmp.resolve("codex-home"));
+        final Path rules = Files.createDirectories(home.resolve("rules")).resolve("default.rules");
+        Files.writeString(rules, """
+                # prefix_rule(pattern=["ignored"], decision="allow")
+                prefix_rule(
+                    justification="changes remote state",
+                    decision="forbidden", # supported inline comment
+                    pattern=["git", ["push", "fetch"]],
+                    match=["git push"],
+                )
+                """);
+        final Path project = Files.createDirectories(work.resolve(".codex/rules")).resolve("project.rules");
+        Files.writeString(project, "prefix_rule(pattern=['echo', '#'], decision='prompt')\n");
+        start("", home.resolve("config.toml"));
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        Files.writeString(project, "prefix_rule(pattern=['echo', 'implicit'])\n");
+        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
+        Files.writeString(project, "prefix_rule(pattern=['echo'], decision='prompt', decision='allow')\n");
+        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
     }
 
     /// A project's `.codex/config.toml` servers are turned off too.
@@ -608,6 +634,7 @@ class CodexAdapterTest {
         adapter.loadHistory(resumed("thr-old"));
 
         awaitLine("note Stored Codex thread thr-old loaded; start the session to continue it");
+        assertThat(received("thread/turns/list")).hasSize(1);
         assertThat(received("thread/read")).singleElement().satisfies(p -> {
             assertThat(p.path("threadId").asString()).isEqualTo("thr-old");
             assertThat(p.path("includeTurns").asBoolean()).isTrue();
@@ -620,6 +647,58 @@ class CodexAdapterTest {
                 "note Stored Codex thread thr-old loaded; start the session to continue it");
         assertThat(received("thread/start")).isEmpty();
         assertThat(sink.intents()).isEmpty();
+    }
+
+    /// Full turn pages are replayed oldest first.
+    @Test
+    void historyReadsAllPagesInOrder() throws IOException {
+        start("pages", null);
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old loaded; start the session to continue it");
+        assertThat(events.lines()).containsSubsequence("prompt first prompt history false",
+                "prompt second prompt history false");
+        assertThat(received("thread/turns/list")).hasSize(2).allSatisfy(params -> {
+            assertThat(params.path("sortDirection").asString()).isEqualTo("asc");
+            assertThat(params.path("itemsView").asString()).isEqualTo("full");
+        });
+        assertThat(received("thread/turns/list").getLast().path("cursor").asString()).isEqualTo("next");
+        assertThat(received("thread/read")).isEmpty();
+    }
+
+    /// A broken cursor sequence fails without replaying partial history or falling back to the legacy RPC.
+    @Test
+    void historyRejectsARepeatedCursor() throws IOException {
+        start("repeatedcursor", null);
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: repeated Codex history cursor [thread=thr-old]");
+        assertThat(events.lines()).noneMatch(line -> line.startsWith("prompt "));
+        assertThat(received("thread/turns/list")).hasSize(2);
+        assertThat(received("thread/read")).isEmpty();
+    }
+
+    /// An incomplete legacy reply leaves the displayed transcript in place.
+    @Test
+    void historyRejectsAMissingLegacyTurnArray() throws IOException {
+        start("badlegacy", null);
+        transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: missing Codex history [thread=thr-old]");
+        assertThat(transcripts.of("s").size()).isEqualTo(1);
+    }
+
+    /// An invalid cursor cannot make a partial history look complete.
+    @Test
+    void historyRejectsAnInvalidCursor() throws IOException {
+        start("badcursor", null);
+        transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: invalid Codex history cursor [thread=thr-old]");
+        assertThat(transcripts.of("s").size()).isEqualTo(1);
+        assertThat(received("thread/read")).isEmpty();
     }
 
     /// A sub-agent's thread reaches its own transcript as it runs, not the session's; its view follows it.
@@ -702,7 +781,7 @@ class CodexAdapterTest {
         transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
         adapter.loadHistory(resumed("thr-old"));
 
-        Awaitility.await().atMost(WAIT).until(() -> !received("thread/read").isEmpty());
+        Awaitility.await().atMost(WAIT).until(() -> !received("thread/turns/list").isEmpty());
         Awaitility.await().atMost(WAIT).until(() -> !events.lines().isEmpty());
         assertThat(events.lines()).singleElement().asString().startsWith("note Stored Codex thread thr-old not loaded");
         assertThat(transcripts.of("s").size()).isEqualTo(1);
@@ -752,7 +831,8 @@ class CodexAdapterTest {
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
-                new CodexSettings(codex.toString(), kit, "Be a peer."), _ -> events, config, tmp.resolve("idea.json"));
+                new CodexSettings(codex.toString(), kit, null, "Be a peer."), _ -> events,
+                config, tmp.resolve("idea.json"));
     }
 
     private void awaitLine(final String line) {

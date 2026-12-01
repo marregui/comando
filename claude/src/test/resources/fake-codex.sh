@@ -12,7 +12,11 @@
 #   noskills answers skills/extraRoots/set with an error
 #   noname   answers thread/name/set with an error
 #   nocompact answers thread/compact/start with an error
-#   noread   answers thread/read with an error
+#   noread   reports a missing thread
+#   pages   returns two stored pages in chronological order
+#   repeatedcursor returns the same next cursor on two pages
+#   badlegacy omits the turns array in the legacy response
+#   badcursor returns a non-string cursor
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
 thread=thr-1
@@ -99,9 +103,30 @@ while IFS= read -r line; do
           '{"type":"contextCompaction","id":"cmp-1"}'
         printf '{"method":"thread/compacted","params":{"threadId":"%s","turnId":"cmp"}}\n' "$thread"
       fi ;;
+    *'"method":"thread/turns/list"'*)
+      if [ "$mode" = noread ]; then
+        printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
+      elif [ "$mode" = badcursor ]; then
+        printf '{"id":%s,"result":{"data":[{"id":"partial","items":[]}],"nextCursor":[]}}\n' "$id"
+      elif [ "$mode" = pages ] || [ "$mode" = repeatedcursor ]; then
+        case "$line" in
+          *'"cursor":"next"'*)
+            next=null
+            [ "$mode" != repeatedcursor ] || next='"next"'
+            printf '{"id":%s,"result":{"data":[{"id":"second","items":[%s]}],"nextCursor":%s}}\n' \
+              "$id" '{"type":"userMessage","content":[{"type":"text","text":"second prompt"}]}' "$next" ;;
+          *)
+            printf '{"id":%s,"result":{"data":[{"id":"first","items":[%s]}],"nextCursor":"next"}}\n' \
+              "$id" '{"type":"userMessage","content":[{"type":"text","text":"first prompt"}]}' ;;
+        esac
+      else
+        printf '{"id":%s,"error":{"code":-32600,"message":"unknown method"}}\n' "$id"
+      fi ;;
     *'"method":"thread/read"'*)
       if [ "$mode" = noread ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
+      elif [ "$mode" = badlegacy ]; then
+        printf '{"id":%s,"result":{"thread":{"id":"thr-old"}}}\n' "$id"
       elif [ "$mode" = spawnread ]; then
         case "$line" in
           *thr-child*)
