@@ -1024,6 +1024,21 @@ class ReducerTest {
         assertThat(effects).as("a test's reducer, no threshold: never").containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
     }
 
+    /// A compacted context estimate updates the meter even above the threshold, without starting a checkpoint.
+    @Test
+    void aCompactionEstimateDisplaysWithoutStartingACheckpoint() {
+        reducer = new Reducer(clock, () -> 40);
+        state = States.twoPanels();
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.SessionContext("work", 300_000L, 1_000_000L));
+        apply(new Intent.RunText(P1, SessionSpec.COMPACT_COMMAND, Target.CLAUDE));
+        apply(new Intent.SessionTurnEnded("work", 0, 0, 410_000L, 1_000_000L, false, "", "", true));
+
+        assertThat(state.session("work").orElseThrow().contextTokens()).isEqualTo(410_000L);
+        assertThat(sent("/reflect --auto")).isZero();
+    }
+
     /// One prompt of the user's leads to one automatic checkpoint and one carry-on, with the numbers of the recorded
     /// Claude Code 2.1.296 compaction (`queued-compact-interrupt.jsonl`) in a 200,000-token window at the 10 % minimum:
     /// the compaction ends with Claude Code's own count, 3,812, and the next call reads 31,921. That count re-arms

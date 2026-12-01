@@ -341,6 +341,41 @@ class CodexMapperTest {
         assertThat(events).isEmpty();
     }
 
+    /// Codex reports the compacted context in the last usage total, with no input or output tokens.
+    @Test
+    void compactionUpdatesContextBeforeAnotherModelCall() {
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":244069,"outputTokens":233,"totalTokens":244302},
+                  "modelContextWindow":475000}}
+                """));
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":0,"outputTokens":0,"totalTokens":28478},
+                  "modelContextWindow":475000}}
+                """));
+        mapper.notification("item/completed", params("{\"item\":{\"type\":\"contextCompaction\",\"id\":\"cmp-1\"}}"));
+        mapper.notification("turn/completed", params("{\"turn\":{\"status\":\"completed\"}}"));
+
+        assertThat(sink.of(Intent.SessionContext.class))
+                .containsExactly(new Intent.SessionContext("work", 244_069, 475_000));
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).singleElement()
+                .satisfies(end -> {
+                    assertThat(end.contextTokens()).isEqualTo(28_478);
+                    assertThat(end.contextWindow()).isEqualTo(475_000);
+                    assertThat(end.estimated()).isTrue();
+                });
+
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":20959,"outputTokens":104,"totalTokens":21063}}}
+                """));
+        mapper.notification("turn/completed", params("{\"turn\":{\"status\":\"completed\"}}"));
+        assertThat(sink.of(Intent.SessionTurnEnded.class).getLast()).satisfies(end -> {
+            assertThat(end.contextTokens()).isEqualTo(20_959);
+            assertThat(end.estimated()).isFalse();
+        });
+    }
+
     private static ObjectNode params(final String json) {
         return (ObjectNode) Json.readTree(json);
     }
