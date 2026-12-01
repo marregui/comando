@@ -382,6 +382,23 @@ class CodexAdapterTest {
         assertThat(servers.path("project_one").path("enabled").asBoolean(true)).isFalse();
     }
 
+    /// Only servers Codex resolved for this directory get disable overrides.
+    @Test
+    void disableOverridesFollowTheServersReportedByCodex() throws IOException {
+        Files.createDirectories(work.resolve(".codex"));
+        Files.writeString(work.resolve(".codex/config.toml"),
+                "[mcp_servers.unloaded]\ncommand = \"p\"\n");
+        start("resolvedconfig", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        assertThat(received("config/read")).singleElement().satisfies(params ->
+                assertThat(params.path("cwd").asString()).isEqualTo(work.toString()));
+        final JsonNode servers = received("thread/start").getFirst().path("config").path("mcp_servers");
+        assertThat(servers.path("effective").path("enabled").asBoolean(true)).isFalse();
+        assertThat(servers.path("unloaded").isMissingNode()).isTrue();
+    }
+
     /// A prompt is shown, then sent as a turn with its preface at the default effort; the server's notifications,
     /// the replayed items of a real transcript included, reach the events in order.
     @Test

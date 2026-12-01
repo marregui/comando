@@ -17,6 +17,7 @@
 #   repeatedcursor returns the same next cursor on two pages
 #   badlegacy omits the turns array in the legacy response
 #   badcursor returns a non-string cursor
+#   resolvedconfig exposes a server in the app-server's effective configuration
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
 thread=thr-1
@@ -38,6 +39,12 @@ while IFS= read -r line; do
         printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
       else
         printf '{"id":%s,"result":{}}\n' "$id"
+      fi ;;
+    *'"method":"config/read"'*)
+      if [ "$mode" = resolvedconfig ]; then
+        printf '{"id":%s,"result":{"config":{"mcp_servers":{"effective":{"enabled":true}}}}}\n' "$id"
+      else
+        printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
       fi ;;
     *'"method":"thread/start"'*|*'"method":"thread/resume"'*|*'"method":"thread/fork"'*)
       case "$line" in

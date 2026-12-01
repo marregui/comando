@@ -19,9 +19,11 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
 3. **One `codex app-server` process per session**, JSON-RPC over stdio. `thread/start` carries the model (`sol` →
    `gpt-6.2-sol`, effort `medium` by default), approval `never`, developer instructions, and a `config` map with a
    permission profile, `peer`, that writes the whole disk and reaches the network (§4), plugins and apps off,
-   the user's MCP servers off and comando's MCP server on with the session's bearer ticket and its tools approved
+    the user's resolved MCP servers off and comando's MCP server on with the session's bearer ticket and its tools approved
    (`default_tools_approval_mode = "approve"`: under approval `never` a tool that needs approval fails; comando's
    write tools ask the user through its own cards).
+    Before the thread call, `config/read` identifies the servers Codex resolved for the working directory.
+    Older servers can fall back to reading the configuration files.
    Before the thread call, `skills/extraRoots/set` gives Codex the kit's `skills/` folder, when the kit has one, to
    list beside its own; a refusal is a note in the session, not a failed start.
    The `config` map also carries `bypass_hook_trust` and a `PreToolUse` hook on the shell tools

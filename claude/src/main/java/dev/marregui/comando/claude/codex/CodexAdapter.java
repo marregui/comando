@@ -91,7 +91,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /** The documented app-server history page size. */
     private static final int HISTORY_PAGE_SIZE = 50;
     /** JSON-RPC method not found, and invalid request, which 0.172.0 sends for an unknown method. */
-    private static final Set<Integer> LEGACY_HISTORY_CODES = Set.of(-32601, -32600);
+    private static final Set<Integer> LEGACY_REQUEST_CODES = Set.of(-32601, -32600);
     private static final List<List<String>> PATCH_PRE_HOOKS = List.of(
             List.of("instance-guard"), List.of("day-folder-guard"), List.of("standard-gate", "pre"));
     private static final List<List<String>> PATCH_POST_HOOKS = List.of(
@@ -560,9 +560,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final Set<String> seen = new LinkedHashSet<>();
         return readPage(rpc, threadId, "", Json.array(), seen, deadlineNanos)
                 .exceptionallyCompose(error -> {
-                    final Throwable cause = error instanceof CompletionException ? error.getCause() : error;
-                    if (seen.isEmpty() && cause instanceof CodexRpc.Failure failure
-                            && LEGACY_HISTORY_CODES.contains(failure.code())) {
+                    if (seen.isEmpty() && legacyRequestError(error)) {
                         final ObjectNode params = Json.object().put("threadId", threadId).put("includeTurns", true);
                         return rpc.request("thread/read", params)
                                 .orTimeout(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS)
@@ -575,6 +573,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     }
                     return CompletableFuture.failedFuture(error);
                 });
+    }
+
+    private static boolean legacyRequestError(final Throwable error) {
+        final Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+        return cause instanceof CodexRpc.Failure failure && LEGACY_REQUEST_CODES.contains(failure.code());
     }
 
     private static CompletableFuture<JsonNode> readPage(
@@ -640,7 +643,12 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     }
 
     /** The parameters of {@code thread/start}, and of {@code thread/resume} beside its thread id. */
-    private ObjectNode threadParams(final SessionSpec spec, final String model, final McpGateway.Ticket ticket) {
+    private ObjectNode threadParams(
+            final SessionSpec spec,
+            final String model,
+            final McpGateway.Ticket ticket,
+            final List<String> serverNames
+    ) {
         final ObjectNode params = Json.object();
         params.put("model", model);
         params.put("cwd", spec.workDir());
@@ -666,8 +674,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         kitHooks(config);
         final ObjectNode servers = config.putObject("mcp_servers");
-        for (final String name : mcpServers(codexConfig, Path.of(spec.workDir()))) {
-            servers.putObject(name).put("enabled", false);
+        for (final String name : serverNames) {
+            if (!"comando".equals(name)) {
+                servers.putObject(name).put("enabled", false);
+            }
         }
         final String ideaName = addIdeaServer(servers);
         if (!ideaName.isEmpty() && !"idea".equals(ideaName)) {
@@ -1061,23 +1071,66 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
     /** Starts, resumes or forks the session's thread, as its start mode says. */
     private void requestThread(final Session s, final Run run, final SessionSpec spec, final String cli) {
-        final ObjectNode params = threadParams(spec, s.model, run.ticket);
         final String method;
         if (spec.startMode() == StartMode.NEW) {
             method = "thread/start";
         } else {
             // a copied session forks the thread, so the original's stays as it was
             method = spec.startMode() == StartMode.FORK ? "thread/fork" : "thread/resume";
-            params.put("threadId", spec.claudeSessionId());
         }
-        run.rpc.request(method, params).whenComplete((thread, failure) -> s.run(() -> {
+        configuredThread(s, run, spec, method, (thread, failure) -> {
             if (failure == null && spec.startMode() == StartMode.NEW) {
                 // a fork is written at once; a started thread only once named
                 named(s, run, thread, () -> onThread(s, run, spec, cli, thread, null));
             } else {
                 onThread(s, run, spec, cli, thread, failure);
             }
-        }));
+        });
+    }
+
+    /**
+     * Uses the config layer set that Codex actually resolved. Turning off a server it never loaded would create
+     * an incomplete MCP entry, which can prevent the thread from starting.
+     */
+    private void configuredThread(
+            final Session s,
+            final Run run,
+            final SessionSpec spec,
+            final String method,
+            final BiConsumer<ObjectNode, Throwable> done
+    ) {
+        final ObjectNode read = Json.object().put("cwd", spec.workDir()).put("includeLayers", false);
+        run.rpc.request("config/read", read).orTimeout(HISTORY_WAIT_SECONDS, TimeUnit.SECONDS)
+                .whenComplete((response, error) -> s.run(() -> {
+                    if (s.current != run) {
+                        return;
+                    }
+                    final List<String> names;
+                    if (legacyRequestError(error)) {
+                        names = mcpServers(codexConfig, Path.of(spec.workDir()));
+                    } else if (error != null) {
+                        done.accept(null, error);
+                        return;
+                    } else {
+                        final JsonNode config = response.path("config");
+                        final JsonNode servers = config.path("mcp_servers");
+                        if (!config.isObject()
+                                || !(servers.isMissingNode() || servers.isNull() || servers.isObject())) {
+                            done.accept(null, new IllegalStateException("invalid Codex configuration reply"));
+                            return;
+                        }
+                        names = List.copyOf(servers.propertyNames());
+                    }
+                    final ObjectNode params = threadParams(spec, s.model, run.ticket, names);
+                    if (!"thread/start".equals(method)) {
+                        params.put("threadId", spec.claudeSessionId());
+                    }
+                    run.rpc.request(method, params).whenComplete((result, failure) -> s.run(() -> {
+                        if (s.current == run) {
+                            done.accept(result, failure);
+                        }
+                    }));
+                }));
     }
 
     private void onThread(
@@ -1205,26 +1258,21 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         s.ready = false; // prompts sent meanwhile wait for the new thread
         final SessionSpec spec = s.spec;
         final String old = s.threadId;
-        run.rpc.request("thread/start", threadParams(spec, s.model, run.ticket))
-                .whenComplete((result, error) -> s.run(() -> {
-                    if (s.current != run) {
-                        return;
-                    }
-                    if (error != null) {
-                        s.ready = true;
-                        note(s, "Codex did not start a new thread; the conversation goes on: " + messageOf(error));
-                        startNext(s, run);
-                        return;
-                    }
-                    named(s, run, result, () -> {
-                        s.transcript.clear();
-                        s.transcript.changed();
-                        LOG.log(System.Logger.Level.INFO, "codex thread cleared [session=" + s.name + ", old=" + old
-                                + ']');
-                        onThread(s, run, spec, s.cli, result, null);
-                        note(s, "New Codex thread " + s.threadId + "; the previous one, " + old + ", stays stored");
-                    });
-                }));
+        configuredThread(s, run, spec, "thread/start", (result, error) -> {
+            if (error != null) {
+                s.ready = true;
+                note(s, "Codex did not start a new thread; the conversation goes on: " + messageOf(error));
+                startNext(s, run);
+                return;
+            }
+            named(s, run, result, () -> {
+                s.transcript.clear();
+                s.transcript.changed();
+                LOG.log(System.Logger.Level.INFO, "codex thread cleared [session=" + s.name + ", old=" + old + ']');
+                onThread(s, run, spec, s.cli, result, null);
+                note(s, "New Codex thread " + s.threadId + "; the previous one, " + old + ", stays stored");
+            });
+        });
     }
 
     /**
