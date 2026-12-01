@@ -52,11 +52,13 @@ final class SessionRules {
      * adapter reports a start before the exit of the same process, so a closed session's start is a new one (and the
      * window replays drive sessions this way).
      */
-    static Transition sessionStarted(final Clock clock, final AppState s, final String name) {
+    static Transition sessionStarted(final Clock clock, final AppState s, final Intent.SessionStarted start) {
+        final String name = start.name();
+        final long startedMillis = start.startedMillis() == 0L ? clock.millis() : start.startedMillis();
         return s.session(name)
                 .filter(x -> x.status() == Status.OPENING || x.status() == Status.CLOSED)
-                .map(x -> Transition.of(clear(s.withSession(x.withStatus(Status.OPEN, "").withoutTasks().withStarted(clock.millis())),
-                        Notice.session(name))))
+                .map(x -> Transition.of(clear(s.withSession(x.withStatus(Status.OPEN, "")
+                        .withoutTasks().withStarted(startedMillis)), Notice.session(name))))
                 .orElse(Transition.of(s));
     }
 

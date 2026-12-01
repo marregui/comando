@@ -277,7 +277,7 @@ public final class Reducer {
             case Intent.OrderSessions i -> SessionRules.orderSessions(s, i.names());
             case Intent.SetSessionModel i -> SessionRules.sessionSetting(clock, s, i.name(), i.model(), true);
             case Intent.SetSessionEffort i -> SessionRules.sessionSetting(clock, s, i.name(), i.effort(), false);
-            case Intent.SessionStarted i -> SessionRules.sessionStarted(clock, s, i.name());
+            case Intent.SessionStarted i -> SessionRules.sessionStarted(clock, s, i);
             case Intent.SessionInit i -> SessionRules.sessionInit(clock, s, i);
             case Intent.SessionRanAt i -> SessionRules.sessionRanAt(s, i);
             case Intent.SessionExited i -> SessionRules.sessionExited(clock, s, i);

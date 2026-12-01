@@ -3,6 +3,7 @@ package dev.marregui.comando.core.intent;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import dev.marregui.comando.core.dispatch.Target;
@@ -12,6 +13,7 @@ import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ChangeAsk;
 import dev.marregui.comando.core.model.ChangeTexts;
 import dev.marregui.comando.core.model.ConnectionSpec;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.PlanUsage;
@@ -432,7 +434,12 @@ public sealed interface Intent {
         }
     }
 
-    record SessionStarted(String name) implements Intent {
+    /** A process start carries its time so replay can identify that same run. */
+    record SessionStarted(String name, long startedMillis) implements Intent {
+        /** An older recording or a caller that leaves the time to the reducer clock. */
+        public SessionStarted(final String name) {
+            this(name, 0L);
+        }
     }
 
     /**
@@ -585,8 +592,15 @@ public sealed interface Intent {
      *
      * @param from the session or client that sent it, announced like a session's write; empty for the user. A session
      *             the user stopped is started again only for the user or a creator of it (record 44)
+     * @param provider the particular running process the caller selected, when a prompt must not start a session
      */
-    record PromptSession(String session, String text, String from) implements Intent {
+    record PromptSession(String session, String text, String from, Optional<ProviderRun> provider) implements Intent {
+        public PromptSession(final String session, final String text, final String from) {
+            this(session, text, from, Optional.empty());
+        }
+
+        public record ProviderRun(Engine engine, long startedMillis) {
+        }
     }
 
     /**

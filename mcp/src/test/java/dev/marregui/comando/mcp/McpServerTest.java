@@ -1064,6 +1064,115 @@ class McpServerTest {
         assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews") && c.text().equals(prompt));
     }
 
+    /// A queued Slack request returns the connector result from the turn with its own receipt, even when the
+    /// previous turn reads the same Slack thread after the new prompt appears.
+    @Test
+    void slackReadReturnsOnlyTheMatchingConnectorResultFromItsOwnTurn() throws Exception {
+        reviewsInPanelTwo();
+        final Transcript transcript = transcripts.of("reviews");
+        transcript.append(new Block.UserPrompt("Earlier request", "two", ""));
+        final CompletableFuture<JsonNode> response = async("slack_read_thread", """
+                {"provider":"reviews","channel_id":"C123","message_ts":"1796055516.730639"}
+                """);
+        final String receipt = appendSlackPrompt(transcript);
+        final String input = "{\"message_ts\":\"1796055516.730639\",\"channel_id\":\"C123\"}";
+        transcript.append(slackCall("u1", input, "{\"messages\":\"Earlier read\"}", Block.ToolStatus.DONE));
+        transcript.append(new Block.TurnEnd(0.01, 50, 1, false, ""));
+        final String result = "{\"messages\":\"Requested read\",\"has_more\":false}";
+        transcript.append(slackCall("u2", input, result, Block.ToolStatus.DONE));
+        transcript.append(new Block.AssistantText("m2", 0, receipt, false, ""));
+        transcript.append(new Block.TurnEnd(0.01, 50, 1, false, ""));
+
+        final JsonNode actual = response.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(actual.path("isError").asBoolean()).isFalse();
+        assertThat(text(actual)).isEqualTo(result);
+        assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
+    }
+
+    /// A receipt alone, a different thread, or a connector error cannot become a successful MCP read.
+    @Test
+    void slackReadRejectsUnprovenAndFailedConnectorResults() throws Exception {
+        reviewsInPanelTwo();
+        final Transcript transcript = transcripts.of("reviews");
+        final String requested = "{\"channel_id\":\"C123\",\"message_ts\":\"1796055516.730639\"}";
+        final List<Block.ToolCall> calls = List.of(
+                new Block.ToolCall("u0", "ToolSearch", "{}", "", Block.ToolStatus.DONE, ""),
+                slackCall("u1", requested.replace("C123", "C321"), "{\"messages\":\"Other\"}", Block.ToolStatus.DONE),
+                slackCall("u2", requested, "{\"messages\":\"Denied\"}", Block.ToolStatus.ERROR));
+        for (final Block.ToolCall call : calls) {
+            sink.clear();
+            final CompletableFuture<JsonNode> response =
+                    async("slack_read_thread", "{\"provider\":\"reviews\"," + requested.substring(1));
+            final String receipt = appendSlackPrompt(transcript);
+            transcript.append(call);
+            transcript.append(new Block.AssistantText("m1", 0, receipt, false, ""));
+            transcript.append(new Block.TurnEnd(0.01, 50, 1, false, ""));
+            assertThat(response.get(WAIT.toMillis(), TimeUnit.MILLISECONDS).path("isError").asBoolean()).isTrue();
+        }
+    }
+
+    /// Only typed identifiers can reach a running provider, and malformed input emits no prompt.
+    @Test
+    void slackReadRefusesInvalidIdentifiersAndStoppedProvidersBeforeDispatch() throws Exception {
+        reviewsInPanelTwo();
+        final JsonNode invalid = tool("slack_read_thread", """
+                {"provider":"reviews","channel_id":"C123","message_ts":1796055516.730639}
+                """);
+        assertThat(invalid.path("isError").asBoolean()).isTrue();
+        state.set(state.get().withSession("reviews", x -> x.withStatus(Status.CLOSED, "")));
+        final JsonNode closed = tool("slack_read_thread", """
+                {"provider":"reviews","channel_id":"C123","message_ts":"1796055516.730639"}
+                """);
+        assertThat(closed.path("isError").asBoolean()).isTrue();
+        assertThat(sink.of(Intent.PromptSession.class)).isEmpty();
+    }
+
+    /// A provider that closes while the prompt is queued releases the caller. Even the provider's creator cannot
+    /// use that queued read to start it again or deliver the prompt to a replacement process.
+    @Test
+    void slackReadReturnsAnErrorWhenTheProviderStopsBeforeReplying() throws Exception {
+        reviewsInPanelTwo();
+        final AppState open = state.get().withSession("reviews", x -> x
+                .withSpec(x.spec().withCreatedBy("work")).withStarted(1L));
+        state.set(open);
+        final CompletableFuture<JsonNode> response = async("slack_read_thread", """
+                {"provider":"reviews","channel_id":"C123","message_ts":"1796055516.730639"}
+                """);
+        appendSlackPrompt(transcripts.of("reviews"));
+        final AppState closed = open.withSession("reviews", x -> x.withStatus(Status.CLOSED, ""));
+        state.set(closed);
+        final JsonNode actual = response.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(actual.path("isError").asBoolean()).isTrue();
+        assertThat(text(actual)).contains("provider stopped");
+
+        final Intent.PromptSession queued = sink.of(Intent.PromptSession.class).getLast();
+        final Reducer reducer = new Reducer(new FakeClock());
+        assertThat(reducer.apply(open, queued).effects()).anyMatch(Effect.SendToClaude.class::isInstance);
+        final AppState restarted = closed.withSession("reviews", x -> x.withStatus(Status.OPEN, "").withStarted(2L));
+        for (final AppState unavailable : List.of(closed, restarted)) {
+            assertThat(reducer.apply(unavailable, queued).effects())
+                    .noneMatch(e -> e instanceof Effect.StartClaude || e instanceof Effect.SendToClaude);
+        }
+    }
+
+    private String appendSlackPrompt(final Transcript transcript) {
+        await().atMost(WAIT).until(() -> !sink.of(Intent.PromptSession.class).isEmpty());
+        final Intent.PromptSession prompt = sink.of(Intent.PromptSession.class).getLast();
+        assertThat(prompt.session()).isEqualTo("reviews");
+        assertThat(prompt.from()).isEqualTo("work");
+        transcript.append(new Block.UserPrompt(prompt.text(), "two", "", Block.UNKNOWN_TIME, true));
+        return prompt.text().lines().reduce((_, line) -> line).orElseThrow();
+    }
+
+    private static Block.ToolCall slackCall(
+            final String id,
+            final String input,
+            final String result,
+            final Block.ToolStatus status
+    ) {
+        return new Block.ToolCall(id, "mcp__claude_ai_Slack__slack_read_thread", input, result, status, "");
+    }
+
     /// A prompt `session_send` sends to a session whose checkpoint runs goes through and queues behind the checkpoint
     /// (record 130): the tool says it waits for its turn, and the reducer sends it to Claude.
     @Test

@@ -828,7 +828,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return;
         }
         if (s.current != null && s.current.rpc.isAlive()) {
-            sink.dispatch(new Intent.SessionStarted(s.name));
+            sink.dispatch(new Intent.SessionStarted(s.name, System.currentTimeMillis()));
             return;
         }
         s.workDir = spec.workDir();
@@ -869,7 +869,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         s.queued.clear();
         LOG.log(System.Logger.Level.INFO, "codex started [session=" + s.name + ", pid=" + run.rpc.pid() + ", mode="
                 + spec.startMode() + ']');
-        sink.dispatch(new Intent.SessionStarted(s.name));
+        sink.dispatch(new Intent.SessionStarted(s.name, System.currentTimeMillis()));
         final ObjectNode init = Json.object();
         init.putObject("clientInfo").put("name", "comando").put("version", CLIENT_VERSION);
         run.rpc.request("initialize", init)

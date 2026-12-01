@@ -498,6 +498,31 @@
     }
   },
   {
+    "name": "slack_read_thread",
+    "description": "Requests one Slack thread read through a named, running Claude session that already has the Slack connector. The provider runs a normal session turn under its own permissions. Returns the connector's observed result, including any pagination metadata. Waits up to 45 seconds.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Name of another running Claude session with an open panel and the Slack connector."
+        },
+        "channel_id": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,63}$",
+          "description": "Slack channel ID."
+        },
+        "message_ts": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}\\.[0-9]{6}$",
+          "description": "Slack thread parent timestamp, with six fractional digits."
+        }
+      },
+      "required": ["provider", "channel_id", "message_ts"]
+    }
+  },
+  {
     "name": "session_read",
     "description": "Reads another comando session's transcript: its prompts, text, tool calls with results, notes and turn ends, as numbered blocks. after is the cursor (session_send returns one; each answer names the next); without it, the last 40 blocks. wait_seconds waits, up to 600, until that session has finished its turns. A block still being written or run is shown as such, and the next cursor shows it again.",
     "inputSchema": {

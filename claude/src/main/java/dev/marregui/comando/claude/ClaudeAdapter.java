@@ -719,7 +719,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         }
         if (s.current != null && s.current.isAlive()) {
             s.startFailed = false;
-            sink.dispatch(new Intent.SessionStarted(s.name));
+            sink.dispatch(new Intent.SessionStarted(s.name, System.currentTimeMillis()));
             return;
         }
         Path workDir;
@@ -769,7 +769,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 case FORK -> "Forked conversation " + spec.claudeSessionId();
             });
             s.transcript.changed();
-            sink.dispatch(new Intent.SessionStarted(s.name));
+            sink.dispatch(new Intent.SessionStarted(s.name, System.currentTimeMillis()));
             refreshBranch(s);
         } catch (final IOException e) {
             failStart(s, run, "cannot start " + settings.executable() + ": " + e.getMessage()

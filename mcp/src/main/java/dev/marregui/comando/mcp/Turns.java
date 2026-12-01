@@ -12,7 +12,7 @@ import dev.marregui.comando.core.transcript.Transcript;
 /** Waits for a session's turns to end: {@code session_read} with a wait, and an answer to another instance. */
 final class Turns {
 
-    private static final long POLL_MILLIS = 200;
+    static final Duration POLL_INTERVAL = Duration.ofMillis(200);
 
     private Turns() {
     }
@@ -42,7 +42,7 @@ final class Turns {
                 return false;
             }
             try {
-                Thread.sleep(POLL_MILLIS);
+                Thread.sleep(POLL_INTERVAL);
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;

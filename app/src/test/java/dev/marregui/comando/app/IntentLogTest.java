@@ -4,12 +4,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.dispatch.Target;
+import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.EditMode;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -19,6 +21,7 @@ import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ApprovalKind;
 import dev.marregui.comando.core.model.ConnectionSpec;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.port.Clock;
@@ -168,6 +171,23 @@ class IntentLogTest {
             assertThat(loop.state().session("work").orElseThrow().reflection().due())
                     .as("replayed under %s; the run applied it so too", replay.thresholds()).isEqualTo(live);
         }
+    }
+
+    /// A prompt for a particular provider run keeps its target when replayed with a different wall clock.
+    @Test
+    void aProviderPromptKeepsItsRunWhenRecordedAndReplayed() throws Exception {
+        final AppState initial = States.twoPanels();
+        final Reducer replay = new Reducer(() -> 2000L);
+        final Intent start = IntentLog.parse(IntentLog.line(new Intent.SessionStarted("work", 1000L)));
+        final AppState running = replay.apply(initial, start).state();
+        final Intent prompt = IntentLog.parse(IntentLog.line(new Intent.PromptSession(
+                "work", "read the thread", "reviews",
+                Optional.of(new Intent.PromptSession.ProviderRun(Engine.CLAUDE, 1000L)))));
+        assertThat(replay.apply(running, prompt).effects()).anyMatch(Effect.SendToClaude.class::isInstance);
+        final Intent oldPrompt = IntentLog.parse("""
+                {"type":"PromptSession","intent":{"session":"work","text":"read the thread","from":"reviews"}}
+                """);
+        assertThat(oldPrompt).isEqualTo(new Intent.PromptSession("work", "read the thread", "reviews"));
     }
 
     /// A `SaveConnection` whose spec holds the password `s3cret` is logged with an empty `password` field.

@@ -9,6 +9,7 @@ import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.EditMode;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ApprovalKind;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
@@ -164,7 +165,7 @@ final class TurnRules {
      */
     static boolean refused(final AppState s, final Intent i) {
         return switch (i) {
-            case Intent.PromptSession(final String session, final String text, final String _) ->
+            case Intent.PromptSession(final String session, final String text, _, _) ->
                     locked(s, session) && asksCheckpoint(s, session, text);
             case Intent.RunText r -> s.panel(r.panel() != null && s.panel(r.panel()).isPresent() ? r.panel()
                     : s.focused()).map(p -> locked(s, p.session())).orElse(false);
@@ -235,7 +236,7 @@ final class TurnRules {
             case Intent.SessionCommand(final String name, final String command, final String from) ->
                     refuses && asksCheckpoint(s, name, command)
                             ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
-            case Intent.PromptSession(final String session, final String _, final String from) ->
+            case Intent.PromptSession(final String session, _, final String from, _) ->
                     refuses ? Optional.of(checkpointRefusal(session, from)) : Optional.empty();
             case Intent.RunText _, Intent.StartFresh _, Intent.SaveSession _, Intent.SetSessionModel _,
                     Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
@@ -583,6 +584,11 @@ final class TurnRules {
      * the user or one of its creators (record 44); a prompt refused so is not appended either.
      */
     static Transition promptSession(final Clock clock, final AppState s, final Intent.PromptSession i) {
+        final Optional<String> providerRefusal = providerRefusal(s, i);
+        if (providerRefusal.isPresent()) {
+            return Transition.of(notice(clock, s, Notice.Level.WARN,
+                    providerRefusal.get(), Notice.session(i.session())));
+        }
         final Optional<PanelState> home = s.homePanel(i.session());
         if (home.isEmpty()) {
             return Transition.of(notice(clock, s, Notice.Level.ERROR, "Session " + i.session() + " has no open panel for the prompt from " + i.from(),
@@ -610,7 +616,8 @@ final class TurnRules {
 
     /** Why {@code i} is not sent, as {@link #promptSession} decides it; empty when it would be. */
     static Optional<String> promptSessionRefusal(final AppState s, final Intent.PromptSession i) {
-        return s.homePanel(i.session()).map(p -> promptRefusal(s, p, i.from()))
+        final Optional<String> refusal = providerRefusal(s, i);
+        return refusal.isPresent() ? refusal : s.homePanel(i.session()).map(p -> promptRefusal(s, p, i.from()))
                 .orElseGet(() -> Optional.of("Session " + i.session() + " has no open panel for the prompt from "
                         + i.from()));
     }
@@ -631,5 +638,16 @@ final class TurnRules {
 
     static Transition sessionTurnRunning(final Clock clock, final AppState s, final Intent.SessionTurnRunning i) {
         return Transition.of(s.withSession(i.name(), x -> x.isBusy() ? x : x.withTurns(1, clock.millis())));
+    }
+
+    private static Optional<String> providerRefusal(final AppState s, final Intent.PromptSession i) {
+        if (i.provider().isEmpty()) {
+            return Optional.empty();
+        }
+        final Intent.PromptSession.ProviderRun run = i.provider().orElseThrow();
+        final boolean current = s.session(i.session()).filter(x -> x.status() == Status.OPEN
+                && x.startedMillis() == run.startedMillis() && Engine.of(x.spec().model()) == run.engine()).isPresent();
+        return current ? Optional.empty()
+                : Optional.of("provider changed before dispatch [session=" + i.session() + ']');
     }
 }

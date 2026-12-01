@@ -42,6 +42,7 @@ import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.HomeDir;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.PermissionRules;
+import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.LabPort;
@@ -325,6 +326,7 @@ public final class McpTools {
                 case "result_stats" -> resultStats(args);
                 case "session_send" -> sessionSend(session, args);
                 case "session_read" -> sessionRead(args);
+                case "slack_read_thread" -> slackReadThread(session, args);
                 case "instances_list" -> peers().list();
                 case "instance_ask" -> peers().ask(session, args);
                 case "instance_reply" -> peers().replyOf(session, args);
@@ -913,27 +915,43 @@ public final class McpTools {
         if (to.isEmpty() || text.isEmpty()) {
             return Outcome.fail("session and text are required");
         }
+        final Intent.PromptSession prompt = new Intent.PromptSession(to, fromLine(session) + '\n' + text, session);
+        final SentPrompt sent = sendSessionPrompt(state.get(), prompt, "session_send");
+        return Outcome.ok("sent to " + to + " in panel " + sent.panel()
+                + (sent.busy() ? "; it is busy, so the prompt waits for its turn" : "")
+                + "; read what it does with session_read {\"session\": \"" + to + "\", \"after\": " + sent.cursor()
+                + ", \"wait_seconds\": 300}");
+    }
+
+    private SentPrompt sendSessionPrompt(
+            final AppState s,
+            final Intent.PromptSession send,
+            final String tool
+    ) {
+        final String session = send.from();
+        final String to = send.session();
         if (to.equals(session)) {
-            return Outcome.fail("session " + to + " is this session; session_send prompts another session");
+            throw new IllegalArgumentException(
+                    "session " + to + " is this session; " + tool + " prompts another session");
         }
-        final AppState s = state.get();
         if (s.session(to).isEmpty()) {
-            return Outcome.fail("no session '" + to + "'; sessions: " + sessionNames(s));
+            throw new IllegalArgumentException("no session '" + to + "'; sessions: " + sessionNames(s));
         }
         if (!s.session(to).orElseThrow().status().isUsable()) {
             // stopping a session is the user's circuit breaker for sessions that keep prompting each other: another
             // session never starts it again (record 44)
-            return Outcome.fail("session " + to + " is not running; a session another session prompts must be running: the user starts it");
+            throw new IllegalArgumentException("session " + to + " is not running; "
+                    + "a session another session prompts must be running: the user starts it");
         }
         // the prompt goes through the session's own panel, where the reducer puts it (PromptSession); a log panel takes no
         // text, so the user would not see the prompt there
         final Optional<PanelState> home = s.homePanel(to).filter(p -> !readOnly.test(p.id()));
         if (home.isEmpty()) {
-            return Outcome.fail("session " + to + " has no open panel that takes text; the prompt goes through its panel so the user "
-                    + "sees it: the user opens one for it first");
+            throw new IllegalArgumentException("session " + to + " has no open panel that takes text; "
+                    + "the prompt goes through its panel so the user sees it: the user opens one for it first");
         }
         final PanelState panel = home.get();
-        final String prompt = fromLine(session) + '\n' + text;
+        final String prompt = send.text();
         final ObjectNode input = Json.object();
         input.put("session", to);
         input.put("panel", panel.title());
@@ -941,19 +959,44 @@ public final class McpTools {
         // PromptSession, not RunText: a prompt from another session goes through while the session's checkpoint
         // runs, and queues behind it (record 130); RunText from a locked session's panel is refused. The checkpoint
         // command itself is refused, and the user told: no checkpoint interrupts or follows another (2026-11-30)
-        final Intent.PromptSession send = new Intent.PromptSession(to, prompt, session);
         final Optional<String> checkpoint = Reducer.checkpointRefusal(s, send);
         if (checkpoint.isPresent()) {
-            audit.record(session, "call", "session_send", input.toString(), "refused");
+            audit.record(session, "call", tool, input.toString(), "refused");
             sink.dispatch(new Intent.Notify(Notice.Level.WARN, checkpoint.get(), false));
-            return Outcome.fail("refused: " + checkpoint.get());
+            throw new IllegalArgumentException("refused: " + checkpoint.get());
         }
-        audit.record(session, "call", "session_send", input.toString(), "sent");
-        final int cursor = transcripts.of(to).size();
+        audit.record(session, "call", tool, input.toString(), "sent");
+        final Transcript transcript = transcripts.of(to);
+        final int cursor = transcript.size();
         sink.dispatch(send);
         final boolean busy = s.session(to).map(x -> x.isBusy() || x.isCheckpointing()).orElse(false);
-        return Outcome.ok("sent to " + to + " in panel " + panel.title() + (busy ? "; it is busy, so the prompt waits for its turn" : "")
-                + "; read what it does with session_read {\"session\": \"" + to + "\", \"after\": " + cursor + ", \"wait_seconds\": 300}");
+        return new SentPrompt(panel.title(), busy, transcript, cursor, prompt);
+    }
+
+    private Outcome slackReadThread(final String session, final JsonNode args) {
+        final SlackThreadRead request = SlackThreadRead.from(args);
+        final AppState s = state.get();
+        final SessionState provider = s.session(request.provider()).orElse(null);
+        if (provider == null || Engine.of(provider.spec().model()) != Engine.CLAUDE) {
+            return Outcome.fail("choose a Claude session with the Slack connector [provider="
+                    + request.provider() + ']');
+        }
+        if (provider.status() != Status.OPEN) {
+            return Outcome.fail("wait for the Claude provider to be running [provider=" + request.provider() + ']');
+        }
+        final Intent.PromptSession.ProviderRun run =
+                new Intent.PromptSession.ProviderRun(Engine.CLAUDE, provider.startedMillis());
+        final Intent.PromptSession prompt = new Intent.PromptSession(
+                request.provider(), fromLine(session) + '\n' + request.prompt(), session, Optional.of(run));
+        final SentPrompt sent = sendSessionPrompt(s, prompt, "slack_read_thread");
+        final Outcome out = request.await(sent.transcript(), sent.cursor(), sent.text(), () -> state.get()
+                .session(request.provider())
+                .filter(p -> p.startedMillis() == run.startedMillis() && p.status() == Status.OPEN
+                        && Engine.of(p.spec().model()) == run.engine())
+                .isPresent());
+        final ObjectNode auditId = Json.object().put("request", request.id().toString());
+        audit.record(session, "call", "slack_read_thread", auditId.toString(), out.error() ? out.text() : "completed");
+        return out;
     }
 
     /**
@@ -1461,5 +1504,8 @@ public final class McpTools {
     @TestOnly
     Map<Long, CompletableFuture<ApprovalDecision>> pending() {
         return pending;
+    }
+
+    private record SentPrompt(String panel, boolean busy, Transcript transcript, int cursor, String text) {
     }
 }
