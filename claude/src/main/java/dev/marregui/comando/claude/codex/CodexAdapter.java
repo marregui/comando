@@ -919,8 +919,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             method = spec.startMode() == StartMode.FORK ? "thread/fork" : "thread/resume";
             params.put("threadId", spec.claudeSessionId());
         }
-        run.rpc.request(method, params)
-                .whenComplete((thread, failure) -> s.run(() -> onThread(s, run, spec, cli, thread, failure)));
+        run.rpc.request(method, params).whenComplete((thread, failure) -> s.run(() -> {
+            if (failure == null && spec.startMode() == StartMode.NEW) {
+                // a fork is written at once; a started thread only once named
+                named(s, run, thread, () -> onThread(s, run, spec, cli, thread, null));
+            } else {
+                onThread(s, run, spec, cli, thread, failure);
+            }
+        }));
     }
 
     private void onThread(
@@ -1059,13 +1065,37 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                         startNext(s, run);
                         return;
                     }
-                    s.transcript.clear();
-                    s.transcript.changed();
-                    LOG.log(System.Logger.Level.INFO, "codex thread cleared [session=" + s.name + ", old=" + old
-                            + ']');
-                    onThread(s, run, spec, s.cli, result, null);
-                    note(s, "New Codex thread " + s.threadId + "; the previous one, " + old + ", stays stored");
+                    named(s, run, result, () -> {
+                        s.transcript.clear();
+                        s.transcript.changed();
+                        LOG.log(System.Logger.Level.INFO, "codex thread cleared [session=" + s.name + ", old=" + old
+                                + ']');
+                        onThread(s, run, spec, s.cli, result, null);
+                        note(s, "New Codex thread " + s.threadId + "; the previous one, " + old + ", stays stored");
+                    });
                 }));
+    }
+
+    /**
+     * Names a thread that {@code thread/start} made after the session, then runs {@code then} on the strand while the
+     * run is current. Codex writes a new thread to disk at its first turn or its naming, and resumes only a written
+     * one: unnamed, a session stopped before its first turn (Clear, then Stop, as Wrap up does) would resume a thread
+     * Codex never kept. A failed naming leaves the thread running, written at its first turn.
+     */
+    private void named(final Session s, final Run run, final ObjectNode started, final Runnable then) {
+        final ObjectNode params = Json.object();
+        params.put("threadId", started.path("thread").path("id").asString(""));
+        params.put("name", s.name);
+        run.rpc.request("thread/name/set", params).whenComplete((_, failure) -> s.run(() -> {
+            if (s.current != run) {
+                return;
+            }
+            if (failure != null) {
+                note(s, "Codex did not name the new thread, so it is kept only from its first turn: "
+                        + messageOf(failure));
+            }
+            then.run();
+        }));
     }
 
     private void startTurn(final Session s, final Run run, final String prompt) {

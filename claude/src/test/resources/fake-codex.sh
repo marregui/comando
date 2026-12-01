@@ -1,14 +1,16 @@
 #!/bin/sh
 # Stands in for `codex app-server`: newline JSON-RPC without the jsonrpc field. Appends every line it reads to
 # $FAKE_CODEX_LOG, answers initialize, skills/extraRoots/set, thread/start (thr-1, then thr-2, ...), thread/resume,
-# thread/fork, turn/start, thread/compact/start (a contextCompaction item and thread/compacted follow) and thread/read
-# (one stored turn: a prompt, a command, an answer); replays two item lines of the real transcript at
+# thread/fork, thread/name/set, turn/start, thread/compact/start (a contextCompaction item and thread/compacted
+# follow) and thread/read (one stored turn: a prompt, a command, an answer); replays two item lines of the real
+# transcript at
 # $FAKE_CODEX_REPLAY (codex/turn.jsonl) in each turn, then completes it. $FAKE_CODEX_MODE changes that:
 #   request  asks the client for an approval before it completes the turn, which it does on the client's answer
 #   hold     completes the turn only on turn/interrupt
 #   error    answers thread/start and thread/resume with an error
 #   crash    writes to stderr and exits 3 on turn/start
 #   noskills answers skills/extraRoots/set with an error
+#   noname   answers thread/name/set with an error
 #   nocompact answers thread/compact/start with an error
 #   noread   answers thread/read with an error
 log=${FAKE_CODEX_LOG:-/dev/null}
@@ -42,6 +44,12 @@ while IFS= read -r line; do
       else
         printf '{"id":%s,"result":{"thread":{"id":"%s"},"model":"gpt-6.2-sol","cwd":"%s",%s}}\n' \
           "$id" "$thread" "$PWD" '"approvalPolicy":"never","reasoningEffort":"medium"'
+      fi ;;
+    *'"method":"thread/name/set"'*)
+      if [ "$mode" = noname ]; then
+        printf '{"id":%s,"error":{"code":-32600,"message":"cannot name"}}\n' "$id"
+      else
+        printf '{"id":%s,"result":{}}\n' "$id"
       fi ;;
     *'"method":"turn/start"'*)
       if [ "$mode" = crash ]; then

@@ -35,7 +35,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [CodexAdapter] runs each Codex session as one `codex app-server`, here `fake-codex.sh`, through a recording
 /// [CodexEvents] in place of the mapper.
 ///
-/// - Starts the thread with comando's permission profile, or resumes the session's thread.
+/// - Starts the thread with comando's permission profile and names it, so Codex keeps it, or resumes the session's
+///   thread.
 /// - Sends prompts as turns, one at a time, with the session's model and effort.
 /// - Compacts the thread on `/compact`, starts a new one on `/clear`, and answers the commands Codex lacks with a
 ///   note; declines what the server asks.
@@ -263,6 +264,35 @@ class CodexAdapterTest {
                 + kit.resolve("skills") + "): "));
     }
 
+    /// A started thread is named after the session before its id reaches the session: Codex writes a new thread to
+    /// disk only at its first turn or its naming, and resumes only a written one, so a session stopped before its
+    /// first turn still resumes.
+    @Test
+    void aStartedThreadIsNamedBeforeItIsTheSessions() throws IOException {
+        start("", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        assertThat(received("thread/name/set")).singleElement().satisfies(p -> {
+            assertThat(p.path("threadId").asString()).isEqualTo("thr-1");
+            assertThat(p.path("name").asString()).isEqualTo("s");
+        });
+    }
+
+    /// A server that refuses the name still gives the session its thread; the session hears that the thread is kept
+    /// only from its first turn.
+    @Test
+    void aRefusedNameIsANoteNotAStop() throws IOException {
+        start("noname", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        final Intent.SessionInit init = sink.await(Intent.SessionInit.class, WAIT);
+        assertThat(init.info().claudeSessionId()).isEqualTo("thr-1");
+        assertThat(events.lines()).anyMatch(l -> l.startsWith(
+                "note Codex did not name the new thread, so it is kept only from its first turn: "));
+        assertThat(sink.of(Intent.SessionExited.class)).isEmpty();
+    }
+
     /// A session whose thread exists resumes it by id, with the same profile.
     @Test
     void aStartedSessionResumesItsThread() throws IOException {
@@ -275,6 +305,7 @@ class CodexAdapterTest {
         final ObjectNode params = received("thread/resume").getFirst();
         assertThat(params.path("threadId").asString()).isEqualTo("thr-old");
         assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
+        assertThat(received("thread/name/set")).as("a resumed thread is already written").isEmpty();
     }
 
     /// An imported or copied session forks the thread, so the original's stays as it was, with the same profile.
@@ -511,10 +542,29 @@ class CodexAdapterTest {
         assertThat(threads.getLast().path("config")).isEqualTo(threads.getFirst().path("config"));
         assertThat(threads.getLast().path("model").asString()).isEqualTo("gpt-6.2-sol");
         assertThat(received("turn/start").getFirst().path("threadId").asString()).isEqualTo("thr-2");
+        assertThat(received("thread/name/set")).as("each new thread is named, so a Wrap up's stop keeps it")
+                .extracting(p -> p.path("threadId").asString()).containsExactly("thr-1", "thr-2");
         assertThat(transcripts.of("s").size()).isZero();
         assertThat(sink.of(Intent.SessionInit.class).getLast().info().cliVersion()).isEqualTo("0.172.0");
         assertThat(events.lines()).contains("thread thr-2 gpt-6.2-sol medium",
                 "note New Codex thread thr-2; the previous one, thr-1, stays stored");
+    }
+
+    /// A refused name does not undo `/clear`: the new thread still becomes the session's, and the next prompt runs
+    /// on it.
+    @Test
+    void aRefusedNameStillClears() throws IOException {
+        start("noname", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "/clear", "user", "");
+        adapter.send("s", "after", "user", "");
+
+        sink.await(Intent.SessionInit.class, i -> i.info().claudeSessionId().equals("thr-2"), WAIT);
+        Awaitility.await().atMost(WAIT).until(() -> received("turn/start").size() == 1);
+        assertThat(received("turn/start").getFirst().path("threadId").asString()).isEqualTo("thr-2");
+        assertThat(events.lines()).contains("note New Codex thread thr-2; the previous one, thr-1, stays stored");
+        assertThat(sink.of(Intent.SessionExited.class)).isEmpty();
     }
 
     /// Reflect, the checkpoint, runs as a turn that follows the kit's reflect skill with its arguments; its end comes
