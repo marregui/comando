@@ -25,10 +25,15 @@ public sealed interface ApprovalDecision {
         }
     }
 
-    /** Answers to AskUserQuestion: question text to the chosen option label (or free text). */
-    record Answer(Map<String, String> answers) implements ApprovalDecision {
+    /** Answers keyed by question text, with optional feedback alongside a chosen option. */
+    record Answer(Map<String, String> answers, Map<String, String> feedback) implements ApprovalDecision {
         public Answer {
             answers = Map.copyOf(answers);
+            feedback = feedback == null ? Map.of() : Map.copyOf(feedback);
+        }
+
+        public Answer(final Map<String, String> answers) {
+            this(answers, Map.of());
         }
     }
 

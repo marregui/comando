@@ -145,6 +145,8 @@ class CodexAdapterTest {
                 .isEqualTo("Bearer token-s");
         assertThat(servers.path("comando").path("default_tools_approval_mode").asString())
                 .as("approval is never: comando's tools must not need one").isEqualTo("approve");
+        assertThat(servers.path("comando").path("tool_timeout_sec").asLong())
+                .as("the question card's deadline comes first").isGreaterThan(McpGateway.APPROVAL_TIMEOUT.toSeconds());
         assertThat(servers.size()).isEqualTo(3);
         assertThat(received("initialize").getFirst().path("clientInfo").path("name").asString()).isEqualTo("comando");
         assertThat(sink.of(Intent.SessionStarted.class)).hasSize(1);

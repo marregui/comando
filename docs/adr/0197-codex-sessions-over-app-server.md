@@ -51,7 +51,8 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
 
 ## 3. Consequences
 
-- Approval cards are not used: under approval `never` a denied write returns to the model.
+- Under approval `never`, Codex's own denied writes return to the model. For comando's question cards, see
+  [Approval cards](../claude-code.md#41-approval-cards).
 - A session refuses to start while any execpolicy rule exists (`~/.codex/rules/*.rules`, a project's
   `.codex/rules/`): an `allow` rule runs a command outside the sandbox and `codex app-server`, unlike
   `codex exec --ignore-rules`, cannot skip them. Codex adds a rule each time a command is approved for always in its

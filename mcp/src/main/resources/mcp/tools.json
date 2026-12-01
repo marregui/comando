@@ -22,6 +22,43 @@
     }
   },
   {
+    "name": "ask_user",
+    "description": "Asks the user a decision through the existing Approvals tab of this session. Waits for the user's answer. Put the recommended option first. To defer a decision, offer Do later as an option. The user can type an answer or add feedback alongside a selection. Returns answers and feedback keyed by question text. Use for questions, never as a tool permission prompt.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": {"type": "string", "description": "The complete question. Give each question distinct wording."},
+              "options": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {"type": "string"},
+                    "description": {"type": "string"}
+                  },
+                  "required": ["label"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["question"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["questions"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "ui_show_table",
     "description": "Shows rows you hold as a table in comando. Use for results the user should scan, sort or copy.",
     "inputSchema": {

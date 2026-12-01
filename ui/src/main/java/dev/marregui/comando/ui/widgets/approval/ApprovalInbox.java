@@ -572,7 +572,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                         p.add(d);
                     }
                 }
-                final JLabel otherLabel = Plain.only(new JLabel("Other answer"));
+                final JLabel otherLabel = Plain.only(new JLabel(ApprovalKind.ASK_USER.equals(approval.toolName())
+                        ? "Answer or additional feedback" : "Other answer"));
                 otherLabel.setForeground(Theme.MUTED);
                 otherLabel.setBorder(BorderFactory.createEmptyBorder(Theme.GAP, 0, 2, 0));
                 otherLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -721,20 +722,23 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 return;
             }
             final Map<String, String> answers = new LinkedHashMap<>();
+            final Map<String, String> feedback = new LinkedHashMap<>();
+            final boolean acceptsFeedback = ApprovalKind.ASK_USER.equals(approval.toolName());
             for (final var e : questions.entrySet()) {
                 final String free = other.get(e.getKey()).getText().strip();
-                if (!free.isEmpty()) {
-                    answers.put(e.getKey(), free);
+                // Several chosen options of a multi-select question go back as one comma-separated answer.
+                final String chosen = String.join(", ", e.getValue().stream().filter(AbstractButton::isSelected)
+                        .map(AbstractButton::getActionCommand).toList());
+                if (free.isEmpty() || acceptsFeedback && !chosen.isEmpty()) {
+                    answers.put(e.getKey(), chosen);
                 } else {
-                    // several chosen options of a multi-select question go back as one comma-separated answer
-                    final String chosen = String.join(", ", e.getValue().stream().filter(AbstractButton::isSelected)
-                            .map(AbstractButton::getActionCommand).toList());
-                    if (!chosen.isEmpty()) {
-                        answers.put(e.getKey(), chosen);
-                    }
+                    answers.put(e.getKey(), free);
+                }
+                if (acceptsFeedback && !free.isEmpty() && !chosen.isEmpty()) {
+                    feedback.put(e.getKey(), free);
                 }
             }
-            answer(approval, new ApprovalDecision.Answer(answers));
+            answer(approval, new ApprovalDecision.Answer(answers, feedback));
         }
 
         /** A first L asks for a second within {@link #CONFIRM_MILLIS}; a local settings rule outlives the session. */

@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.app.lab.CdbWriter;
 import dev.marregui.comando.app.lab.FrontearSource;
 import dev.marregui.comando.app.lab.LabDrain;
@@ -55,6 +57,7 @@ import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.EnginePort;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.MachinesPort;
+import dev.marregui.comando.core.port.McpGateway;
 import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.resource.SessionKind;
 import dev.marregui.comando.core.result.ResultRegistry;
@@ -99,7 +102,7 @@ public final class App implements AutoCloseable {
      * How long a card waits for the user before it is denied, nothing of it kept: under the MCP server timeout Claude
      * Code is given (24 h 5 min), so comando answers first (Miguel, 2026-11-10: a card waits while its session waits).
      */
-    static final Duration APPROVAL_TIMEOUT = Duration.ofHours(24);
+    static final Duration APPROVAL_TIMEOUT = McpGateway.APPROVAL_TIMEOUT;
 
     private final Deque<AutoCloseable> owned = new ArrayDeque<>();
     /**
@@ -129,6 +132,7 @@ public final class App implements AutoCloseable {
     static final String METRICS_PROPERTY = "comando.metrics";
     private final StateLoop loop;
     private final TranscriptRegistry transcripts;
+    private final McpServer mcp;
     private final ClaudeAdapter claude;
     private final CodexAdapter codex;
     private final EnginePort engines;
@@ -223,7 +227,6 @@ public final class App implements AutoCloseable {
             // and show the pictures a document names on this machine, an SVG drawn into a cache once
             LocalImages.install(config.home().resolve("cache").resolve("images"));
             own(LocalImages::shutdown);
-            McpServer mcp;
             McpTools mcpTools;
             try {
                 mcpTools = new McpTools(loop, loop::state, transcripts, db, new AuditLog(config.auditDir()), Clock.SYSTEM, APPROVAL_TIMEOUT);
@@ -459,6 +462,11 @@ public final class App implements AutoCloseable {
 
     public StateLoop loop() {
         return loop;
+    }
+
+    @TestOnly
+    McpGateway mcp() {
+        return mcp;
     }
 
     /** The sessions' transcripts; for tests. */

@@ -1,10 +1,15 @@
 package dev.marregui.comando.core.port;
 
+import java.time.Duration;
+
 /**
  * comando's MCP server as the Claude adapter sees it: each session gets its own bearer token, so the
  * server knows which session a tool call comes from.
  */
 public interface McpGateway {
+
+    /** A card waits while its session waits, for up to 24 h. */
+    Duration APPROVAL_TIMEOUT = Duration.ofHours(24);
 
     /** URL and token a session's CLI uses to reach the server. */
     record Ticket(String url, String token) {

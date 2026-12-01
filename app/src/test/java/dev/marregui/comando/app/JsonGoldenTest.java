@@ -113,6 +113,15 @@ class JsonGoldenTest {
         assertThat(replay.thresholds()).isEqualTo(thresholds);
     }
 
+    /// Intent logs written before question feedback still replay the answer with an empty feedback map.
+    @Test
+    void aRecordedAnswerWithoutFeedbackStillReads() {
+        final ApprovalDecision answer = IntentLog.BINDER.fromTree(Json.readTree("""
+                {"@type":"dev.marregui.comando.core.model.ApprovalDecision$Answer","answers":{"Q?":"A"}}"""),
+                ApprovalDecision.class);
+        assertThat(answer).isEqualTo(new ApprovalDecision.Answer(Map.of("Q?", "A")));
+    }
+
     /// Every input of `reads.json` reads as the earlier mappers read it, `toString` for `toString`, or is refused
     /// where they refused it; an enum by index, which they read, is refused.
     @Test

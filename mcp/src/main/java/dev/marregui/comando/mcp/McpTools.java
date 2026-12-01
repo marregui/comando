@@ -170,10 +170,9 @@ public final class McpTools {
     private final Semaphore scans = new Semaphore(MAX_SCANS);
     private final AtomicLong approvalIds = new AtomicLong(1_000_000L);
     private final ConcurrentHashMap<Long, CompletableFuture<ApprovalDecision>> pending = new ConcurrentHashMap<>();
-    /**
-     * The approval each in-flight JSON-RPC call waits on, by "session#request id", for {@code notifications/cancelled}.
-     */
-    private final ConcurrentHashMap<String, Long> approvalByCall = new ConcurrentHashMap<>();
+    /** Cancellation signals for in-flight JSON-RPC calls, including calls still preparing their approval. */
+    private final ConcurrentHashMap<McpServer.CallKey, CompletableFuture<ApprovalDecision>> cancellations =
+            new ConcurrentHashMap<>();
     /** The session each pending approval was asked by, so a session's exit denies what it still waits on. */
     private final ConcurrentHashMap<Long, String> askedBy = new ConcurrentHashMap<>();
     /** Whether a session's process still runs; set by the server, which knows its tickets. */
@@ -189,8 +188,8 @@ public final class McpTools {
     private static final ApprovalDecision.Deny SESSION_ENDED = new ApprovalDecision.Deny("The session ended before the user answered.");
     /** The answer to a card whose call Claude Code cancelled. */
     private static final ApprovalDecision.Deny CANCELLED = new ApprovalDecision.Deny("The call was cancelled.");
-    /** The JSON-RPC call this request thread serves; each request runs on its own thread. */
-    private static final ThreadLocal<String> CALL = new ThreadLocal<>();
+    /** The cancellation signal the request thread passes to its eventual card. */
+    private static final ScopedValue<CompletableFuture<ApprovalDecision>> CALL_CANCELLATION = ScopedValue.newInstance();
 
     public McpTools(final IntentSink sink, final Supplier<AppState> state, final TranscriptRegistry transcripts, final QueryPort db, final AuditLog audit, final Clock clock,
                     final Duration approvalTimeout) {
@@ -273,25 +272,30 @@ public final class McpTools {
         return call(session, name, args, null);
     }
 
-    /** As {@link #call(String, String, JsonNode)}, for the cancellable JSON-RPC request {@code callKey}. */
-    Outcome call(final String session, final String name, final JsonNode args, final String callKey) {
-        CALL.set(callKey);
-        try {
+    /** As {@link #call(String, String, JsonNode)}, for a cancellable JSON-RPC request. */
+    Outcome call(final String session, final String name, final JsonNode args, final McpServer.CallKey callKey) {
+        if (callKey == null) {
             return invoke(session, name, args);
+        }
+        final CompletableFuture<ApprovalDecision> cancellation = new CompletableFuture<>();
+        if (cancellations.putIfAbsent(callKey, cancellation) != null) {
+            return Outcome.fail("A tool call with this request ID is already pending.");
+        }
+        try {
+            return ScopedValue.where(CALL_CANCELLATION, cancellation).call(() -> invoke(session, name, args));
         } finally {
-            CALL.remove();
+            cancellations.remove(callKey, cancellation);
         }
     }
 
     /**
-     * Claude Code cancelled a call (an interrupt): a card it waits on is withdrawn and the call denied, so a
+     * The client cancelled a call (an interrupt): a card it waits on is withdrawn and the call denied, so a
      * statement it asked to run cannot run after the turn that wanted it was stopped.
      */
-    void cancelled(final String callKey) {
-        final Long id = callKey == null ? null : approvalByCall.remove(callKey);
-        final CompletableFuture<ApprovalDecision> f = id == null ? null : pending.get(id);
-        if (f != null && f.complete(CANCELLED)) {
-            sink.dispatch(new Intent.ApprovalWithdrawn(id, "Claude Code cancelled the call"));
+    void cancelled(final McpServer.CallKey callKey) {
+        final CompletableFuture<ApprovalDecision> f = callKey == null ? null : cancellations.get(callKey);
+        if (f != null) {
+            f.complete(CANCELLED);
         }
     }
 
@@ -300,6 +304,7 @@ public final class McpTools {
         try {
             out = switch (name) {
                 case APPROVE -> approve(session, args);
+                case ApprovalKind.ASK_USER -> askUser(session, args);
                 case "ui_show_table" -> show(session, args.path("title").asString("table"),
                         ViewSpecs.table(args.path("columns"), args.path("rows")), args);
                 case "ui_plot" -> show(session, args.path("title").asString("plot"), ViewSpecs.plot(args), args);
@@ -338,6 +343,45 @@ public final class McpTools {
             audit.record(session, "tool", name, redacted(args), out.error() ? "error: " + clip(out.text(), 200) : "ok");
         }
         return out;
+    }
+
+    private Outcome askUser(final String session, final JsonNode args) {
+        final JsonNode questions = args.path("questions");
+        if (!questions.isArray() || questions.isEmpty() || questions.size() > 4) {
+            return Outcome.fail("Provide one to four questions.");
+        }
+        final Set<String> seen = new LinkedHashSet<>();
+        for (final JsonNode question : questions) {
+            final JsonNode wording = question.path("question");
+            if (!wording.isString() || wording.asString("").isBlank() || !seen.add(wording.asString("").strip())) {
+                return Outcome.fail("Each question needs distinct, non-empty wording.");
+            }
+            final JsonNode options = question.path("options");
+            if (!options.isMissingNode() && (!options.isArray() || options.size() > 5)) {
+                return Outcome.fail("A question can have up to five options.");
+            }
+            final Set<String> labels = new LinkedHashSet<>();
+            for (final JsonNode option : options) {
+                final JsonNode label = option.path("label");
+                if (!label.isString() || label.asString("").isBlank() || !labels.add(label.asString("").strip())) {
+                    return Outcome.fail("Each option needs a distinct, non-empty label.");
+                }
+            }
+        }
+        final String tool = ApprovalKind.ASK_USER;
+        final ApprovalDecision decision = ask(session, ApprovalKind.QUESTION, tool, args.toString(),
+                Summaries.of(tool, args), "");
+        return switch (decision) {
+            case ApprovalDecision.Answer answer -> {
+                final ObjectNode result = Json.object();
+                answer.answers().forEach(result.putObject("answers")::put);
+                answer.feedback().forEach(result.putObject("feedback")::put);
+                yield Outcome.ok(result.toString());
+            }
+            case ApprovalDecision.Deny deny ->
+                    Outcome.fail(deny.message().isBlank() ? "The user skipped the question." : deny.message());
+            case ApprovalDecision.Allow _ -> Outcome.fail("The question was closed without an answer.");
+        };
     }
 
     private Outcome approve(final String session, final JsonNode args) {
@@ -386,9 +430,8 @@ public final class McpTools {
         final CompletableFuture<ApprovalDecision> answer = new CompletableFuture<>();
         pending.put(id, answer);
         askedBy.put(id, session);
-        final String call = CALL.get();
-        if (call != null) {
-            approvalByCall.put(call, id);
+        if (CALL_CANCELLATION.isBound()) {
+            CALL_CANCELLATION.get().thenAccept(answer::complete);
         }
         Approval card = null;
         long shownNanos = 0L;
@@ -398,12 +441,18 @@ public final class McpTools {
             if (!live.test(session)) {
                 return SESSION_ENDED;
             }
+            if (answer.getNow(null) == CANCELLED) {
+                return CANCELLED;
+            }
             card = new Approval(id, session, kind, tool, inputJson, summary, clock.millis(), toolUseId);
             shownNanos = System.nanoTime();
             sink.dispatch(new Intent.ApprovalRequested(card));
             final ApprovalDecision d = answer.get(approvalTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (d == SESSION_ENDED) {
                 sink.dispatch(new Intent.ApprovalWithdrawn(id, "the session ended"));
+            } else if (d == CANCELLED) {
+                // Publish and withdraw on the waiter so cancellation cannot overtake the card.
+                sink.dispatch(new Intent.ApprovalWithdrawn(id, "the client cancelled the call"));
             }
             outcome = outcomeOf(d);
             return d;
@@ -423,9 +472,6 @@ public final class McpTools {
         } finally {
             pending.remove(id);
             askedBy.remove(id);
-            if (call != null) {
-                approvalByCall.remove(call, id);
-            }
             if (card != null) {
                 waits.waited(card, outcome, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - shownNanos));
             }

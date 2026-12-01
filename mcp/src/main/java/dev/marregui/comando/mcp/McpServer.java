@@ -103,6 +103,9 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
     private record Caller(String session, Semaphore running) {
     }
 
+    record CallKey(Caller caller, String requestId) {
+    }
+
     /**
      * The place one request holds, given back once. A request whose body has been read whole gives it back before its
      * answer is sent, so a client that sends its next request the moment it has the answer never finds its own place
@@ -256,7 +259,7 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
                     return;
                 }
                 switch (ex.getRequestMethod()) {
-                    case "POST" -> post(ex, place, caller.session(), arrival);
+                    case "POST" -> post(ex, place, caller, arrival);
                     case "DELETE" -> send(ex, 200, null);
                     default -> send(ex, 405, null); // no server-initiated stream
                 }
@@ -323,7 +326,9 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
         }
     }
 
-    private void post(final HttpExchange ex, final Place place, final String session, final Deadline arrival) throws IOException {
+    private void post(final HttpExchange ex, final Place place, final Caller caller, final Deadline arrival)
+            throws IOException {
+        final String session = caller.session();
         final byte[] body;
         try (final InputStream in = ex.getRequestBody()) {
             body = in.readNBytes(MAX_BODY + 1);
@@ -356,7 +361,7 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
         }
         if (!request.has("id")) {
             if ("notifications/cancelled".equals(request.path("method").asString(""))) {
-                tools.cancelled(callKey(session, request.path("params").path("requestId")));
+                tools.cancelled(callKey(caller, request.path("params").path("requestId")));
             }
             send(ex, place, 202, null); // a notification or a response; nothing to answer
             return;
@@ -372,7 +377,7 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
                 r.set("tools", tools.definitions());
                 yield result(id, r);
             }
-            case "tools/call" -> result(id, call(session, params, callKey(session, id)));
+            case "tools/call" -> result(id, call(session, params, callKey(caller, id)));
             default -> error(id, -32601, "method not found: " + method);
         };
         send(ex, place, 200, response);
@@ -391,11 +396,12 @@ public final class McpServer implements McpGateway, ApprovalPort, AutoCloseable 
     }
 
     /** A JSON-RPC request id is unique per client; the session's token tells the clients apart. */
-    private static String callKey(final String session, final JsonNode requestId) {
-        return requestId == null || requestId.isMissingNode() || requestId.isNull() ? null : session + '#' + requestId;
+    private static CallKey callKey(final Caller caller, final JsonNode requestId) {
+        return requestId == null || requestId.isMissingNode() || requestId.isNull()
+                ? null : new CallKey(caller, requestId.toString());
     }
 
-    private ObjectNode call(final String session, final JsonNode params, final String callKey) {
+    private ObjectNode call(final String session, final JsonNode params, final CallKey callKey) {
         final String name = params.path("name").asString("");
         final JsonNode args = params.path("arguments");
         final McpTools.Outcome out = tools.call(session, name, args.isObject() ? args : Json.object(), callKey);

@@ -12,7 +12,7 @@
 {"at":"2026-11-14T00:00:00Z","type":"SessionTurnEnded","intent":{"name":"eden","queued":0,"costUsd":0.5,"contextTokens":1000,"contextWindow":1000000,"error":false,"message":"","result":"","estimated":false}}
 {"at":"2026-11-14T00:00:00Z","type":"ApprovalRequested","intent":{"approval":{"id":1,"session":"eden","kind":"TOOL","toolName":"Bash","inputJson":"{\"command\":\"ls\"}","summary":"ls","createdMillis":5,"toolUseId":""}}}
 {"at":"2026-11-14T00:00:00Z","type":"ApprovalAnswered","intent":{"id":1,"decision":{"@type":"dev.marregui.comando.core.model.ApprovalDecision$Deny","message":"no"}}}
-{"at":"2026-11-14T00:00:00Z","type":"ApprovalAnswered","intent":{"id":2,"decision":{"@type":"dev.marregui.comando.core.model.ApprovalDecision$Answer","answers":{"Q?":"A"}}}}
+{"at":"2026-11-14T00:00:00Z","type":"ApprovalAnswered","intent":{"id":2,"decision":{"@type":"dev.marregui.comando.core.model.ApprovalDecision$Answer","answers":{"Q?":"A"},"feedback":{"Q?":"Details"}}}}
 {"at":"2026-11-14T00:00:00Z","type":"ShowView","intent":{"session":"eden","title":"t","spec":{"@type":"dev.marregui.comando.core.view.ViewSpec$Table","columns":["a"],"rows":[["1"]]},"placement":"LOWER"}}
 {"at":"2026-11-14T00:00:00Z","type":"ShowView","intent":{"session":"eden","title":"p","spec":{"@type":"dev.marregui.comando.core.view.ViewSpec$Plot","xLabel":"x","yLabel":"y","timeX":true,"series":[{"name":"s","x":[1.0,2.0],"y":[3.0,"NaN"]}]},"placement":"LOWER"}}
 {"at":"2026-11-14T00:00:00Z","type":"ShowView","intent":{"session":"","title":"tree","spec":{"@type":"dev.marregui.comando.core.view.ViewSpec$Tree","root":{"label":"r","detail":"d","link":"comando-file:/a#1","children":[]}},"placement":"SIDE"}}

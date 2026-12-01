@@ -522,6 +522,26 @@ class ApprovalInboxTest {
         assertThat(decision()).isEqualTo(new ApprovalDecision.Answer(Map.of("Which approach?", "Safe")));
     }
 
+    /// An MCP question keeps the clicked option and the feedback typed in the same card.
+    @Test
+    void anMcpQuestionSendsTheSelectionAndFeedbackAsSeparateValues() throws Exception {
+        final Approval fromClaude = question(1);
+        final Approval question = new Approval(fromClaude.id(), fromClaude.session(), ApprovalKind.QUESTION,
+                ApprovalKind.ASK_USER, fromClaude.inputJson(), fromClaude.summary(), now.get());
+        render(inbox, List.of(question));
+        final Component card = cards().getFirst();
+        final List<JRadioButton> options = new ArrayList<>();
+        collect(card, JRadioButton.class, options);
+        SwingUtilities.invokeAndWait(() -> {
+            options.getLast().doClick();
+            ((JTextArea) named(card, "other")).setText("Please keep the report");
+            ((AbstractButton) find(card, c -> c instanceof AbstractButton b && b.getText().startsWith("Answer")))
+                    .doClick();
+        });
+        assertThat(decision()).isEqualTo(new ApprovalDecision.Answer(Map.of("Which approach?", "Safe"),
+                Map.of("Which approach?", "Please keep the report")));
+    }
+
     /// In the free answer letters type, Enter starts a line and no key sends; only the Answer button sends the text.
     @Test
     void theOtherAnswerTakesParagraphsAndOnlyTheAnswerButtonSendsIt() throws Exception {

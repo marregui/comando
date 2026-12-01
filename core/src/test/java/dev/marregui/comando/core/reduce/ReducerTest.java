@@ -2035,6 +2035,19 @@ class ReducerTest {
         assertThat(effects).isEmpty();
     }
 
+    /// A turn that ends with an MCP question waiting clears the card and releases the caller.
+    @Test
+    void anEndedTurnWithdrawsItsMcpQuestion() {
+        apply(new Intent.SessionTurnRunning("work"));
+        final Approval question = new Approval(3L, "work", ApprovalKind.QUESTION, ApprovalKind.ASK_USER,
+                "{}", "Which report?", 1L);
+        apply(new Intent.ApprovalRequested(question));
+        assertThat(state.approvals()).containsExactly(question);
+        apply(new Intent.SessionTurnEnded("work", 0, 0.0, 0L, 0L, true, "interrupted"));
+        assertThat(state.approvals()).isEmpty();
+        assertThat(effects).contains(new Effect.ResolveApproval(question, new ApprovalDecision.Deny("the turn ended")));
+    }
+
     /// An approval request brings the Approvals tab forward; another panel focused keeps its own tab; while a card
     /// still waits Approvals stays; answering the last brings the Session tab forward on the own panel of the session
     /// that asked.

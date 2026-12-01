@@ -28,6 +28,8 @@ public final class CodexInstructions {
                 - Before the first Java or Python edit, read the whole rules file in one shell call of the form \
                 cat -- <absolute rules path>, with an output budget large enough to hold it. The kit records that read.
                 - /reflect: when asked, run %1$s/skills/reflect/SKILL.md yourself.
+                - User decisions: call comando's ask_user tool to show a question card in this session's \
+                Approvals tab and wait for the answer, as Claude Code does with AskUserQuestion.
                 - Voice: clear British English, dry wit where it costs nothing; errors, approvals and \
                 incidents stay plain. Result first; label what you checked and what you did not.
 

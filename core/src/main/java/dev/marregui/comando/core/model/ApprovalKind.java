@@ -4,7 +4,7 @@ package dev.marregui.comando.core.model;
 public enum ApprovalKind {
     /** Claude Code asks permission to run a tool (Bash, Edit, Write, an MCP tool). */
     TOOL,
-    /** Claude asks the user questions through AskUserQuestion. */
+    /** A session asks the user questions. */
     QUESTION,
     /** Claude presents a plan through ExitPlanMode. */
     PLAN,
@@ -20,6 +20,8 @@ public enum ApprovalKind {
      * rights (record 148). Only the user answers it.
      */
     TERMINAL;
+
+    public static final String ASK_USER = "ask_user";
 
     public static ApprovalKind ofTool(final String toolName) {
         return switch (toolName) {

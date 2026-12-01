@@ -59,7 +59,7 @@ class IntentLogTest {
             new Intent.ApprovalRequested(
                     new Approval(1L, "eden", ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 5L)),
             new Intent.ApprovalAnswered(1L, new ApprovalDecision.Deny("no")),
-            new Intent.ApprovalAnswered(2L, new ApprovalDecision.Answer(Map.of("Q?", "A"))),
+            new Intent.ApprovalAnswered(2L, new ApprovalDecision.Answer(Map.of("Q?", "A"), Map.of("Q?", "Details"))),
             new Intent.ShowView("eden", "t", new ViewSpec.Table(List.of("a"), List.of(List.of("1"))), Placement.LOWER),
             new Intent.ShowView("eden", "p", new ViewSpec.Plot("x", "y", true,
                     List.of(new ViewSpec.Series("s", new double[]{1, 2}, new double[]{3, Double.NaN}))), Placement.LOWER),

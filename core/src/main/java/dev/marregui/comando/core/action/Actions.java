@@ -11,6 +11,7 @@ import dev.marregui.comando.core.action.Action.Arg;
 import dev.marregui.comando.core.action.Action.Kind;
 import dev.marregui.comando.core.action.Action.Type;
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.ApprovalKind;
 import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.SessionSpec;
 
@@ -300,7 +301,10 @@ public final class Actions {
                             "the most characters of the page's text to answer; default 65536, at most 262144")),
                     Set.of()),
 
-            // ---- the approval prompt itself, which Claude Code calls
+            // ---- questions and the approval prompt Claude Code calls
+            new Action(ApprovalKind.ASK_USER, Kind.READ,
+                    "Asks the user questions through the Approvals tab and waits for their answers.",
+                    List.of(), Set.of(Intent.ApprovalRequested.class, Intent.ApprovalWithdrawn.class)),
             new Action("approve", Kind.READ, "Claude Code's permission prompt: a card, and a wait for the answer. Claude Code calls it; do not call it yourself.",
                     List.of(), Set.of(Intent.ApprovalRequested.class, Intent.ApprovalWithdrawn.class)));
 

@@ -354,7 +354,7 @@ window sends an intent that has no action.
 |---|---|
 | sessions | `session_new`, `session_edit`, `session_open`, `session_start`, `session_stop`, `session_interrupt`, `session_fresh`, `session_checkpoint`, `session_command`, `session_model`, `session_effort`, `session_eta`, `session_order`, `session_import`, `session_subagent`, `session_clear`\*, `session_remove`\* |
 | panels | `panel_add`, `panel_close`, `panel_reopen`, `panel_rename`, `panel_move`, `panel_place`, `panel_pin`, `panel_focus`, `panel_bind_session`, `panel_bind_connection`, `panel_run`, `panel_cancel`, `panel_refresh`, `panel_remove`\* |
-| approvals | `approval_answer`: allow with a scope, deny with a message, or answer a question card |
+| approvals | `ask_user`: raise a question card and wait for its answer. `approval_answer`: answer an existing card |
 | connections | `connection_save`, `connection_test`, `connection_open`, `connection_close`, `connection_schema`, `connection_remove`\* |
 | views and the window | `view_pin`, `view_place`, `view_close`, `notice_dismiss` |
 | servers | `server_start`, `server_stop` for `frontear` or `cdb`; `frontear` is this instance's own node |
@@ -458,11 +458,15 @@ permission rules do not settle. The call waits until the card has an answer.
 | Kind | Raised by | Answers |
 |---|---|---|
 | tool | Bash, Edit, Write, an MCP tool | Allow once (⏎ or A), For session (S), Always (L twice; Bash and WebFetch only), Deny (D or Esc) |
-| question | `AskUserQuestion` | Answer (⏎ or A, once every question has one), Skip (D or Esc); each question has a plain text box for another answer |
+| question | Claude Code's `AskUserQuestion` or comando's `ask_user` | Answer (⏎ or A, once every question has one) or Skip (D or Esc). Each question has a plain text box. |
 | plan | `ExitPlanMode` | Approve plan (⏎ or A), "Approve, auto-accept edits", Keep planning (D or Esc); a session in bypass stays in bypass |
 | SQL write | `db_run_sql` with a statement that is not read-only | Run (⏎ or A), Deny (D or Esc); the card names the connection and the statement |
 | connection | `connection_save` that clears `production` or lowers the TLS mode | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent |
 | terminal | `terminal_send` | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent. A caller granted `"terminal"` in `agents.json` raises no card |
+
+Codex uses `ask_user` in a regular session. The card displays up to four questions, each with up to five options.
+Type your own answer, or choose an option and add feedback in the same box. If the question offers **Do later**,
+select it and submit to send that choice back to the session. A cancelled call withdraws its card.
 
 **A session in bypass** gets no card for Bash, Edit, Write, MultiEdit or NotebookEdit. comando allows the call once,
 saves no rule, writes `Allow[self: session in bypass]` to the audit log and names the call in a notice. These keep

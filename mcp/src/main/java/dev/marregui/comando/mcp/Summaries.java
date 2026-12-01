@@ -4,6 +4,7 @@ import java.util.Iterator;
 import java.util.Map;
 
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.model.ApprovalKind;
 
 /** One line describing a permission request, for cards, lists and notifications. */
 final class Summaries {
@@ -19,7 +20,8 @@ final class Summaries {
             case "Edit", "MultiEdit", "Write", "NotebookEdit", "Read" -> tool + ' ' + input.path("file_path").asString(input.path("notebook_path").asString(""));
             case "WebFetch" -> "Fetch " + input.path("url").asString("");
             case "WebSearch" -> "Search " + input.path("query").asString("");
-            case "AskUserQuestion" -> input.path("questions").path(0).path("question").asString("Questions for you");
+            case "AskUserQuestion", ApprovalKind.ASK_USER ->
+                    input.path("questions").path(0).path("question").asString("Questions for you");
             case "ExitPlanMode" -> "Plan ready for review";
             default -> tool + firstArgument(input);
         };

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +41,7 @@ import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
+import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.McpGateway;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.port.WaitLog;
@@ -135,7 +137,11 @@ class McpServerTest {
     }
 
     private McpServer start(final Duration approvalTimeout) throws Exception {
-        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), new FakeClock(), approvalTimeout);
+        return start(approvalTimeout, new FakeClock());
+    }
+
+    private McpServer start(final Duration approvalTimeout, final Clock clock) throws Exception {
+        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), clock, approvalTimeout);
         tools.waits((card, outcome, waitMs) -> waited.add(new Wait(card.kind(), outcome, waitMs)));
         final McpServer s = McpServer.start(tools, 0, "test");
         ticket = s.register("work");
@@ -228,8 +234,8 @@ class McpServerTest {
 
         final JsonNode tools = rpc("tools/list", "{}").path("result").path("tools");
         assertThat(tools).extracting(t -> t.path("name").asString())
-                .contains("approve", "ui_show_table", "ui_plot", "ui_show_view", "db_run_sql", "db_describe",
-                        "result_list", "result_read", "result_stats", "session_send", "session_read");
+                .contains("approve", "ask_user", "ui_show_table", "ui_plot", "ui_show_view", "db_run_sql",
+                        "db_describe", "result_list", "result_read", "result_stats", "session_send", "session_read");
 
         // Claude Code 2.1.296 asks for server/discover first and falls back to initialize on this error
         assertThat(rpc("server/discover", "{}").path("error").path("code").asInt()).isEqualTo(-32601);
@@ -455,6 +461,84 @@ class McpServerTest {
             assertThat(w.kind()).isEqualTo(ApprovalKind.QUESTION);
             assertThat(w.outcome()).isEqualTo(WaitLog.Outcome.ANSWERED);
         });
+    }
+
+    /// Cancellation arriving before card publication is delivered after publication.
+    @Test
+    void cancellationCannotOvertakeQuestionPublication() throws Exception {
+        final CountDownLatch publishing = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        server.close();
+        server = start(WAIT, () -> {
+            publishing.countDown();
+            try {
+                if (!release.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                    throw new IllegalStateException("card publication timed out");
+                }
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return 0L;
+        });
+        final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
+            try {
+                return tool("ask_user", "{\"questions\":[{\"question\":\"Which report?\"}]}");
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            assertThat(publishing.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(post(ticket.token(),
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}", null)
+                    .statusCode()).isEqualTo(202);
+            assertThat(sink.of(Intent.ApprovalWithdrawn.class)).isEmpty();
+        } finally {
+            release.countDown();
+        }
+        assertThat(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS).path("isError").asBoolean()).isTrue();
+        final long id = sink.await(Intent.ApprovalRequested.class, WAIT).approval().id();
+        assertThat(sink.await(Intent.ApprovalWithdrawn.class, WAIT).id()).isEqualTo(id);
+    }
+
+    /// A regular MCP client gets the same question card and receives the selection and text independently.
+    @Test
+    void anMcpQuestionReturnsTheSelectedOptionAndFeedback() throws Exception {
+        final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
+            try {
+                return tool("ask_user", """
+                        {"questions":[{"question":"Which artefacts should stay?","options":[
+                          {"label":"Keep report"},{"label":"Keep both"},{"label":"Archive both"},
+                          {"label":"Retire both"},{"label":"Do later"}]}]}""");
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
+        assertThat(asked.approval().kind()).isEqualTo(ApprovalKind.QUESTION);
+        assertThat(asked.approval().session()).isEqualTo("work");
+        assertThat(asked.approval().summary()).isEqualTo("Which artefacts should stay?");
+        assertThat(call).isNotDone();
+        server.resolve(asked.approval(), new ApprovalDecision.Answer(Map.of("Which artefacts should stay?", "Do later"),
+                Map.of("Which artefacts should stay?", "After the next release")));
+        final JsonNode result = call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(result.path("isError").asBoolean()).isFalse();
+        final JsonNode payload = Json.readTree(text(result));
+        assertThat(payload.path("answers").path("Which artefacts should stay?").asString()).isEqualTo("Do later");
+        assertThat(payload.path("feedback").path("Which artefacts should stay?").asString())
+                .isEqualTo("After the next release");
+    }
+
+    /// Malformed questions fail before creating an approval and waiting.
+    @Test
+    void anMcpQuestionRejectsDuplicateWordingAndBlankOptions() throws Exception {
+        assertThat(tool("ask_user", """
+                {"questions":[{"question":"Which?"},{"question":" Which? "}]}""")
+                .path("isError").asBoolean()).isTrue();
+        assertThat(tool("ask_user", """
+                {"questions":[{"question":"Which?","options":[{"label":" "}]}]}""")
+                .path("isError").asBoolean()).isTrue();
     }
 
     /// An approval nobody answers is denied at its deadline and its card withdrawn.
