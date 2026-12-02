@@ -16,9 +16,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// When the forcer saves the cursor, against a disk whose segment forces the test lets through one at a time: the
-/// save waits while appends wait for their force, and runs once the log is idle or the last save is old enough.
+/// Cursor saves are coalesced even when the log briefly goes idle between append rounds.
 class LinkLogCursorSaveTest {
 
     // how long a test waits for a force on the test machine's disk, or for the forcer's cursor save
@@ -29,11 +29,9 @@ class LinkLogCursorSaveTest {
     @TempDir
     Path dir;
 
-    /// An ack that lands while appends keep the forcer busy: the round that could save it finds an append waiting
-    /// for its force and lets the next round force it first, so no cursor save sits between the two; once the log is
-    /// idle the cursor is saved.
+    /// An ack during successive appends gets its own deadline after the appends take the earlier slot.
     @Test
-    void theCursorSaveWaitsForTheAppendsWaitingOnAForce() throws Exception {
+    void appendRoundsRearmTheCursorDeadline() throws Exception {
         final GatedFiles files = new GatedFiles();
         final LinkLog log = LinkLog.open(files, dir, OPTIONS);
         try {
@@ -47,7 +45,7 @@ class LinkLogCursorSaveTest {
             files.letOneForce();
             assertThat(r1.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(1L);
             files.awaitForce();
-            // round two forces r2; the ack and r3 wait for round three, whose snapshot holds the cursor to save
+            // round two forces r2; the ack schedules a cursor save and r3 schedules an earlier append round
             log.ack(1L);
             final CompletableFuture<Long> r3 = log.append(RECORD);
             files.letOneForce();
@@ -58,8 +56,6 @@ class LinkLogCursorSaveTest {
             files.letOneForce();
             assertThat(r3.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(3L);
             files.awaitForce();
-            // round four is in its force: round three ended without a cursor save
-            assertThat(files.saves.get()).as("cursor saves before r4's force").isZero();
             files.gate.set(false);
             files.letOneForce();
             assertThat(r4.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(4L);
@@ -70,6 +66,50 @@ class LinkLogCursorSaveTest {
         try (LinkLog reopened = LinkLog.open(dir, OPTIONS)) {
             assertThat(reopened.cursor()).isEqualTo(2L);
         }
+    }
+
+    /// An earlier append gets its force before the due checkpoint, which then covers the latest ack.
+    @Test
+    void slowSegmentForcesPreserveTheEarlierAppendDeadline() throws Exception {
+        final GatedFiles files = new GatedFiles();
+        final long openingNanos = System.nanoTime();
+        try (final LinkLog log = LinkLog.open(files, dir, OPTIONS)) {
+            final long openedNanos = System.nanoTime();
+            log.append(RECORD).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            log.append(RECORD).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            files.gate.set(true);
+            try {
+                final CompletableFuture<Long> first = log.append(RECORD);
+                files.awaitForce();
+                log.ack(0L);
+                final CompletableFuture<Long> second = log.append(RECORD);
+                assumeTrue(System.nanoTime() - openingNanos < LinkLog.CURSOR_EVERY_NANOS,
+                        "the fixture must queue its second append before the first checkpoint deadline");
+                awaitCheckpointInterval(openedNanos);
+                files.letOneForce();
+                assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(2L);
+                files.awaitForce();
+                assertThat(files.saves.get()).as("checkpoints before the earlier append").isZero();
+                log.ack(1L);
+                awaitCheckpointInterval(System.nanoTime());
+                files.gate.set(false);
+                files.letOneForce();
+                assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(3L);
+                await().atMost(Duration.ofSeconds(WAIT_SECONDS)).until(() -> files.saves.get() >= 1);
+            } finally {
+                files.gate.set(false);
+                files.letOneForce();
+            }
+        }
+        assertThat(files.saves.get()).as("checkpoints spanning both acks").isOne();
+        try (final LinkLog reopened = LinkLog.open(dir, OPTIONS)) {
+            assertThat(reopened.cursor()).isEqualTo(2L);
+        }
+    }
+
+    private static void awaitCheckpointInterval(final long sinceNanos) {
+        await().atMost(Duration.ofSeconds(WAIT_SECONDS))
+                .until(() -> System.nanoTime() - sinceNanos >= LinkLog.CURSOR_EVERY_NANOS);
     }
 
     /// Appends that never let the forcer go idle still see the cursor saved, once the last save is

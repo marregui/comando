@@ -5,8 +5,8 @@ import java.util.concurrent.locks.LockSupport;
 
 /**
  * The timed force of one link log: one platform daemon thread, {@code frontear-log-force-<folder>} (a force blocks
- * in the file system, which would pin a virtual thread's carrier), that runs the log's round at most the interval
- * after it was armed. Mirrored from cdb's store {@code LogForcer}: started by the log's open, stopped by its close
+ * in the file system, which would pin a virtual thread's carrier), that runs the log's round at its armed deadline.
+ * Mirrored from cdb's store {@code LogForcer}: started by the log's open, stopped by its close
  * through a flag written before the unpark that wakes the thread, never by an interrupt, which would close a
  * segment's channel mid-write or mid-force; once stopped the thread runs the log's last round and ends.
  */
@@ -20,7 +20,6 @@ final class LogForcer {
 
     private final Runnable round;
     private final Runnable last;
-    private final long intervalNanos;
     private final Thread thread;
     // guards armed and dueNanos: taken by arm and by the thread, a leaf, nothing is called while it is held
     private final Object lock = new Object();
@@ -37,14 +36,13 @@ final class LogForcer {
     private boolean started;
 
     /**
-     * {@code name} is the log folder's, for the thread's name; {@code round} runs on the thread once per arm, at most
-     * {@code intervalNanos} after it; {@code last} runs once after the close, on the thread, or on the closer when
+     * {@code name} is the log folder's, for the thread's name; {@code round} runs on the thread for each armed
+     * deadline; {@code last} runs once after the close, on the thread, or on the closer when
      * the thread never started.
      */
-    LogForcer(final String name, final long intervalNanos, final Runnable round, final Runnable last) {
+    LogForcer(final String name, final Runnable round, final Runnable last) {
         this.round = round;
         this.last = last;
-        this.intervalNanos = intervalNanos;
         this.thread = Thread.ofPlatform().daemon().name("frontear-log-force-" + name).unstarted(this::run);
     }
 
@@ -53,15 +51,17 @@ final class LogForcer {
         thread.start();
     }
 
-    /** Asks for a round within the interval; an arm while one is due changes nothing. */
-    void arm() {
+    /** A later deadline never delays an armed round. An earlier one wakes the thread to shorten its wait. */
+    void armAt(final long deadlineNanos) {
         synchronized (lock) {
             if (armed) {
-                return;
+                final long nowNanos = System.nanoTime();
+                if (Math.max(0L, deadlineNanos - nowNanos) >= Math.max(0L, dueNanos - nowNanos)) {
+                    return;
+                }
             }
             armed = true;
-            // a sum past Long.MAX_VALUE wraps, and the subtraction the thread compares by still holds
-            dueNanos = System.nanoTime() + intervalNanos;
+            dueNanos = deadlineNanos;
         }
         // armed is written before the flag, the flag before the unpark: the thread clears the flag before it reads
         // armed, so it either sees this arm or the flag again
