@@ -45,7 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TranscriptCanvasTest {
 
     private final List<String> opened = new ArrayList<>();
-    private final TranscriptCanvas canvas = new TranscriptCanvas(opened::add);
+    private final List<String> copied = new ArrayList<>();
+    private final TranscriptCanvas canvas = new TranscriptCanvas(opened::add, copied::add);
 
     @BeforeAll
     static void headless() {
@@ -55,6 +56,38 @@ class TranscriptCanvasTest {
     @AfterEach
     void defaultTint() {
         Theme.tint(Tint.TREASURE);
+    }
+
+    /// The copy action has its own hit target and draws only on a note with diagnostics.
+    @Test
+    void policyNoteOffersACopyTargetBelowItsText() {
+        final Font font = new Font(Font.DIALOG, Font.PLAIN, 14);
+        final Style style = new Style(font, font, 14);
+        final Block.FailureDiagnostics details = new Block.FailureDiagnostics(
+                "cyberPolicy", Block.UNKNOWN_TIME, "", "", "test-thread", "test-turn", "", "Warning");
+        final Items.NoteItem plain = new Items.NoteItem(new Block.Note(Block.NoteKind.ERROR, details.text(), ""));
+        final Items.NoteItem policy = new Items.NoteItem(
+                new Block.Note(Block.NoteKind.ERROR, details.text(), "", details));
+        final int textHeight = plain.layout(500, style);
+
+        assertThat(policy.layout(500, style)).isGreaterThan(textHeight);
+        assertThat(policy.copyDiagnosticsAt(20, textHeight - 1)).isFalse();
+        assertThat(policy.copyDiagnosticsAt(20, textHeight)).isTrue();
+        assertThat(policy.diagnosticsText()).isEqualTo(details.text());
+        assertThat(plain.copyDiagnosticsAt(20, textHeight)).isFalse();
+
+        canvas.append(0, new Block.Note(Block.NoteKind.ERROR, details.text(), "", details));
+        paint(500, 300);
+        final int x = Theme.PAD * 2 + 20;
+        for (int y = canvas.contentHeight() - 1; y > 0; y--) {
+            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false));
+            if (canvas.getCursor().getType() == Cursor.HAND_CURSOR) {
+                canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false,
+                        MouseEvent.BUTTON1));
+                break;
+            }
+        }
+        assertThat(copied).containsExactly(details.text());
     }
 
     private void load(final List<SyntheticSession.Step> steps) {

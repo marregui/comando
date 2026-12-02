@@ -15,6 +15,14 @@ public interface CodexEvents {
     /** The thread {@code threadId} started or was resumed on {@code model} at {@code effort}. */
     void threadStarted(String threadId, String model, String effort);
 
+    /** The version advertised by the running server, for receivers that render diagnostics. */
+    default void serverVersion(final String version) {
+    }
+
+    /** The model sent with a new turn request, which a model switch cannot change once sent. */
+    default void turnModel(final String model) {
+    }
+
     /** A server notification: {@code method} and its {@code params} as Codex sent them. */
     void notification(String method, ObjectNode params);
 

@@ -70,16 +70,19 @@ while IFS= read -r line; do
             '"params":{"threadId":"'"$thread"'","turnId":"'"$turn"'","command":"touch /tmp/x"}' ;;
         hold) ;;
         spawn|spawnhold)
-          spawned='{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"thr-child","agentPath":"/root/pong","model":"gpt-6.2-sol"}'
+          spawned='{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"thr-child","agentPath":"/root/pong","model":"gpt-6.2-astra"}'
           printf '{"method":"item/started","params":{"threadId":"%s","item":%s}}\n' "$thread" "$spawned"
           printf '{"method":"item/completed","params":{"threadId":"%s","item":%s}}\n' "$thread" "$spawned"
           printf '{"method":"turn/started","params":{"threadId":"thr-child","turn":{"id":"ct-1"}}}\n'
           printf '{"method":"item/completed","params":{"threadId":"thr-child","item":%s}}\n' \
             '{"type":"agentMessage","id":"cm-1","text":"PONG"}'
-          printf '{"method":"turn/completed","params":{"threadId":"thr-child","turn":{"id":"ct-1","status":"completed"}}}\n'
           if [ "$mode" = spawn ]; then
+            printf '{"method":"turn/completed","params":{"threadId":"thr-child","turn":%s}}\n' \
+              '{"id":"ct-1","status":"failed","error":{"message":"Policy warning","codexErrorInfo":"cyberPolicy"}}'
             printf '{"method":"item/completed","params":{"threadId":"%s","item":%s}}\n' "$thread" \
               '{"type":"subAgentActivity","id":"done-1","kind":"completed","agentThreadId":"thr-child","agentPath":"/root/pong"}'
+          else
+            printf '{"method":"turn/completed","params":{"threadId":"thr-child","turn":{"id":"ct-1","status":"completed"}}}\n'
           fi
           completed completed ;;
         foreign)
