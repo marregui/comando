@@ -547,6 +547,11 @@ Commands without a key, reached from the palette or a menu:
 The run keys act while the keyboard is in the focused panel's editor. The transcript's keys act when the component
 with the keyboard does not take the key itself.
 
+When Codex stops a turn with `cyberPolicy`, its transcript shows the warning and available failure metadata.
+**Copy diagnostics** copies the warning, error code, UTC time and available model, version and identifiers.
+The copy excludes nearby prompts, tool calls and responses. The interrupted turn's earlier output stays in the
+transcript.
+
 **Other desktops.** Each key is the same with Ctrl for ⌘: ⌘⇧P is Ctrl+Shift+P. Two differ, since Ctrl would clash:
 the lower tabs are Alt+1–4, and ⌃⏎ is Ctrl+Alt+⏎. Quit is Ctrl+Q. The palette and the shortcuts table name your
 desktop's own keys ([why](adr/0065-keys-on-desktops-other-than-macos.md)).

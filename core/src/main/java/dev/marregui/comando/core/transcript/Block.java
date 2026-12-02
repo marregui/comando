@@ -1,5 +1,6 @@
 package dev.marregui.comando.core.transcript;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -109,11 +110,50 @@ public sealed interface Block {
     enum NoteKind { INIT, COMPACT, HOOK, RETRY, DENIED, INTERRUPT, STATUS, ERROR, COMMAND, INFO }
 
     /** A system event worth showing: init, compaction, hook output, a retry, a denial. */
-    record Note(NoteKind kind, String text, String parent) implements Block {
+    record Note(NoteKind kind, String text, String parent, FailureDiagnostics diagnostics) implements Block {
+        public Note(final NoteKind kind, final String text, final String parent) {
+            this(kind, text, parent, FailureDiagnostics.NONE);
+        }
+
         public Note {
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(text, "text");
             Objects.requireNonNull(parent, "parent");
+            Objects.requireNonNull(diagnostics, "diagnostics");
+        }
+    }
+
+    /** The fields available to copy from a provider interruption. Missing fields are omitted. */
+    record FailureDiagnostics(
+            String code,
+            long atMillis,
+            String model,
+            String serverVersion,
+            String threadId,
+            String turnId,
+            String requestId,
+            String warning
+    ) {
+        public static final FailureDiagnostics NONE = new FailureDiagnostics("", UNKNOWN_TIME, "", "", "", "", "", "");
+
+        public String text() {
+            final StringBuilder text = new StringBuilder("Codex error: ").append(code);
+            if (atMillis != UNKNOWN_TIME) {
+                text.append("\nTime (UTC): ").append(Instant.ofEpochMilli(atMillis));
+            }
+            append(text, "Model", model);
+            append(text, "App-server version", serverVersion);
+            append(text, "Thread ID", threadId);
+            append(text, "Turn ID", turnId);
+            append(text, "Request ID", requestId);
+            append(text, "Warning", warning);
+            return text.toString();
+        }
+
+        private static void append(final StringBuilder text, final String label, final String value) {
+            if (!value.isEmpty()) {
+                text.append('\n').append(label).append(": ").append(value);
+            }
         }
     }
 

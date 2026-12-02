@@ -635,7 +635,7 @@ class CodexAdapterTest {
         assertThat(sink.intents()).isEmpty();
     }
 
-    /// A sub-agent's thread reaches its own transcript as it runs, not the session's; its view follows it.
+    /// A sub-agent's output and policy failure reach its own transcript with the child model and server version.
     @Test
     void aSubAgentRunsInItsOwnTranscript() throws IOException {
         start("spawn", null);
@@ -644,9 +644,16 @@ class CodexAdapterTest {
 
         awaitLine("notification turn/completed");
         final Transcript child = transcripts.of(TranscriptRegistry.subagentKey("s", "call-1"));
-        Awaitility.await().atMost(WAIT).until(() -> child.size() >= 2);
+        Awaitility.await().atMost(WAIT).until(() -> child.size() >= 3);
         assertThat(child.get(0)).isInstanceOfSatisfying(Block.AssistantText.class,
                 text -> assertThat(text.text()).isEqualTo("PONG"));
+        assertThat(child.get(1)).isInstanceOfSatisfying(Block.Note.class, note -> {
+            final Block.FailureDiagnostics details = note.diagnostics();
+            assertThat(details.code()).isEqualTo("cyberPolicy");
+            assertThat(details.model()).isEqualTo("gpt-6.2-astra");
+            assertThat(details.serverVersion()).isEqualTo("0.172.0");
+            assertThat(details.threadId()).isEqualTo("thr-child");
+        });
         assertThat(events.lines()).filteredOn("notification turn/completed"::equals).hasSize(1);
 
         adapter.showSubagent("s", "", "call-1");
