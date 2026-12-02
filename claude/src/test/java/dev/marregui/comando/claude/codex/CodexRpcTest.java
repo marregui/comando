@@ -83,6 +83,31 @@ class CodexRpcTest {
         }
     }
 
+    /// Repeated expired promotions reclaim their pending slots while the peer is still alive and dropping replies.
+    @Test
+    void promotionTimeoutsDropPendingRequests() throws Exception {
+        try (final CodexRpc rpc = start("crash");
+                final TurnEffortEndpoint endpoint = new TurnEffortEndpoint(Duration.ofMillis(500))) {
+            get(rpc.request("initialize", Json.object()));
+            try (final TurnEffortEndpoint.Registration run = endpoint.register(Runnable::run, (turn, result) ->
+                    rpc.request("turn/settings/update", Json.object().put("threadId", turn.threadId())
+                            .put("turnId", turn.turnId()).put("effort", "high"), result))) {
+                run.publish(new TurnEffortEndpoint.Turn("thr-1", "turn-1"));
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    assertThat(TurnEffortEndpointTest.runCommand(run.command())).isEqualTo(1);
+                    assertThat(rpc.isAlive()).isTrue();
+                    assertThat(rpc.pendingRequests()).isZero();
+                }
+            }
+            assertThat(Mapped.lines(log).stream().map(Json::tryReadTree)
+                    .filter(line -> "turn/settings/update".equals(line.path("method").asString("")))
+                    .map(line -> line.path("params").path("turnId").asString("")))
+                    .containsExactly("turn-1", "turn-1", "turn-1");
+            assertThatThrownBy(() -> get(rpc.request("turn/start", Json.object())))
+                    .hasCauseInstanceOf(CodexRpc.Failure.class);
+        }
+    }
+
     /// A server that dies fails what is pending and reports its code and stderr once, a later close included; a
     /// request after the exit fails at once.
     @Test

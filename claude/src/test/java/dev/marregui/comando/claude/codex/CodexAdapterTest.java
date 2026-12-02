@@ -121,7 +121,12 @@ class CodexAdapterTest {
         assertThat(params.path("model").asString()).isEqualTo("gpt-6.2-sol");
         assertThat(params.path("cwd").asString()).isEqualTo(work.toString());
         assertThat(params.path("approvalPolicy").asString()).isEqualTo("never");
-        assertThat(params.path("developerInstructions").asString()).isEqualTo("Be a peer.");
+        assertThat(params.path("developerInstructions").asString()).startsWith("Be a peer.")
+                .contains("session's configured effort as your default (normally medium)",
+                        "invoke deep FIRST", "for the rest of the turn",
+                        "For every spawn_agent call, explicitly set reasoning_effort to medium",
+                        "Use xhigh for a security or concurrency review lens on Edge code",
+                        "Never use low, minimal or max.");
         final JsonNode cfg = params.path("config");
         assertThat(cfg.path("default_permissions").asString()).isEqualTo("peer");
         final JsonNode profile = cfg.path("permissions").path("peer");
@@ -299,6 +304,12 @@ class CodexAdapterTest {
     @Test
     void aStartedSessionResumesItsThread() throws IOException {
         start("", null);
+        Files.writeString(kit.resolve("skills/reflect/SKILL.md"), """
+                ---
+                name: reflect
+                description: Capture the work before compaction.
+                ---
+                """);
         adapter.start(new SessionSpec("s", work.toString(), "sol", "", 0.0, "thr-old", StartMode.RESUME,
                 SessionSpec.DEFAULT_CHECKPOINT, ""));
 
@@ -306,6 +317,8 @@ class CodexAdapterTest {
         assertThat(received("thread/start")).isEmpty();
         final ObjectNode params = received("thread/resume").getFirst();
         assertThat(params.path("threadId").asString()).isEqualTo("thr-old");
+        assertThat(params.path("developerInstructions").asString())
+                .contains("- reflect: Capture the work before compaction.");
         assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
         assertThat(received("thread/name/set")).as("a resumed thread is already written").isEmpty();
     }
