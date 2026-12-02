@@ -95,3 +95,13 @@ access and checks.
   standard gate. The downstream file hooks check written code and update the brain and scratchpad records.
 - **Remaining differences.** Codex's shell-based file writes still use its shell guards. Claude's shell-write
   bookkeeping, turn-stop standard check, and some session lifecycle hooks have separate wiring.
+
+## 6. Kit skills and effort (2026-12-02)
+
+Thread start, resume and fork read the kit's skill frontmatter into the developer instructions alongside the existing
+skills root. The instructions tell the model to read matching skills in full before acting, and to use medium for
+sub-agents except Edge security and concurrency review lenses at xhigh. The `deep` skill uses a run token on the
+adapter's shared loopback listener to request high effort through `turn/settings/update`. The listener captures the
+active turn on receipt and rejects the request if that turn has ended before the strand handles it. Each run revokes
+its token on exit, and the adapter closes the listener on shutdown. Each later turn starts at the session's configured
+effort. If promotion fails, the model asks the user to set `/effort high` and start the work.

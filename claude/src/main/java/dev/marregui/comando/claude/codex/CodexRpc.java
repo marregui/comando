@@ -17,6 +17,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.json.Json;
@@ -95,28 +97,7 @@ public final class CodexRpc implements AutoCloseable {
 
     /** Sends {@code method}; the future completes with the response's result, or with a {@link Failure}. */
     public CompletableFuture<ObjectNode> request(final String method, final ObjectNode params) {
-        final CompletableFuture<ObjectNode> future = new CompletableFuture<>();
-        if (closed.get() || exitReported.get()) {
-            future.completeExceptionally(new Failure(method, -1, "codex app-server is not running"));
-            return future;
-        }
-        final long id = ids.incrementAndGet();
-        pending.put(id, new Pending(method, future));
-        // an exit reported between the check and the put has already failed what was pending: this one too
-        if (exitReported.get() && pending.remove(id) != null) {
-            future.completeExceptionally(new Failure(method, -1, "codex app-server exited"));
-            return future;
-        }
-        final ObjectNode message = Json.object();
-        message.put("id", id);
-        message.put("method", method);
-        if (params != null) {
-            message.set("params", params);
-        }
-        if (!write(message) && pending.remove(id) != null) {
-            future.completeExceptionally(new Failure(method, -1, "cannot write to codex app-server"));
-        }
-        return future;
+        return request(method, params, null);
     }
 
     /** Sends the notification {@code method}; {@code params} may be null. False when the server's input is closed. */
@@ -183,6 +164,51 @@ public final class CodexRpc implements AutoCloseable {
         if (interrupted) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */
+    CompletableFuture<ObjectNode> request(
+            final String method,
+            final ObjectNode params,
+            final CompletableFuture<?> lifetime
+    ) {
+        final CompletableFuture<ObjectNode> future = new CompletableFuture<>();
+        if (closed.get() || exitReported.get()) {
+            future.completeExceptionally(new Failure(method, -1, "codex app-server is not running"));
+            return future;
+        }
+        final long id = ids.incrementAndGet();
+        final Pending entry = new Pending(method, future);
+        pending.put(id, entry);
+        if (lifetime != null) {
+            lifetime.whenComplete((_, _) -> {
+                pending.remove(id, entry);
+                future.cancel(false);
+            });
+            if (future.isCancelled()) {
+                return future;
+            }
+        }
+        // an exit reported between the check and the put has already failed what was pending: this one too
+        if (exitReported.get() && pending.remove(id) != null) {
+            future.completeExceptionally(new Failure(method, -1, "codex app-server exited"));
+            return future;
+        }
+        final ObjectNode message = Json.object();
+        message.put("id", id);
+        message.put("method", method);
+        if (params != null) {
+            message.set("params", params);
+        }
+        if (!write(message) && pending.remove(id) != null) {
+            future.completeExceptionally(new Failure(method, -1, "cannot write to codex app-server"));
+        }
+        return future;
+    }
+
+    @TestOnly
+    int pendingRequests() {
+        return pending.size();
     }
 
     private static ObjectNode params(final ObjectNode message) {
