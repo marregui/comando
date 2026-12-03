@@ -37,7 +37,7 @@ class SkillInstructionsTest {
                 """);
         writeSkill("draft", "name: draft\ndescription: An unindexed skill.\n");
 
-        assertThat(CodexInstructions.forThread("Be a peer.", kit, "").lines().toList())
+        assertThat(CodexInstructions.forThread("Be a peer.", kit).lines().toList())
                 .containsSubsequence(
                         "Read the whole SKILL.md of a skill whose description fits the task before acting, and follow"
                                 + " it. Honour instructions to invoke a skill FIRST.",
@@ -50,12 +50,11 @@ class SkillInstructionsTest {
     /// States each effort level and tells the model when and how to promote the active turn.
     @Test
     void explainsTurnAndReviewEffort() {
-        assertThat(CodexInstructions.forThread("", kit, "raise-effort"))
+        assertThat(CodexInstructions.forThread("", kit))
                 .contains("session's configured effort as your default (normally medium)",
                         "Only on an Edge task whose code, review or root-cause work merits high effort, "
                                 + "invoke deep FIRST",
-                        "raise your effort to high for the rest of the turn",
-                        "Run this shell command immediately after reading deep: raise-effort",
+                        "use the current turn's promotion command to raise effort to high for the rest of the turn",
                         "For every spawn_agent call, explicitly set reasoning_effort to medium",
                         "Use xhigh for a security or concurrency review lens on Edge code",
                         "Never use low, minimal or max.");

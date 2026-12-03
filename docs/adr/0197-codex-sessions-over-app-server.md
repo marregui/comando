@@ -103,7 +103,10 @@ access and checks.
 Thread start, resume and fork read the kit's skill frontmatter into the developer instructions alongside the existing
 skills root. The instructions tell the model to read matching skills in full before acting, and to use medium for
 sub-agents except Edge security and concurrency review lenses at xhigh. The `deep` skill uses a run token on the
-adapter's shared loopback listener to request high effort through `turn/settings/update`. The listener captures the
-active turn on receipt and rejects the request if that turn has ended before the strand handles it. Each run revokes
-its token on exit, and the adapter closes the listener on shutdown. Each later turn starts at the session's configured
-effort. If promotion fails, the model asks the user to set `/effort high` and start the work.
+adapter's shared loopback listener to request high effort through `turn/settings/update`. Before starting a turn,
+comando sends a developer message with the starting effort and the live command when promotion is needed. That
+message supersedes earlier promotion instructions on resume. A turn that starts at high effort or higher proceeds
+after reading the skill. The listener captures the active turn on receipt and rejects the request if that turn has
+ended before the strand handles it. Each run revokes its token on exit, and the adapter closes the listener on
+shutdown. Each later turn starts at the session's configured effort. If promotion fails on a turn that needs it,
+the model asks the user to set `/effort high` and start the work.

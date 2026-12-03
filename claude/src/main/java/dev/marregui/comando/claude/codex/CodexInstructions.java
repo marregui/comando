@@ -50,19 +50,17 @@ public final class CodexInstructions {
     }
 
     /** Reads the skills here so edits in the kit reach the next thread. */
-    static String forThread(final String base, final Path kitRoot, final String deepCommand) {
+    static String forThread(final String base, final Path kitRoot) {
         final String effort = """
                 Effort protocol. Use the session's configured effort as your default (normally medium).
                 Only on an Edge task whose code, review or root-cause work merits high effort, invoke deep FIRST. \
-                To invoke deep, read its entire SKILL.md first and raise your effort to high for the rest of the turn.
-                %s
+                To invoke deep, read its entire SKILL.md first. If this turn runs at high effort or higher, proceed.
+                Otherwise use the current turn's promotion command to raise effort to high for the rest of the turn.
+                If there is no command for the current turn, ask the user to start the work after setting /effort high.
                 For every spawn_agent call, explicitly set reasoning_effort to medium. Use xhigh for a security \
                 or concurrency review lens on Edge code. All other lenses and verifiers use medium. \
                 Never use low, minimal or max.
-                """.formatted(deepCommand.isEmpty()
-                ? "If deep is needed, ask the user to start the work after setting /effort high."
-                : "Run this shell command immediately after reading deep: " + deepCommand
-                        + "\nIf it fails, ask the user to start the work after setting /effort high.");
+                """;
         final List<String> skills = skillLines(kitRoot);
         final String index = skills.isEmpty() ? "" : '\n' + """
                 Kit skills
@@ -70,6 +68,23 @@ public final class CodexInstructions {
                 Honour instructions to invoke a skill FIRST.
                 """ + String.join("\n", skills) + '\n';
         return base + "\n\n" + effort + index;
+    }
+
+    /** A resumed transcript can still carry a command with the previous server's revoked token. */
+    static String effortForTurn(final String effort, final String deepCommand) {
+        if (isHighEffort(effort)) {
+            return "This turn starts at " + effort + " effort. If deep applies, read the skill and proceed without a "
+                    + "promotion request. This overrides earlier promotion instructions.";
+        }
+        final String promotion = deepCommand.isEmpty() ? " Promotion is unavailable."
+                : " If deep applies, run this command immediately after reading the skill: " + deepCommand;
+        return "This turn starts at " + effort + " effort. For the deep skill, use this turn's instructions "
+                + "in place of any earlier effort command." + promotion
+                + " If promotion is needed and unavailable or fails, ask the user to set /effort high and start again.";
+    }
+
+    static boolean isHighEffort(final String effort) {
+        return "high".equals(effort) || "xhigh".equals(effort) || "max".equals(effort) || "ultra".equals(effort);
     }
 
     private static List<String> skillLines(final Path kitRoot) {

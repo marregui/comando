@@ -569,8 +569,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 LOG.log(System.Logger.Level.WARNING, "cannot start effort endpoint [session=" + s.name + ']', e);
             }
         }
-        final String instructions = CodexInstructions.forThread(settings.developerInstructions(), kit,
-                run.deep == null ? "" : run.deep.command());
+        final String instructions = CodexInstructions.forThread(settings.developerInstructions(), kit);
         final ObjectNode config = params.putObject("config");
         config.put("model_reasoning_effort", effortOf(spec.effort()));
         config.put("default_permissions", PERMISSION_PROFILE);
@@ -1168,6 +1167,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
     private void startTurn(final Session s, final Run run, final String prompt) {
         s.turnRunning = true;
+        s.turnEffort = s.effort;
         final long sequence = ++s.turnSequence;
         publishTurn(s, run, "");
         final ObjectNode params = Json.object();
@@ -1175,7 +1175,43 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         params.putArray("input").add(Json.object().put("type", "text").put("text", prompt));
         params.put("model", s.model);
         params.put("effort", s.effort);
-        s.events.turnModel(s.model);
+        if (settings.kitRoot() == null) {
+            sendTurn(s, run, sequence, params);
+            return;
+        }
+        final ObjectNode guidance = Json.object().put("threadId", s.threadId);
+        final ObjectNode developer = guidance.putArray("items").addObject()
+                .put("type", "message").put("role", "developer");
+        developer.putArray("content").addObject().put("type", "input_text")
+                .put("text", CodexInstructions.effortForTurn(s.effort, run.deep == null ? "" : run.deep.command()));
+        // Mode instructions can be replaced by the model catalog or omitted by Codex configuration.
+        final CompletableFuture<Void> guidanceLifetime = new CompletableFuture<>();
+        guidanceLifetime.orTimeout(TurnEffortEndpoint.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        run.rpc.request("thread/inject_items", guidance, guidanceLifetime).whenComplete((result, error) -> {
+            guidanceLifetime.complete(null);
+            s.run(() -> {
+                if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
+                    return;
+                }
+                if (s.interruptAsked) {
+                    s.interruptAsked = false;
+                    s.turnRunning = false;
+                    sink.dispatch(new Intent.SessionTurnEnded(s.name, s.queued.size(), -1.0, -1L, 0L, true,
+                            "interrupted before submitting prompt"));
+                    startNext(s, run);
+                    return;
+                }
+                if (error != null) {
+                    LOG.log(System.Logger.Level.WARNING,
+                            "cannot send turn effort instructions [session=" + s.name + ']', error);
+                }
+                sendTurn(s, run, sequence, params);
+            });
+        });
+    }
+
+    private void sendTurn(final Session s, final Run run, final long sequence, final ObjectNode params) {
+        s.events.turnModel(params.path("model").asString());
         run.rpc.request("turn/start", params).whenComplete((result, error) -> s.run(() -> {
             if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
                 return;
@@ -1219,6 +1255,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final TurnEffortEndpoint.Turn turn,
             final CompletableFuture<Boolean> result
     ) {
+        if (CodexInstructions.isHighEffort(s.turnEffort)) {
+            result.complete(true);
+            return;
+        }
         final ObjectNode params = Json.object().put("threadId", turn.threadId()).put("turnId", turn.turnId())
                 .put("effort", "high");
         run.rpc.request("turn/settings/update", params, result).whenComplete((reply, failure) -> {
@@ -1474,6 +1514,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         boolean ready;
         boolean turnRunning;
         String completedTurnId = "";
+        /** The effort sent with the active turn. Changing the session setting only affects the next turn. */
+        String turnEffort = "";
         /** The running turn's id; empty until {@code turn/start} answers or {@code turn/started} arrives. */
         String turnId = "";
         long turnSequence;
