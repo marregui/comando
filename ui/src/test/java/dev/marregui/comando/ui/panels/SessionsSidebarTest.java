@@ -118,14 +118,13 @@ class SessionsSidebarTest {
     /// tooltip, packed under 280 px, with no Panels tab; the hide button is on every tab, hiding leaves a 16–40 px
     /// rail whose buttons show the sidebar, at a given tab for the per-tab ones.
     @Test
-    void theColumnIsEightTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
+    void theColumnIsSevenTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
         final AtomicInteger toggles = new AtomicInteger();
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
         }, NO_DIALOGS, toggles::incrementAndGet));
         final SessionsSidebar sidebar = s[0];
-        final List<String> order = List.of("Sessions", "Connections", "IntelliJ",
-                "Kit", "Brain", "Scratchpad", "Logbook",
+        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain", "Scratchpad", "Logbook",
                 "Instances");
         final Map<String, Rectangle> at = new HashMap<>();
         final Map<String, String> text = new HashMap<>();
@@ -153,7 +152,7 @@ class SessionsSidebarTest {
         assertThat(header(sidebar, "Instances").getIcon()).as("the Instances tab's mark").isSameAs(Icons.get("instances"));
         assertThat(header(sidebar, "Logbook").getIcon()).as("the Logbook tab's mark").isSameAs(Icons.get("logbook"));
         assertThat(header(sidebar, "Logbook").getToolTipText()).isEqualTo("Logbook: the scratchpad's open tasks; 0 need you");
-        assertThat(at.get("Logbook").x + at.get("Logbook").width).as("packed: eight icons in a narrow sidebar")
+        assertThat(at.get("Logbook").x + at.get("Logbook").width).as("packed: seven icons in a narrow sidebar")
                 .isLessThan(280);
         for (final String t : order) {
             final JToggleButton h = header(sidebar, t);
@@ -163,8 +162,7 @@ class SessionsSidebarTest {
 
         assertThat(search(sidebar.component(), JToggleButton.class, b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Panels tab: a session and its panel are one row (record 91)").isNull();
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
-                SessionsSidebar.INTELLIJ, SessionsSidebar.KIT,
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
                 SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.LOGBOOK,
                 SessionsSidebar.INSTANCES}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
@@ -179,8 +177,7 @@ class SessionsSidebarTest {
         final AbstractButton show = button(sidebar.component(), KeyText.of("Show the sidebar (⌘B)"));
         assertThat(sidebar.isShown()).isTrue();
         assertThat(shows(show, sidebar.component())).as("no rail beside the tabs").isFalse();
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
-                SessionsSidebar.INTELLIJ, SessionsSidebar.KIT,
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
                 SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.LOGBOOK,
                 SessionsSidebar.INSTANCES}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));

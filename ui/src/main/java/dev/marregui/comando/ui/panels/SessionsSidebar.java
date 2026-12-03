@@ -261,14 +261,11 @@ public final class SessionsSidebar {
             "No connections yet. Right-click the tab to add one.");
     public static final int SESSIONS = 0;
     public static final int CONNECTIONS = 1;
-    public static final int INTELLIJ = 2;
-    public static final int KIT = 3;
-    public static final int BRAIN = 4;
-    public static final int SCRATCHPAD = 5;
-    public static final int LOGBOOK = 6;
-    public static final int INSTANCES = 7;
-    /** The IntelliJ windows comando's sessions opened. */
-    private final IdeaTab intellij = new IdeaTab(() -> this.cards);
+    public static final int KIT = 2;
+    public static final int BRAIN = 3;
+    public static final int SCRATCHPAD = 4;
+    public static final int LOGBOOK = 5;
+    public static final int INSTANCES = 6;
 
     private final ResourceActions<SessionState> sessionActions;
     /** The Instances tab (record 124) and what it acts through, set by the window once it has it. */
@@ -548,8 +545,6 @@ public final class SessionsSidebar {
         sessionsTab.add(loosePanels.component(), BorderLayout.SOUTH);
         tabs.add("Sessions", "session", "Claude Code sessions and panels; right-click to add, import or sort", sessionsTab);
         tabs.add("Connections", "database", "databases; right-click to add one", section(new JScrollPane(connections)));
-        tabs.add("IntelliJ", "code", "IntelliJ windows sessions opened; double-click to bring one forward",
-                intellij.component());
         // the sidebar's look (record 98): the transcript's ground, ivory names, the tint for headers and the selection
         SidebarLook.list(sessions);
         SidebarLook.list(connections);
@@ -572,7 +567,6 @@ public final class SessionsSidebar {
         final List<String[]> railTabs = new ArrayList<>();
         railTabs.add(new String[] {"Sessions", "session"});
         railTabs.add(new String[] {"Connections", "database"});
-        railTabs.add(new String[] {"IntelliJ", "code"});
         for (final FilesShelf shelf : FilesShelf.values()) {
             railTabs.add(new String[] {shelf.title(), shelf.icon()});
         }
@@ -763,7 +757,6 @@ public final class SessionsSidebar {
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
         instances.render(s);
-        intellij.render(s);
         logbook.render(s);
         tabs.header(LOGBOOK).setToolTipText("Logbook: " + LogbookTab.tip(s.logbook()));
     }
