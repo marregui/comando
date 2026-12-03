@@ -200,6 +200,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             final String reflect = reflectPrompt(text.strip());
             if (reflect.isEmpty()) {
+                if (isCompact(text.strip())) {
+                    compact(s, s.current);
+                    return;
+                }
                 final String refused = command(s, text.strip());
                 if (refused != null) {
                     // a command Codex lacks ends its turn in error, so no checkpoint takes it for one that ran
@@ -526,6 +530,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
         }
         return false;
+    }
+
+    private static boolean isCompact(final String text) {
+        return text.equals("/compact") || text.startsWith("/compact ");
     }
 
     /**
@@ -1030,9 +1038,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     }
 
     /**
-     * Handles {@code /model}, {@code /effort}, {@code /compact}, {@code /clear} and the Claude commands Codex lacks:
-     * null for a prompt, empty for a command it handled (a refusal it notes, as a {@code /compact} between turns only,
-     * included), else why Codex lacks the command: that turn ends in error.
+     * Handles {@code /model}, {@code /effort}, {@code /clear} and the Claude commands Codex lacks: null for a prompt,
+     * empty for a command it handled (a refusal it notes included), else why Codex lacks the command: that turn ends in
+     * error. {@code /compact} is {@link #compact}'s.
      */
     private String command(final Session s, final String text) {
         if (!text.startsWith("/")) {
@@ -1062,7 +1070,6 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 }
                 note(s, "The next turn runs at effort " + s.effort);
             }
-            case "/compact" -> compact(s, s.current);
             case "/clear" -> clear(s, s.current);
             default -> {
                 final String refused = word + " is a Claude Code command; Codex sessions do not have it";
@@ -1073,22 +1080,33 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return "";
     }
 
-    /** Asks Codex to compact the thread; its {@code contextCompaction} item reaches the mapper as any item does. */
+    /**
+     * Asks Codex to compact the thread. Codex compacts in a turn of its own, which refuses any other turn until it
+     * completes, so the session's turn runs from the request: prompts sent meanwhile wait as they do behind any turn,
+     * and the compaction's completion ends the command's turn with the context Codex estimates after it. A compaction
+     * refused, or that Codex does not start, ends it at once.
+     */
     private void compact(final Session s, final Run run) {
-        if (!s.ready) {
-            note(s, "Not compacted: the Codex thread has not started");
-            return;
-        }
-        if (s.turnRunning) {
-            note(s, "Not compacted: a Codex thread is compacted between turns");
+        if (!s.ready || s.turnRunning) {
+            note(s, !s.ready ? "Not compacted: the Codex thread has not started"
+                    : "Not compacted: a Codex thread is compacted between turns");
+            sink.dispatch(new Intent.SessionTurnEnded(s.name, pending(s), -1.0, -1L, 0L, false, ""));
             return;
         }
         note(s, "Compacting the Codex thread");
+        s.turnRunning = true;
+        final long sequence = ++s.turnSequence;
         run.rpc.request("thread/compact/start", Json.object().put("threadId", s.threadId))
                 .whenComplete((_, error) -> s.run(() -> {
-                    if (s.current == run && error != null) {
-                        note(s, "Codex did not compact the thread: " + messageOf(error));
+                    if (error == null || s.current != run || !s.turnRunning || s.turnSequence != sequence) {
+                        return;
                     }
+                    s.turnRunning = false;
+                    s.interruptAsked = false; // it was for the compaction, not the next queued turn
+                    note(s, "Codex did not compact the thread: " + messageOf(error));
+                    sink.dispatch(new Intent.SessionTurnEnded(s.name, s.queued.size(), -1.0, -1L, 0L, true,
+                            "compaction not started"));
+                    startNext(s, run);
                 }));
     }
 

@@ -509,8 +509,8 @@ class CodexAdapterTest {
         assertThat(revoked).containsExactly("token-s");
     }
 
-    /// `/compact` compacts the running thread, with a note, and the compaction's notifications reach the events; a
-    /// refused compaction is a note.
+    /// `/compact` compacts the running thread, with a note, and the compaction turn's notifications reach the events:
+    /// its completion, not the adapter, ends the command's turn.
     @Test
     void compactCompactsTheThread() throws IOException {
         start("", null);
@@ -518,12 +518,37 @@ class CodexAdapterTest {
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.send("s", "/compact", "user", "");
 
-        awaitLine("notification thread/compacted");
+        awaitLine("notification turn/completed");
         assertThat(received("thread/compact/start")).singleElement()
                 .satisfies(p -> assertThat(p.path("threadId").asString()).isEqualTo("thr-1"));
         assertThat(events.lines()).containsSubsequence("note Compacting the Codex thread",
-                "notification item/completed", "notification thread/compacted");
+                "notification turn/started", "notification item/completed", "notification thread/tokenUsage/updated",
+                "notification thread/compacted", "notification turn/completed");
         assertThat(received("turn/start")).isEmpty();
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).as("the mapper ends the turn, not the adapter").isEmpty();
+    }
+
+    /// A prompt sent while Codex compacts, as the checkpoint's carry-on is, waits for the compaction to complete:
+    /// Codex refuses a turn during one, and the command's turn ends only with the compaction.
+    @Test
+    void aPromptDuringACompactionWaitsForIt() throws IOException {
+        start("compacthold", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "/compact", "user", "");
+        adapter.send("s", "continue", "user", "");
+        awaitLine("notification item/started");
+
+        assertThat(received("turn/start")).isEmpty();
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).isEmpty();
+        adapter.interrupt("s");
+        Awaitility.await().atMost(WAIT).until(() -> received("turn/start").size() == 1);
+        awaitLine("notification thread/compacted");
+        assertThat(received("turn/start").getFirst().path("input").get(0).path("text").asString())
+                .isEqualTo("continue");
+        assertThat(received("turn/interrupt")).singleElement()
+                .satisfies(p -> assertThat(p.path("turnId").asString()).isEqualTo("cmp-1"));
+        assertThat(events.lines()).noneMatch(l -> l.startsWith("note Codex did not start the turn"));
     }
 
     /// A running turn whose context reaches the checkpoint threshold is steered to its end once, however many model
@@ -562,17 +587,42 @@ class CodexAdapterTest {
         assertThat(received("turn/steer")).isEmpty();
     }
 
-    /// A compaction Codex refuses is a note, and the session goes on.
+    /// A compaction Codex refuses is a note and ends its turn in error, and the session goes on: a prompt sent
+    /// meanwhile runs.
     @Test
     void aRefusedCompactionIsANote() throws IOException {
         start("nocompact", null);
         adapter.start(SessionSpec.fresh("s", work.toString()));
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.send("s", "/compact", "user", "");
+        adapter.send("s", "after", "user", "");
 
-        Awaitility.await().atMost(WAIT).until(() -> events.lines().stream()
-                .anyMatch(l -> l.startsWith("note Codex did not compact the thread: thread not found")));
+        final Intent.SessionTurnEnded ended = sink.await(Intent.SessionTurnEnded.class, WAIT);
+        assertThat(ended.error()).isTrue();
+        assertThat(ended.message()).isEqualTo("compaction not started");
+        assertThat(events.lines())
+                .anyMatch(l -> l.startsWith("note Codex did not compact the thread: thread not found"));
+        Awaitility.await().atMost(WAIT).until(() -> received("turn/start").size() == 1);
+        assertThat(received("turn/start").getFirst().path("input").get(0).path("text").asString())
+                .isEqualTo("after");
         assertThat(sink.of(Intent.SessionExited.class)).isEmpty();
+    }
+
+    /// A compaction asked while a turn runs is a note, and its own turn ends at once; the running one goes on.
+    @Test
+    void aCompactionDuringATurnEndsAtOnce() throws IOException {
+        start("hold", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "work on", "user", "");
+        awaitLine("notification turn/started");
+        adapter.send("s", "/compact", "user", "");
+
+        final Intent.SessionTurnEnded ended = sink.await(Intent.SessionTurnEnded.class, WAIT);
+        assertThat(ended.error()).isFalse();
+        assertThat(ended.queued()).isEqualTo(1);
+        assertThat(events.lines()).contains("note Not compacted: a Codex thread is compacted between turns");
+        assertThat(received("thread/compact/start")).isEmpty();
     }
 
     /// `/clear` starts a new thread on the running server with the same parameters: the transcript empties, the new

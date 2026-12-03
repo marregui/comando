@@ -30,7 +30,9 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
 4. **Prompts map onto turns.** A prompt is `turn/start`; Interrupt is `turn/interrupt`; `/model X` and `/effort X` change
    the next turn's. `/compact` (the compact buttons, the automatic checkpoint) is `thread/compact/start` on the running
    thread, with a note; its `contextCompaction` item shows as the compaction note a Claude session shows, and a refusal
-   is a note. `/clear` starts a new thread on the running server with the parameters the session started with, between
+   is a note. Codex compacts in a turn of its own and refuses `turn/start` until it completes, so the command's turn
+   ends with that turn, at the context Codex estimates after it; a prompt sent meanwhile, as the checkpoint's carry-on,
+   waits for it (amended 2026-12-03: the turn had ended at the request, and the carry-on was refused). `/clear` starts a new thread on the running server with the parameters the session started with, between
    turns only: the transcript empties and the new thread's id reaches the session as its conversation id. A Claude
    command Codex lacks is answered with a note and ends its turn in error, so no checkpoint takes it for one that ran;
    `/reflect [args]` (the checkpoint's) is a turn that reads the kit's `skills/reflect/SKILL.md` and follows it.

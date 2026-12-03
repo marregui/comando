@@ -1,9 +1,9 @@
 #!/bin/sh
 # Stands in for `codex app-server`: newline JSON-RPC without the jsonrpc field. Appends every line it reads to
 # $FAKE_CODEX_LOG, answers initialize, skills/extraRoots/set, thread/start (thr-1, then thr-2, ...), thread/resume,
-# thread/fork, thread/name/set, turn/start, thread/compact/start (a contextCompaction item and thread/compacted
-# follow) and thread/read (one stored turn: a prompt, a command, an answer); replays two item lines of the real
-# transcript at
+# thread/fork, thread/name/set, turn/start, thread/compact/start (a compaction turn follows, as Codex runs one: its
+# contextCompaction item, the context it estimates after, thread/compacted and its completion) and thread/read (one
+# stored turn: a prompt, a command, an answer); replays two item lines of the real transcript at
 # $FAKE_CODEX_REPLAY (codex/turn.jsonl) in each turn, then completes it. $FAKE_CODEX_MODE changes that:
 #   request  asks the client for an approval before it completes the turn, which it does on the client's answer
 #   hold     completes the turn only on turn/interrupt
@@ -12,6 +12,8 @@
 #   noskills answers skills/extraRoots/set with an error
 #   noname   answers thread/name/set with an error
 #   nocompact answers thread/compact/start with an error
+#   compacthold starts the compaction turn and completes it only on turn/interrupt; a turn/start meanwhile is refused
+#            as Codex refuses one during a compaction
 #   noread   answers thread/read with an error
 #   watermark reports two model calls of 200000 input tokens in a 475000 window, then completes the turn on
 #            turn/steer or turn/interrupt
@@ -21,9 +23,18 @@ thread=thr-1
 threads=0
 n=0
 turn=
+compacting=
 completed() {
   printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"%s"}}}\n' \
     "$thread" "$turn" "$1"
+}
+compacted() {
+  printf '{"method":"item/completed","params":{"threadId":"%s","item":%s}}\n' "$thread" \
+    '{"type":"contextCompaction","id":"cmp-1"}'
+  printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"%s","tokenUsage":%s}}\n' "$thread" \
+    '{"last":{"inputTokens":0,"outputTokens":0,"totalTokens":26130},"modelContextWindow":475000}'
+  printf '{"method":"thread/compacted","params":{"threadId":"%s","turnId":"%s"}}\n' "$thread" "$turn"
+  completed completed
 }
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$log"
@@ -54,6 +65,11 @@ while IFS= read -r line; do
         printf '{"id":%s,"result":{}}\n' "$id"
       fi ;;
     *'"method":"turn/start"'*)
+      if [ -n "$compacting" ]; then
+        printf '{"id":%s,"error":{"code":-32603,"message":"%s"}}\n' "$id" \
+          'failed to submit turn input: ActiveTurnNotSteerable { turn_kind: Compact }'
+        continue
+      fi
       if [ "$mode" = crash ]; then
         echo "fake codex crashed" >&2
         exit 3
@@ -101,12 +117,17 @@ while IFS= read -r line; do
       if [ "$mode" = nocompact ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"thread not found: %s"}}\n' "$id" "$thread"
       else
+        n=$((n+1))
+        turn="cmp-$n"
         printf '{"id":%s,"result":{}}\n' "$id"
+        printf '{"method":"turn/started","params":{"threadId":"%s","turn":{"id":"%s"}}}\n' "$thread" "$turn"
         printf '{"method":"item/started","params":{"threadId":"%s","item":%s}}\n' "$thread" \
           '{"type":"contextCompaction","id":"cmp-1"}'
-        printf '{"method":"item/completed","params":{"threadId":"%s","item":%s}}\n' "$thread" \
-          '{"type":"contextCompaction","id":"cmp-1"}'
-        printf '{"method":"thread/compacted","params":{"threadId":"%s","turnId":"cmp"}}\n' "$thread"
+        if [ "$mode" = compacthold ]; then
+          compacting=1
+        else
+          compacted
+        fi
       fi ;;
     *'"method":"thread/read"'*)
       if [ "$mode" = noread ]; then
@@ -133,7 +154,12 @@ while IFS= read -r line; do
       completed completed ;;
     *'"method":"turn/interrupt"'*)
       printf '{"id":%s,"result":{}}\n' "$id"
-      completed interrupted ;;
+      if [ -n "$compacting" ]; then
+        compacting=
+        compacted
+      else
+        completed interrupted
+      fi ;;
     *'"id":"srv-'*)
       completed completed ;;
   esac
