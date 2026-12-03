@@ -255,6 +255,8 @@ public final class App implements AutoCloseable {
                         mapper.metrics(codexMetrics::turn);
                         return mapper;
                     }));
+            // a long Codex turn is steered to its end at the threshold, as the watermark hook does for Claude
+            codex.checkpointThreshold(() -> Reflection.clamp(checkpointThreshold.get()));
             mcpTools.waits(metrics);
             claude.checkpointByComando();
             final ToolsAdapter devTools = own(new ToolsAdapter(loop, consoles, ToolSettings::now, DesktopTrash::moveToTrash));

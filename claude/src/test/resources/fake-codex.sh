@@ -13,6 +13,8 @@
 #   noname   answers thread/name/set with an error
 #   nocompact answers thread/compact/start with an error
 #   noread   answers thread/read with an error
+#   watermark reports two model calls of 200000 input tokens in a 475000 window, then completes the turn on
+#            turn/steer or turn/interrupt
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
 thread=thr-1
@@ -69,6 +71,10 @@ while IFS= read -r line; do
           printf '{"id":"srv-%s","method":"item/commandExecution/requestApproval",%s}\n' "$n" \
             '"params":{"threadId":"'"$thread"'","turnId":"'"$turn"'","command":"touch /tmp/x"}' ;;
         hold) ;;
+        watermark)
+          usage='{"last":{"inputTokens":200000,"outputTokens":10},"modelContextWindow":475000}'
+          printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"%s","tokenUsage":%s}}\n' \
+            "$thread" "$usage" "$thread" "$usage" ;;
         spawn|spawnhold)
           spawned='{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"thr-child","agentPath":"/root/pong","model":"gpt-6.2-sol"}'
           printf '{"method":"item/started","params":{"threadId":"%s","item":%s}}\n' "$thread" "$spawned"
@@ -119,6 +125,9 @@ while IFS= read -r line; do
           '{"type":"commandExecution","id":"c-1","command":"ls","cwd":"/w","status":"completed","aggregatedOutput":"a\nb","exitCode":0}' \
           '{"type":"agentMessage","id":"m-1","text":"Two files."}'
       fi ;;
+    *'"method":"turn/steer"'*)
+      printf '{"id":%s,"result":{"turnId":"%s"}}\n' "$id" "$turn"
+      completed completed ;;
     *'"method":"turn/interrupt"'*)
       printf '{"id":%s,"result":{}}\n' "$id"
       completed interrupted ;;

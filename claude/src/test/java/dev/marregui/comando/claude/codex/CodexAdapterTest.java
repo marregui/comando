@@ -526,6 +526,42 @@ class CodexAdapterTest {
         assertThat(received("turn/start")).isEmpty();
     }
 
+    /// A running turn whose context reaches the checkpoint threshold is steered to its end once, however many model
+    /// calls read above it, and the next turn once again; the steer names the running turn and the threshold in tokens.
+    @Test
+    void aTurnPastTheThresholdIsSteeredToItsEndOnce() throws IOException {
+        start("watermark", null);
+        adapter.checkpointThreshold(() -> 40);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "work on", "user", "");
+        adapter.send("s", "and on", "user", "");
+
+        Awaitility.await().atMost(WAIT).until(() -> events.lines().stream()
+                .filter("notification turn/completed"::equals).count() == 2);
+        assertThat(received("turn/steer")).hasSize(2).satisfiesExactly(
+                p -> assertThat(p.path("expectedTurnId").asString()).isEqualTo("turn-1"),
+                p -> assertThat(p.path("expectedTurnId").asString()).isEqualTo("turn-2"));
+        final ObjectNode first = received("turn/steer").getFirst();
+        assertThat(first.path("threadId").asString()).isEqualTo("thr-1");
+        assertThat(first.path("input").get(0).path("text").asString())
+                .startsWith("Context reached 200k tokens").contains("threshold of 190k");
+    }
+
+    /// A context below the threshold steers nothing, and the turn ends on its own.
+    @Test
+    void aTurnBelowTheThresholdIsNotSteered() throws IOException {
+        start("watermark", null);
+        adapter.checkpointThreshold(() -> 50);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "work on", "user", "");
+        adapter.interrupt("s");
+
+        awaitLine("notification turn/completed");
+        assertThat(received("turn/steer")).isEmpty();
+    }
+
     /// A compaction Codex refuses is a note, and the session goes on.
     @Test
     void aRefusedCompactionIsANote() throws IOException {
