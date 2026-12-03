@@ -148,6 +148,35 @@ class GatewayProtocolTest {
         assertThat(test.gateway.stats().droppedFull()).isZero();
     }
 
+    /// Expired messages behind a live one free their slots and leave the live messages in arrival order.
+    @Test
+    void expiryReclaimsSlotsBehindTheFirstLiveMessage() throws IOException {
+        try (final RawClient subscriber = RawClient.connected(test.port(),
+                RawClient.connect("subscriber", true, 600))) {
+            assertThat(subscriber.subscribe(new Packet.Subscription("t", 1))).containsExactly(1);
+            test.disconnect(subscriber, "subscriber");
+        }
+        try (final RawClient publisher = RawClient.connected(test.port(), "publisher")) {
+            assertThat(publisher.publish(RawClient.qos1("t", "first"))).isEqualTo(Packet.SUCCESS);
+            for (int i = 1; i < TestGateway.MAX_QUEUED; i++) {
+                assertThat(publisher.publish(new Packet.Publish("t", new byte[] {1}, 1, false, false, 1, null, null,
+                        new Packet.Meta(-1, 1, null, List.of())))).isEqualTo(Packet.SUCCESS);
+            }
+            test.clock.advance(Duration.ofSeconds(1));
+            assertThat(publisher.publish(RawClient.qos1("t", "last"))).isEqualTo(Packet.SUCCESS);
+        }
+        try (final RawClient subscriber = RawClient.open(test.port(), RawClient.connect("subscriber", false, 600))) {
+            assertThat(subscriber.read(Packet.ConnAck.class).sessionPresent()).isTrue();
+            final Packet.Publish first = subscriber.receive();
+            assertThat(first.dup()).isFalse();
+            assertThat(new String(first.payload(), StandardCharsets.UTF_8)).isEqualTo("first");
+            assertThat(new String(subscriber.receive().payload(), StandardCharsets.UTF_8)).isEqualTo("last");
+            assertThat(subscriber.ping()).isEmpty();
+        }
+        assertThat(test.gateway.stats().droppedFull()).isZero();
+        assertThat(test.gateway.stats().droppedExpired()).isEqualTo(TestGateway.MAX_QUEUED - 1);
+    }
+
     /// [MQTT-3.3.4-6]: a Subscription Identifier in a client's PUBLISH is a Protocol Error.
     @Test
     void aSubscriptionIdentifierInAClientPublishIsAProtocolError() throws IOException {

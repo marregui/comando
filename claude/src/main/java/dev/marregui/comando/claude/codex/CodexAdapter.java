@@ -22,6 +22,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -40,6 +41,7 @@ import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.core.port.ClaudePort;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.McpGateway;
+import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
@@ -135,8 +137,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final Map<Run, String> started = new ConcurrentHashMap<>();
     /** The servers reading a stored thread, from their start to their close; closed by {@link #close} as well. */
     private final Set<CodexRpc> readers = ConcurrentHashMap.newKeySet();
+    private final TurnEffortEndpoint deep = new TurnEffortEndpoint(TurnEffortEndpoint.TIMEOUT);
     /** Written by {@link #close}; read by any thread that makes a session and by the strands' starts. */
     private volatile boolean closed;
+    /**
+     * The checkpoint threshold in percent of the context window, as comando's window sets it (record 129). Written
+     * once by the app's start; read on the session strands.
+     */
+    private volatile IntSupplier checkpointPercent = () -> Reflection.DEFAULT_PERCENT;
 
     public CodexAdapter(
             final IntentSink sink,
@@ -165,6 +173,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         this.mapperFactory = mapperFactory;
         this.codexConfig = codexConfig;
         this.ideaConfig = ideaConfig;
+    }
+
+    /**
+     * Reads the checkpoint threshold from {@code percent}: a running turn whose context reaches it is asked once to
+     * end, so the checkpoint runs at the turn's end as the kit's watermark hook makes a Claude session do.
+     */
+    public void checkpointThreshold(final IntSupplier percent) {
+        checkpointPercent = percent;
     }
 
     @Override
@@ -207,6 +223,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             final String reflect = reflectPrompt(text.strip());
             if (reflect.isEmpty()) {
+                if (isCompact(text.strip())) {
+                    compact(s, s.current);
+                    return;
+                }
                 final String refused = command(s, text.strip());
                 if (refused != null) {
                     // a command Codex lacks ends its turn in error, so no checkpoint takes it for one that ran
@@ -303,6 +323,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return;
         }
         closed = true;
+        deep.close();
         final Map<String, ExecutorService> strands = new LinkedHashMap<>();
         for (final Session s : sessions.values()) {
             strands.put(s.name, s.strand);
@@ -352,6 +373,13 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
         }
         return "";
+    }
+
+    static String watermarkText(final long tokens, final long threshold) {
+        return "Context reached " + tokens / 1000 + "k tokens during this turn, past the checkpoint threshold of "
+                + threshold / 1000 + "k. If this turn is itself a /reflect, ignore this. Otherwise finish the step in "
+                + "progress, start no new work, and end the turn with one line saying where the task stands: comando "
+                + "then runs the automatic checkpoint (/reflect --auto, which asks nothing) and compacts.";
     }
 
     private static String ruleList(final String element) {
@@ -520,6 +548,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final CodexEvents events,
             final JsonNode turns,
             final String origin,
+            final String threadId,
             final Consumer<JsonNode> seen
     ) {
         for (final JsonNode turn : turns) {
@@ -531,7 +560,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     events.notification("item/completed", Json.object().set("item", item));
                 }
             }
-            events.notification(CodexMapper.HISTORY_TURN_ENDED, Json.object().set("turn", turn));
+            events.notification(CodexMapper.HISTORY_TURN_ENDED,
+                    Json.object().put("threadId", threadId).set("turn", turn));
         }
     }
 
@@ -623,6 +653,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         });
     }
 
+    private static boolean isCompact(final String text) {
+        return text.equals("/compact") || text.startsWith("/compact ");
+    }
+
     /**
      * The session, made on first use; one made during or after {@link #close} takes no task, so no server starts then.
      */
@@ -644,16 +678,24 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
     /** The parameters of {@code thread/start}, and of {@code thread/resume} beside its thread id. */
     private ObjectNode threadParams(
+            final Session s,
+            final Run run,
             final SessionSpec spec,
-            final String model,
-            final McpGateway.Ticket ticket,
             final List<String> serverNames
     ) {
         final ObjectNode params = Json.object();
-        params.put("model", model);
+        params.put("model", s.model);
         params.put("cwd", spec.workDir());
         params.put("approvalPolicy", "never");
-        params.put("developerInstructions", settings.developerInstructions());
+        final Path kit = settings.kitRoot();
+        if (run.deep == null && kit != null && Files.isRegularFile(kit.resolve("skills/deep/SKILL.md"))) {
+            try {
+                run.deep = deep.register(s::run, (turn, result) -> raiseEffort(s, run, turn, result));
+            } catch (final IOException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot start effort endpoint [session=" + s.name + ']', e);
+            }
+        }
+        final String instructions = CodexInstructions.forThread(settings.developerInstructions(), kit);
         final ObjectNode config = params.putObject("config");
         config.put("model_reasoning_effort", effortOf(spec.effort()));
         config.put("default_permissions", PERMISSION_PROFILE);
@@ -680,10 +722,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
         }
         final String ideaName = addIdeaServer(servers);
-        if (!ideaName.isEmpty() && !"idea".equals(ideaName)) {
-            params.put("developerInstructions", settings.developerInstructions()
-                    + "\nThe kit's IntelliJ MCP server is named " + ideaName + " in this session.");
-        }
+        params.put("developerInstructions", ideaName.isEmpty() || "idea".equals(ideaName) ? instructions
+                : instructions + "\nThe kit's IntelliJ MCP server is named " + ideaName + " in this session.");
+        final McpGateway.Ticket ticket = run.ticket;
         if (ticket != null) {
             final ObjectNode comando = servers.putObject("comando");
             comando.put("url", ticket.url());
@@ -835,7 +876,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return; // started meanwhile: the live thread is what the transcript shows
         }
         s.transcript.clear();
-        replay(s.events, turns, HISTORY_ORIGIN,
+        replay(s.events, turns, HISTORY_ORIGIN, threadId,
                 item -> child(s, "item/completed", item, false));
         note(s, "Stored Codex thread " + threadId + " loaded; start the session to continue it");
     }
@@ -853,11 +894,21 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final Child known = s.childByThread.get(thread);
         switch (item.path("kind").asString("")) {
             case "started" -> {
-                if (known == null && !thread.isEmpty()) {
-                    final Child c = new Child(s, item.path("id").asString(""), thread, CodexMapper.agentName(item));
+                if (thread.isEmpty()) {
+                    return;
+                }
+                final Child c;
+                if (known == null) {
+                    c = new Child(s, item.path("id").asString(""), thread, CodexMapper.agentName(item));
                     c.live = live;
                     s.children.put(c.callId, c);
                     s.childByThread.put(thread, c);
+                } else {
+                    c = known;
+                }
+                final String model = item.path("model").asString("");
+                if (!model.isEmpty()) {
+                    c.events.turnModel(model);
                 }
             }
             case "completed", "interrupted" -> {
@@ -923,7 +974,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return; // it ran again meanwhile: the live transcript is the current one
         }
         c.transcript.clear();
-        replay(new CodexMapper(s.name, c.transcript, _ -> { }), turns, "subagent", _ -> { });
+        replay(new CodexMapper(s.name, c.transcript, _ -> { }), turns, "subagent", c.threadId, _ -> { });
         c.transcript.changed();
         sink.dispatch(new Intent.ShowView("", c.title, c.spec(AGENT_STORED), Placement.LOWER));
     }
@@ -1031,6 +1082,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         sink.dispatch(new Intent.SessionStarted(s.name, System.currentTimeMillis()));
         final ObjectNode init = Json.object();
         init.putObject("clientInfo").put("name", "comando").put("version", CLIENT_VERSION);
+        init.putObject("capabilities").put("experimentalApi", true);
         run.rpc.request("initialize", init)
                 .whenComplete((result, error) -> s.run(() -> onInitialized(s, run, spec, result, error)));
     }
@@ -1121,7 +1173,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                         }
                         names = List.copyOf(servers.propertyNames());
                     }
-                    final ObjectNode params = threadParams(spec, s.model, run.ticket, names);
+                    final ObjectNode params = threadParams(s, run, spec, names);
                     if (!"thread/start".equals(method)) {
                         params.put("threadId", spec.claudeSessionId());
                     }
@@ -1158,6 +1210,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         sink.dispatch(new Intent.SessionInit(s.name, new SessionInfo(s.threadId, model,
                 result.path("cwd").asString(spec.workDir()), cli, result.path("approvalPolicy").asString("never"),
                 List.of(), effort)));
+        s.events.serverVersion(cli);
         s.events.threadStarted(s.threadId, model, effort);
         s.transcript.changed();
         s.ready = true;
@@ -1184,9 +1237,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     }
 
     /**
-     * Handles {@code /model}, {@code /effort}, {@code /compact}, {@code /clear} and the Claude commands Codex lacks:
-     * null for a prompt, empty for a command it handled (a refusal it notes, as a {@code /compact} between turns only,
-     * included), else why Codex lacks the command: that turn ends in error.
+     * Handles {@code /model}, {@code /effort}, {@code /clear} and the Claude commands Codex lacks: null for a prompt,
+     * empty for a command it handled (a refusal it notes included), else why Codex lacks the command: that turn ends in
+     * error. {@code /compact} is {@link #compact}'s.
      */
     private String command(final Session s, final String text) {
         if (!text.startsWith("/")) {
@@ -1216,7 +1269,6 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 }
                 note(s, "The next turn runs at effort " + s.effort);
             }
-            case "/compact" -> compact(s, s.current);
             case "/clear" -> clear(s, s.current);
             default -> {
                 final String refused = word + " is a Claude Code command; Codex sessions do not have it";
@@ -1227,22 +1279,33 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return "";
     }
 
-    /** Asks Codex to compact the thread; its {@code contextCompaction} item reaches the mapper as any item does. */
+    /**
+     * Asks Codex to compact the thread. Codex compacts in a turn of its own, which refuses any other turn until it
+     * completes, so the session's turn runs from the request: prompts sent meanwhile wait as they do behind any turn,
+     * and the compaction's completion ends the command's turn with the context Codex estimates after it. A compaction
+     * refused, or that Codex does not start, ends it at once.
+     */
     private void compact(final Session s, final Run run) {
-        if (!s.ready) {
-            note(s, "Not compacted: the Codex thread has not started");
-            return;
-        }
-        if (s.turnRunning) {
-            note(s, "Not compacted: a Codex thread is compacted between turns");
+        if (!s.ready || s.turnRunning) {
+            note(s, !s.ready ? "Not compacted: the Codex thread has not started"
+                    : "Not compacted: a Codex thread is compacted between turns");
+            sink.dispatch(new Intent.SessionTurnEnded(s.name, pending(s), -1.0, -1L, 0L, false, ""));
             return;
         }
         note(s, "Compacting the Codex thread");
+        s.turnRunning = true;
+        final long sequence = ++s.turnSequence;
         run.rpc.request("thread/compact/start", Json.object().put("threadId", s.threadId))
                 .whenComplete((_, error) -> s.run(() -> {
-                    if (s.current == run && error != null) {
-                        note(s, "Codex did not compact the thread: " + messageOf(error));
+                    if (error == null || s.current != run || !s.turnRunning || s.turnSequence != sequence) {
+                        return;
                     }
+                    s.turnRunning = false;
+                    s.interruptAsked = false; // it was for the compaction, not the next queued turn
+                    note(s, "Codex did not compact the thread: " + messageOf(error));
+                    sink.dispatch(new Intent.SessionTurnEnded(s.name, s.queued.size(), -1.0, -1L, 0L, true,
+                            "compaction not started"));
+                    startNext(s, run);
                 }));
     }
 
@@ -1299,18 +1362,58 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
     private void startTurn(final Session s, final Run run, final String prompt) {
         s.turnRunning = true;
-        s.turnId = "";
+        s.turnEffort = s.effort;
+        final long sequence = ++s.turnSequence;
+        publishTurn(s, run, "");
         final ObjectNode params = Json.object();
         params.put("threadId", s.threadId);
         params.putArray("input").add(Json.object().put("type", "text").put("text", prompt));
         params.put("model", s.model);
         params.put("effort", s.effort);
+        if (settings.kitRoot() == null) {
+            sendTurn(s, run, sequence, params);
+            return;
+        }
+        final ObjectNode guidance = Json.object().put("threadId", s.threadId);
+        final ObjectNode developer = guidance.putArray("items").addObject()
+                .put("type", "message").put("role", "developer");
+        developer.putArray("content").addObject().put("type", "input_text")
+                .put("text", CodexInstructions.effortForTurn(s.effort, run.deep == null ? "" : run.deep.command()));
+        // Mode instructions can be replaced by the model catalog or omitted by Codex configuration.
+        final CompletableFuture<Void> guidanceLifetime = new CompletableFuture<>();
+        guidanceLifetime.orTimeout(TurnEffortEndpoint.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        run.rpc.request("thread/inject_items", guidance, guidanceLifetime).whenComplete((result, error) -> {
+            guidanceLifetime.complete(null);
+            s.run(() -> {
+                if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
+                    return;
+                }
+                if (s.interruptAsked) {
+                    s.interruptAsked = false;
+                    s.turnRunning = false;
+                    sink.dispatch(new Intent.SessionTurnEnded(s.name, s.queued.size(), -1.0, -1L, 0L, true,
+                            "interrupted before submitting prompt"));
+                    startNext(s, run);
+                    return;
+                }
+                if (error != null) {
+                    LOG.log(System.Logger.Level.WARNING,
+                            "cannot send turn effort instructions [session=" + s.name + ']', error);
+                }
+                sendTurn(s, run, sequence, params);
+            });
+        });
+    }
+
+    private void sendTurn(final Session s, final Run run, final long sequence, final ObjectNode params) {
+        s.events.turnModel(params.path("model").asString());
         run.rpc.request("turn/start", params).whenComplete((result, error) -> s.run(() -> {
-            if (s.current != run) {
+            if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
                 return;
             }
             if (error != null) {
                 s.turnRunning = false;
+                publishTurn(s, run, "");
                 note(s, "Codex did not start the turn: " + messageOf(error));
                 sink.dispatch(new Intent.SessionTurnEnded(s.name, s.queued.size(), -1.0, -1L, 0L, true,
                         "turn not started"));
@@ -1318,8 +1421,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 startNext(s, run);
                 return;
             }
-            if (s.turnRunning && s.turnId.isEmpty()) {
-                s.turnId = result.path("turn").path("id").asString("");
+            if (s.turnId.isEmpty()) {
+                publishTurn(s, run, result.path("turn").path("id").asString(""));
             }
             if (s.interruptAsked && !s.turnId.isEmpty()) {
                 sendInterrupt(s, run);
@@ -1332,6 +1435,38 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         if (next != null) {
             startTurn(s, run, next);
         }
+    }
+
+    private void publishTurn(final Session s, final Run run, final String turnId) {
+        s.turnId = turnId;
+        if (run.deep != null) {
+            run.deep.publish(turnId.isEmpty() ? null : new TurnEffortEndpoint.Turn(s.threadId, turnId));
+        }
+    }
+
+    private void raiseEffort(
+            final Session s,
+            final Run run,
+            final TurnEffortEndpoint.Turn turn,
+            final CompletableFuture<Boolean> result
+    ) {
+        if (CodexInstructions.isHighEffort(s.turnEffort)) {
+            result.complete(true);
+            return;
+        }
+        final ObjectNode params = Json.object().put("threadId", turn.threadId()).put("turnId", turn.turnId())
+                .put("effort", "high");
+        run.rpc.request("turn/settings/update", params, result).whenComplete((reply, failure) -> {
+            if (result.isDone()) {
+                return;
+            }
+            if (failure != null) {
+                LOG.log(System.Logger.Level.WARNING, "cannot raise turn effort [session=" + s.name + ']', failure);
+                result.complete(false);
+            } else {
+                result.complete("applied".equals(reply.path("status").asString("")));
+            }
+        });
     }
 
     private void sendInterrupt(final Session s, final Run run) {
@@ -1358,20 +1493,30 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             return; // else a thread the session left by /clear: its late items belong to no transcript
         }
+        if (method.equals("turn/completed")) {
+            final String completedId = params.path("turn").path("id").asString("");
+            if (!s.turnRunning || (!completedId.isEmpty() && (completedId.equals(s.completedTurnId)
+                    || (!s.turnId.isEmpty() && !completedId.equals(s.turnId))))) {
+                return;
+            }
+            s.completedTurnId = completedId;
+        }
         child(s, method, params.path("item"), true);
         s.events.notification(method, params);
         s.transcript.changed();
         switch (method) {
+            case "thread/tokenUsage/updated" -> watermark(s, run, params.path("tokenUsage"));
             case "turn/started" -> {
                 s.turnRunning = true;
-                s.turnId = params.path("turn").path("id").asString(s.turnId);
+                s.watermarkSent = false;
+                publishTurn(s, run, params.path("turn").path("id").asString(s.turnId));
                 if (s.interruptAsked && !s.turnId.isEmpty()) {
                     sendInterrupt(s, run);
                 }
             }
             case "turn/completed" -> {
                 s.turnRunning = false;
-                s.turnId = "";
+                publishTurn(s, run, "");
                 s.interruptAsked = false;
                 startNext(s, run);
             }
@@ -1379,6 +1524,31 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 // the mapper alone reads it
             }
         }
+    }
+
+    /**
+     * Steers the running turn to its end once its context reaches the checkpoint threshold: Codex runs no kit hook
+     * that reads the context, and comando's checkpoint waits for the turn's end. A context estimate (no input tokens)
+     * is not a model call and steers nothing.
+     */
+    private void watermark(final Session s, final Run run, final JsonNode usage) {
+        final long tokens = usage.path("last").path("inputTokens").asLong(0);
+        final long window = usage.path("modelContextWindow").asLong(0);
+        final int percent = checkpointPercent.getAsInt();
+        if (s.watermarkSent || !s.turnRunning || s.turnId.isEmpty() || tokens <= 0
+                || !Reflection.above(tokens, window, percent)) {
+            return;
+        }
+        s.watermarkSent = true;
+        final ObjectNode params = Json.object().put("threadId", s.threadId).put("expectedTurnId", s.turnId);
+        final String text = watermarkText(tokens, window * percent / 100);
+        params.putArray("input").add(Json.object().put("type", "text").put("text", text));
+        run.rpc.request("turn/steer", params).whenComplete((reply, error) -> {
+            if (error != null) {
+                LOG.log(System.Logger.Level.WARNING, "cannot steer the turn to its checkpoint [session=" + s.name
+                        + ", turn=" + params.path("expectedTurnId").asString("") + ']', error);
+            }
+        });
     }
 
     private void onServerRequest(final Session s, final Run run, final String method, final ObjectNode params) {
@@ -1396,6 +1566,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         run.ended = true;
         started.remove(run);
+        if (run.deep != null) {
+            run.deep.close();
+        }
         mcp.unregister(s.name, run.ticket);
         run.rpc.close(); // the input and the reader of a server that exited on its own
         LOG.log(System.Logger.Level.INFO, "codex exited [session=" + s.name + ", code=" + code + ']');
@@ -1454,6 +1627,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         run.ended = true;
         started.remove(run);
+        if (run.deep != null) {
+            run.deep.close();
+        }
         if (run.rpc != null) {
             run.rpc.close();
         }
@@ -1502,6 +1678,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private static final class Run {
         final McpGateway.Ticket ticket;
         CodexRpc rpc;
+        TurnEffortEndpoint.Registration deep;
         boolean ended;
 
         Run(final McpGateway.Ticket ticket) {
@@ -1531,12 +1708,18 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         /** The thread started: a prompt can become a turn. */
         boolean ready;
         boolean turnRunning;
+        String completedTurnId = "";
+        /** The effort sent with the active turn. Changing the session setting only affects the next turn. */
+        String turnEffort = "";
         /** The running turn's id; empty until {@code turn/start} answers or {@code turn/started} arrives. */
         String turnId = "";
+        long turnSequence;
         /** An interrupt came before the running turn's id did. */
         boolean interruptAsked;
         /** The folder the session last ran or was read in; a stored sub-agent thread is read there. */
         String workDir = "";
+        /** The running turn was steered to its end at the checkpoint threshold; one steer per turn. */
+        boolean watermarkSent;
 
         Session(final String name) {
             this.name = name;
@@ -1581,6 +1764,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             this.description = description;
             this.transcript = transcripts.of(TranscriptRegistry.subagentKey(s.name, callId));
             this.events = new CodexMapper(s.name, transcript, _ -> { });
+            this.events.serverVersion(s.cli);
         }
 
         ViewSpec.Agent spec(final String state) {

@@ -645,6 +645,7 @@ final class Items {
     static final class NoteItem extends Item {
         private static final int TEXT_X = 18;
         private static final int ARROW = 16;
+        private static final String COPY_DIAGNOSTICS = "Copy diagnostics";
         /** A hook inside a group shows its whole text and has no fold of its own. */
         private final boolean member;
         private final Fold fold;
@@ -652,6 +653,9 @@ final class Items {
         private TextBox full;
         private TextLayout arrowOpen;
         private TextLayout arrowClosed;
+        private TextLayout copy;
+        private boolean copyVisible;
+        private int copyY;
         private float lineWidth;
         private boolean more;
         private boolean expandable;
@@ -743,6 +747,8 @@ final class Items {
             built = null;
             line = null;
             full = null;
+            copy = null;
+            copyVisible = false;
         }
 
         @Override
@@ -759,6 +765,8 @@ final class Items {
                 lineWidth = line.naturalWidth();
                 arrowOpen = new TextLayout("▾", s.small, Style.FRC);
                 arrowClosed = new TextLayout("▸", s.small, Style.FRC);
+                copyVisible = n.diagnostics() != Block.FailureDiagnostics.NONE;
+                copy = copyVisible ? new TextLayout(COPY_DIAGNOSTICS, s.small, Style.FRC) : null;
             }
             final int avail = textWidth(w);
             expandable = !member && (more || lineWidth > avail);
@@ -766,7 +774,21 @@ final class Items {
             if (fold.isOpen()) {
                 h = full.layout(avail, s);
             }
-            return 2 + Math.max(14, h) + 2;
+            copyY = 2 + Math.max(14, h) + 2;
+            return copyVisible ? copyY + copyHeight() : copyY;
+        }
+
+        boolean copyDiagnosticsAt(final int px, final int py) {
+            return copyVisible && px >= textX() && px < textX() + copy.getAdvance()
+                    && py >= copyY && py < copyY + copyHeight();
+        }
+
+        String diagnosticsText() {
+            return note().diagnostics().text();
+        }
+
+        private int copyHeight() {
+            return (int) Math.ceil(copy.getAscent() + copy.getDescent() + copy.getLeading()) + 4;
         }
 
         /** A hook inside a group sits under the group's icon and draws none of its own. */
@@ -807,6 +829,10 @@ final class Items {
                 final TextLayout arrow = fold.isOpen() ? arrowOpen : arrowClosed;
                 g.setColor(style().outside);
                 arrow.draw(g, x + arrowX(), y + 2 + arrow.getAscent());
+            }
+            if (copyVisible) {
+                g.setColor(style().link);
+                copy.draw(g, x + textX(), y + copyY + copy.getAscent());
             }
         }
 

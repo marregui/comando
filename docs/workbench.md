@@ -209,7 +209,7 @@ and the reason.
 
 ![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
 
-Eight tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
+Seven tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
 buttons: each row's menu holds its actions.
 
@@ -217,7 +217,6 @@ buttons: each row's menu holds its actions.
 |---|---|---|
 | Sessions | every session, grouped by what it asks of you; panels without a session | New session…, Import stored conversations…, Sort, New panel, Reopen closed panel |
 | Connections | every connection | New connection…; start and stop the machine's cdb and frontear |
-| IntelliJ | the IntelliJ windows comando's sessions opened, while they stay open | none; each row has a menu |
 | Kit, Brain, Scratchpad | folder trees ([§6](#6-the-kit-brain-and-scratchpad-tabs)) | the folders window; **Configure kit jobs** on Kit |
 | Logbook | the scratchpad's open tasks | none; each task has a menu |
 | Instances | the comando instances on this machine and the paired ones ([§4.3](#43-the-instances-tab)) | **Machines…** while comando has frontear; each instance and machine has a menu |
@@ -280,17 +279,6 @@ binds the connection to the focused panel. The ⓘ shows its card: state, databa
 panels that use it. Its menu: Bind to the focused panel, Connect or Disconnect, Test, Explore the schema, Copy
 details (never the password), Edit…, Clone…, Remove…. A save that changes the host, port, database or user drops the
 stored password unless you type it again.
-
-**The IntelliJ tab** lists the IntelliJ windows comando opened: one row per project, from the moment a session's
-code read (the kit's code-reading hook) or the row's Open opens it until the window closes. Windows opened outside
-comando have no row. A double click brings the window forward, opening it again if it closed; a click on the icon
-closes it. The row's menu holds **Open** and **Close**; with several rows selected (⇧-click, ⌘-click) they act on
-all of them. Close asks macOS's System Events to press the window's close button, which needs comando allowed under
-System Settings ▸ Privacy & Security ▸ Accessibility. Beside its name a row shows the ticket its branch names, else
-the branch's last part, and how many sessions work in the project (a session's repository, one it wrote to, or its
-folder). Its ⓘ opens a card: branch, tickets (the branch's and the sessions'), last commit, working-tree changes,
-folder, window, and the sessions in it; git fills the last commit and the changes a moment after the card opens. The
-tab reads IntelliJ's recent projects and each project's branch every 3 s while it shows.
 
 **The Logbook tab** lists the open tasks of the scratchpad's newest day folder, read from its `INDEX.md`
 ([why](adr/0150-a-card-only-when-a-session-cannot-go-on.md)). **Needs you (N)** comes first: the tasks that hold a
@@ -546,6 +534,11 @@ Commands without a key, reached from the palette or a menu:
 
 The run keys act while the keyboard is in the focused panel's editor. The transcript's keys act when the component
 with the keyboard does not take the key itself.
+
+When Codex stops a turn with `cyberPolicy`, its transcript shows the warning and available failure metadata.
+**Copy diagnostics** copies the warning, error code, UTC time and available model, version and identifiers.
+The copy excludes nearby prompts, tool calls and responses. The interrupted turn's earlier output stays in the
+transcript.
 
 **Other desktops.** Each key is the same with Ctrl for ⌘: ⌘⇧P is Ctrl+Shift+P. Two differ, since Ctrl would clash:
 the lower tabs are Alt+1–4, and ⌃⏎ is Ctrl+Alt+⏎. Quit is Ctrl+Q. The palette and the shortcuts table name your

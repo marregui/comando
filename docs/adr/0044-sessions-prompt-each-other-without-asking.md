@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; amended by [record 121](0121-an-agent-has-every-action-the-user-has.md) and 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-15 | accepted; amended by [record 121](0121-an-agent-has-every-action-the-user-has.md), 2026-11-01 and 2026-12-03 (see Amendments) | Miguel and Claude |
 
 ## 1. Context
 
@@ -43,3 +43,10 @@ same day: the breaker holds on every route that would start a stopped session, n
 `session_fresh` alone. `panel_run` into the session's panel, `session_command`, `session_checkpoint` and
 `decision_settle` start a stopped session only for the user or one of its creators; the reducer refuses the start
 (`TurnRules.runPrompt`) and the tool answers the refusal. Tested in `ReducerTest` and `ActionToolsTest`.
+
+2026-12-03, Miguel: the breaker holds for a session someone stopped, not for every session that is not running. A
+session closed because comando quit, or whose process ended on its own, was not stopped: any session starts it, so
+after a restart the sessions start each other again. `SessionState.stopped` is set by a stop and cleared by the next
+start; it is not saved, so a restart clears it. Every route follows it, `session_send` included: the table's "a
+stopped session" row now reads "a session someone stopped". The refusal names the stop ("which was stopped"). Tested
+in `ReducerTest`, `ActionToolsTest` and `PeersTest`.

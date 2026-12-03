@@ -179,9 +179,15 @@ What the store is for: [frontear §2.4](../frontear.md#24-the-store-link-logs).
 | Size | 64 MiB per segment and 1 GiB per link in a node (`Frontear.LOG_OPTIONS`) |
 
 The link's strand never writes to the disk. It copies each record into a round in memory, at most 8 MiB. The
-forcer writes the round, forces it, completes the appends in order, saves the cursor and deletes segments below it.
-Many messages share one force. At open the log deletes segments below the cursor, scans the rest, cuts at the first
-frame that is short or fails its CRC, and forces what it kept.
+forcer writes the round, forces it, and completes the appends in order. Many messages share one force. The
+in-memory cursor advances as peers acknowledge. The first checkpoint becomes eligible one second after the log opens.
+Each checkpoint attempt sets the next one-second deadline. An append with an earlier deadline can go first. The forcer
+attempts a final checkpoint on close. At open the log deletes segments below the saved cursor, scans the rest,
+cuts at the first frame that is short or fails its CRC, and forces what it kept.
+
+To count the storage operations in a benchmark, record the JVM's `jdk.FileForce` event with a zero threshold. Filter
+by the `frontear-log-force-<folder>` thread. A force of a segment file counts a data write. A force of `cursor.tmp`
+counts a checkpoint attempt. The directory can be forced by either operation.
 
 > **Learn: an append-only log.** Imagine a diary you only ever add lines to. Finding "where was I?" needs one
 > bookmark. If a line is half written when the power fails, every earlier line is still whole. A link's log is such

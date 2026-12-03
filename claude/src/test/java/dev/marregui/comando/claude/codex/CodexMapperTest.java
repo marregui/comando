@@ -141,6 +141,68 @@ class CodexMapperTest {
         assertThat(blocks(Block.TurnEnd.class)).extracting(Block.TurnEnd::numTurns).containsExactly(0, 0);
     }
 
+    /// Two reports of the same policy error produce one card. The next turn can complete and the copy stays scoped.
+    @Test
+    void aPolicyFailureKeepsOneCopyableRecordAcrossTheNextTurn() {
+        mapper.serverVersion("0.172.0");
+        mapper.threadStarted(THREAD, "test-model", "medium");
+        mapper.prompt("fixture-secret", "test", true);
+        mapper.turnModel("new-model");
+        mapper.notification("turn/started", params("{\"turn\":{\"id\":\"failed\"}}"));
+        mapper.notification("item/completed", params("""
+                {"item":{"type":"agentMessage","id":"evidence","text":"fixture-source"}}
+                """));
+        final ObjectNode notification = params("""
+                {"willRetry":false,"turnId":"failed","error":{"codexErrorInfo":"cyberPolicy",
+                 "message":"Policy warning","requestId":"req_test","additionalDetails":"fixture-raw-log"}}
+                """);
+        mapper.notification("error", notification);
+        final ObjectNode completed = params("""
+                {"turn":{"id":"failed","status":"failed","durationMs":12,"completedAt":1700000000,
+                 "error":{"message":"Policy warning","codexErrorInfo":"cyberPolicy"}}}
+                """);
+        mapper.notification("turn/completed", completed);
+        mapper.notification("error", notification);
+        mapper.notification("turn/started", params("{\"turn\":{\"id\":\"next\"}}"));
+        mapper.notification("turn/completed", completed);
+        mapper.notification("turn/completed", params("""
+                {"turn":{"id":"next","status":"completed","durationMs":20}}
+                """));
+        mapper.notification("turn/completed", completed);
+
+        assertThat(blocks(Block.AssistantText.class)).extracting(Block.AssistantText::text)
+                .containsExactly("fixture-source");
+        assertThat(blocks(Block.TurnEnd.class)).extracting(Block.TurnEnd::error).containsExactly(true, false);
+        assertThat(blocks(Block.Note.class).stream().filter(n -> n.kind() == Block.NoteKind.ERROR).toList())
+                .singleElement().satisfies(note -> {
+                    final Block.FailureDiagnostics details = note.diagnostics();
+                    assertThat(details).isNotNull();
+                    assertThat(details.atMillis()).isEqualTo(1_700_000_000_000L);
+                    assertThat(note.text()).isEqualTo(details.text());
+                    assertThat(details.text().lines().toList()).contains(
+                            "Codex error: cyberPolicy", "Model: new-model", "App-server version: 0.172.0",
+                            "Thread ID: " + THREAD, "Turn ID: failed", "Request ID: req_test",
+                            "Warning: Policy warning");
+                    assertThat(details.text()).doesNotContain("fixture-secret", "fixture-source", "fixture-raw-log");
+                });
+    }
+
+    /// Stored errors keep the timestamp and omit unavailable metadata.
+    @Test
+    void aStoredPolicyFailureCopiesOnlyAvailableMetadata() {
+        mapper.notification(CodexMapper.HISTORY_TURN_ENDED, params("""
+                {"threadId":"stored-thread","turn":{"id":"stored","status":"failed","completedAt":1,
+                 "error":{"codexErrorInfo":"cyberPolicy","message":"Stored warning"}}}
+                """));
+
+        assertThat(blocks(Block.Note.class)).singleElement().satisfies(note -> {
+            assertThat(note.diagnostics().text().lines().toList()).containsExactly(
+                    "Codex error: cyberPolicy", "Time (UTC): 1970-01-01T00:00:01Z", "Thread ID: stored-thread",
+                    "Turn ID: stored", "Warning: Stored warning");
+        });
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).isEmpty();
+    }
+
     /// A completed turn with no token report counts one model call; the next turn counts its own calls only.
     @Test
     void aCompletedTurnWithoutATokenReportCountsOneModelCall() {
@@ -339,6 +401,41 @@ class CodexMapperTest {
                 Block.TurnEnd::text).containsExactly(tuple(1_200L, false, "completed"), tuple(0L, true, "quota"));
         assertThat(sink.intents()).isEmpty();
         assertThat(events).isEmpty();
+    }
+
+    /// Codex reports the compacted context in the last usage total, with no input or output tokens.
+    @Test
+    void compactionUpdatesContextBeforeAnotherModelCall() {
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":244069,"outputTokens":233,"totalTokens":244302},
+                  "modelContextWindow":475000}}
+                """));
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":0,"outputTokens":0,"totalTokens":28478},
+                  "modelContextWindow":475000}}
+                """));
+        mapper.notification("item/completed", params("{\"item\":{\"type\":\"contextCompaction\",\"id\":\"cmp-1\"}}"));
+        mapper.notification("turn/completed", params("{\"turn\":{\"status\":\"completed\"}}"));
+
+        assertThat(sink.of(Intent.SessionContext.class))
+                .containsExactly(new Intent.SessionContext("work", 244_069, 475_000));
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).singleElement()
+                .satisfies(end -> {
+                    assertThat(end.contextTokens()).isEqualTo(28_478);
+                    assertThat(end.contextWindow()).isEqualTo(475_000);
+                    assertThat(end.estimated()).isTrue();
+                });
+
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("thread/tokenUsage/updated", params("""
+                {"tokenUsage":{"last":{"inputTokens":20959,"outputTokens":104,"totalTokens":21063}}}
+                """));
+        mapper.notification("turn/completed", params("{\"turn\":{\"status\":\"completed\"}}"));
+        assertThat(sink.of(Intent.SessionTurnEnded.class).getLast()).satisfies(end -> {
+            assertThat(end.contextTokens()).isEqualTo(20_959);
+            assertThat(end.estimated()).isFalse();
+        });
     }
 
     private static ObjectNode params(final String json) {

@@ -63,8 +63,7 @@ public final class TabStrip {
                 + Theme.hex(Theme.tint().body)));
         // the button's own margin, not a style key: FlatLaf finds no "margin" style on a tab and falls back through two
         // caught exceptions at every restyle; an Insets that is no UIResource survives a look and feel update
-        // narrow sides: eight tabs fit the sidebar's 280 px minimum
-        b.setMargin(new Insets(Theme.SPACE_XS, Theme.SPACE_XS, Theme.SPACE_XS, Theme.SPACE_XS));
+        b.setMargin(new Insets(Theme.SPACE_XS, Theme.SPACE_S, Theme.SPACE_XS, Theme.SPACE_S));
         b.setToolTipText(title + ": " + tip);
         b.getAccessibleContext().setAccessibleName(title);
         b.setFocusable(false);

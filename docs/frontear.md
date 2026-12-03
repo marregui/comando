@@ -33,6 +33,14 @@ Know these limits before you start:
 - Only links are on disk: their configuration and their logs. Sessions and retained messages live in memory (§8.3).
 - QoS 2 is not supported (§11).
 
+### Native node in comando
+
+Set the JVM property `comando.frontear.binary` to the absolute path of a built
+[Odin frontear](https://github.com/marregui/frontear) executable to host the node as a child process.
+With the property unset, comando hosts the Java node. Comando manages the child, holds incoming links until its peer
+subscriber is ready, and uses the existing registry, signed controls, pairing files and frontear tab. The same link
+directory can be opened by either implementation after the other has stopped.
+
 ## 2. The components
 
 frontear is eight packages, each one component of a node. This section says what each one is and does. The packages
@@ -130,13 +138,13 @@ How a link carries one message, its order, its retries and its reconnects, is in
 
 Every link has a log of its own, in a folder named by the link's id. The log is a row of segment files; a new segment
 starts at 64 MiB. A message that matches a link's `out` filters is appended at the log's *tail*, and the publisher's
-PUBACK waits until it is forced to disk. The *cursor* marks how far the peer has acknowledged. Once the cursor has
+PUBACK waits until it is forced to disk. The *cursor* marks how far the peer has acknowledged. Once the saved cursor has
 passed a whole segment, the segment is deleted, so the disk is freed while the link runs.
 
 | Piece | What it does |
 |---|---|
-| Force | One thread per log writes the waiting records and forces them to disk. Records that arrive together share one force, and the link's own thread never waits on the disk. |
-| Cursor | Saved in its own small file, which is replaced whole, so a crash leaves the old cursor or the new one. |
+| Force | One thread per log writes the waiting records and forces them to disk. Records that arrive together share one force, and the link's own thread can forward earlier records during that force. |
+| Cursor | Saved in its own small file. A restart can replay deliveries after the last saved cursor. |
 | Trim | Segments wholly below the saved cursor are deleted. |
 | Quota | A log holds at most 1 GiB. An append past it is refused, and the publisher gets `0x97` (§8.4). |
 | Recovery | At start the log checks every record and cuts off a half-written one (§8.6). |

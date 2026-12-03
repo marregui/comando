@@ -1024,6 +1024,21 @@ class ReducerTest {
         assertThat(effects).as("a test's reducer, no threshold: never").containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
     }
 
+    /// A compacted context estimate updates the meter even above the threshold, without starting a checkpoint.
+    @Test
+    void aCompactionEstimateDisplaysWithoutStartingACheckpoint() {
+        reducer = new Reducer(clock, () -> 40);
+        state = States.twoPanels();
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.SessionContext("work", 300_000L, 1_000_000L));
+        apply(new Intent.RunText(P1, SessionSpec.COMPACT_COMMAND, Target.CLAUDE));
+        apply(new Intent.SessionTurnEnded("work", 0, 0, 410_000L, 1_000_000L, false, "", "", true));
+
+        assertThat(state.session("work").orElseThrow().contextTokens()).isEqualTo(410_000L);
+        assertThat(sent("/reflect --auto")).isZero();
+    }
+
     /// One prompt of the user's leads to one automatic checkpoint and one carry-on, with the numbers of the recorded
     /// Claude Code 2.1.296 compaction (`queued-compact-interrupt.jsonl`) in a 200,000-token window at the 10 % minimum:
     /// the compaction ends with Claude Code's own count, 3,812, and the next call reads 31,921. That count re-arms
@@ -2226,22 +2241,45 @@ class ReducerTest {
     /// naming it, and nothing starts; the same from the session's creator, or from the user, starts it.
     @Test
     void aStoppedSessionStartsOnlyForTheUserOrItsCreatorRecord44() {
-        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
         apply(new Intent.RunText(P1, "keep going", Target.CLAUDE, "rogue"));
         assertThat(effects).as("a run from another session").noneMatch(e -> e instanceof Effect.StartClaude);
-        assertThat(state.notice().text()).isEqualTo("rogue did not create session work, which is not running; only the user or its creator starts it "
+        assertThat(state.notice().text()).isEqualTo(
+                "rogue did not create session work, which was stopped; only the user or its creator starts it "
                 + "(record 44)");
         apply(new Intent.SessionCommand("work", "/compact", "rogue"));
         apply(new Intent.Checkpoint("work", "rogue"));
         assertThat(effects).as("a command, the checkpoint").noneMatch(e -> e instanceof Effect.StartClaude);
         assertThat(Reducer.refusal(state, new Intent.SessionCommand("work", "/compact", "rogue"))).as("asked first, as a tool does")
-                .contains("rogue did not create session work, which is not running; only the user or its creator starts it (record 44)");
+                .contains("rogue did not create session work, which was stopped; only the user or its creator "
+                        + "starts it (record 44)");
 
         apply(new Intent.SessionCommand("work", "/compact", "foreman"));
         assertThat(effects).as("its creator").anyMatch(e -> e instanceof Effect.StartClaude);
-        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
         apply(new Intent.RunText(P1, "go on", Target.CLAUDE));
         assertThat(effects).as("the user").anyMatch(e -> e instanceof Effect.StartClaude);
+    }
+
+    /// A session closed because comando quit, or whose process ended on its own, was not stopped: a prompt from a
+    /// session that did not create it starts it (record 44's breaker holds for a stop only); once someone stops it, the
+    /// same prompt is refused until it is started again.
+    @Test
+    void aSessionNobodyStoppedStartsForAnySessionRecord44() {
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
+        final Intent.PromptSession other = new Intent.PromptSession("work", "keep going", "other");
+        assertThat(Reducer.refusal(state, other)).as("closed at launch").isEmpty();
+        apply(other);
+        assertThat(effects).as("closed at launch").anyMatch(e -> e instanceof Effect.StartClaude);
+
+        state = state.withSession(state.session("work").orElseThrow().withStatus(Status.OPEN, ""));
+        apply(new Intent.StopSession("work"));
+        apply(new Intent.SessionExited("work", 0, ""));
+        assertThat(state.session("work").orElseThrow().status()).as("its process ended").isEqualTo(Status.CLOSED);
+        assertThat(Reducer.refusal(state, other)).as("stopped, then exited").get(InstanceOfAssertFactories.STRING)
+                .contains("which was stopped");
+        state = state.withSession(state.session("work").orElseThrow().withStatus(Status.OPEN, ""));
+        assertThat(state.session("work").orElseThrow().stopped()).as("a start lifts the breaker").isFalse();
     }
 
     /// A prompt another session sends (session_send) reaches a stopped session under record 44 too: from a session that
@@ -2249,8 +2287,8 @@ class ReducerTest {
     /// refusal asked first does; the same prompt from its creator, or from the user, starts it.
     @Test
     void aPromptFromAnotherSessionStartsAStoppedSessionOnlyForItsCreatorRecord44() {
-        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
-        final String refused = "rogue did not create session work, which is not running; only the user or its creator "
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
+        final String refused = "rogue did not create session work, which was stopped; only the user or its creator "
                 + "starts it (record 44)";
         final Intent.PromptSession rogue = new Intent.PromptSession("work", "keep going", "rogue");
         assertThat(Reducer.refusal(state, rogue)).as("asked first, as a tool does").contains(refused);
@@ -2264,7 +2302,7 @@ class ReducerTest {
         assertThat(effects).as("its creator").anyMatch(e -> e instanceof Effect.StartClaude)
                 .anySatisfy(e -> assertThat(e).isInstanceOfSatisfying(Effect.SendToClaude.class,
                         c -> assertThat(c.delivered()).isTrue()));
-        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
         assertThat(Reducer.refusal(state, new Intent.PromptSession("work", "go on", ""))).as("the user").isEmpty();
         apply(new Intent.PromptSession("work", "go on", ""));
         assertThat(effects).as("the user").anyMatch(e -> e instanceof Effect.StartClaude);
@@ -2282,7 +2320,7 @@ class ReducerTest {
         final String panel = state.panel(P1).orElseThrow().title();
         assertThat(Reducer.refusal(state, new Intent.SaveSession("", SessionSpec.fresh(panel, "/tmp")))).get(InstanceOfAssertFactories.STRING)
                 .startsWith("A panel called " + panel + " exists");
-        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman"))));
+        state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
         assertThat(Reducer.refusal(state, new Intent.RunText(P1, "SELECT 1", Target.AUTO, "rogue"))).as("SQL").isEmpty();
     }
 
