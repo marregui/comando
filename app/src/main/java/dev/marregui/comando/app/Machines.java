@@ -316,6 +316,11 @@ final class Machines implements MachinesPort {
         return key;
     }
 
+    MachineKey.Storage keyStorage(final String machine) throws IOException {
+        key(machine);
+        return MachineKey.storage(folder);
+    }
+
     /** This machine's file: the one kept, else a new one, written under the lock. */
     MachineFile machine() throws IOException {
         final MachineFile m = readMachine();

@@ -284,8 +284,8 @@ public final class App implements AutoCloseable {
             // writes there; the drain closes first, then the sink, both before the octopus (record 187)
             final PacketSink packets = own(onPeers && machineCdb ? new PacketSink(new CdbWriter(cdb))
                     : PacketSink.off());
-            final LabDrain lab = own(new LabDrain(new FrontearSource(octopus::node), SwingUtilities::invokeLater,
-                    packets));
+            final FrontearSource source = new FrontearSource(octopus::node, octopus::nativeNode);
+            final LabDrain lab = own(new LabDrain(source, SwingUtilities::invokeLater, packets));
             ui.lab(lab);
             mcpTools.lab(lab);
             lab.open();

@@ -78,8 +78,9 @@ public final class MachineKey {
                     + MachinesPort.MACHINE_ID + ']');
         }
         OwnerOnly.folder(dir);
-        final Path keyFile = dir.resolve(KEY_FILE);
-        final Path certificateFile = dir.resolve(CERTIFICATE_FILE);
+        final Storage storage = storage(dir);
+        final Path keyFile = storage.privateKey();
+        final Path certificateFile = storage.certificate();
         if (Files.isRegularFile(keyFile) && Files.isRegularFile(certificateFile)) {
             OwnerOnly.narrow(keyFile);
             OwnerOnly.narrow(certificateFile);
@@ -129,6 +130,10 @@ public final class MachineKey {
         }
     }
 
+    public static Storage storage(final Path dir) {
+        return new Storage(dir.resolve(CERTIFICATE_FILE), dir.resolve(KEY_FILE));
+    }
+
     public String machine() {
         return machine;
     }
@@ -169,5 +174,9 @@ public final class MachineKey {
         verifier.initVerify(pub);
         verifier.update(PROBE);
         return verifier.verify(signer.sign());
+    }
+
+    /** The DER certificate and PKCS#8 private key a managed native node reads from the owner-only folder. */
+    public record Storage(Path certificate, Path privateKey) {
     }
 }
