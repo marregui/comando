@@ -333,11 +333,12 @@ final class ActionTools {
     }
 
     /**
-     * Record 44's circuit breaker, kept: a stopped session is started again by the user or by the session that created
-     * it (directly or through others), never by an unrelated one.
+     * Record 44's circuit breaker, kept: a session someone stopped is started again by the user or by the session that
+     * created it (directly or through others), never by an unrelated one. A session closed because comando quit, or
+     * whose process ended on its own, was not stopped: any session starts it.
      */
     private String startable(final String caller, final AppState s, final SessionState target, final String what, final Intent intent) {
-        if (!s.creators(target.name()).contains(caller)) {
+        if (target.stopped() && !s.creators(target.name()).contains(caller)) {
             return "refused: " + caller + " did not create session " + target.name() + "; only the user or its creator may " + what
                     + " it (record 44: stopping is the user's circuit breaker)";
         }

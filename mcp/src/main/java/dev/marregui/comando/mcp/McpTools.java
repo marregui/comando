@@ -937,11 +937,12 @@ public final class McpTools {
         if (s.session(to).isEmpty()) {
             throw new IllegalArgumentException("no session '" + to + "'; sessions: " + sessionNames(s));
         }
-        if (!s.session(to).orElseThrow().status().isUsable()) {
-            // stopping a session is the user's circuit breaker for sessions that keep prompting each other: another
-            // session never starts it again (record 44)
-            throw new IllegalArgumentException("session " + to + " is not running; "
-                    + "a session another session prompts must be running: the user starts it");
+        final SessionState target = s.session(to).orElseThrow();
+        if (!target.status().isUsable() && target.stopped() && !s.creators(to).contains(session)) {
+            // stopping a session is the circuit breaker for sessions that keep prompting each other: a session that did
+            // not create it never starts it again (record 44); one closed because comando quit was not stopped
+            throw new IllegalArgumentException("session " + to + " was stopped; "
+                    + "only the user or its creator starts it again (record 44)");
         }
         // the prompt goes through the session's own panel, where the reducer puts it (PromptSession); a log panel takes no
         // text, so the user would not see the prompt there

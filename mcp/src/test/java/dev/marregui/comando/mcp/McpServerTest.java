@@ -1203,17 +1203,17 @@ class McpServerTest {
         assertThat(sink.of(Intent.Notify.class)).extracting(Intent.Notify::text).containsExactly(told);
     }
 
-    /// Stopping a session is the user's circuit breaker: a prompt to a stopped session is a tool error saying it is not
-    /// running, and nothing runs.
+    /// Stopping a session is the user's circuit breaker: a prompt to a stopped session is a tool error saying it was
+    /// stopped, and nothing runs.
     @Test
     void aStoppedSessionIsNotStartedByAnotherSessionsPrompt() throws Exception {
         // stopping a session is the user's circuit breaker for sessions that keep prompting each other
         reviewsInPanelTwo();
         final AppState s = state.get();
-        state.set(s.withSession(s.session("reviews").orElseThrow().withStatus(Status.CLOSED, "")));
+        state.set(s.withSession(s.session("reviews").orElseThrow().withStatus(Status.CLOSED, "").withStopped()));
         final JsonNode r = tool("session_send", "{\"session\":\"reviews\",\"text\":\"again\"}");
         assertThat(r.path("isError").asBoolean()).isTrue();
-        assertThat(text(r)).contains("not running");
+        assertThat(text(r)).contains("was stopped");
         assertThat(sink.of(Intent.PromptSession.class)).as("nothing runs, so nothing starts the session").isEmpty();
     }
 

@@ -299,7 +299,8 @@ final class SessionRules {
     static Transition stopSession(final AppState s, final String name) {
         return s.session(name)
                 .filter(x -> x.status().isUsable())
-                .map(x -> new Transition(s.withSession(x.withStatus(Status.CLOSING, "")), List.<Effect>of(new Effect.StopClaude(name))))
+                .map(x -> new Transition(s.withSession(x.withStatus(Status.CLOSING, "").withStopped()),
+                        List.<Effect>of(new Effect.StopClaude(name))))
                 .orElse(Transition.of(s));
     }
 

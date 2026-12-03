@@ -273,13 +273,16 @@ final class TurnRules {
 
     /**
      * Why a prompt from {@code from} must not start {@code session}, which is not running: only the user or one of its
-     * creators starts a session again (record 44); empty when it may.
+     * creators starts a stopped session again (record 44); empty when it may, as for a session closed because comando
+     * quit or whose process ended on its own.
      */
     private static Optional<String> startRefusal(final AppState s, final SessionState session, final String from) {
-        if (from.isEmpty() || session.status().isUsable() || s.creators(session.name()).contains(from)) {
+        if (from.isEmpty() || session.status().isUsable() || !session.stopped()
+                || s.creators(session.name()).contains(from)) {
             return Optional.empty();
         }
-        return Optional.of(from + " did not create session " + session.name() + ", which is not running; only the user or its creator starts it "
+        return Optional.of(from + " did not create session " + session.name()
+                + ", which was stopped; only the user or its creator starts it "
                 + "(record 44)");
     }
 
