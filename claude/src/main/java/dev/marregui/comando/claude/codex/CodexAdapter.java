@@ -349,6 +349,13 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         return "";
     }
 
+    static String watermarkText(final long tokens, final long threshold) {
+        return "Context reached " + tokens / 1000 + "k tokens during this turn, past the checkpoint threshold of "
+                + threshold / 1000 + "k. If this turn is itself a /reflect, ignore this. Otherwise finish the step in "
+                + "progress, start no new work, and end the turn with one line saying where the task stands: comando "
+                + "then runs the automatic checkpoint (/reflect --auto, which asks nothing) and compacts.";
+    }
+
     /**
      * The names of the MCP servers Codex would start in {@code workDir}: those {@code config} and every
      * {@code .codex/config.toml} from {@code workDir} up declare, comando's left out. A file that cannot be read
@@ -1266,13 +1273,6 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                         + ", turn=" + params.path("expectedTurnId").asString("") + ']', error);
             }
         });
-    }
-
-    static String watermarkText(final long tokens, final long threshold) {
-        return "Context reached " + tokens / 1000 + "k tokens during this turn, past the checkpoint threshold of "
-                + threshold / 1000 + "k. If this turn is itself a /reflect, ignore this. Otherwise finish the step in "
-                + "progress, start no new work, and end the turn with one line saying where the task stands: comando "
-                + "then runs the automatic checkpoint (/reflect --auto, which asks nothing) and compacts.";
     }
 
     private void onServerRequest(final Session s, final Run run, final String method, final ObjectNode params) {
