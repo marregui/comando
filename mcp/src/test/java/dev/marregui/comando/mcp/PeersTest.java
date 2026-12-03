@@ -723,18 +723,19 @@ class PeersTest {
         assertThat(b.window.recorded.of(Intent.PromptSession.class)).hasSize(1);
     }
 
-    /// A question naming a session of the peer's that is not running and that the asker did not create is answered at
+    /// A question naming a session of the peer's that someone stopped and that the asker did not create is answered at
     /// once with the reducer's refusal (record 44), well within the asker's wait and the peer's own bound, and nothing
     /// is prompted there.
     @Test
     void aQuestionToAStoppedSessionTheAskerDidNotCreateIsRefusedAtOnce() throws Exception {
         final Node main = node("", Peers.ANSWER_WITHIN);
         final Node b = node("b", Peers.ANSWER_WITHIN);
+        b.window.state.updateAndGet(s -> s.withSession(s.session("work").orElseThrow().withStopped()));
         final McpTools.Outcome out = call(main, "instance_ask",
                 "{\"instance\":\"b\",\"session\":\"work\",\"text\":\"status?\",\"wait_seconds\":10}");
         assertThat(out.error()).as(out.text()).isTrue();
         assertThat(out.text()).startsWith("refused:").contains("session work of comando · b takes no question:",
-                "did not create session work, which is not running; only the user or its creator starts it "
+                "did not create session work, which was stopped; only the user or its creator starts it "
                         + "(record 44)");
         assertThat(b.window.recorded.of(Intent.PromptSession.class)).isEmpty();
     }
@@ -1508,17 +1509,18 @@ class PeersTest {
 
     private static AppState withSession(final AppState s, final SessionSpec spec) {
         final List<SessionState> sessions = new ArrayList<>(s.sessions());
-        sessions.add(SessionState.closed(spec));
+        // stopped: record 44's breaker holds for it, as the questions to it expect
+        sessions.add(SessionState.closed(spec).withStopped());
         final List<PanelState> panels = new ArrayList<>(s.panels());
         // a session comes with its own panel (record 88)
         panels.add(new PanelState(PanelId.random(), spec.name(), "", spec.name()));
         return s.withSessions(sessions).withPanels(panels, s.focused());
     }
 
-    /// Adds the closed session `name` with no panel open for it.
+    /// Adds the stopped session `name` with no panel open for it.
     private static AppState unpaneled(final AppState s, final String name) {
         final List<SessionState> sessions = new ArrayList<>(s.sessions());
-        sessions.add(SessionState.closed(SessionSpec.fresh(name, "/tmp")));
+        sessions.add(SessionState.closed(SessionSpec.fresh(name, "/tmp")).withStopped());
         return s.withSessions(sessions);
     }
 

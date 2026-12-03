@@ -109,6 +109,24 @@ class ActionToolsTest {
         assertThat(call("foreman", "session_stop", "{\"session\":\"users\"}").error()).as("stopping is always allowed").isFalse();
     }
 
+    /// A session closed because comando quit, which nobody stopped, is started, and prompted, by a session that did not
+    /// create it (record 44's breaker holds for a stop only); once stopped, both are refused.
+    @Test
+    void aSessionNobodyStoppedIsStartedAndPromptedByAnySessionRecord44() throws Exception {
+        final McpTools.Outcome start = call("foreman", "session_start", "{\"session\":\"work\"}");
+        assertThat(start.error()).as(start.text()).isFalse();
+        final McpTools.Outcome send = call("foreman", "session_send", "{\"session\":\"work\",\"text\":\"go on\"}");
+        assertThat(send.error()).as(send.text()).isFalse();
+        assertThat(sink.of(Intent.StartSession.class)).extracting(Intent.StartSession::name).containsExactly("work");
+        assertThat(sink.of(Intent.PromptSession.class)).extracting(Intent.PromptSession::session)
+                .containsExactly("work");
+
+        state.set(state.get().withSession(state.get().session("work").orElseThrow().withStopped()));
+        assertThat(call("foreman", "session_start", "{\"session\":\"work\"}").text()).contains("record 44");
+        assertThat(call("foreman", "session_send", "{\"session\":\"work\",\"text\":\"go on\"}").text())
+                .contains("was stopped", "record 44");
+    }
+
     /// `panel_place` answers why the last panel of the main tabs stays there and sends nothing; a panel on the side
     /// goes back to the main tabs.
     @Test
@@ -479,7 +497,8 @@ class ActionToolsTest {
     }
 
     private static SessionState session(final String name, final String createdBy) {
-        return SessionState.closed(SessionSpec.fresh(name, "/tmp").withCreatedBy(createdBy)).withStatus(Status.CLOSED, "");
+        return SessionState.closed(SessionSpec.fresh(name, "/tmp").withCreatedBy(createdBy))
+                .withStatus(Status.CLOSED, "").withStopped();
     }
 
     private static AppState with(final AppState s, final SessionState... more) {
@@ -494,6 +513,7 @@ class ActionToolsTest {
     /// session that did not create it, are refused, and once reduced nothing starts; from its creator they start it.
     @Test
     void anUnrelatedSessionStartsNoStoppedSessionThroughItsPanelOrACommandRecord44() throws Exception {
+        state.set(state.get().withSession(state.get().session("work").orElseThrow().withStopped()));
         final String panel = state.get().panel(States.P1).orElseThrow().title();
         final McpTools.Outcome run = call("users", "panel_run", "{\"panel\":\"" + panel + "\",\"text\":\"keep going\",\"target\":\"claude\"}");
         final McpTools.Outcome command = call("users", "session_command", "{\"session\":\"work\",\"command\":\"/compact\"}");
