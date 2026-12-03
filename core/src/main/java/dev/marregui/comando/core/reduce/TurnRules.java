@@ -510,8 +510,8 @@ final class TurnRules {
                 && found.get().checkpointTurns() > 0 && x.checkpointTurns() == 0
                 && !found.get().checkpointCompacts() && !found.get().checkpointContinues() && !checkpointDone
                 && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable();
-        final boolean automatic = !handCompacts && above && x.checkpointArmed() && !x.carriedOn() && !checkpointDone
-                && !x.checkpointCompacts() && !i.error()
+        final boolean automatic = !i.estimated() && !handCompacts && above && x.checkpointArmed() && !x.carriedOn()
+                && !checkpointDone && !x.checkpointCompacts() && !i.error()
                 && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable() && !x.spec().checkpoint().isBlank();
         next = next.withSession(x);
         if (interrupted) {

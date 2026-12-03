@@ -39,7 +39,9 @@ public final class CodexMapper implements CodexEvents {
     private final Transcript transcript;
     /** Each sub-agent's spawn call id, by the sub-agent's thread id; it outlives the turn that spawned it. */
     private final Map<String, String> agents = new HashMap<>();
-    /** The context size: input tokens of the thread's last model call; 0 until one is reported. */
+    /** Whether the last context size came from an estimate instead of a model call. */
+    private boolean contextEstimated;
+    /** The last context size, or 0 until Codex reports one. */
     private long contextTokens;
     /** The model's context window, as the last token report gave it; 0 when unknown. */
     private long contextWindow;
@@ -81,7 +83,8 @@ public final class CodexMapper implements CodexEvents {
         turnRunning = false;
         transcript.append(new Block.TurnEnd(0, durationMs, turnModelCalls, true, message)
                 .at(System.currentTimeMillis()));
-        sink.dispatch(new Intent.SessionTurnEnded(session, 0, 0, contextTokens, contextWindow, true, message));
+        sink.dispatch(new Intent.SessionTurnEnded(session, 0, 0, contextTokens, contextWindow, true, message, "",
+                contextEstimated));
     }
 
     /**
@@ -123,6 +126,7 @@ public final class CodexMapper implements CodexEvents {
     public void threadStarted(final String threadId, final String model, final String effort) {
         if (!conversation.isEmpty() && !conversation.equals(threadId)) {
             contextTokens = 0; // a new thread (/clear) starts with an empty context
+            contextEstimated = false;
             lastAnswer = "";
             agents.clear();
         }
@@ -380,7 +384,8 @@ public final class CodexMapper implements CodexEvents {
 
     /**
      * A model call's tokens: {@code last} is the call's own, {@code total} the thread's since it started, so a turn's
-     * use is the sum of its calls' and holds across a resume.
+     * use is the sum of its calls' and holds across a resume. A context estimate, such as after compaction, puts
+     * the estimate in {@code last.totalTokens} with zero input and output.
      */
     private void tokenUsage(final JsonNode usage) {
         final JsonNode last = usage.path("last");
@@ -397,7 +402,15 @@ public final class CodexMapper implements CodexEvents {
         }
         if (input > 0) {
             contextTokens = input;
+            contextEstimated = false;
             sink.dispatch(new Intent.SessionContext(session, input, contextWindow));
+        } else if (input == 0 && last.path("outputTokens").asLong(-1) == 0) {
+            final long estimate = last.path("totalTokens").asLong(0);
+            if (estimate > 0) {
+                // Show the estimate at turn end. Only a model call can rearm the checkpoint.
+                contextTokens = estimate;
+                contextEstimated = true;
+            }
         }
     }
 
@@ -417,7 +430,7 @@ public final class CodexMapper implements CodexEvents {
         transcript.append(new Block.TurnEnd(0, durationMs, turns, error, error ? message : status)
                 .at(System.currentTimeMillis()));
         sink.dispatch(new Intent.SessionTurnEnded(session, 0, 0, contextTokens, contextWindow, error, message,
-                error ? "" : lastAnswer, false));
+                error ? "" : lastAnswer, contextEstimated));
         turnMetric(durationMs, error, status);
     }
 
