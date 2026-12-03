@@ -59,7 +59,7 @@ class TabStripTest {
             SwingUtilities.updateComponentTreeUI(strip.component());
             margins[1] = header.getMargin();
         });
-        assertThat(margins).containsExactly(new Insets(4, 4, 4, 4), new Insets(4, 4, 4, 4));
+        assertThat(margins).containsExactly(new Insets(4, 8, 4, 8), new Insets(4, 8, 4, 8));
     }
 
     /// Under a plain theme the frame, kept through a look and feel update, leaves the strip and its tabs at the bounds
