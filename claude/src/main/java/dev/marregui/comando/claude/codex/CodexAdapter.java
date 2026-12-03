@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 
 import dev.marregui.comando.core.files.Mapped;
@@ -35,6 +36,7 @@ import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.core.port.ClaudePort;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.McpGateway;
+import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
@@ -115,6 +117,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final TurnEffortEndpoint deep = new TurnEffortEndpoint(TurnEffortEndpoint.TIMEOUT);
     /** Written by {@link #close}; read by any thread that makes a session and by the strands' starts. */
     private volatile boolean closed;
+    /**
+     * The checkpoint threshold in percent of the context window, as comando's window sets it (record 129). Written
+     * once by the app's start; read on the session strands.
+     */
+    private volatile IntSupplier checkpointPercent = () -> Reflection.DEFAULT_PERCENT;
 
     public CodexAdapter(
             final IntentSink sink,
@@ -143,6 +150,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         this.mapperFactory = mapperFactory;
         this.codexConfig = codexConfig;
         this.ideaConfig = ideaConfig;
+    }
+
+    /**
+     * Reads the checkpoint threshold from {@code percent}: a running turn whose context reaches it is asked once to
+     * end, so the checkpoint runs at the turn's end as the kit's watermark hook makes a Claude session do.
+     */
+    public void checkpointThreshold(final IntSupplier percent) {
+        checkpointPercent = percent;
     }
 
     @Override
@@ -332,6 +347,13 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
         }
         return "";
+    }
+
+    static String watermarkText(final long tokens, final long threshold) {
+        return "Context reached " + tokens / 1000 + "k tokens during this turn, past the checkpoint threshold of "
+                + threshold / 1000 + "k. If this turn is itself a /reflect, ignore this. Otherwise finish the step in "
+                + "progress, start no new work, and end the turn with one line saying where the task stands: comando "
+                + "then runs the automatic checkpoint (/reflect --auto, which asks nothing) and compacts.";
     }
 
     /**
@@ -1230,8 +1252,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         s.events.notification(method, params);
         s.transcript.changed();
         switch (method) {
+            case "thread/tokenUsage/updated" -> watermark(s, run, params.path("tokenUsage"));
             case "turn/started" -> {
                 s.turnRunning = true;
+                s.watermarkSent = false;
                 publishTurn(s, run, params.path("turn").path("id").asString(s.turnId));
                 if (s.interruptAsked && !s.turnId.isEmpty()) {
                     sendInterrupt(s, run);
@@ -1247,6 +1271,31 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 // the mapper alone reads it
             }
         }
+    }
+
+    /**
+     * Steers the running turn to its end once its context reaches the checkpoint threshold: Codex runs no kit hook
+     * that reads the context, and comando's checkpoint waits for the turn's end. A context estimate (no input tokens)
+     * is not a model call and steers nothing.
+     */
+    private void watermark(final Session s, final Run run, final JsonNode usage) {
+        final long tokens = usage.path("last").path("inputTokens").asLong(0);
+        final long window = usage.path("modelContextWindow").asLong(0);
+        final int percent = checkpointPercent.getAsInt();
+        if (s.watermarkSent || !s.turnRunning || s.turnId.isEmpty() || tokens <= 0
+                || !Reflection.above(tokens, window, percent)) {
+            return;
+        }
+        s.watermarkSent = true;
+        final ObjectNode params = Json.object().put("threadId", s.threadId).put("expectedTurnId", s.turnId);
+        final String text = watermarkText(tokens, window * percent / 100);
+        params.putArray("input").add(Json.object().put("type", "text").put("text", text));
+        run.rpc.request("turn/steer", params).whenComplete((reply, error) -> {
+            if (error != null) {
+                LOG.log(System.Logger.Level.WARNING, "cannot steer the turn to its checkpoint [session=" + s.name
+                        + ", turn=" + params.path("expectedTurnId").asString("") + ']', error);
+            }
+        });
     }
 
     private void onServerRequest(final Session s, final Run run, final String method, final ObjectNode params) {
@@ -1414,6 +1463,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         boolean interruptAsked;
         /** The folder the session last ran or was read in; a stored sub-agent thread is read there. */
         String workDir = "";
+        /** The running turn was steered to its end at the checkpoint threshold; one steer per turn. */
+        boolean watermarkSent;
 
         Session(final String name) {
             this.name = name;
