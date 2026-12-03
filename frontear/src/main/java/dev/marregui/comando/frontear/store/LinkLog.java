@@ -44,7 +44,7 @@ import dev.marregui.comando.frontear.watch.Watch;
  * its offset and place in a segment, and returns, writing no file; an ack records the cursor. The round is bounded by
  * {@link LogOptions#maxRoundBytes()}. The forcer, a platform daemon thread named {@code frontear-log-force-<folder>}
  * ({@link LogForcer}; a force blocks in the file system, which would pin a virtual thread's carrier), runs at most
- * {@link LogOptions#forceEvery()} after the first record or ack it has not covered: it takes the round, writes its
+ * {@link LogOptions#forceEvery()} after the first pending append: it takes the round, writes its
  * frames, creating the segments the round starts, forces every segment it wrote, and the folder when it created one,
  * outside every lock, so appends fill the next round meanwhile; completes the appends it covered in offset order;
  * keeps their records for reads until the next round, so a read of what just became durable opens no file; then saves
@@ -53,9 +53,8 @@ import dev.marregui.comando.frontear.watch.Watch;
  * closed, so a link that fell behind reads its backlog without a mapping per read; at most one mapping per retained
  * segment, which {@link #bytes()} and {@link LogOptions#maxBytes()} bound. No write runs on the strand because on APFS
  * a write to a file blocks while a force of the same file runs, so a write there would stall the link for the force,
- * as {@code FrontearBench} under JFR showed on an Apple M2 Max. The save waits while appends taken since the round
- * began wait for their force, at most {@link #CURSOR_EVERY_NANOS} after the last one, so under load the forcer spends
- * its time on appends, not on the cursor's two forces. The futures complete on the forcer, and so do their
+ * as {@code FrontearBench} under JFR showed on an Apple M2 Max. The cursor has its own checkpoint deadline, and an
+ * append can arm an earlier round. The futures complete on the forcer, and so do their
  * dependants: they must hand off, not block. The close stops the forcer by a flag and a wake-up, never an interrupt,
  * which would close a channel mid-force; the forcer's last round writes, forces, completes, and closes the
  * files.</p>
@@ -173,8 +172,9 @@ public final class LinkLog implements AutoCloseable {
     private long hintOffset;
     private long hintPosition;
     private byte[] hintPrevious;
-    // the forcer's alone: when it last tried to save the cursor, from System.nanoTime
-    private long savedAtNanos;
+    // Guarded by lock: when the next append round and cursor save can begin, from System.nanoTime.
+    private long appendDueNanos;
+    private long cursorDueNanos;
 
     private LinkLog(
             final LogFiles files,
@@ -203,8 +203,8 @@ public final class LinkLog implements AutoCloseable {
         }
         this.bytes = retained;
         // written before the forcer starts, which publishes it to that thread
-        this.savedAtNanos = System.nanoTime();
-        this.forcer = new LogForcer(dir.getFileName().toString(), forceEveryNanos, this::flush, this::finish);
+        this.cursorDueNanos = System.nanoTime() + CURSOR_EVERY_NANOS;
+        this.forcer = new LogForcer(dir.getFileName().toString(), this::flush, this::finish);
         this.quotaExceeded = new QuotaExceededException(dir);
     }
 
@@ -325,11 +325,9 @@ public final class LinkLog implements AutoCloseable {
     }
 
     /**
-     * Marks every record at or below {@code offset} done: {@link #cursor()} moves past it at once, the forcer saves
-     * it within {@link LogOptions#forceEvery()} once no append waits for a force, and at most
-     * {@link #CURSOR_EVERY_NANOS} after its last save while appends keep it busy, so it survives a restart, and then
-     * deletes the segments wholly below it. An offset already below the cursor changes nothing; one not durable yet is
-     * refused.
+     * Marks every record at or below {@code offset} done. {@link #cursor()} moves at once. The forcer coalesces
+     * cursor saves on a one-second deadline and saves again at close if needed. Only a saved cursor permits deletion.
+     * An offset already below the cursor changes nothing; one not durable yet is refused.
      */
     public void ack(final long offset) throws IOException {
         synchronized (lock) {
@@ -349,7 +347,7 @@ public final class LinkLog implements AutoCloseable {
             if (!lastRound.isEmpty() && lastRound.getLast().offset < cursor) {
                 lastRound = List.of();
             }
-            scheduleFlush();
+            forcer.armAt(cursorDueNanos);
         }
     }
 
@@ -730,7 +728,8 @@ public final class LinkLog implements AutoCloseable {
     private void scheduleFlush() {
         if (!flushScheduled) {
             flushScheduled = true;
-            forcer.arm();
+            appendDueNanos = System.nanoTime() + forceEveryNanos;
+            forcer.armAt(appendDueNanos);
         }
     }
 
@@ -738,7 +737,6 @@ public final class LinkLog implements AutoCloseable {
     private void flush() {
         final long target;
         final List<Pending> round;
-        final long cursorToSave;
         synchronized (lock) {
             flushScheduled = closed;
             if (failure != null) {
@@ -746,7 +744,6 @@ public final class LinkLog implements AutoCloseable {
             }
             target = tail;
             round = List.copyOf(pending);
-            cursorToSave = acked > saved ? acked : NO_CURSOR;
         }
         if (!round.isEmpty()) {
             final long startedNanos = System.nanoTime();
@@ -759,9 +756,27 @@ public final class LinkLog implements AutoCloseable {
             }
         }
         complete(target, round);
-        if (cursorToSave != NO_CURSOR && cursorDue()) {
-            savedAtNanos = System.nanoTime();
+        final long cursorToSave = cursorForCheckpoint();
+        if (cursorToSave != NO_CURSOR) {
             saveCursor(cursorToSave);
+            synchronized (lock) {
+                armCursor();
+            }
+        }
+    }
+
+    // Take the newest ack after the data force, so a slow append does not consume the next checkpoint interval.
+    private long cursorForCheckpoint() {
+        synchronized (lock) {
+            final long nowNanos = System.nanoTime();
+            final long cursorWaitNanos = nowNanos - cursorDueNanos;
+            final boolean appendFirst = !pending.isEmpty() && nowNanos - appendDueNanos > Math.max(0L, cursorWaitNanos);
+            if (!appendFirst && acked > saved && (closed || cursorWaitNanos >= 0L)) {
+                cursorDueNanos = nowNanos + CURSOR_EVERY_NANOS;
+                return acked;
+            }
+            armCursor();
+            return NO_CURSOR;
         }
     }
 
@@ -774,12 +789,10 @@ public final class LinkLog implements AutoCloseable {
         return n;
     }
 
-    // the forcer's: whether this round saves the cursor. The save's forces would hold back the appends taken since
-    // the snapshot, so it waits for them while it is younger than CURSOR_EVERY_NANOS; they armed the next round, which
-    // decides again. The close's last round always saves
-    private boolean cursorDue() {
-        synchronized (lock) {
-            return closed || pending.isEmpty() || System.nanoTime() - savedAtNanos >= CURSOR_EVERY_NANOS;
+    // Called with lock held. An append round can take the earlier slot, so a dirty cursor rearms its deadline.
+    private void armCursor() {
+        if (!closed && acked > saved) {
+            forcer.armAt(cursorDueNanos);
         }
     }
 

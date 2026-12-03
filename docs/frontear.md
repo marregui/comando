@@ -130,13 +130,13 @@ How a link carries one message, its order, its retries and its reconnects, is in
 
 Every link has a log of its own, in a folder named by the link's id. The log is a row of segment files; a new segment
 starts at 64 MiB. A message that matches a link's `out` filters is appended at the log's *tail*, and the publisher's
-PUBACK waits until it is forced to disk. The *cursor* marks how far the peer has acknowledged. Once the cursor has
+PUBACK waits until it is forced to disk. The *cursor* marks how far the peer has acknowledged. Once the saved cursor has
 passed a whole segment, the segment is deleted, so the disk is freed while the link runs.
 
 | Piece | What it does |
 |---|---|
-| Force | One thread per log writes the waiting records and forces them to disk. Records that arrive together share one force, and the link's own thread never waits on the disk. |
-| Cursor | Saved in its own small file, which is replaced whole, so a crash leaves the old cursor or the new one. |
+| Force | One thread per log writes the waiting records and forces them to disk. Records that arrive together share one force, and the link's own thread can forward earlier records during that force. |
+| Cursor | Saved in its own small file. A restart can replay deliveries after the last saved cursor. |
 | Trim | Segments wholly below the saved cursor are deleted. |
 | Quota | A log holds at most 1 GiB. An append past it is refused, and the publisher gets `0x97` (§8.4). |
 | Recovery | At start the log checks every record and cuts off a half-written one (§8.6). |
