@@ -33,6 +33,14 @@ Know these limits before you start:
 - Only links are on disk: their configuration and their logs. Sessions and retained messages live in memory (§8.3).
 - QoS 2 is not supported (§11).
 
+### Native node in comando
+
+Set the JVM property `comando.frontear.binary` to the absolute path of a built
+[Odin frontear](https://github.com/marregui/frontear) executable to host the node as a child process.
+With the property unset, comando hosts the Java node. Comando manages the child, holds incoming links until its peer
+subscriber is ready, and uses the existing registry, signed controls, pairing files and frontear tab. The same link
+directory can be opened by either implementation after the other has stopped.
+
 ## 2. The components
 
 frontear is eight packages, each one component of a node. This section says what each one is and does. The packages

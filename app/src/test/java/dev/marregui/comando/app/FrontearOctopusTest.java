@@ -33,19 +33,25 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import dev.marregui.comando.app.FrontearOctopus.Entry;
+import dev.marregui.comando.app.lab.FrontearSource;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.json.ObjectNode;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.frontear.NativeFrontear;
 import dev.marregui.comando.frontear.alexander.Signer;
 import dev.marregui.comando.frontear.protocol.MqttClient;
 import dev.marregui.comando.frontear.protocol.MqttException;
 import dev.marregui.comando.frontear.protocol.Names;
 import dev.marregui.comando.frontear.protocol.Packet;
+import dev.marregui.comando.frontear.watch.Published;
 import dev.marregui.comando.mcp.PeerGateway;
 import dev.marregui.comando.mcp.Peers;
 import dev.marregui.comando.testkit.RecordingSink;
@@ -103,6 +109,61 @@ class FrontearOctopusTest {
     void tearDown() {
         // each stops the node it hosts, should a test have failed with one running
         octopuses.forEach(FrontearOctopus::close);
+    }
+
+    /// The hosted native node accepts signed link configuration, routes to a sibling and feeds the regular lab source.
+    @Test
+    @EnabledIfEnvironmentVariable(named = "FRONTEAR_NATIVE_TEST_BINARY", matches = ".+")
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void nativeHostRoutesAndFeedsTheLab() throws Exception {
+        final String property = "comando.frontear.binary";
+        final String prior = System.setProperty(property, System.getenv("FRONTEAR_NATIVE_TEST_BINARY"));
+        try {
+            final FrontearOctopus x = octopus("x", new RecordingSink());
+            final FrontearOctopus y = octopus("y", new RecordingSink());
+            link(x, y);
+            assertThat(x.nativeNode()).isNotNull();
+            assertThat(y.nativeNode()).isNotNull();
+            final FrontearSource lab = new FrontearSource(y::node, y::nativeNode);
+            final long initial = lab.since(0, 100).last();
+            final List<Packet.Publish> replies = new CopyOnWriteArrayList<>();
+            try (final MqttClient source = client(x.mqttPort(), "test-source", new CopyOnWriteArrayList<>());
+                    final MqttClient target = client(y.mqttPort(), "test-target", replies)) {
+                source.connect().get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                target.connect().get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                target.subscribe(INBOX_Y, 1).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                source.publishAcknowledged(new Packet.Publish(INBOX_Y, bytes("from the native host"), 1,
+                        false, false, 0, null, null)).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                await().atMost(WAIT).until(() -> !replies.isEmpty());
+                assertThat(replies.getFirst().payload()).isEqualTo(bytes("from the native host"));
+            }
+            assertThat(lab.snapshot().links()).extracting("id").contains("x");
+            assertThat(lab.since(initial, 100).events()).anyMatch(event ->
+                    event instanceof Published published && published.topic().equals(INBOX_Y));
+            final NativeFrontear previous = y.nativeNode();
+            final int prevPort = y.mqttPort();
+            final long prevGeneration = y.generation();
+            previous.request(Json.object().put("operation", "quit"));
+            await().atMost(WAIT).until(() -> !y.isRunning());
+            assertThat(look(y)).isFalse();
+            await().atMost(WAIT).until(y::isRunning);
+            assertThat(y.generation()).isGreaterThan(prevGeneration);
+            assertThat(y.mqttPort()).isEqualTo(prevPort);
+            assertThat(lab.since(0, 100).restarted()).isTrue();
+            final long restarted = y.generation();
+            try (final MqttClient controlConnection = client(prevPort, "control-y", new CopyOnWriteArrayList<>())) {
+                controlConnection.connect().get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                await().atMost(WAIT).until(() -> !y.isRunning());
+            }
+            start(y);
+            assertThat(y.generation()).isGreaterThan(restarted);
+        } finally {
+            if (prior == null) {
+                System.clearProperty(property);
+            } else {
+                System.setProperty(property, prior);
+            }
+        }
     }
 
     /// The peer link's first look hosts the node without a word before it, on the lowest free port; a second instance

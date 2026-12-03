@@ -65,6 +65,7 @@ import dev.marregui.comando.core.port.MachinesPort;
 import dev.marregui.comando.core.port.ServerSwitch;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.frontear.Frontear;
+import dev.marregui.comando.frontear.NativeFrontear;
 import dev.marregui.comando.frontear.alexander.Signer;
 import dev.marregui.comando.frontear.gateway.InternalSubscriber;
 import dev.marregui.comando.frontear.gateway.RemoteListen;
@@ -275,13 +276,19 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
     /** Whether this instance's node runs. */
     @Override
     public boolean isRunning() {
-        return hosted != null;
+        final Hosted h = hosted;
+        return h != null && h.running();
     }
 
     /** The node this instance runs now, or null; safe from any thread, as it takes no lock. */
     Frontear node() {
         final Hosted h = hosted;
         return h == null ? null : h.node();
+    }
+
+    NativeFrontear nativeNode() {
+        final Hosted h = hosted;
+        return h == null ? null : h.nativeNode;
     }
 
     @Override
@@ -296,7 +303,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
             return doing.isEmpty() ? "busy" : doing;
         }
         final Hosted h = hosted;
-        return h == null ? "stopped" : "running on " + HOST + ':' + h.node().port() + " as node " + slug;
+        return h == null || !h.running() ? "stopped" : "running on " + HOST + ':' + h.port() + " as node " + slug;
     }
 
     /**
@@ -306,10 +313,15 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
      * at launch and the links follow the registry. A start that fails says so once, not at every look.
      */
     boolean runningOrHost() {
-        if (hosted != null) {
+        final Hosted h = hosted;
+        if (h != null && h.running()) {
             if (linking.compareAndSet(false, true)) {
                 final Thread t = errands.start("octopus-links", () -> {
                     try {
+                        if (hosted == h && h.nativeNode != null && !h.linksReleased
+                                && subscribedGeneration == h.generation()) {
+                            releaseNativeLinks(h);
+                        }
                         reconcile();
                     } finally {
                         linking.set(false);
@@ -384,11 +396,11 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         if (up) {
             stoppedByHand = false;
         }
-        final boolean live = hosted != null;
-        if (up && live) {
+        final Hosted current = hosted;
+        if (up && current != null && current.running()) {
             return "frontear already runs";
         }
-        if (!up && !live) {
+        if (!up && current == null) {
             return "frontear is not running";
         }
         if (!busy.compareAndSet(false, true)) {
@@ -430,7 +442,15 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         subscribedGeneration = subscribedAgainst;
         final Hosted h = hosted;
         if (h != null && h.generation() == subscribedAgainst) {
-            h.node().openLinks();
+            if (h.nativeNode == null) {
+                h.node().openLinks();
+            } else {
+                errands.start("octopus-open-native-links", () -> {
+                    if (hosted == h) {
+                        releaseNativeLinks(h);
+                    }
+                });
+            }
         }
     }
 
@@ -442,10 +462,22 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         return generation.get();
     }
 
+    private static void releaseNativeLinks(final Hosted h) {
+        try {
+            h.nativeNode.request(Json.object().put("operation", "releaseLinks"));
+            h.linksReleased = true;
+        } catch (final IOException error) {
+            LOG.log(System.Logger.Level.DEBUG, "native frontear could not release links [port=" + h.port() + ']',
+                    error);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** This instance's node's MQTT port on {@code 127.0.0.1}; before it runs, the lowest port a start may take. */
     int mqttPort() {
         final Hosted h = hosted;
-        return h == null ? base : h.node().port();
+        return h == null ? base : h.port();
     }
 
     /**
@@ -822,6 +854,10 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
 
     /** {@link #flip}'s work, under the registry's lock, its notices added to {@code said}. */
     private void flipHeld(final Boolean want, final boolean onItsOwn, final List<Intent> said) {
+        final Hosted current = hosted;
+        if (Boolean.TRUE.equals(want) && current != null && !current.running()) {
+            stop(said);
+        }
         final boolean up = hosted != null;
         if (want != null && want == up) {
             // what was asked for holds already
@@ -880,25 +916,34 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         }
         // taken before the bind, so no connection to this node reads an earlier one
         final long started = generation.incrementAndGet();
-        final Frontear node;
+        final Hosted h;
         try {
             // link ids are slugs, as node names are, so the node refuses a link aimed at another's port; the others'
             // links wait until this instance's peer link has subscribed here (openLinks), so what they queued for it
             // while it was down finds its subscribers rather than none
-            node = Frontear.start(slug, port, root, Set.of(pair.getPublic()), InstantSource.system(), true, true);
+            final Signer signer = new Signer(pair.getPrivate(), Signer.keyId(pair.getPublic()));
+            final String binary = System.getProperty("comando.frontear.binary", "");
+            if (binary.isBlank()) {
+                h = Hosted.of(Frontear.start(slug, port, root, Set.of(pair.getPublic()), InstantSource.system(),
+                        true, true), signer, slug, started);
+            } else {
+                h = Hosted.of(NativeFrontear.start(Path.of(binary), slug, port, root, root.resolve(PUBLIC_KEY)),
+                        signer, slug, started);
+            }
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return;
         } catch (final IOException | RuntimeException e) {
             say(onItsOwn, Notice.Level.ERROR, "Cannot start frontear [port=" + port + ", root=" + root + ", cause="
                     + e.getMessage() + ']', e, said);
             return;
         }
-        final Hosted h;
         try {
-            h = Hosted.of(node, new Signer(pair.getPrivate(), Signer.keyId(pair.getPublic())), slug, started);
             final Map<String, Entry> next = new TreeMap<>(nodes);
-            next.put(slug, new Entry(node.port(), PID, STARTED, name, owner));
+            next.put(slug, new Entry(h.port(), PID, STARTED, name, owner));
             write(next);
         } catch (final IOException | RuntimeException e) {
-            closeNode(node);
+            closeNode(h);
             say(onItsOwn, Notice.Level.ERROR, "Cannot write the frontear registry [registry=" + registry + ", cause="
                     + e.getMessage() + ']', e, said);
             return;
@@ -906,12 +951,16 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         hosted = h;
         // the peer link may have subscribed here between the bind and now, its openLinks finding no node
         if (subscribedGeneration == started) {
-            node.openLinks();
+            if (h.nativeNode == null) {
+                h.node().openLinks();
+            } else {
+                releaseNativeLinks(h);
+            }
         }
         saidOnItsOwn = "";
-        LOG.log(System.Logger.Level.INFO, "octopus up [node=" + slug + ", port=" + node.port() + ", root=" + root
+        LOG.log(System.Logger.Level.INFO, "octopus up [node=" + slug + ", port=" + h.port() + ", root=" + root
                 + ", key=" + Signer.keyId(pair.getPublic()) + ", asked=" + !onItsOwn + ']');
-        said.add(new Intent.Notify(Notice.Level.INFO, "frontear is up: MQTT " + HOST + ':' + node.port(), false));
+        said.add(new Intent.Notify(Notice.Level.INFO, "frontear is up: MQTT " + HOST + ':' + h.port(), false));
     }
 
     /**
@@ -975,19 +1024,20 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         hosted = null;
         disconnected();
         try {
-            h.node().close();
+            h.close();
         } catch (final RuntimeException ex) {
             said.add(Intent.Notify.logged(LOG, Notice.Level.WARN, "frontear did not close cleanly [cause="
                     + ex.getMessage() + ']', ex));
+            return;
         } finally {
             markDown();
         }
-        LOG.log(System.Logger.Level.INFO, "octopus stopped [node=" + slug + ", port=" + h.node().port() + ']');
+        LOG.log(System.Logger.Level.INFO, "octopus stopped [node=" + slug + ", port=" + h.port() + ']');
         said.add(new Intent.Notify(Notice.Level.INFO, "frontear is down", false));
     }
 
     /** Closes {@code node}, which this instance started and will not keep; a failure is logged. */
-    private static void closeNode(final Frontear node) {
+    private static void closeNode(final Hosted node) {
         try {
             node.close();
         } catch (final RuntimeException e) {
@@ -1161,6 +1211,10 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
      * {@code h}.
      */
     private void listen(final Hosted h, final Remoting r) {
+        if (h.nativeNode != null) {
+            nativeRemote(h, r);
+            return;
+        }
         final Map<String, String> pinned = new HashMap<>();
         r.paired().values().forEach(p -> pinned.put(p.fingerprint(), p.machine()));
         if (!pinned.equals(h.pinned)) {
@@ -1254,6 +1308,38 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         }
     }
 
+    private void nativeRemote(final Hosted h, final Remoting r) {
+        try {
+            String description = "";
+            Path file = null;
+            if (!r.paired().isEmpty()) {
+                final MachineKey.Storage storage = r.of().keyStorage(r.machine());
+                final ObjectNode config = Json.object().put("machine", r.machine()).put("address", r.host())
+                        .put("port", r.port()).put("certificate", storage.certificate().toString())
+                        .put("privateKey", storage.privateKey().toString()).put("der", true);
+                final ArrayNode pins = config.putArray("pins");
+                new TreeMap<>(r.paired()).forEach((machine, paired) -> pins.add(Json.object()
+                        .put("machine", machine).put("fingerprint", paired.fingerprint())));
+                description = Json.write(config);
+                if (!description.equals(h.nativeRemote)) {
+                    file = root.resolve("native-remote.json").toAbsolutePath();
+                    AtomicFiles.write(file, Json.writeBytes(config));
+                }
+            }
+            if (!description.equals(h.nativeRemote)) {
+                h.nativeNode.request(Json.object().put("operation", "remote")
+                        .put("file", file == null ? "" : file.toString()));
+                h.nativeRemote = description;
+                h.listenSaid = "";
+            }
+        } catch (final IOException | RuntimeException error) {
+            sayListen(h, "native frontear remote configuration failed [node=" + slug + ", cause="
+                    + error.getMessage() + ']');
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /**
      * Tells the machines that no border gateway link of this node is connected, as it stops; nothing off the border
      * gateway.
@@ -1301,8 +1387,8 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         final CompletableFuture<JsonNode> reply = new CompletableFuture<>();
         h.replies.put(id, reply);
         try {
-            h.node().gateway().publish(h.signer().sign(Names.CONTROL + slug + '/' + method, Json.writeBytes(body),
-                    h.replyTopic(), id.getBytes(StandardCharsets.UTF_8)), CONTROLLER);
+            h.control(h.signer().sign(Names.CONTROL + slug + '/' + method, Json.writeBytes(body),
+                    h.replyTopic(), id.getBytes(StandardCharsets.UTF_8)), reply);
             final JsonNode r = reply.get(CONTROL_WITHIN.toNanos(), TimeUnit.NANOSECONDS);
             if (!r.path("ok").asBoolean(false)) {
                 throw new IOException("control request refused [node=" + slug + ", method=" + method + ", reason="
@@ -1329,7 +1415,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         hosted = null;
         disconnected();
         try {
-            h.node().close();
+            h.close();
         } finally {
             // under the registry's lock, as a start's write is; one that stays held leaves the entry to go stale
             try {
@@ -1346,7 +1432,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
                         + " [lock=" + lock + ']');
             }
             LOG.log(System.Logger.Level.INFO, "octopus stopped with comando [node=" + slug + ", port="
-                    + h.node().port() + ']');
+                    + h.port() + ']');
         }
     }
 
@@ -1432,6 +1518,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
     private static final class Hosted implements InternalSubscriber {
 
         private final Frontear node;
+        private final NativeFrontear nativeNode;
         private final Signer signer;
         private final String replyTopic;
         private final Map<String, CompletableFuture<JsonNode>> replies = new ConcurrentHashMap<>();
@@ -1442,13 +1529,18 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         /** The paired machines' keys the remote listener trusts; replaced at each reconcile of the border gateway. */
         private final Pins pins = new Pins();
         private final long generation;
+        // The host startup and link-release errands write this. The reconciliation errand reads it.
+        private volatile boolean linksReleased;
+        private String nativeRemote = "";
         private Map<String, String> pinned = Map.of();
         private Map<String, Dial> dials = Map.of();
         private InetSocketAddress listening;
         private String listenSaid = "";
 
-        private Hosted(final Frontear node, final Signer signer, final String slug, final long generation) {
+        private Hosted(final Frontear node, final NativeFrontear nativeNode, final Signer signer, final String slug,
+                final long generation) {
             this.node = node;
+            this.nativeNode = nativeNode;
             this.signer = signer;
             this.generation = generation;
             // under comando's own topics, so alexander answers it; no link's filter covers it; the topic's level
@@ -1458,9 +1550,57 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
 
         /** The node, of start {@code generation}, with its answers' subscriber in place. */
         static Hosted of(final Frontear node, final Signer signer, final String slug, final long generation) {
-            final Hosted h = new Hosted(node, signer, slug, generation);
-            node.gateway().subscribe(CONTROLLER, h.replyTopic, 1, false, h);
-            return h;
+            final Hosted h = new Hosted(node, null, signer, slug, generation);
+            try {
+                node.gateway().subscribe(CONTROLLER, h.replyTopic, 1, false, h);
+                return h;
+            } catch (final RuntimeException | Error failure) {
+                closeNode(h);
+                throw failure;
+            }
+        }
+
+        static Hosted of(final NativeFrontear node, final Signer signer, final String slug, final long generation)
+                throws IOException, InterruptedException {
+            final Hosted h = new Hosted(null, node, signer, slug, generation);
+            try {
+                node.control(h.replyTopic, message -> h.deliver(message, CONTROLLER));
+                return h;
+            } catch (final IOException | InterruptedException | RuntimeException | Error failure) {
+                closeNode(h);
+                throw failure;
+            }
+        }
+
+        int port() {
+            return nativeNode == null ? node.port() : nativeNode.port();
+        }
+
+        boolean running() {
+            return nativeNode == null || nativeNode.running();
+        }
+
+        void close() {
+            if (nativeNode == null) {
+                node.close();
+            } else {
+                nativeNode.close();
+            }
+        }
+
+        void control(final Packet.Publish request, final CompletableFuture<JsonNode> reply) {
+            if (nativeNode == null) {
+                node.gateway().publish(request, CONTROLLER);
+            } else {
+                nativeNode.publish(request).whenComplete((code, failure) -> {
+                    if (failure != null) {
+                        reply.completeExceptionally(failure);
+                    } else if (code >= Packet.FAILURE) {
+                        reply.completeExceptionally(new IOException("native frontear control refused publish [code="
+                                + Packet.hex(code) + ']'));
+                    }
+                });
+            }
         }
 
         Frontear node() {
