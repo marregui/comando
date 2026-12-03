@@ -94,6 +94,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     private final AgentTracker agents =
             new AgentTracker(this::nowMillis, parentOf::get, this::runningChanged, this::repaint);
     private final Consumer<String> links;
+    private final Consumer<String> clipboard;
     private int[] tops = new int[0];
     /** Heights used for positions: exact, or estimated while {@link #estimated}. */
     private int[] heights = new int[0];
@@ -149,7 +150,12 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     private final Finder finder = new Finder(new FindHost());
 
     public TranscriptCanvas(final Consumer<String> links) {
+        this(links, TranscriptCanvas::copyText);
+    }
+
+    TranscriptCanvas(final Consumer<String> links, final Consumer<String> clipboard) {
         this.links = links;
+        this.clipboard = clipboard;
         setFocusable(true);
         setOpaque(false);
         final MouseAdapter mouse = new MouseAdapter() {
@@ -184,7 +190,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             public void actionPerformed(final ActionEvent e) {
                 final String s = selectionText();
                 if (!s.isEmpty()) {
-                    Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(s), null);
+                    clipboard.accept(s);
                 }
             }
         });
@@ -1394,6 +1400,13 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
         final int i = firstAt(e.getY());
         if (i < items.size() && e.getY() >= tops[i] && items.get(i).laidOut()) {
+            final Items.NoteItem note = diagnosticsAt(i, e);
+            if (note != null) {
+                clearSelection();
+                clipboard.accept(note.diagnosticsText());
+                repaint();
+                return;
+            }
             final String link = items.get(i).headerLinkAt(e.getX() - PAD_X, e.getY() - tops[i]);
             if (link != null) {
                 // followed on the double click's release, as a link in text is
@@ -1463,10 +1476,20 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
     }
 
+    private static void copyText(final String text) {
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+    }
+
+    private Items.NoteItem diagnosticsAt(final int index, final MouseEvent e) {
+        return items.get(index) instanceof Items.NoteItem note
+                && note.copyDiagnosticsAt(e.getX() - PAD_X, e.getY() - tops[index]) ? note : null;
+    }
+
     private void moved(final MouseEvent e) {
         final int i = firstAt(e.getY());
         if (i < items.size() && e.getY() >= tops[i] && items.get(i).laidOut()
-                && items.get(i).toggleAt(e.getX() - PAD_X, e.getY() - tops[i]) != null) {
+                && (diagnosticsAt(i, e) != null
+                || items.get(i).toggleAt(e.getX() - PAD_X, e.getY() - tops[i]) != null)) {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             return;
         }

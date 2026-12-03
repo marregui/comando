@@ -26,6 +26,7 @@ public final class CodexMapper implements CodexEvents {
      * ends the turn in the transcript without a turn event or an intent, as the turn ended long ago.
      */
     static final String HISTORY_TURN_ENDED = "comando/historyTurnEnded";
+    private static final String CYBER_POLICY = "cyberPolicy";
     private static final System.Logger LOG = System.getLogger(CodexMapper.class.getName());
     /** A tool's result is clipped where a Claude session's is. */
     private static final int MAX_RESULT_CHARS = 64 * 1024;
@@ -45,6 +46,7 @@ public final class CodexMapper implements CodexEvents {
     private long contextTokens;
     /** The model's context window, as the last token report gave it; 0 when unknown. */
     private long contextWindow;
+    private String completedTurnId = "";
     /** The thread's id: what the session resumes and a metric names. */
     private String conversation = "";
     private String effort = "";
@@ -53,10 +55,14 @@ public final class CodexMapper implements CodexEvents {
     /** Where each turn's {@code turn} event goes (record 110); nothing by default. */
     private Consumer<ObjectNode> metrics = _ -> { };
     private String model = "";
+    // A non-retrying error can arrive before the same turn's terminal event.
+    private ObjectNode pendingPolicyError;
+    private String serverVersion = "";
     /** What the running turn's model calls used, summed from each call's own report. */
     private long turnCachedTokens;
     private long turnCacheWriteTokens;
     private long turnInputTokens;
+    private String turnId = "";
     /** The running turn's model calls: one token report each. */
     private int turnModelCalls;
     private long turnOutputTokens;
@@ -75,6 +81,15 @@ public final class CodexMapper implements CodexEvents {
     public void exited(final String error) {
         endRunningTools();
         items.clear();
+        if (pendingPolicyError != null) {
+            final ObjectNode pending = pendingPolicyError;
+            pendingPolicyError = null;
+            completedTurnId = "";
+            final JsonNode failure = pending.path("error");
+            policyNote(failure.path("message").asString(""), failure.path("requestId").asString(""),
+                    pending.path("threadId").asString(conversation), pending.path("turnId").asString(""),
+                    System.currentTimeMillis(), model, serverVersion);
+        }
         if (!turnRunning && error.isEmpty()) {
             return;
         }
@@ -103,15 +118,15 @@ public final class CodexMapper implements CodexEvents {
     @Override
     public void notification(final String method, final ObjectNode params) {
         switch (method) {
-            case "turn/started" -> turnStarted();
+            case "turn/started" -> turnStarted(params.path("turn").path("id").asString(""));
             case "item/started" -> item(params.path("item"), false);
             case "item/completed" -> item(params.path("item"), true);
             case "item/agentMessage/delta" -> textDelta(params);
             case "item/reasoning/summaryTextDelta" -> thinkingDelta(params);
             case "thread/tokenUsage/updated" -> tokenUsage(params.path("tokenUsage"));
-            case "turn/completed" -> turnCompleted(params.path("turn"));
+            case "turn/completed" -> turnCompleted(params);
             case "error" -> error(params);
-            case HISTORY_TURN_ENDED -> historyTurnEnded(params.path("turn"));
+            case HISTORY_TURN_ENDED -> historyTurnEnded(params);
             default -> LOG.log(System.Logger.Level.DEBUG,
                     "notification ignored [session=" + session + ", method=" + method + ']');
         }
@@ -129,6 +144,8 @@ public final class CodexMapper implements CodexEvents {
             contextEstimated = false;
             lastAnswer = "";
             agents.clear();
+            pendingPolicyError = null;
+            turnId = "";
         }
         conversation = threadId;
         if (!model.equals(this.model)) {
@@ -139,6 +156,16 @@ public final class CodexMapper implements CodexEvents {
         this.effort = effort;
         // the adapter dispatches SessionInit with the thread's folder and policy; this adds what ran
         sink.dispatch(new Intent.SessionRanAt(session, model, effort, true));
+    }
+
+    @Override
+    public void serverVersion(final String version) {
+        serverVersion = version;
+    }
+
+    @Override
+    public void turnModel(final String model) {
+        this.model = model;
     }
 
     /** A sub-agent's name: its path below the root agent, {@code /root/pong} shown as {@code pong}. */
@@ -180,6 +207,15 @@ public final class CodexMapper implements CodexEvents {
         return sb.toString();
     }
 
+    private static boolean isPolicyError(final JsonNode failure) {
+        return CYBER_POLICY.equals(failure.path("codexErrorInfo").asString(""));
+    }
+
+    private static long completedAtMillis(final JsonNode turn, final long fallbackMillis) {
+        final long seconds = turn.path("completedAt").asLong(0);
+        return seconds > 0 && seconds <= Long.MAX_VALUE / 1_000L ? seconds * 1_000L : fallbackMillis;
+    }
+
     private void agentMessage(final String id, final JsonNode item, final boolean completed) {
         final String text = item.path("text").asString("");
         final Integer at = items.get(id);
@@ -214,9 +250,17 @@ public final class CodexMapper implements CodexEvents {
 
     /** An {@code error} notification; one Codex retries leaves the turn running and shows nothing. */
     private void error(final ObjectNode params) {
-        final String message = params.path("error").path("message").asString("");
+        final JsonNode failure = params.path("error");
+        final String message = failure.path("message").asString("");
         if (params.path("willRetry").asBoolean(false)) {
             LOG.log(System.Logger.Level.DEBUG, "error retried [session=" + session + ", message=" + message + ']');
+            return;
+        }
+        final String errorTurnId = params.path("turnId").asString("");
+        if (isPolicyError(failure) && !errorTurnId.isEmpty()) {
+            if (turnRunning && (turnId.isEmpty() || turnId.equals(errorTurnId))) {
+                pendingPolicyError = params;
+            }
             return;
         }
         transcript.append(new Block.Note(Block.NoteKind.ERROR, "Error: " + clip(message, 2_000), ""));
@@ -238,14 +282,22 @@ public final class CodexMapper implements CodexEvents {
     }
 
     /** A stored turn's end: its block, as {@link #turnCompleted} writes it, without the intent or the metric. */
-    private void historyTurnEnded(final JsonNode turn) {
+    private void historyTurnEnded(final ObjectNode params) {
+        final JsonNode turn = params.path("turn");
         final String status = turn.path("status").asString("");
         final boolean error = !status.equals("completed");
-        final String message = error ? turn.path("error").path("message").asString(status) : status;
-        final long completedSeconds = turn.path("completedAt").asLong(0);
+        final JsonNode failure = turn.path("error");
+        final String message = error ? failure.path("message").asString(status) : status;
+        final long atMillis = completedAtMillis(turn, Block.UNKNOWN_TIME);
+        final boolean policy = error && isPolicyError(failure);
+        if (policy) {
+            policyNote(message, failure.path("requestId").asString(""), params.path("threadId").asString(""),
+                    turn.path("id").asString(""), atMillis, "", "");
+        }
         items.clear();
-        transcript.append(new Block.TurnEnd(0, turn.path("durationMs").asLong(0), 1, error, clip(message, 500))
-                .at(completedSeconds > 0 ? completedSeconds * 1_000L : System.currentTimeMillis()));
+        final String summary = policy ? CYBER_POLICY : clip(message, 500);
+        transcript.append(new Block.TurnEnd(0, turn.path("durationMs").asLong(0), 1, error, summary)
+                .at(atMillis == Block.UNKNOWN_TIME && !policy ? System.currentTimeMillis() : atMillis));
     }
 
     private void item(final JsonNode item, final boolean completed) {
@@ -414,24 +466,58 @@ public final class CodexMapper implements CodexEvents {
         }
     }
 
-    private void turnCompleted(final JsonNode turn) {
+    private void turnCompleted(final ObjectNode params) {
+        final JsonNode turn = params.path("turn");
         final String status = turn.path("status").asString("");
         final boolean error = !status.equals("completed");
+        final String completedId = turn.path("id").asString("");
+        if (!completedId.isEmpty() && (!turnRunning || completedId.equals(completedTurnId)
+                || (!turnId.isEmpty() && !turnId.equals(completedId)))) {
+            return;
+        }
+        completedTurnId = completedId;
+        final JsonNode failure = turn.path("error");
+        final ObjectNode pending = pendingPolicyError;
+        pendingPolicyError = null;
+        final JsonNode reported = pending != null && pending.path("turnId").asString("").equals(completedId)
+                ? pending.path("error") : Json.object();
+        final boolean policy = status.equals("failed") && (isPolicyError(failure) || isPolicyError(reported));
+        final long atMillis = completedAtMillis(turn, System.currentTimeMillis());
+        if (policy) {
+            policyNote(failure.path("message").asString(reported.path("message").asString("")),
+                    failure.path("requestId").asString(reported.path("requestId").asString("")),
+                    params.path("threadId").asString(conversation), completedId, atMillis, model, serverVersion);
+        }
         final String message = switch (status) {
             case "completed" -> "";
             case "interrupted" -> "interrupted";
-            default -> clip(turn.path("error").path("message").asString(status.isEmpty() ? "failed" : status), 500);
+            default -> clip(failure.path("message").asString(reported.path("message")
+                    .asString(status.isEmpty() ? "failed" : status)), 500);
         };
         final long durationMs = turn.path("durationMs").asLong(0);
         turnRunning = false;
         items.clear();
         // a completed turn made at least one model call, though no token report came for it
         final int turns = error ? turnModelCalls : Math.max(1, turnModelCalls);
-        transcript.append(new Block.TurnEnd(0, durationMs, turns, error, error ? message : status)
-                .at(System.currentTimeMillis()));
+        final String summary = policy ? CYBER_POLICY : error ? message : status;
+        transcript.append(new Block.TurnEnd(0, durationMs, turns, error, summary).at(atMillis));
         sink.dispatch(new Intent.SessionTurnEnded(session, 0, 0, contextTokens, contextWindow, error, message,
                 error ? "" : lastAnswer, contextEstimated));
         turnMetric(durationMs, error, status);
+    }
+
+    private void policyNote(
+            final String warning,
+            final String requestId,
+            final String threadId,
+            final String turnId,
+            final long atMillis,
+            final String modelName,
+            final String version
+    ) {
+        final Block.FailureDiagnostics diagnostics = new Block.FailureDiagnostics(
+                CYBER_POLICY, atMillis, modelName, version, threadId, turnId, requestId, warning);
+        transcript.append(new Block.Note(Block.NoteKind.ERROR, diagnostics.text(), "", diagnostics));
     }
 
     /**
@@ -460,7 +546,8 @@ public final class CodexMapper implements CodexEvents {
         metrics.accept(m);
     }
 
-    private void turnStarted() {
+    private void turnStarted(final String id) {
+        turnId = id;
         turnRunning = true;
         turnStartedNanos = System.nanoTime();
         turnInputTokens = 0L;

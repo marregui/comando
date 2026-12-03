@@ -470,6 +470,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final CodexEvents events,
             final JsonNode turns,
             final String origin,
+            final String threadId,
             final Consumer<JsonNode> seen
     ) {
         for (final JsonNode turn : turns) {
@@ -481,7 +482,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     events.notification("item/completed", Json.object().set("item", item));
                 }
             }
-            events.notification(CodexMapper.HISTORY_TURN_ENDED, Json.object().set("turn", turn));
+            events.notification(CodexMapper.HISTORY_TURN_ENDED,
+                    Json.object().put("threadId", threadId).set("turn", turn));
         }
     }
 
@@ -697,7 +699,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return; // started meanwhile: the live thread is what the transcript shows
         }
         s.transcript.clear();
-        replay(s.events, result.path("thread").path("turns"), HISTORY_ORIGIN,
+        replay(s.events, result.path("thread").path("turns"), HISTORY_ORIGIN, threadId,
                 item -> child(s, "item/completed", item, false));
         note(s, "Stored Codex thread " + threadId + " loaded; start the session to continue it");
     }
@@ -715,11 +717,21 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final Child known = s.childByThread.get(thread);
         switch (item.path("kind").asString("")) {
             case "started" -> {
-                if (known == null && !thread.isEmpty()) {
-                    final Child c = new Child(s, item.path("id").asString(""), thread, CodexMapper.agentName(item));
+                if (thread.isEmpty()) {
+                    return;
+                }
+                final Child c;
+                if (known == null) {
+                    c = new Child(s, item.path("id").asString(""), thread, CodexMapper.agentName(item));
                     c.live = live;
                     s.children.put(c.callId, c);
                     s.childByThread.put(thread, c);
+                } else {
+                    c = known;
+                }
+                final String model = item.path("model").asString("");
+                if (!model.isEmpty()) {
+                    c.events.turnModel(model);
                 }
             }
             case "completed", "interrupted" -> {
@@ -787,6 +799,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         c.transcript.clear();
         replay(new CodexMapper(s.name, c.transcript, _ -> { }), result.path("thread").path("turns"), "subagent",
+                c.threadId,
                 _ -> { });
         c.transcript.changed();
         sink.dispatch(new Intent.ShowView("", c.title, c.spec(AGENT_STORED), Placement.LOWER));
@@ -968,6 +981,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         sink.dispatch(new Intent.SessionInit(s.name, new SessionInfo(s.threadId, model,
                 result.path("cwd").asString(spec.workDir()), cli, result.path("approvalPolicy").asString("never"),
                 List.of(), effort)));
+        s.events.serverVersion(cli);
         s.events.threadStarted(s.threadId, model, effort);
         s.transcript.changed();
         s.ready = true;
@@ -1121,6 +1135,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         params.putArray("input").add(Json.object().put("type", "text").put("text", prompt));
         params.put("model", s.model);
         params.put("effort", s.effort);
+        s.events.turnModel(s.model);
         run.rpc.request("turn/start", params).whenComplete((result, error) -> s.run(() -> {
             if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
                 return;
@@ -1202,6 +1217,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 child.transcript.changed();
             }
             return; // else a thread the session left by /clear: its late items belong to no transcript
+        }
+        if (method.equals("turn/completed")) {
+            final String completedId = params.path("turn").path("id").asString("");
+            if (!s.turnRunning || (!completedId.isEmpty() && (completedId.equals(s.completedTurnId)
+                    || (!s.turnId.isEmpty() && !completedId.equals(s.turnId))))) {
+                return;
+            }
+            s.completedTurnId = completedId;
         }
         child(s, method, params.path("item"), true);
         s.events.notification(method, params);
@@ -1383,6 +1406,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         /** The thread started: a prompt can become a turn. */
         boolean ready;
         boolean turnRunning;
+        String completedTurnId = "";
         /** The running turn's id; empty until {@code turn/start} answers or {@code turn/started} arrives. */
         String turnId = "";
         long turnSequence;
@@ -1434,6 +1458,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             this.description = description;
             this.transcript = transcripts.of(TranscriptRegistry.subagentKey(s.name, callId));
             this.events = new CodexMapper(s.name, transcript, _ -> { });
+            this.events.serverVersion(s.cli);
         }
 
         ViewSpec.Agent spec(final String state) {
