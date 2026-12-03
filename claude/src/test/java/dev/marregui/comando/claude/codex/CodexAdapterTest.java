@@ -15,6 +15,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.intent.Intent;
@@ -323,6 +325,99 @@ class CodexAdapterTest {
         assertThat(received("thread/name/set")).as("a resumed thread is already written").isEmpty();
     }
 
+    /// Only a turn that needs promotion gets the current run's command, including after a resume.
+    @ParameterizedTest
+    @ValueSource(strings = {"medium", "high", "xhigh", "ultra"})
+    void aResumedTurnUsesItsConfiguredEffort(final String effort) throws IOException {
+        start("", null);
+        Files.createDirectories(kit.resolve("skills/deep"));
+        Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
+                ---
+                name: deep
+                description: Raise effort for Edge work.
+                ---
+                """);
+        adapter.start(new SessionSpec("s", work.toString(), "sol", effort, 0.0, "thr-old", StartMode.RESUME,
+                SessionSpec.DEFAULT_CHECKPOINT, ""));
+        adapter.send("s", "Review the change", "user", "");
+
+        awaitLine("notification turn/completed");
+        final JsonNode turn = received("turn/start").getFirst();
+        assertThat(turn.path("effort").asString()).isEqualTo(effort);
+        final JsonNode guidance = received("thread/inject_items").getFirst();
+        assertThat(guidance.path("threadId").asString()).isEqualTo(turn.path("threadId").asString());
+        final JsonNode message = guidance.path("items").get(0);
+        assertThat(message.path("role").asString()).isEqualTo("developer");
+        final String instructions = message.path("content").get(0).path("text").asString();
+        assertThat(instructions).contains("This turn starts at " + effort + " effort");
+        if ("medium".equals(effort)) {
+            assertThat(instructions).contains("in place of any earlier effort command", "/dev/tcp/127.0.0.1/");
+        } else {
+            assertThat(instructions).contains("proceed without a promotion request").doesNotContain("/dev/tcp/");
+        }
+        assertThat(received("thread/resume").getFirst().path("developerInstructions").asString())
+                .doesNotContain("/dev/tcp/");
+    }
+
+    /// An older server that rejects the effort guidance still starts the turn at its configured effort.
+    @Test
+    void aTurnStartsEvenWhenTheServerCannotInjectGuidance() throws IOException {
+        start("noguidance", null);
+        adapter.start(new SessionSpec("s", work.toString(), "sol", "high", 0.0, "thr-old", StartMode.RESUME,
+                SessionSpec.DEFAULT_CHECKPOINT, ""));
+        adapter.send("s", "Review the change", "user", "");
+
+        awaitLine("notification turn/completed");
+        assertThat(received("thread/inject_items")).hasSize(1);
+        assertThat(received("turn/start").getFirst().path("effort").asString()).isEqualTo("high");
+    }
+
+    /// Interrupt during guidance acknowledgement prevents the server from receiving the prompt.
+    @Test
+    void interruptBeforeGuidanceAcknowledgementDoesNotSubmitThePrompt() throws IOException {
+        start("holdguidance", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        adapter.send("s", "Review the change", "user", "");
+        Awaitility.await().atMost(WAIT).until(() -> !received("thread/inject_items").isEmpty());
+
+        adapter.interrupt("s");
+        Files.createFile(log.resolveSibling(log.getFileName() + ".release-guidance"));
+
+        sink.await(Intent.SessionTurnEnded.class, WAIT);
+        assertThat(received("turn/start")).isEmpty();
+    }
+
+    /// A valid command retained from a medium turn cannot lower a later ultra turn on the same connection.
+    @Test
+    void aStalePromotionCommandCannotLowerTheActiveEffort() throws Exception {
+        start("hold", null);
+        Files.createDirectories(kit.resolve("skills/deep"));
+        Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
+                ---
+                name: deep
+                description: Raise effort for Edge work.
+                ---
+                """);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        adapter.send("s", "First review", "user", "");
+        awaitLine("notification turn/started");
+        final String instructions = received("thread/inject_items").getFirst()
+                .path("items").get(0).path("content").get(0).path("text").asString();
+        final String prefix = "run this command immediately after reading the skill: ";
+        final int first = instructions.indexOf(prefix) + prefix.length();
+        final String oldCommand = instructions.substring(first, instructions.indexOf(" If promotion", first));
+
+        adapter.interrupt("s");
+        adapter.send("s", "/effort ultra", "user", "");
+        adapter.send("s", "Second review", "user", "");
+        Awaitility.await().atMost(WAIT).until(() -> events.lines().stream()
+                .filter("notification turn/started"::equals).count() == 2);
+
+        assertThat(received("turn/start").getLast().path("effort").asString()).isEqualTo("ultra");
+        assertThat(TurnEffortEndpointTest.runCommand(oldCommand)).isZero();
+        assertThat(received("turn/settings/update")).isEmpty();
+    }
+
     /// An imported or copied session forks the thread, so the original's stays as it was, with the same profile.
     @Test
     void anImportedSessionForksItsThread() throws IOException {
@@ -573,7 +668,7 @@ class CodexAdapterTest {
                 .startsWith("Context reached 200k tokens").contains("threshold of 190k");
     }
 
-    /// A context below the threshold steers nothing, and the turn ends on its own.
+    /// A running turn's usage below the threshold sends no steer before the turn is interrupted.
     @Test
     void aTurnBelowTheThresholdIsNotSteered() throws IOException {
         start("watermark", null);
@@ -581,6 +676,7 @@ class CodexAdapterTest {
         adapter.start(SessionSpec.fresh("s", work.toString()));
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.send("s", "work on", "user", "");
+        awaitLine("notification thread/tokenUsage/updated");
         adapter.interrupt("s");
 
         awaitLine("notification turn/completed");

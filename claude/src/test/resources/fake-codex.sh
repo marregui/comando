@@ -1,9 +1,10 @@
 #!/bin/sh
 # Stands in for `codex app-server`: newline JSON-RPC without the jsonrpc field. Appends every line it reads to
 # $FAKE_CODEX_LOG, answers initialize, skills/extraRoots/set, thread/start (thr-1, then thr-2, ...), thread/resume,
-# thread/fork, thread/name/set, turn/start, thread/compact/start (a compaction turn follows, as Codex runs one: its
-# contextCompaction item, the context it estimates after, thread/compacted and its completion) and thread/read (one
-# stored turn: a prompt, a command, an answer); replays two item lines of the real transcript at
+# thread/fork, thread/name/set, thread/inject_items, turn/start, turn/settings/update, thread/compact/start (a
+# compaction turn follows, as Codex runs one: its contextCompaction item, the context it estimates after,
+# thread/compacted and its completion) and thread/read (one stored turn: a prompt, a command, an answer); replays two
+# item lines of the real transcript at
 # $FAKE_CODEX_REPLAY (codex/turn.jsonl) in each turn, then completes it. $FAKE_CODEX_MODE changes that:
 #   request  asks the client for an approval before it completes the turn, which it does on the client's answer
 #   hold     completes the turn only on turn/interrupt
@@ -17,6 +18,8 @@
 #   noread   answers thread/read with an error
 #   watermark reports two model calls of 200000 input tokens in a 475000 window, then completes the turn on
 #            turn/steer or turn/interrupt
+#   noguidance answers thread/inject_items with an error
+#   holdguidance waits for the test to release thread/inject_items
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
 thread=thr-1
@@ -61,6 +64,19 @@ while IFS= read -r line; do
     *'"method":"thread/name/set"'*)
       if [ "$mode" = noname ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"cannot name"}}\n' "$id"
+      else
+        printf '{"id":%s,"result":{}}\n' "$id"
+      fi ;;
+    *'"method":"thread/inject_items"'*)
+      if [ "$mode" = holdguidance ]; then
+        tries=0
+        while [ ! -f "$log.release-guidance" ] && [ "$tries" -lt 500 ]; do
+          sleep 0.01
+          tries=$((tries+1))
+        done
+      fi
+      if [ "$mode" = noguidance ]; then
+        printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
       else
         printf '{"id":%s,"result":{}}\n' "$id"
       fi ;;
@@ -160,6 +176,8 @@ while IFS= read -r line; do
       else
         completed interrupted
       fi ;;
+    *'"method":"turn/settings/update"'*)
+      printf '{"id":%s,"result":{"status":"applied"}}\n' "$id" ;;
     *'"id":"srv-'*)
       completed completed ;;
   esac
