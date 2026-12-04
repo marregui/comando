@@ -522,7 +522,7 @@ Commands without a key, reached from the palette or a menu:
 |---|---|
 | Panels | Rename panel… |
 | Run | Start the shell, Stop the shell, Restart the shell |
-| Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
+| Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Wrap up; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
 | Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone…; Remove…; Start and Stop the machine's cdb; Start and Stop frontear; Machines… |
 | Results | Stop refreshing plots |
 | Files | Configure Sidebar folders (the folders window); Configure kit jobs |

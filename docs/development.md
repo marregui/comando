@@ -109,6 +109,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `CheckpointLockUiTest` | the session locked while its checkpoint runs ([record 130](adr/0130-a-session-locks-while-its-checkpoint-runs.md)) |
 | `SessionBarButtonsUiTest` | the session bar's Reflect, Compact and Clear buttons under a dark and a light theme, each enabled by its predicate ([record 156](adr/0156-one-icon-set-and-a-split-checkpoint.md)) |
 | `SessionCardUiTest` | a session's row shows the tab's card, a connection's row a card of its facts; both painted to `app/build/snapshots/` |
+| `WrapUpPaletteUiTest` | the command palette lists Wrap up and runs the session bar's wrap-up path on the focused session |
 | `SessionsMultiSelectUiTest` | the Sessions tab's multiple selection: ⇧ and ⌘ pick rows without a drag, a right-click in the selection opens the group menu, under a dark and a light theme |
 | `AttentionUiTest` | a turn that ends behind another panel puts its session under To read in the Sessions tab and the work list; a click on the line focuses its panel and the mark goes ([record 136](adr/0136-finished-work-waits-to-be-read.md)) |
 | `WorkListUiTest` | the status bar's work list: a click on the count opens one line per session at work, and a click on a line goes to that session's panel |

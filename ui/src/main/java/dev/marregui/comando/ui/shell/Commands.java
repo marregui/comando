@@ -207,6 +207,9 @@ final class Commands {
         cmd("session.clearConversation", "Clear the conversation", null, () -> focusedSession().ifPresent(x ->
                         deps.intents().dispatch(SessionBar.clearIntent(x))),
                 () -> focusedSession().filter(SessionBar::canClear).isPresent());
+        // the bar's Wrap up itself: the bar keeps the wrap-up under way, which stops the session and closes the panel
+        // once its /clear has taken
+        cmd("session.wrapUp", "Wrap up", null, parts.sessionBar()::wrapUp, parts.sessionBar()::canWrapUp);
         cmd("session.fresh", "Start a new conversation", null, () -> focusedSession().ifPresent(x ->
                         deps.intents().dispatch(new Intent.StartFresh(x.name()))),
                 () -> focusedSession().filter(SessionBar::canStartFresh).isPresent());

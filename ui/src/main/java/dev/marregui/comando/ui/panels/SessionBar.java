@@ -214,16 +214,7 @@ public final class SessionBar {
         reflect.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(reflectIntent(x))));
         compact.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(compactIntent(x))));
         clear.addActionListener(e -> shown().ifPresent(x -> intents.dispatch(clearIntent(x))));
-        wrapUp.addActionListener(e -> shown().ifPresent(x -> {
-            final Intent clearing = clearIntent(x);
-            // a /clear the reducer would refuse never ends, so it never starts a wrap-up
-            if (Reducer.refusal(state, clearing).isPresent()) {
-                return;
-            }
-            wrapping = new WrapUp(x.name(), panel.id(), x.spec().claudeSessionId());
-            clearPanel.accept(panel.id());
-            intents.dispatch(clearing);
-        }));
+        wrapUp.addActionListener(e -> wrapUp());
         // the console style shows the context as a gauge, in the tint: drawn again on another theme while in a window,
         // whose close stops it
         SidebarLook.whileShown(root, () -> {
@@ -250,6 +241,28 @@ public final class SessionBar {
     /** What "New session ‹title›…" opens: the session dialog with the name filled in. */
     public void onNewSession(final Consumer<String> open) {
         newSession = open;
+    }
+
+    /**
+     * Wrap up on the session of the panel rendered last, as its button and the palette do: empties the panel's editor
+     * and sends {@code /clear}; the session stops and the panel closes once the clear has taken.
+     */
+    public void wrapUp() {
+        shown().ifPresent(x -> {
+            final Intent clearing = clearIntent(x);
+            // a /clear the reducer would refuse never ends, so it never starts a wrap-up
+            if (Reducer.refusal(state, clearing).isPresent()) {
+                return;
+            }
+            wrapping = new WrapUp(x.name(), panel.id(), x.spec().claudeSessionId());
+            clearPanel.accept(panel.id());
+            intents.dispatch(clearing);
+        });
+    }
+
+    /** Whether Wrap up can run on the session of the panel rendered last: its button's enablement. */
+    public boolean canWrapUp() {
+        return shown().filter(this::canWrapUp).isPresent();
     }
 
     /** The session of the panel rendered last, if it has one. */
@@ -343,7 +356,12 @@ public final class SessionBar {
         clear.setEnabled(canClear(ss));
         clear.setToolTipText(clearTip(ss));
         wrapUp.setVisible(true);
-        wrapUp.setEnabled(canClear(ss) && (wrapping == null || !wrapping.session().equals(ss.name())));
+        wrapUp.setEnabled(canWrapUp(ss));
+    }
+
+    /** As Clear, and not while a wrap-up of the same session waits for its {@code /clear}. */
+    private boolean canWrapUp(final SessionState ss) {
+        return canClear(ss) && (wrapping == null || !wrapping.session().equals(ss.name()));
     }
 
     /**
