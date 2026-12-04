@@ -79,6 +79,7 @@ final class Menus {
             Map.entry("session.reflect", "checkpoint"),
             Map.entry("session.compact", "compact"),
             Map.entry("session.clearConversation", "clear-conversation"),
+            Map.entry("session.wrapUp", "close"),
             Map.entry("session.fresh", "fresh"),
             Map.entry("session.rewrite", "markdown"),
             Map.entry("session.copyDetails", "copy"),
@@ -218,7 +219,7 @@ final class Menus {
         put(a, "Run", "run", "run.claude", "run.sql", "terminal.run", "run.stop", "tools.gradle", "terminal.start", "terminal.stop", "terminal.restart");
         put(a, "Session", "session.toggle", "session.interrupt", "session.compact", "transcript.clear", "panel.bindSession", "session.dialog",
                 "session.import", "session.checkpointThreshold", "session.reflect", "session.clearConversation",
-                "session.fresh", "session.rewrite", "session.copyDetails",
+                "session.wrapUp", "session.fresh", "session.rewrite", "session.copyDetails",
                 "session.clone", "session.remove");
         for (final TranscriptWidget.Move m : TranscriptWidget.Move.values()) {
             a.put(m.id, "Session");

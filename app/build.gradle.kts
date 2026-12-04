@@ -124,6 +124,7 @@ val uiTestClasses = listOf(
     "CheckpointCompactUiTest",
     "CheckpointLockUiTest",
     "SessionCardUiTest",
+    "WrapUpPaletteUiTest",
     "LinksUiTest",
     "FocusBackUiTest",
     "OutlineUiTest",

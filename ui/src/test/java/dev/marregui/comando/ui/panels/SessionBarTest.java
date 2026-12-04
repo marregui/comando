@@ -134,6 +134,50 @@ class SessionBarTest {
         assertThat(sent).as("a failed clear stops and closes nothing").containsExactly(clear);
     }
 
+    /// The palette's Wrap up runs the button's own: [SessionBar#wrapUp] sends what a click sends and empties the same
+    /// panel, and [SessionBar#canWrapUp] is the button's enablement: on for an idle session, off while its wrap-up
+    /// waits for the clear, off for a panel without a session and while the session's checkpoint runs.
+    @Test
+    void wrapUpAndItsEnablementAreTheButtonsOwn() throws Exception {
+        final SessionState idle = SessionState.closed(SessionSpec.imported("work", "/w", "c1"))
+                .withStatus(Status.OPEN, "");
+        final PanelState own = new PanelState(A, "work", "", "work");
+        final PanelState notes = new PanelState(new PanelId("n"), "notes", "", "");
+        final AppState state = AppState.initial(List.of(own, notes), List.of(), List.of(idle)).withFocused(A);
+        final List<Intent> clicked = new ArrayList<>();
+        final List<Intent> called = new ArrayList<>();
+        final List<PanelId> emptied = new ArrayList<>();
+        final SessionBar[] bar = new SessionBar[2];
+        SwingUtilities.invokeAndWait(() -> {
+            bar[0] = new SessionBar(clicked::add);
+            bar[1] = new SessionBar(called::add);
+            for (final SessionBar b : bar) {
+                b.onClearPanel(emptied::add);
+                b.render(state);
+            }
+        });
+        assertThat(wrapUpOn(bar[1])).as("idle: the method, the button").containsExactly(true, true);
+
+        SwingUtilities.invokeAndWait(() -> {
+            button(bar[0], "Wrap up").doClick();
+            bar[1].wrapUp();
+        });
+        assertThat(called).isEqualTo(clicked)
+                .containsExactly(new Intent.SessionCommand("work", SessionSpec.CLEAR_COMMAND));
+        assertThat(emptied).containsExactly(A, A);
+        SwingUtilities.invokeAndWait(() -> bar[1].render(state));
+        assertThat(wrapUpOn(bar[1])).as("under way").containsExactly(false, false);
+
+        final SessionState locked = idle.withTurns(1, 1L).withCheckpointTurns(1);
+        SwingUtilities.invokeAndWait(() -> {
+            bar[0] = new SessionBar(_ -> { });
+            bar[0].render(state.withFocused(notes.id()));
+        });
+        assertThat(wrapUpOn(bar[0])).as("no session").containsExactly(false, false);
+        SwingUtilities.invokeAndWait(() -> bar[0].render(state.withSession(locked)));
+        assertThat(wrapUpOn(bar[0])).as("its checkpoint runs").containsExactly(false, false);
+    }
+
     /// A session going from idle to three turns busy keeps every always-shown control at the same x, shows its ETA
     /// line, and greys out the new-conversation button while it runs.
     @Test
@@ -540,6 +584,17 @@ class SessionBarTest {
         });
     }
 
+
+    /// [SessionBar#canWrapUp], then whether the Wrap up button is shown and enabled; read on the EDT.
+    private static List<Boolean> wrapUpOn(final SessionBar bar) throws Exception {
+        final List<Boolean> out = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            final AbstractButton b = button(bar, "Wrap up");
+            out.add(bar.canWrapUp());
+            out.add(b.isVisible() && b.isEnabled());
+        });
+        return out;
+    }
 
     /// The gauges under `c` that show: each, and every container up to `c`, visible.
     private static List<Gauge> showing(final Component c) {
