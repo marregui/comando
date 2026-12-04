@@ -15,13 +15,24 @@
 #   nocompact answers thread/compact/start with an error
 #   compacthold starts the compaction turn and completes it only on turn/interrupt; a turn/start meanwhile is refused
 #            as Codex refuses one during a compaction
-#   noread   answers thread/read with an error
+#   noread   reports a missing thread
+#   pages   returns two stored pages in chronological order
+#   repeatedcursor returns the same next cursor on two pages
+#   badlegacy omits the turns array in the legacy response
+#   badcursor returns a non-string cursor
+#   resolvedconfig exposes a server in the app-server's effective configuration
 #   watermark reports two model calls of 200000 input tokens in a 475000 window, then completes the turn on
 #            turn/steer or turn/interrupt
 #   noguidance answers thread/inject_items with an error
 #   holdguidance waits for the test to release thread/inject_items
+#   holdhistory writes its pid to $FAKE_CODEX_LOG.reader-pid on thread/turns/list, then answers it with one complete
+#            page once the test releases it
+#   starts   appends a line to $FAKE_CODEX_LOG.starts as it starts
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
+if [ "$mode" = starts ]; then
+  printf 'started\n' >> "$log.starts"
+fi
 thread=thr-1
 threads=0
 n=0
@@ -50,6 +61,12 @@ while IFS= read -r line; do
         printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
       else
         printf '{"id":%s,"result":{}}\n' "$id"
+      fi ;;
+    *'"method":"config/read"'*)
+      if [ "$mode" = resolvedconfig ]; then
+        printf '{"id":%s,"result":{"config":{"mcp_servers":{"effective":{"enabled":true}}}}}\n' "$id"
+      else
+        printf '{"id":%s,"error":{"code":-32601,"message":"unknown method"}}\n' "$id"
       fi ;;
     *'"method":"thread/start"'*|*'"method":"thread/resume"'*|*'"method":"thread/fork"'*)
       case "$line" in
@@ -145,9 +162,38 @@ while IFS= read -r line; do
           compacted
         fi
       fi ;;
+    *'"method":"thread/turns/list"'*)
+      if [ "$mode" = noread ]; then
+        printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
+      elif [ "$mode" = holdhistory ]; then
+        printf '%s\n' "$$" > "$log.reader-pid.tmp" && mv "$log.reader-pid.tmp" "$log.reader-pid"
+        tries=0
+        while [ ! -f "$log.release-history" ] && [ "$tries" -lt 500 ]; do
+          sleep 0.01
+          tries=$((tries+1))
+        done
+        printf '{"id":%s,"result":{"data":[{"id":"held","items":[]}],"nextCursor":null}}\n' "$id"
+      elif [ "$mode" = badcursor ]; then
+        printf '{"id":%s,"result":{"data":[{"id":"partial","items":[]}],"nextCursor":[]}}\n' "$id"
+      elif [ "$mode" = pages ] || [ "$mode" = repeatedcursor ]; then
+        case "$line" in
+          *'"cursor":"next"'*)
+            next=null
+            [ "$mode" != repeatedcursor ] || next='"next"'
+            printf '{"id":%s,"result":{"data":[{"id":"second","items":[%s]}],"nextCursor":%s}}\n' \
+              "$id" '{"type":"userMessage","content":[{"type":"text","text":"second prompt"}]}' "$next" ;;
+          *)
+            printf '{"id":%s,"result":{"data":[{"id":"first","items":[%s]}],"nextCursor":"next"}}\n' \
+              "$id" '{"type":"userMessage","content":[{"type":"text","text":"first prompt"}]}' ;;
+        esac
+      else
+        printf '{"id":%s,"error":{"code":-32600,"message":"unknown method"}}\n' "$id"
+      fi ;;
     *'"method":"thread/read"'*)
       if [ "$mode" = noread ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
+      elif [ "$mode" = badlegacy ]; then
+        printf '{"id":%s,"result":{"thread":{"id":"thr-old"}}}\n' "$id"
       elif [ "$mode" = spawnread ]; then
         case "$line" in
           *thr-child*)

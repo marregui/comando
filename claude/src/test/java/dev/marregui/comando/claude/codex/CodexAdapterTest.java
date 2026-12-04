@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -431,7 +433,7 @@ class CodexAdapterTest {
         assertThat(params.path("config").path("default_permissions").asString()).isEqualTo("peer");
     }
 
-    /// An execpolicy rule would run a command outside the sandbox, and app-server cannot skip it: no server starts.
+    /// An allow rule would run a command outside the sandbox, and app-server cannot skip it.
     @Test
     void anExecpolicyRuleRefusesTheStart() throws IOException {
         final Path home = Files.createDirectories(tmp.resolve("codex-home"));
@@ -450,6 +452,32 @@ class CodexAdapterTest {
         assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).isEmpty();
     }
 
+    /// Literal restrictive rules can stay in both configuration layers, while an implicit allow prevents launch.
+    @Test
+    void restrictiveExecpolicyRulesAllowTheSessionToStart() throws IOException {
+        final Path home = Files.createDirectories(tmp.resolve("codex-home"));
+        final Path rules = Files.createDirectories(home.resolve("rules")).resolve("default.rules");
+        Files.writeString(rules, """
+                # prefix_rule(pattern=["ignored"], decision="allow")
+                prefix_rule(
+                    justification="changes remote state",
+                    decision="forbidden", # supported inline comment
+                    pattern=["git", ["push", "fetch"]],
+                    match=["git push"],
+                )
+                """);
+        final Path project = Files.createDirectories(work.resolve(".codex/rules")).resolve("project.rules");
+        Files.writeString(project, "prefix_rule(pattern=['echo', '#'], decision='prompt')\n");
+        start("", home.resolve("config.toml"));
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        Files.writeString(project, "prefix_rule(pattern=['echo', 'implicit'])\n");
+        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
+        Files.writeString(project, "prefix_rule(pattern=['echo'], decision='prompt', decision='allow')\n");
+        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
+    }
+
     /// A project's `.codex/config.toml` servers are turned off too.
     @Test
     void aProjectsServersAreTurnedOff() throws IOException {
@@ -462,6 +490,23 @@ class CodexAdapterTest {
         sink.await(Intent.SessionInit.class, WAIT);
         final JsonNode servers = received("thread/start").getFirst().path("config").path("mcp_servers");
         assertThat(servers.path("project_one").path("enabled").asBoolean(true)).isFalse();
+    }
+
+    /// Only servers Codex resolved for this directory get disable overrides.
+    @Test
+    void disableOverridesFollowTheServersReportedByCodex() throws IOException {
+        Files.createDirectories(work.resolve(".codex"));
+        Files.writeString(work.resolve(".codex/config.toml"),
+                "[mcp_servers.unloaded]\ncommand = \"p\"\n");
+        start("resolvedconfig", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        assertThat(received("config/read")).singleElement().satisfies(params ->
+                assertThat(params.path("cwd").asString()).isEqualTo(work.toString()));
+        final JsonNode servers = received("thread/start").getFirst().path("config").path("mcp_servers");
+        assertThat(servers.path("effective").path("enabled").asBoolean(true)).isFalse();
+        assertThat(servers.path("unloaded").isMissingNode()).isTrue();
     }
 
     /// A prompt is shown, then sent as a turn with its preface at the default effort; the server's notifications,
@@ -803,6 +848,7 @@ class CodexAdapterTest {
         adapter.loadHistory(resumed("thr-old"));
 
         awaitLine("note Stored Codex thread thr-old loaded; start the session to continue it");
+        assertThat(received("thread/turns/list")).hasSize(1);
         assertThat(received("thread/read")).singleElement().satisfies(p -> {
             assertThat(p.path("threadId").asString()).isEqualTo("thr-old");
             assertThat(p.path("includeTurns").asBoolean()).isTrue();
@@ -815,6 +861,58 @@ class CodexAdapterTest {
                 "note Stored Codex thread thr-old loaded; start the session to continue it");
         assertThat(received("thread/start")).isEmpty();
         assertThat(sink.intents()).isEmpty();
+    }
+
+    /// Full turn pages are replayed oldest first.
+    @Test
+    void historyReadsAllPagesInOrder() throws IOException {
+        start("pages", null);
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old loaded; start the session to continue it");
+        assertThat(events.lines()).containsSubsequence("prompt first prompt history false",
+                "prompt second prompt history false");
+        assertThat(received("thread/turns/list")).hasSize(2).allSatisfy(params -> {
+            assertThat(params.path("sortDirection").asString()).isEqualTo("asc");
+            assertThat(params.path("itemsView").asString()).isEqualTo("full");
+        });
+        assertThat(received("thread/turns/list").getLast().path("cursor").asString()).isEqualTo("next");
+        assertThat(received("thread/read")).isEmpty();
+    }
+
+    /// A broken cursor sequence fails without replaying partial history or falling back to the legacy RPC.
+    @Test
+    void historyRejectsARepeatedCursor() throws IOException {
+        start("repeatedcursor", null);
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: repeated Codex history cursor [thread=thr-old]");
+        assertThat(events.lines()).noneMatch(line -> line.startsWith("prompt "));
+        assertThat(received("thread/turns/list")).hasSize(2);
+        assertThat(received("thread/read")).isEmpty();
+    }
+
+    /// An incomplete legacy reply leaves the displayed transcript in place.
+    @Test
+    void historyRejectsAMissingLegacyTurnArray() throws IOException {
+        start("badlegacy", null);
+        transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: missing Codex history [thread=thr-old]");
+        assertThat(transcripts.of("s").size()).isEqualTo(1);
+    }
+
+    /// An invalid cursor cannot make a partial history look complete.
+    @Test
+    void historyRejectsAnInvalidCursor() throws IOException {
+        start("badcursor", null);
+        transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
+        adapter.loadHistory(resumed("thr-old"));
+
+        awaitLine("note Stored Codex thread thr-old not loaded: invalid Codex history cursor [thread=thr-old]");
+        assertThat(transcripts.of("s").size()).isEqualTo(1);
+        assertThat(received("thread/read")).isEmpty();
     }
 
     /// A sub-agent's output and policy failure reach its own transcript with the child model and server version.
@@ -904,10 +1002,44 @@ class CodexAdapterTest {
         transcripts.of("s").append(new Block.Note(Block.NoteKind.INFO, "kept", ""));
         adapter.loadHistory(resumed("thr-old"));
 
-        Awaitility.await().atMost(WAIT).until(() -> !received("thread/read").isEmpty());
+        Awaitility.await().atMost(WAIT).until(() -> !received("thread/turns/list").isEmpty());
         Awaitility.await().atMost(WAIT).until(() -> !events.lines().isEmpty());
         assertThat(events.lines()).singleElement().asString().startsWith("note Stored Codex thread thr-old not loaded");
         assertThat(transcripts.of("s").size()).isEqualTo(1);
+    }
+
+    /// A session deleted while its history read waits for a page ends the reading server, though the page arrives
+    /// after the session's strand stopped taking tasks.
+    @Test
+    void aForgottenSessionEndsItsHistoryReader() throws IOException {
+        start("holdhistory", null);
+        adapter.loadHistory(resumed("thr-old"));
+        final Path pidFile = Path.of(log + ".reader-pid");
+        Awaitility.await().atMost(WAIT).until(() -> Files.exists(pidFile));
+        final long pid = Long.parseLong(Mapped.lines(pidFile).getFirst().strip());
+
+        adapter.forget("s");
+        Files.writeString(Path.of(log + ".release-history"), "");
+
+        Awaitility.await().atMost(WAIT)
+                .until(() -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
+
+    /// A history read still queued on the session's strand when the session is deleted starts no server.
+    @Test
+    void aReadQueuedBeforeDeletionStartsNoServer() throws IOException, InterruptedException {
+        start("starts", null);
+        final CountDownLatch gate = new CountDownLatch(1);
+        events.holdNotes(gate);
+        adapter.showSubagent("s", "", "call-9"); // its note holds the strand until the gate opens
+        assertThat(events.awaitHeld()).isTrue();
+        adapter.loadHistory(resumed("thr-old"));
+        adapter.forget("s");
+        gate.countDown();
+
+        final Path starts = Path.of(log + ".starts");
+        // a server the read started marks its start about 0.6 s after the gate opens (measured on a laptop)
+        Awaitility.await().during(Duration.ofSeconds(3)).atMost(WAIT).until(() -> !Files.exists(starts));
     }
 
     /// A running session's history is not read: its transcript is already current.
@@ -954,7 +1086,8 @@ class CodexAdapterTest {
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
-                new CodexSettings(codex.toString(), kit, "Be a peer."), _ -> events, config, tmp.resolve("idea.json"));
+                new CodexSettings(codex.toString(), kit, null, "Be a peer."), _ -> events,
+                config, tmp.resolve("idea.json"));
     }
 
     private void awaitLine(final String line) {
@@ -994,6 +1127,9 @@ class CodexAdapterTest {
     /// The calls the adapter made, one line each.
     private static final class Events implements CodexEvents {
         private final List<String> lines = new CopyOnWriteArrayList<>();
+        private final CountDownLatch held = new CountDownLatch(1);
+        /// Written by the test thread before the call that notes; read by the strand in [#note].
+        private volatile CountDownLatch noteGate;
 
         @Override
         public void prompt(final String text, final String origin, final boolean delivered) {
@@ -1012,12 +1148,33 @@ class CodexAdapterTest {
 
         @Override
         public void note(final String text) {
+            final CountDownLatch gate = noteGate;
+            if (gate != null) {
+                held.countDown();
+                try {
+                    if (!gate.await(WAIT.toSeconds(), TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("note gate not opened [waitSeconds=" + WAIT.toSeconds() + ']');
+                    }
+                } catch (final InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             lines.add("note " + text);
         }
 
         @Override
         public void exited(final String error) {
             lines.add("exited " + error);
+        }
+
+        /// Makes every later note wait, on the thread that notes, until {@code gate} opens.
+        void holdNotes(final CountDownLatch gate) {
+            noteGate = gate;
+        }
+
+        /// Whether a note began waiting on the gate within the test's wait.
+        boolean awaitHeld() throws InterruptedException {
+            return held.await(WAIT.toSeconds(), TimeUnit.SECONDS);
         }
 
         List<String> lines() {

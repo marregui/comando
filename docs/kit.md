@@ -121,6 +121,10 @@ The kit's hooks and tools read these variables. A hook finds the brain through `
 no fixed path to it. A hook that sees `CONTEXT_CHECKPOINT_BY` leaves the checkpoint to comando. A hook that sees
 `COMANDO_CREATED_BY` knows no person is typing, and leaves out what only a person needs.
 
+Codex tools and hooks also receive the instance's kit and data roots. On macOS and Linux, a kit can supply an
+executable launcher that puts its programs on the Codex process's shell path. See
+[Codex sessions](claude-code.md#18-codex-sessions) for how comando runs the session.
+
 One session is an exception. The session named `kit`, working in a root at or inside `~/.claude`, runs on your own
 folder. It is the session that upgrades the kit, so it can replace the kit's files.
 

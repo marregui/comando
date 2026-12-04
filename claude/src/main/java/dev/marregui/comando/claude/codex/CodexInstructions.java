@@ -27,8 +27,8 @@ public final class CodexInstructions {
         return """
                 You are a Codex session inside comando, a peer of its Claude Code sessions, under Miguel's kit.
 
-                - Instructions: read %1$s/CLAUDE.md and follow it as a Claude Code session does; where it \
-                names a Claude Code tool you lack (Agent, Skill, slash commands), use the nearest you have. \
+                - Instructions: start with %1$s/docs/CODEX.md, the Codex entry point for the shared kit. If this older \
+                kit has no Codex entry point, use %1$s/CLAUDE.md and the engine mappings below. \
                 Memory is %2$s/MEMORY (start with MEMORY.md), the knowledge base %2$s/KB.
                 - Rights: those of a Claude Code session. You write the whole disk and reach the network; \
                 the kit's guards check shell commands and native file edits. The kit's rules on commits, pushes, \
