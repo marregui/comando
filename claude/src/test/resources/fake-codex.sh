@@ -25,8 +25,14 @@
 #            turn/steer or turn/interrupt
 #   noguidance answers thread/inject_items with an error
 #   holdguidance waits for the test to release thread/inject_items
+#   holdhistory writes its pid to $FAKE_CODEX_LOG.reader-pid on thread/turns/list, then answers it with one complete
+#            page once the test releases it
+#   starts   appends a line to $FAKE_CODEX_LOG.starts as it starts
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
+if [ "$mode" = starts ]; then
+  printf 'started\n' >> "$log.starts"
+fi
 thread=thr-1
 threads=0
 n=0
@@ -159,6 +165,14 @@ while IFS= read -r line; do
     *'"method":"thread/turns/list"'*)
       if [ "$mode" = noread ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
+      elif [ "$mode" = holdhistory ]; then
+        printf '%s\n' "$$" > "$log.reader-pid.tmp" && mv "$log.reader-pid.tmp" "$log.reader-pid"
+        tries=0
+        while [ ! -f "$log.release-history" ] && [ "$tries" -lt 500 ]; do
+          sleep 0.01
+          tries=$((tries+1))
+        done
+        printf '{"id":%s,"result":{"data":[{"id":"held","items":[]}],"nextCursor":null}}\n' "$id"
       elif [ "$mode" = badcursor ]; then
         printf '{"id":%s,"result":{"data":[{"id":"partial","items":[]}],"nextCursor":[]}}\n' "$id"
       elif [ "$mode" = pages ] || [ "$mode" = repeatedcursor ]; then

@@ -135,8 +135,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     /** Each run's session, from its start to its end; read by {@link #close} after the strands stop. */
     private final Map<Run, String> started = new ConcurrentHashMap<>();
-    /** The servers reading a stored thread, from their start to their close; closed by {@link #close} as well. */
-    private final Set<CodexRpc> readers = ConcurrentHashMap.newKeySet();
+    /**
+     * The servers reading a stored thread, each with the session it reads for, from their start to their close; closed
+     * by {@link #forget} and {@link #close} as well.
+     */
+    private final Map<CodexRpc, Session> readers = new ConcurrentHashMap<>();
     private final TurnEffortEndpoint deep = new TurnEffortEndpoint(TurnEffortEndpoint.TIMEOUT);
     /** Written by {@link #close}; read by any thread that makes a session and by the strands' starts. */
     private volatile boolean closed;
@@ -299,11 +302,19 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         if (s == null) {
             return;
         }
+        // before the cleanup task: a read already queued on the strand must not start a server either
+        s.forgotten = true;
         s.run(() -> {
             final Run run = s.current;
             s.current = null;
             if (run != null) {
                 end(s.name, run);
+            }
+            // a read still waiting for its answer: the strand refuses the answer's task once shut down
+            for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
+                if (readers.remove(rpc, s)) {
+                    rpc.close();
+                }
             }
         });
         s.strand.shutdown();
@@ -333,7 +344,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         for (final Map.Entry<Run, String> e : Map.copyOf(started).entrySet()) {
             end(e.getValue(), e.getKey());
         }
-        for (final CodexRpc rpc : List.copyOf(readers)) {
+        for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
             readers.remove(rpc);
             rpc.close();
         }
@@ -981,7 +992,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
     /**
      * Reads a stored thread with a short-lived {@code codex app-server} of its own (no MCP ticket); {@code then} runs
-     * on the strand with the result or the failure, and the server closes after it.
+     * on the strand with the result or the failure, and the server closes after it, or when the session is forgotten
+     * first. A forgotten session reads nothing: no task would close what it started.
      */
     private void readStored(
             final Session s,
@@ -989,6 +1001,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final String threadId,
             final BiConsumer<JsonNode, Throwable> then
     ) {
+        if (s.forgotten) {
+            return;
+        }
         final CodexRpc rpc;
         try {
             rpc = CodexRpc.start(s.name + "-read", serverCommand(), Path.of(dir), IGNORED);
@@ -996,8 +1011,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             then.accept(null, e);
             return;
         }
-        readers.add(rpc);
-        if (closed && readers.remove(rpc)) {
+        readers.put(rpc, s);
+        if (closed && readers.remove(rpc) != null) {
             rpc.close(); // close() ran between the start and the add: it did not see this reader
             return;
         }
@@ -1012,7 +1027,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     try {
                         then.accept(result, error);
                     } finally {
-                        if (readers.remove(rpc)) {
+                        if (readers.remove(rpc) != null) {
                             rpc.close();
                         }
                     }
@@ -1686,7 +1701,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
     }
 
-    /** Per-session state; every field is confined to the strand. */
+    /** Per-session state; every field but {@link #forgotten} is confined to the strand. */
     private final class Session {
         final String name;
         final Transcript transcript;
@@ -1720,6 +1735,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         String workDir = "";
         /** The running turn was steered to its end at the checkpoint threshold; one steer per turn. */
         boolean watermarkSent;
+        /**
+         * {@link #forget} removed it: a task its strand runs after that starts no reader. The one field not confined to
+         * the strand: written by {@link #forget}'s caller, read on the strand.
+         */
+        volatile boolean forgotten;
 
         Session(final String name) {
             this.name = name;

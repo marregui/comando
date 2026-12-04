@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -1006,6 +1008,40 @@ class CodexAdapterTest {
         assertThat(transcripts.of("s").size()).isEqualTo(1);
     }
 
+    /// A session deleted while its history read waits for a page ends the reading server, though the page arrives
+    /// after the session's strand stopped taking tasks.
+    @Test
+    void aForgottenSessionEndsItsHistoryReader() throws IOException {
+        start("holdhistory", null);
+        adapter.loadHistory(resumed("thr-old"));
+        final Path pidFile = Path.of(log + ".reader-pid");
+        Awaitility.await().atMost(WAIT).until(() -> Files.exists(pidFile));
+        final long pid = Long.parseLong(Mapped.lines(pidFile).getFirst().strip());
+
+        adapter.forget("s");
+        Files.writeString(Path.of(log + ".release-history"), "");
+
+        Awaitility.await().atMost(WAIT)
+                .until(() -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
+    }
+
+    /// A history read still queued on the session's strand when the session is deleted starts no server.
+    @Test
+    void aReadQueuedBeforeDeletionStartsNoServer() throws IOException, InterruptedException {
+        start("starts", null);
+        final CountDownLatch gate = new CountDownLatch(1);
+        events.holdNotes(gate);
+        adapter.showSubagent("s", "", "call-9"); // its note holds the strand until the gate opens
+        assertThat(events.awaitHeld()).isTrue();
+        adapter.loadHistory(resumed("thr-old"));
+        adapter.forget("s");
+        gate.countDown();
+
+        final Path starts = Path.of(log + ".starts");
+        // a server the read started marks its start about 0.6 s after the gate opens (measured on a laptop)
+        Awaitility.await().during(Duration.ofSeconds(3)).atMost(WAIT).until(() -> !Files.exists(starts));
+    }
+
     /// A running session's history is not read: its transcript is already current.
     @Test
     void aRunningSessionReadsNoHistory() throws IOException {
@@ -1091,6 +1127,9 @@ class CodexAdapterTest {
     /// The calls the adapter made, one line each.
     private static final class Events implements CodexEvents {
         private final List<String> lines = new CopyOnWriteArrayList<>();
+        private final CountDownLatch held = new CountDownLatch(1);
+        /// Written by the test thread before the call that notes; read by the strand in [#note].
+        private volatile CountDownLatch noteGate;
 
         @Override
         public void prompt(final String text, final String origin, final boolean delivered) {
@@ -1109,12 +1148,33 @@ class CodexAdapterTest {
 
         @Override
         public void note(final String text) {
+            final CountDownLatch gate = noteGate;
+            if (gate != null) {
+                held.countDown();
+                try {
+                    if (!gate.await(WAIT.toSeconds(), TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("note gate not opened [waitSeconds=" + WAIT.toSeconds() + ']');
+                    }
+                } catch (final InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             lines.add("note " + text);
         }
 
         @Override
         public void exited(final String error) {
             lines.add("exited " + error);
+        }
+
+        /// Makes every later note wait, on the thread that notes, until {@code gate} opens.
+        void holdNotes(final CountDownLatch gate) {
+            noteGate = gate;
+        }
+
+        /// Whether a note began waiting on the gate within the test's wait.
+        boolean awaitHeld() throws InterruptedException {
+            return held.await(WAIT.toSeconds(), TimeUnit.SECONDS);
         }
 
         List<String> lines() {
