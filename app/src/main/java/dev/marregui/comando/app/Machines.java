@@ -308,9 +308,12 @@ final class Machines implements MachinesPort {
         });
     }
 
-    /** This machine's key, loaded or made at the first ask, in {@link #FOLDER}, owner-only. */
+    /**
+     * This machine's key, loaded or made at the first ask, in {@link #FOLDER}, owner-only; loaded again when the
+     * machine file names another id, so its certificate names the id the machine has now.
+     */
     synchronized MachineKey key(final String machine) throws IOException {
-        if (key == null) {
+        if (key == null || !key.machine().equals(machine)) {
             key = MachineKey.loadOrCreate(OwnerOnly.folder(folder), machine);
         }
         return key;

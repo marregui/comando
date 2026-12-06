@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +17,8 @@ import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +35,8 @@ import dev.marregui.comando.frontear.octopus.LinkState;
 import dev.marregui.comando.frontear.protocol.MqttClient;
 import dev.marregui.comando.frontear.protocol.Names;
 import dev.marregui.comando.frontear.protocol.Packet;
+import dev.marregui.comando.frontear.tls.Pins;
+import dev.marregui.comando.frontear.tls.Tls;
 import dev.marregui.comando.mcp.Peers;
 import dev.marregui.comando.testkit.RecordingSink;
 
@@ -51,6 +56,7 @@ import static org.awaitility.Awaitility.await;
 /// - a question published on one machine reaches an instance on the other, its origin the asking machine (disabled
 ///   until the remote listener, the TLS context and the remote gate are in)
 /// - a link to one paired machine takes no other paired machine's certificate
+/// - a machine renamed while it listens restarts its remote listener under the new id
 class FrontearOctopusMachinesTest {
 
     /// Each wait's bound: a start, a connect or a control reply takes well under a second here.
@@ -297,6 +303,54 @@ class FrontearOctopusMachinesTest {
         });
         assertThat(link(mainA, "main@b").connected()).isFalse();
         assertThat(link(mainA, "main@b").sent()).isZero();
+    }
+
+    /// Machine `a`, listening and paired with `b`: its border gateway's remote listener shows `b` a certificate for
+    /// `a`; once `a`'s machine file names `a2`, the next look restarts the listener, which then shows a certificate
+    /// for `a2`, as a native node rebinds when the remote configuration comando gives it names another machine.
+    @Test
+    void aRenamedMachineRestartsItsRemoteListenerUnderTheNewId() throws Exception {
+        final Machines a = machine("a");
+        final Machines b = machine("b");
+        a.listen(LOOPBACK);
+        b.listen(LOOPBACK);
+        a.pair(b.self().token(), Grant.PEER);
+        final FrontearOctopus main = octopus("a-main", MAIN, dir.resolve("a-octopus.json"), freePort(), a);
+        host(main);
+        final Pins trustA = new Pins();
+        trustA.set(Map.of(a.self().fingerprint(), "a"));
+        final SSLContext asB = Tls.context(b.key("b"), trustA);
+        await().atMost(WAIT).pollInterval(POLL).until(() -> {
+            main.reconcile();
+            return "CN=a".equals(listenerSubject(main, asB));
+        });
+
+        final Path file = dir.resolve("a-machine").resolve(Machines.MACHINE_FILE);
+        final JsonNode before = Json.readTree(Files.readString(file));
+        Files.writeString(file, Json.write(Json.object().put("version", Machines.VERSION).put("machine", "a2")
+                .put("host", before.path("host").asString("")).put("port", before.path("port").asInt(0))));
+
+        await().atMost(WAIT).pollInterval(POLL).until(() -> {
+            main.reconcile();
+            return "CN=a2".equals(listenerSubject(main, asB));
+        });
+    }
+
+    /// The subject of the certificate the remote listener of `octopus`'s node shows a client of `context`; empty while
+    /// none listens or the handshake does not finish.
+    private static String listenerSubject(final FrontearOctopus octopus, final SSLContext context) {
+        final int port = octopus.node().gateway().remoteStats().port();
+        if (port == 0) {
+            return "";
+        }
+        try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(LOOPBACK, port)) {
+            socket.setSoTimeout((int) WAIT.toMillis());
+            socket.startHandshake();
+            return ((X509Certificate) socket.getSession().getPeerCertificates()[0]).getSubjectX500Principal()
+                    .getName();
+        } catch (final IOException _) {
+            return "";
+        }
     }
 
     /// Link `id` of `octopus`'s node as the node holds it now; a link not there yet reads as down with no reason.

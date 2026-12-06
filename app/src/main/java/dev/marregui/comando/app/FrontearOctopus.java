@@ -1207,8 +1207,8 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
      * Brings the border gateway's remote listener in line with {@code r}: the paired machines' keys pinned, a remote
      * connection whose key is no longer pinned ended, each link to a paired machine given its TLS context
      * ({@link #dialWith}), and the listener on {@code r}'s address while a machine is paired, none otherwise; a changed
-     * address restarts it. A start that fails is tried again at the next look and said once until it changes; under
-     * {@code h}.
+     * address or machine id restarts it, so it speaks for, and shows the certificate of, the id the machine has now. A
+     * start that fails is tried again at the next look and said once until it changes; under {@code h}.
      */
     private void listen(final Hosted h, final Remoting r) {
         if (h.nativeNode != null) {
@@ -1235,13 +1235,15 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
                     + ", host=" + r.host() + ']');
             return;
         }
-        if (Objects.equals(want, h.listening)) {
+        if (Objects.equals(want, h.listening) && r.machine().equals(h.listeningMachine)) {
             return;
         }
         if (h.listening != null) {
             h.node().closeRemote();
-            LOG.log(System.Logger.Level.INFO, "remote listener stopped [node=" + slug + ", bind=" + h.listening + ']');
+            LOG.log(System.Logger.Level.INFO, "remote listener stopped [node=" + slug + ", bind=" + h.listening
+                    + ", machine=" + h.listeningMachine + ']');
             h.listening = null;
+            h.listeningMachine = "";
         }
         if (want == null) {
             return;
@@ -1251,6 +1253,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
             final int bound = h.node().listenRemote(new RemoteListen(want, ssl, h.pins::machineOf, r.machine(),
                     REMOTE_CONNECTIONS, HANDSHAKE_WITHIN));
             h.listening = want;
+            h.listeningMachine = r.machine();
             h.listenSaid = "";
             LOG.log(System.Logger.Level.INFO, "remote listener up [node=" + slug + ", machine=" + r.machine()
                     + ", bind=" + want + ", port=" + bound + ", paired=" + r.paired().size() + ']');
@@ -1509,11 +1512,11 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
 
     /**
      * The node this instance hosts, the start it came from, the signer of its control requests and the answers they
-     * wait for. {@link #specs}, {@link #up}, {@link #started}, {@link #pinned}, {@link #dials}, {@link #listening}
-     * and {@link #listenSaid} are guarded by the instance: the links put, whether each was connected and the start its
-     * peer's entry named, at the last read; the fingerprints pinned and the links to paired machines' TLS contexts,
-     * by machine, as last given; and the border gateway's remote listener's address, null while none runs, and its last
-     * failure said.
+     * wait for. {@link #specs}, {@link #up}, {@link #started}, {@link #pinned}, {@link #dials}, {@link #listening},
+     * {@link #listeningMachine} and {@link #listenSaid} are guarded by the instance: the links put, whether each was
+     * connected and the start its peer's entry named, at the last read; the fingerprints pinned and the links to paired
+     * machines' TLS contexts, by machine, as last given; and the border gateway's remote listener's address, null while
+     * none runs, the machine id it speaks for, empty while none runs, and its last failure said.
      */
     private static final class Hosted implements InternalSubscriber {
 
@@ -1535,6 +1538,7 @@ final class FrontearOctopus implements ServerToggle, ServerSwitch, AutoCloseable
         private Map<String, String> pinned = Map.of();
         private Map<String, Dial> dials = Map.of();
         private InetSocketAddress listening;
+        private String listeningMachine = "";
         private String listenSaid = "";
 
         private Hosted(final Frontear node, final NativeFrontear nativeNode, final Signer signer, final String slug,
