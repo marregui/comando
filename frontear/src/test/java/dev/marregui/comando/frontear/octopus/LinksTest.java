@@ -604,6 +604,21 @@ class LinksTest {
         assertThat(new LinkOptions(1, MqttClient.QUEUE_MAX).windowMax()).isEqualTo(MqttClient.QUEUE_MAX);
     }
 
+    /// A host holding U+0000 or a lone surrogate, or a filter holding a lone surrogate, is refused before the link
+    /// is written or started: neither has a UTF-8 form for the link file or the wire.
+    @Test
+    void aHostOrFilterWithoutAUtf8FormIsRefused() throws IOException {
+        try (Gateway a = gateway(0); Links links = new Links(a, "A", dir, LOG)) {
+            for (final String host : List.of("h\u0000", "h\uD800")) {
+                assertThatThrownBy(() -> links.put(new LinkSpec("ab", host, 1, Set.of("t/#"), Set.of(), 4)))
+                        .isInstanceOf(IllegalArgumentException.class);
+            }
+            assertThatThrownBy(() -> links.put(new LinkSpec("ab", HOST, 1, Set.of("t/\uD800"), Set.of(), 4)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(dir.resolve("ab")).doesNotExist();
+        }
+    }
+
     /// A link removed while its strand is busy past the close's wait (a slow disk write stands in): a QoS 1 message
     /// still waiting for the strand is answered 0x8B at once, the busy task is not interrupted, and the strand's last
     /// task closes the log once the busy one returns.

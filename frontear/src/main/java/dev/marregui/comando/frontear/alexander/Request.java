@@ -1,5 +1,6 @@
 package dev.marregui.comando.frontear.alexander;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -70,7 +71,11 @@ sealed interface Request {
         if (!value.isString() || value.stringValue().isEmpty()) {
             throw new Invalid(Refusal.BAD_REQUEST, "property is not a non-empty string [name=" + name + ']');
         }
-        return value.stringValue();
+        final String text = value.stringValue();
+        if (text.indexOf('\u0000') >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(text)) {
+            throw new Invalid(Refusal.BAD_REQUEST, "property is not UTF-8 text [name=" + name + ']');
+        }
+        return text;
     }
 
     private static int integer(final JsonNode body, final String name) throws Invalid {
@@ -114,11 +119,15 @@ sealed interface Request {
             if (!element.isString()) {
                 throw new Invalid(Refusal.BAD_REQUEST, "filter is not a string [name=" + name + ']');
             }
+            final String filter = element.stringValue();
+            if (!StandardCharsets.UTF_8.newEncoder().canEncode(filter)) {
+                throw new Invalid(Refusal.BAD_REQUEST, "filter is not UTF-8 text [name=" + name + ']');
+            }
             try {
-                filters.add(new Packet.Subscription(element.stringValue(), 0).filter());
+                filters.add(new Packet.Subscription(filter, 0).filter());
             } catch (final IllegalArgumentException _) {
                 throw new Invalid(Refusal.BAD_REQUEST, "not a topic filter [name=" + name + ", filter="
-                        + element.stringValue() + ']');
+                        + filter + ']');
             }
         }
         return Set.copyOf(filters);

@@ -2,6 +2,7 @@ package dev.marregui.comando.frontear.octopus;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.InstantSource;
@@ -318,8 +319,12 @@ public final class Links implements Octopus, AutoCloseable {
     private static void check(final LinkSpec spec) {
         final String id = spec.id();
         checkId(id);
-        if (spec.host().isBlank()) {
+        final String host = spec.host();
+        if (host.isBlank()) {
             throw new IllegalArgumentException("link host empty [link=" + id + ']');
+        }
+        if (host.indexOf('\u0000') >= 0 || !StandardCharsets.UTF_8.newEncoder().canEncode(host)) {
+            throw new IllegalArgumentException("link host is not UTF-8 text [link=" + id + ']');
         }
         if (spec.port() < 1 || spec.port() > MAX_PORT) {
             throw new IllegalArgumentException("link port out of range [link=" + id + ", port=" + spec.port() + ']');
@@ -340,6 +345,9 @@ public final class Links implements Octopus, AutoCloseable {
 
     private static void checkFilters(final String id, final Set<String> filters) {
         for (final String f : filters) {
+            if (!StandardCharsets.UTF_8.newEncoder().canEncode(f)) {
+                throw new IllegalArgumentException("link filter is not UTF-8 text [link=" + id + ']');
+            }
             if (!Topics.validFilter(f)) {
                 throw new IllegalArgumentException("link filter not valid [link=" + id + ", filter=" + f + ']');
             }

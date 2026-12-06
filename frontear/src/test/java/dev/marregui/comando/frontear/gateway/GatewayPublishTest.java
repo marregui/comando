@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.marregui.comando.core.loop.ExecutorStop;
 import dev.marregui.comando.frontear.protocol.Packet;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -255,6 +256,73 @@ class GatewayPublishTest {
                 c.send(RawClient.qos1("slow", "m").withPacketId(i));
             }
             assertThat(c.untilClosed()).containsExactly(new Packet.Disconnect(Packet.RECEIVE_MAXIMUM_EXCEEDED, null));
+        }
+    }
+
+    /// Reusing an outstanding id is refused immediately without routing the second publish; the id is free after ACK.
+    @Test
+    void anOutstandingPublishIdCannotBeReused() throws IOException {
+        final List<CompletableFuture<Integer>> held = new CopyOnWriteArrayList<>();
+        test.gateway.subscribe("held", "slow", 1, false, (m, o) -> hold(held));
+        try (RawClient publisher = RawClient.connected(test.port(), "publisher");
+                RawClient subscriber = RawClient.connected(test.port(), "subscriber")) {
+            subscriber.subscribe(new Packet.Subscription("duplicate", 0));
+            publisher.send(RawClient.qos1("slow", "first"));
+            publisher.send(RawClient.qos1("duplicate", "second"));
+            assertThat(publisher.ping()).containsExactly(new Packet.PubAck(1, Packet.PACKET_ID_IN_USE, null));
+            assertThat(subscriber.ping()).isEmpty();
+            held.getFirst().complete(Packet.SUCCESS);
+            assertThat(publisher.read(Packet.PubAck.class)).isEqualTo(new Packet.PubAck(1, Packet.SUCCESS, null));
+            assertThat(publisher.publish(RawClient.qos1("duplicate", "third"))).isEqualTo(Packet.SUCCESS);
+            assertThat(subscriber.ping()).singleElement().isInstanceOfSatisfying(Packet.Publish.class,
+                    message -> assertThat(message.payload()).isEqualTo("third".getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    /// Closing the gateway while an accepted QoS 1 publish is still held sends its PUBACK before DISCONNECT 0x8B: the
+    /// close waits for the receipt, which is released only once the close has begun.
+    @Test
+    void closeSendsAHeldPublishesPubAckBeforeItsDisconnect() throws Exception {
+        final List<CompletableFuture<Integer>> held = new CopyOnWriteArrayList<>();
+        test.gateway.subscribe("held", "slow", 1, false, (m, o) -> hold(held));
+        try (RawClient publisher = RawClient.connected(test.port(), "publisher")) {
+            publisher.send(RawClient.qos1("slow", "first"));
+            await().atMost(TestGateway.WAIT).until(() -> held.size() == 1);
+            final Thread closing = Thread.ofVirtual().name("gateway-publish-test-close").start(test.gateway::close);
+            try {
+                await().atMost(TestGateway.WAIT).until(test.gateway::closing);
+                assertThat(closing.isAlive()).isTrue();
+                held.getFirst().complete(Packet.SUCCESS);
+                assertThat(publisher.untilClosed()).containsExactly(new Packet.PubAck(1, Packet.SUCCESS, null),
+                        new Packet.Disconnect(Packet.SERVER_SHUTTING_DOWN, null));
+            } finally {
+                held.getFirst().complete(Packet.SUCCESS);
+                assertThat(closing.join(TestGateway.WAIT)).isTrue();
+            }
+        }
+    }
+
+    /// A receipt that never settles holds the close for the shutdown bound, two seconds, and no longer: the client
+    /// then gets DISCONNECT 0x8B with no PUBACK, and the close returns.
+    @Test
+    void closeStopsWaitingForAReceiptThatNeverSettles() throws Exception {
+        final List<CompletableFuture<Integer>> held = new CopyOnWriteArrayList<>();
+        test.gateway.subscribe("held", "slow", 1, false, (m, o) -> hold(held));
+        try (RawClient publisher = RawClient.connected(test.port(), "publisher")) {
+            publisher.send(RawClient.qos1("slow", "first"));
+            await().atMost(TestGateway.WAIT).until(() -> held.size() == 1);
+            final long started = System.nanoTime();
+            final Thread closing = Thread.ofVirtual().name("gateway-publish-test-close").start(test.gateway::close);
+            try {
+                assertThat(publisher.untilClosed())
+                        .containsExactly(new Packet.Disconnect(Packet.SERVER_SHUTTING_DOWN, null));
+                assertThat(closing.join(TestGateway.WAIT)).isTrue();
+                assertThat(Duration.ofNanos(System.nanoTime() - started))
+                        .isBetween(ExecutorStop.WAIT.minusMillis(100), TestGateway.WAIT);
+            } finally {
+                held.getFirst().complete(Packet.SUCCESS);
+                assertThat(closing.join(TestGateway.WAIT)).isTrue();
+            }
         }
     }
 

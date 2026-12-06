@@ -17,10 +17,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
@@ -496,8 +498,8 @@ public final class Gateway implements AutoCloseable {
     }
 
     /**
-     * Sends DISCONNECT 0x8B to every connected client, closes every connection and stops the gateway's threads; no
-     * will and no presence is published. Every later call does nothing.
+     * Stops admission and lets accepted publishes settle within the shutdown bound, then sends DISCONNECT 0x8B and
+     * closes the connections. No will or presence is published. Every later call does nothing.
      */
     @Override
     public void close() {
@@ -523,6 +525,9 @@ public final class Gateway implements AutoCloseable {
         // will be refused, so the DISCONNECT goes exactly to the clients that were told they are connected
         synchronized (sessionsLock) {
             all = List.copyOf(connections);
+        }
+        drainPublishes(all);
+        synchronized (sessionsLock) {
             for (final Connection c : all) {
                 c.end(Connection.End.SHUTDOWN, c.clientId() == null ? Connection.NO_DISCONNECT
                         : Packet.SERVER_SHUTTING_DOWN);
@@ -533,6 +538,10 @@ public final class Gateway implements AutoCloseable {
         ExecutorStop.now(owner, publisher);
         connections.clear();
         LOG.log(System.Logger.Level.INFO, "gateway closed [port=" + port + ", connections=" + all.size() + ']');
+    }
+
+    boolean closing() {
+        return closed.get();
     }
 
     GatewayOptions options() {
@@ -865,6 +874,21 @@ public final class Gateway implements AutoCloseable {
         refusedRemote.flush();
     }
 
+    /** Waits for queued PUBACKs across all connections within one bound, before queuing their DISCONNECTs. */
+    private void drainPublishes(final List<Connection> all) {
+        final CompletableFuture<?>[] receipts = all.stream().map(Connection::drainPublishes)
+                .toArray(CompletableFuture<?>[]::new);
+        try {
+            CompletableFuture.allOf(receipts).get(ExecutorStop.WAIT.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        } catch (final TimeoutException _) {
+            LOG.log(System.Logger.Level.WARNING, "gateway closed with pending publish receipts [port=" + port + ']');
+        } catch (final ExecutionException e) {
+            LOG.log(System.Logger.Level.WARNING, "gateway publish drain failed [port=" + port + ']', e);
+        }
+    }
+
     /**
      * Lets the connections {@code ended}, already ended, write their last bytes within ExecutorStop's bound, then
      * closes their sockets and stops their strands.
@@ -988,6 +1012,9 @@ public final class Gateway implements AutoCloseable {
      * does.
      */
     private CompletableFuture<Integer> accept(final Packet.Publish p, final String origin, final boolean bounded) {
+        if (closed.get()) {
+            return CompletableFuture.completedFuture(Packet.UNSPECIFIED);
+        }
         if (Topics.levels(p.topic()) > options.maxTopicLevels()) {
             refusedTopics.increment();
             return CompletableFuture.completedFuture(Packet.TOPIC_NAME_INVALID);

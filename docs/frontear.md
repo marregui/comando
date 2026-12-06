@@ -87,6 +87,12 @@ receiver knows which machine sent it whatever the sender wrote.
 > `0x97`, quota exceeded. The gateway bounds every queue it holds, sessions, queued messages, retained messages,
 > bytes waiting for a slow client, and answers `0x97` or disconnects at the bound (§8.4).
 
+On each connection, PUBACKs for newly admitted packet identifiers follow publish arrival order, even when separate
+links finish in a different order. Reusing an outstanding identifier gets PUBACK `0x91` immediately.
+
+On graceful shutdown the gateway stops accepting publishes. It gives outstanding QoS 1 receipts up to two seconds
+to settle before sending DISCONNECT `0x8B`. Links finish closing after the gateway closes.
+
 ### 2.2 Channels: the topic tree
 
 ![The topic tree: filters stored level by level, a topic walking one branch per level, and the matches merged into one per subscriber](images/ft-channels.svg)
@@ -440,6 +446,8 @@ Publish at QoS 1 to `$frontear/control/<node>/<Method>`. The payload is a JSON o
 | `GetState` | `{}` | Replies with the state of every link (§7.1). |
 
 Every property but `tls` is required, and an unknown property is refused: a node never applies half a request.
+When a property occurs more than once, its last value is used. String values that the method uses must be
+well-formed Unicode and contain no U+0000.
 
 | Property | Rule |
 |---|---|
@@ -649,6 +657,9 @@ A restarted node brings back its links and starts empty of everything else:
 | Retained messages | Each link's log and cursor |
 | Remembered nonces and all counters | |
 
+The link file uses the same string rules as `PutLink`. An optional UTF-8 BOM is accepted, and the final occurrence
+of a repeated property supplies its value. Unknown properties and invalid required values cause the link to be skipped.
+
 A `PutLink` or `SetFilters` is written to the link's `link.json`, and forced to disk, before it takes effect and
 before its reply goes out. A `RemoveLink` deletes the file first, and keeps the log. So the reply `{"ok":true}`
 means the change survives a restart.
@@ -676,6 +687,7 @@ Every queue in frontear has a limit, so a slow peer or a flooding client cannot 
 | Messages a link has not yet logged | 16,384 messages, 8 MiB, and 50 ms of waiting for the oldest; then 8 MiB waiting for the disk | QoS 1 gets `0x97` and is counted in `refused`. QoS 0 is dropped and counted in `dropped`. A link that cannot log as fast as messages arrive reaches it within 50 ms. | Publish slower and retry on `0x97`. |
 | Messages in flight to a peer | The peer's Receive Maximum, at most 1,000 | The link waits for acknowledgements. | Nothing. |
 | Unacknowledged QoS 1 publishes from a client | 1,024 | The client is disconnected with `0x93`. | Honour the Receive Maximum of the CONNACK. |
+| Packet identifier of an unacknowledged QoS 1 publish | One outstanding publish per identifier | A second publish with the same identifier gets PUBACK `0x91` before routing. The first publish keeps its pending acknowledgement. | Reuse the identifier after the first publish is acknowledged. |
 | Packet size | 16 MiB | The client is disconnected with `0x95`. | Send smaller messages. |
 | Sessions | 1,000 | CONNECT gets `0x97`. | Disconnect idle clients, or let their sessions expire. |
 | Messages queued for one session | 1,000 and 64 MiB | The newest message is dropped and counted. | Keep the subscriber connected, or subscribe to less. |

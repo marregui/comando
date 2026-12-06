@@ -87,6 +87,18 @@ class RequestTest {
         assertRefused("SetFilters", "{\"id\":\"a\",\"direction\":\"IN\",\"filters\":\"a\"}", Refusal.BAD_REQUEST);
     }
 
+    /// A string the method uses that holds U+0000 or a lone surrogate, and a filter that holds a lone surrogate, are
+    /// each a bad request: none has a UTF-8 form for the link file or the wire.
+    @Test
+    void aUsedStringWithoutAUtf8FormIsRefused() {
+        final String rest = "\"port\":1883,\"out\":[],\"in\":[],\"hopLimit\":2";
+        assertRefused("PutLink", "{\"id\":\"a\",\"host\":\"h\\u0000\"," + rest + "}", Refusal.BAD_REQUEST);
+        assertRefused("PutLink", "{\"id\":\"a\",\"host\":\"h\\ud800\"," + rest + "}", Refusal.BAD_REQUEST);
+        assertRefused("RemoveLink", "{\"id\":\"a\\udc00\"}", Refusal.BAD_REQUEST);
+        assertRefused("SetFilters", "{\"id\":\"a\",\"direction\":\"IN\",\"filters\":[\"t/\\ud800\"]}",
+                Refusal.BAD_REQUEST);
+    }
+
     private static Request parse(final String method, final String body) throws Request.Invalid {
         return Request.parse(method, Json.readTree(body));
     }

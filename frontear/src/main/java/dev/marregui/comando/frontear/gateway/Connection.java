@@ -10,6 +10,7 @@ import java.net.SocketTimeoutException;
 import java.security.cert.Certificate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -81,6 +82,12 @@ final class Connection {
     private final AtomicBoolean overBacklog = new AtomicBoolean();
     // the client's QoS 1 publishes not yet acknowledged, in arrival order; guarded by itself
     private final ArrayDeque<InboundAck> acks = new ArrayDeque<>();
+    // The ids in acks, guarded by the same monitor. Allocate the bitmap words on first use.
+    private final BitSet inboundPacketIds = new BitSet(0);
+    // Both guarded by acks. The reader reserves its place before routing outside the monitor, so shutdown can see
+    // a QoS 1 publish even before its receipt has been added to the queue.
+    private boolean routingQos1;
+    private CompletableFuture<Void> acksDrained;
     // written by the reader under the gateway's session lock when the CONNECT is accepted; read by the reader, and by
     // the threads that end the connection (a takeover under the same lock, the gateway's close after the reader set it)
     private volatile Session session;
@@ -258,6 +265,19 @@ final class Connection {
     /** The bytes waiting on the writer, each packet's overhead included. */
     long pendingBytes() {
         return pendingBytes.get();
+    }
+
+    /** After the gateway stops admission, completes once accepted PUBACKs have been queued on the writer. */
+    CompletableFuture<Void> drainPublishes() {
+        synchronized (acks) {
+            if (!routingQos1 && acks.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (acksDrained == null) {
+                acksDrained = new CompletableFuture<>();
+            }
+            return acksDrained;
+        }
     }
 
     /**
@@ -533,10 +553,11 @@ final class Connection {
 
     /**
      * A client PUBLISH: QoS 2 ends the connection with 0x9B, as CONNACK said Maximum QoS 1 (§3.3.1.4); a QoS 1 publish
-     * past the gateway's receive maximum with 0x93 (§3.3.4). A publish the gate refuses is acknowledged 0x87 and
-     * routed nowhere; any other is retained when it asks, routed, and acknowledged once every internal subscriber it
-     * reached completed, with the worst of their codes. Acknowledgements go out in the order the publishes came. A
-     * remote connection's publish is routed {@link #stamped} with its machine.
+     * past the gateway's receive maximum with 0x93 (§3.3.4). Reusing an outstanding id gets 0x91 immediately. A
+     * publish the gate refuses gets 0x87 and is routed nowhere; any other is retained when it asks, routed, and
+     * acknowledged once every internal subscriber it reached completed, with the worst of their codes. The
+     * acknowledgements for accepted ids go out in publish order. A remote connection's publish is routed
+     * {@link #stamped} with its machine.
      */
     private boolean publish(final Packet.Publish p) {
         if (p.qos() > 1) {
@@ -545,32 +566,58 @@ final class Connection {
         }
         if (p.qos() == 1) {
             synchronized (acks) {
+                if (gateway.closing()) {
+                    return true;
+                }
+                if (inboundPacketIds.get(p.packetId())) {
+                    send(encode(new Packet.PubAck(p.packetId(), Packet.PACKET_ID_IN_USE, null)));
+                    return true;
+                }
                 if (acks.size() >= gateway.options().receiveMaximum()) {
                     end(End.WILL, Packet.RECEIVE_MAXIMUM_EXCEEDED);
                     return false;
                 }
+                routingQos1 = true;
             }
         }
-        final CompletableFuture<Integer> code = gateway.mayPublish(principal, clientId, p.topic())
-                && (!p.retain() || gateway.mayRetain(principal, clientId, p))
-                ? gateway.accept(principal == null ? p : stamped(p, principal), clientId)
-                : CompletableFuture.completedFuture(Packet.NOT_AUTHORIZED);
-        if (p.qos() == 1) {
-            synchronized (acks) {
-                acks.add(new InboundAck(p.packetId(), code));
+        CompletableFuture<Integer> code = null;
+        try {
+            code = gateway.mayPublish(principal, clientId, p.topic())
+                    && (!p.retain() || gateway.mayRetain(principal, clientId, p))
+                    ? gateway.accept(principal == null ? p : stamped(p, principal), clientId)
+                    : CompletableFuture.completedFuture(Packet.NOT_AUTHORIZED);
+        } finally {
+            if (p.qos() == 1) {
+                synchronized (acks) {
+                    if (code != null) {
+                        inboundPacketIds.set(p.packetId());
+                        acks.add(new InboundAck(p.packetId(), code));
+                    }
+                    routingQos1 = false;
+                }
+                if (code == null) {
+                    sendAcks();
+                } else {
+                    code.whenComplete((_, _) -> sendAcks());
+                }
             }
-            code.whenComplete((_, _) -> sendAcks());
         }
         return true;
     }
 
     /** Sends the PUBACKs at the head of the queue whose codes are known, in arrival order. */
     private void sendAcks() {
+        final CompletableFuture<Void> drained;
         synchronized (acks) {
             while (!acks.isEmpty() && acks.peek().code().isDone()) {
                 final InboundAck a = acks.poll();
                 send(encode(new Packet.PubAck(a.packetId(), pubAckCode(a.code().join()), null)));
+                inboundPacketIds.clear(a.packetId());
             }
+            drained = !routingQos1 && acks.isEmpty() ? acksDrained : null;
+        }
+        if (drained != null) {
+            drained.complete(null);
         }
     }
 
