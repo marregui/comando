@@ -356,14 +356,6 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
     }
 
-    private static void closeReader(final CodexRpc rpc, final Session owner) {
-        try {
-            rpc.close();
-        } catch (final RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot close codex history reader [session=" + owner.name + ']', e);
-        }
-    }
-
     /**
      * Why a Codex session must not start in {@code workDir}, empty when it may (ADR 0197): a configuration it cannot
      * read, whose MCP servers it then cannot turn off, or an execpolicy rule, which runs a command outside the sandbox
@@ -405,6 +397,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 + threshold / 1000 + "k. If this turn is itself a /reflect, ignore this. Otherwise finish the step in "
                 + "progress, start no new work, and end the turn with one line saying where the task stands: comando "
                 + "then runs the automatic checkpoint (/reflect --auto, which asks nothing) and compacts.";
+    }
+
+    private static void closeReader(final CodexRpc rpc, final Session owner) {
+        try {
+            rpc.close();
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot close codex history reader [session=" + owner.name + ']', e);
+        }
     }
 
     private static String ruleList(final String element) {

@@ -91,31 +91,6 @@ public final class CodexRpc implements AutoCloseable {
         return start(name, argv, workDir, listener, Process::descendants);
     }
 
-    static CodexRpc start(
-            final String name,
-            final List<String> argv,
-            final Path workDir,
-            final Listener listener,
-            final Function<Process, Stream<ProcessHandle>> descendants
-    ) throws IOException {
-        final Path stderrFile = OwnerOnly.tempFile("comando-codex-", ".stderr");
-        final Process process;
-        try {
-            process = new ProcessBuilder(argv).directory(workDir.toFile()).redirectError(stderrFile.toFile())
-                    .start();
-        } catch (final IOException | RuntimeException e) {
-            Files.deleteIfExists(stderrFile);
-            throw e;
-        }
-        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
-        final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
-        if (reader == null || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
-            rpc.close();
-            throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
-        }
-        return rpc;
-    }
-
     /** Sends {@code method}; the future completes with the response's result, or with a {@link Failure}. */
     public CompletableFuture<ObjectNode> request(final String method, final ObjectNode params) {
         return request(method, params, null);
@@ -193,26 +168,29 @@ public final class CodexRpc implements AutoCloseable {
         }
     }
 
-    private void visitDescendants(final Consumer<ProcessHandle> visitor) {
-        if (process.isAlive()) {
-            try (final Stream<ProcessHandle> children = descendants.apply(process)) {
-                children.forEach(visitor);
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot inspect codex descendants [session=" + name + ']', e);
-            }
-        }
-    }
-
-    private void terminate(final ProcessHandle child) {
+    static CodexRpc start(
+            final String name,
+            final List<String> argv,
+            final Path workDir,
+            final Listener listener,
+            final Function<Process, Stream<ProcessHandle>> descendants
+    ) throws IOException {
+        final Path stderrFile = OwnerOnly.tempFile("comando-codex-", ".stderr");
+        final Process process;
         try {
-            if (child.isAlive() && !child.destroyForcibly() && child.isAlive()) {
-                LOG.log(System.Logger.Level.WARNING,
-                        "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']');
-            }
-        } catch (final RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING,
-                    "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']', e);
+            process = new ProcessBuilder(argv).directory(workDir.toFile()).redirectError(stderrFile.toFile())
+                    .start();
+        } catch (final IOException | RuntimeException e) {
+            Files.deleteIfExists(stderrFile);
+            throw e;
         }
+        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
+        final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
+        if (reader == null || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
+            rpc.close();
+            throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
+        }
+        return rpc;
     }
 
     /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */
@@ -262,6 +240,28 @@ public final class CodexRpc implements AutoCloseable {
 
     private static ObjectNode params(final ObjectNode message) {
         return message.path("params") instanceof ObjectNode p ? p : Json.object();
+    }
+
+    private void visitDescendants(final Consumer<ProcessHandle> visitor) {
+        if (process.isAlive()) {
+            try (final Stream<ProcessHandle> children = descendants.apply(process)) {
+                children.forEach(visitor);
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot inspect codex descendants [session=" + name + ']', e);
+            }
+        }
+    }
+
+    private void terminate(final ProcessHandle child) {
+        try {
+            if (child.isAlive() && !child.destroyForcibly() && child.isAlive()) {
+                LOG.log(System.Logger.Level.WARNING,
+                        "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']');
+            }
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING,
+                    "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']', e);
+        }
     }
 
     private boolean write(final ObjectNode message) {
