@@ -20,10 +20,12 @@ import javax.swing.KeyStroke;
 import javax.swing.text.DefaultEditorKit;
 import javax.swing.undo.UndoManager;
 
+import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxUtilities;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
+import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
 import org.fife.ui.rtextarea.Gutter;
 import org.fife.ui.rtextarea.RTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
@@ -88,6 +90,8 @@ public final class Editors {
             Map.entry("csv", SyntaxConstants.SYNTAX_STYLE_CSV),
             Map.entry("makefile", SyntaxConstants.SYNTAX_STYLE_MAKEFILE),
             Map.entry("mk", SyntaxConstants.SYNTAX_STYLE_MAKEFILE),
+            Map.entry("zig", ZigTokenMaker.STYLE),
+            Map.entry("zon", ZigTokenMaker.STYLE),
             // the names a Markdown code fence gives its language
             Map.entry("python", SyntaxConstants.SYNTAX_STYLE_PYTHON),
             Map.entry("javascript", SyntaxConstants.SYNTAX_STYLE_JAVASCRIPT),
@@ -103,6 +107,11 @@ public final class Editors {
             Map.entry("ruby", SyntaxConstants.SYNTAX_STYLE_RUBY),
             Map.entry("perl", SyntaxConstants.SYNTAX_STYLE_PERL));
 
+    static {
+        // RSyntaxTextArea has no Zig; every area and highlighter asks the default factory, so one mapping reaches all
+        ((AbstractTokenMakerFactory) TokenMakerFactory.getDefaultInstance())
+                .putMapping(ZigTokenMaker.STYLE, ZigTokenMaker.class.getName());
+    }
 
     private Editors() {
     }
@@ -162,11 +171,17 @@ public final class Editors {
         };
     }
 
-    /** A read-only viewer for {@code syntax}, a file extension or a style constant. */
+    /**
+     * A read-only viewer for {@code syntax}, a file extension or a style constant, with a faint guide at each
+     * indentation level so a block's extent shows; four columns a level, the width zig fmt, the Java standard and
+     * Python's PEP 8 indent by.
+     */
     public static RSyntaxTextArea viewer(final String syntax) {
         final RSyntaxTextArea a = base(styleFor(syntax));
         a.setEditable(false);
         a.setHighlightCurrentLine(false);
+        a.setTabSize(4);
+        a.setPaintTabLines(true);
         return a;
     }
 
