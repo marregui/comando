@@ -59,6 +59,10 @@ final class DeliveredPrompts {
     private static final System.Logger LOG = System.getLogger(DeliveredPrompts.class.getName());
     /** How a stored prompt from before the record may name a sender: the header's opening. */
     private static final String HEADER = "[from ";
+    /** First observed CLI version that preserves the synthetic origin in queued attachments. */
+    private static final ClaudeVersion QUEUED_ORIGIN_FROM = new ClaudeVersion(2, 1, 337);
+    /** Three nonnegative int components of at most ten digits, separated by two dots. */
+    private static final int MAX_STORED_VERSION_CHARS = 32;
     /** The line that says when the file began, ahead of the deliveries. */
     private static final String BEGAN = "began\t";
     /**
@@ -110,6 +114,33 @@ final class DeliveredPrompts {
         return text.startsWith(NON_USER_LINE)
                 ? Optional.of(text.substring(NON_USER_LINE.length()))
                 : Optional.empty();
+    }
+
+    /**
+     * A main-conversation prompt stored only as an attachment. Claude Code 2.1.337 keeps a queued relay's
+     * unprefixed text under the attachment's own meta and origin fields.
+     */
+    static Optional<QueuedPrompt> queued(final JsonNode line) {
+        if (!"attachment".equals(line.path("type").asString("")) || line.path("isMeta").asBoolean(false)
+                || line.path("isSidechain").asBoolean(false) || line.path("isCompactSummary").asBoolean(false)) {
+            return Optional.empty();
+        }
+        final JsonNode attachment = line.path("attachment");
+        final JsonNode prompt = attachment.path("prompt");
+        if (!"queued_command".equals(attachment.path("type").asString(""))
+                || !"prompt".equals(attachment.path("commandMode").asString("")) || !prompt.isString()) {
+            return Optional.empty();
+        }
+        final String text = prompt.asString("");
+        final boolean meta = attachment.path("isMeta").isBoolean() && attachment.path("isMeta").asBoolean(false);
+        final String origin = attachment.path("origin").path("kind").asString(meta ? "" : "human");
+        final boolean relayed = meta && "unclassified".equals(origin) && text.startsWith(HEADER);
+        if (text.isBlank() || !(relayed || !meta && "human".equals(origin))) {
+            return Optional.empty();
+        }
+        final QueuedAuthor author = relayed ? QueuedAuthor.RELAY
+                : text.strip().startsWith(HEADER) && !hasQueuedOrigin(line) ? QueuedAuthor.UNKNOWN : QueuedAuthor.HUMAN;
+        return Optional.of(new QueuedPrompt(text, author, attachment.path("hostsOwnTurn").asBoolean(false)));
     }
 
     /** {@code file}'s record; none kept yet when it is missing, and one read as none when it cannot be read. */
@@ -187,6 +218,20 @@ final class DeliveredPrompts {
         return new Matcher();
     }
 
+    private static boolean hasQueuedOrigin(final JsonNode line) {
+        final String stored = line.path("version").asString("");
+        if (stored.length() > MAX_STORED_VERSION_CHARS) {
+            return false;
+        }
+        try {
+            return ClaudeVersion.parse(stored)
+                    .filter(version -> version.compareTo(QUEUED_ORIGIN_FROM) >= 0 && version.toString().equals(stored))
+                    .isPresent();
+        } catch (final NumberFormatException _) {
+            return false; // a malformed version gives no attribution
+        }
+    }
+
     private static String line(final Entry e) {
         return e.sentMillis() + "\t" + e.digest();
     }
@@ -209,6 +254,13 @@ final class DeliveredPrompts {
             out.add(line(e));
         }
         return out;
+    }
+
+    enum QueuedAuthor {
+        HUMAN, RELAY, UNKNOWN
+    }
+
+    record QueuedPrompt(String text, QueuedAuthor author, boolean hostsOwnTurn) {
     }
 
     /** One delivery: when it was sent and its text's digest. */

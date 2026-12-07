@@ -129,6 +129,29 @@ class TranscriptSearchTest {
         assertThat(hits).singleElement().satisfies(h -> assertThat(h.context()).doesNotContain("NON-USER"));
     }
 
+    /// Search finds queued prompts and leaves legacy and malformed provenance unattributed.
+    @Test
+    void queuedPromptsCount() throws Exception {
+        store(ID, """
+                {"type":"attachment","isSidechain":false,"attachment":{"type":"queued_command","commandMode":"prompt",\
+                "rowSource":"local","hostsOwnTurn":true,"prompt":"typed zebra"}}
+                {"type":"attachment","isSidechain":false,"attachment":{"type":"queued_command","commandMode":"prompt",\
+                "origin":{"kind":"unclassified"},"isMeta":true,"prompt":"[from session cdb]\\nrelay zebra"}}
+                {"type":"attachment","version":"2.1.332","attachment":{"type":"queued_command","commandMode":"prompt",\
+                "rowSource":"local","hostsOwnTurn":true,"prompt":"[from session cdb]\\nlegacy zebra"}}
+                {"type":"attachment","version":"%s2.1.337","attachment":{"type":"queued_command",\
+                "commandMode":"prompt","prompt":"[from session cdb]\\nmalformed zebra"}}
+                {"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification",\
+                "prompt":"background zebra"}}
+                {"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt",\
+                "prompt":"subagent zebra"}}
+                {"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":["zebra"]}}
+                """.formatted("0".repeat(64)));
+        assertThat(search("zebra")).isZero();
+        assertThat(hits).extracting(SearchHit::heading)
+                .containsExactly("You", "Relayed", "Queued prompt", "Queued prompt");
+    }
+
     /// A tool's input and result, the model's thinking and a line Claude Code wrote for itself hold the word and give
     /// no hit.
     @Test
