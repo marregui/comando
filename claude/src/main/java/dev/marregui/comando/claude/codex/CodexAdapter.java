@@ -302,18 +302,19 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         if (s == null) {
             return;
         }
-        // before the cleanup task: a read already queued on the strand must not start a server either
-        s.forgotten = true;
         s.run(() -> {
             final Run run = s.current;
             s.current = null;
-            if (run != null) {
-                end(s.name, run);
-            }
-            // a read still waiting for its answer: the strand refuses the answer's task once shut down
-            for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
-                if (readers.remove(rpc, s)) {
-                    rpc.close();
+            try {
+                if (run != null) {
+                    end(s.name, run);
+                }
+            } finally {
+                // a read still waiting for its answer: the strand refuses the answer's task once shut down
+                for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
+                    if (readers.remove(rpc, s)) {
+                        closeReader(rpc, s);
+                    }
                 }
             }
         });
@@ -341,12 +342,25 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         ExecutorStop.drain("codex", ExecutorStop.WAIT, strands);
         // what still runs after the strands stopped: no exit handler runs for it any more
-        for (final Map.Entry<Run, String> e : Map.copyOf(started).entrySet()) {
-            end(e.getValue(), e.getKey());
+        try {
+            for (final Map.Entry<Run, String> e : Map.copyOf(started).entrySet()) {
+                end(e.getValue(), e.getKey());
+            }
+        } finally {
+            for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
+                final Session owner = readers.remove(rpc);
+                if (owner != null) {
+                    closeReader(rpc, owner);
+                }
+            }
         }
-        for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
-            readers.remove(rpc);
+    }
+
+    private static void closeReader(final CodexRpc rpc, final Session owner) {
+        try {
             rpc.close();
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot close codex history reader [session=" + owner.name + ']', e);
         }
     }
 
@@ -1001,7 +1015,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final String threadId,
             final BiConsumer<JsonNode, Throwable> then
     ) {
-        if (s.forgotten) {
+        // Removal publishes invalidation before the old strand drains, including when a name is reused.
+        if (closed || sessions.get(s.name) != s) {
             return;
         }
         final CodexRpc rpc;
@@ -1012,8 +1027,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return;
         }
         readers.put(rpc, s);
-        if (closed && readers.remove(rpc) != null) {
-            rpc.close(); // close() ran between the start and the add: it did not see this reader
+        if (closed && readers.remove(rpc, s)) {
+            closeReader(rpc, s); // close() ran between the start and the add: it did not see this reader
             return;
         }
         final ObjectNode init = Json.object();
@@ -1027,8 +1042,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     try {
                         then.accept(result, error);
                     } finally {
-                        if (readers.remove(rpc) != null) {
-                            rpc.close();
+                        if (readers.remove(rpc, s)) {
+                            closeReader(rpc, s);
                         }
                     }
                 }));
@@ -1735,12 +1750,6 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         String workDir = "";
         /** The running turn was steered to its end at the checkpoint threshold; one steer per turn. */
         boolean watermarkSent;
-        /**
-         * {@link #forget} removed it: a task its strand runs after that starts no reader. The one field not confined to
-         * the strand: written by {@link #forget}'s caller, read on the strand.
-         */
-        volatile boolean forgotten;
-
         Session(final String name) {
             this.name = name;
             this.transcript = transcripts.of(name);

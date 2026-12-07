@@ -11,6 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +24,7 @@ import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// [CodexRpc] speaks newline JSON-RPC with `fake-codex.sh` standing in for `codex app-server`.
@@ -137,6 +140,43 @@ class CodexRpcTest {
         assertThat(rpc.isAlive()).isFalse();
         assertThat(rpc.notify("initialized", null)).isFalse();
         assertThat(listener.calls).containsExactly("exited 0 ");
+    }
+
+    /// Both failed walks still allow forced termination of a reader holding an outstanding history request.
+    @Test
+    void failedDescendantDiscoveryStillClosesTheServer() throws Exception {
+        final List<String> argv = List.of("/usr/bin/env", "FAKE_CODEX_MODE=stuck-history", "FAKE_CODEX_LOG=" + log,
+                fake.toString(), "app-server");
+        final AtomicReference<Process> child = new AtomicReference<>();
+        final AtomicInteger walks = new AtomicInteger();
+        try (final CodexRpc rpc = CodexRpc.start("history", argv, tmp, listener, process -> {
+            child.set(process);
+            walks.incrementAndGet();
+            throw new IllegalStateException("descendants unavailable");
+        })) {
+            get(rpc.request("initialize", Json.object()));
+            final long pid = rpc.pid();
+            final CompletableFuture<ObjectNode> page = rpc.request("thread/turns/list", Json.object());
+            try {
+                Awaitility.await().atMost(WAIT).until(() -> rpc.pendingRequests() == 1
+                        && Mapped.lines(log).stream().map(Json::tryReadTree)
+                                .anyMatch(line -> "thread/turns/list".equals(line.path("method").asString(""))));
+                assertThatCode(rpc::close).doesNotThrowAnyException();
+                assertThat(walks).hasValue(2);
+                assertThatThrownBy(() -> get(page)).hasCauseInstanceOf(CodexRpc.Failure.class);
+                assertThat(rpc.pendingRequests()).isZero();
+                assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+                Awaitility.await().atMost(WAIT).until(() -> !listener.calls.isEmpty());
+                assertThat(listener.calls).singleElement().satisfies(exit -> assertThat(exit).startsWith("exited ")
+                        .isNotEqualTo("exited 0 "));
+            } finally {
+                // Reap the owned stand-in even if the close under test failed before destroying it.
+                if (child.get() != null && child.get().isAlive()) {
+                    child.get().destroyForcibly();
+                    child.get().waitFor(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                }
+            }
+        }
     }
 
     private static ObjectNode get(final CompletableFuture<ObjectNode> future)

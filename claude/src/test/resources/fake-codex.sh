@@ -27,6 +27,7 @@
 #   holdguidance waits for the test to release thread/inject_items
 #   holdhistory writes its pid to $FAKE_CODEX_LOG.reader-pid on thread/turns/list, then answers it with one complete
 #            page once the test releases it
+#   drop-history drops history replies; stuck-history also stays alive after EOF
 #   starts   appends a line to $FAKE_CODEX_LOG.starts as it starts
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
@@ -163,7 +164,9 @@ while IFS= read -r line; do
         fi
       fi ;;
     *'"method":"thread/turns/list"'*)
-      if [ "$mode" = noread ]; then
+      if [ "$mode" = drop-history ] || [ "$mode" = stuck-history ]; then
+        printf '%s\n' "$$" >> "$log.history-pids"
+      elif [ "$mode" = noread ]; then
         printf '{"id":%s,"error":{"code":-32600,"message":"thread not found"}}\n' "$id"
       elif [ "$mode" = holdhistory ]; then
         printf '%s\n' "$$" > "$log.reader-pid.tmp" && mv "$log.reader-pid.tmp" "$log.reader-pid"
@@ -228,4 +231,8 @@ while IFS= read -r line; do
       completed completed ;;
   esac
 done
+if [ "$mode" = stuck-history ]; then
+  # Outlast the close grace period, with no child left behind by a forced stop.
+  exec sleep 20
+fi
 exit 0
