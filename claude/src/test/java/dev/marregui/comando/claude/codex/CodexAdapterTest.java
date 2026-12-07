@@ -1025,6 +1025,23 @@ class CodexAdapterTest {
                 .until(() -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
     }
 
+    /// Deleting a session closes all its registered history readers before the adapter itself closes.
+    @Test
+    void aForgottenSessionEndsEveryHistoryReader() throws IOException {
+        start("drop-history", null);
+        adapter.loadHistory(resumed("thr-old"));
+        adapter.loadHistory(resumed("thr-old"));
+        final Path pids = Path.of(log + ".history-pids");
+        Awaitility.await().atMost(WAIT).until(() -> Files.exists(pids) && Mapped.lines(pids).size() == 2);
+        final List<Long> readers = Mapped.lines(pids).stream().map(Long::valueOf).toList();
+        assertThat(readers).doesNotHaveDuplicates();
+
+        adapter.forget("s");
+
+        Awaitility.await().atMost(WAIT).until(() -> readers.stream()
+                .noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)));
+    }
+
     /// A history read still queued on the session's strand when the session is deleted starts no server.
     @Test
     void aReadQueuedBeforeDeletionStartsNoServer() throws IOException, InterruptedException {
