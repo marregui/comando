@@ -32,8 +32,8 @@ import dev.marregui.comando.core.port.SearchPort;
 /**
  * Looks in the conversations Claude Code stored, {@code <projects>/<project>/<session id>.jsonl}, newest first, with no
  * index (record 139). Each file is mapped and its bytes scanned for the text as JSON writes it; only a line that holds
- * those bytes is parsed, and it counts only if the text is in a message: a prompt a person typed or the text of an
- * answer. Keys, metadata, thinking, tool calls and their results do not. A message gives one hit, at its first match,
+ * those bytes is parsed, and it counts only if the text is in a prompt, a relayed message or an answer.
+ * Keys, metadata, thinking, tool calls and their results do not. A message gives one hit, at its first match,
  * and a conversation is listed under its custom title, else its agent's name, else the start of its id.
  * <p>
  * A file cut while it was read counts as not read, as does one that cannot be opened; a line that does not parse, as
@@ -132,6 +132,10 @@ public final class TranscriptSearch implements SearchPort.Source {
      */
     static String heading(final JsonNode line, final ZoneId zone) {
         final String who = "assistant".equals(line.path("type").asString("")) ? "Claude" : "You";
+        return heading(line, zone, who);
+    }
+
+    private static String heading(final JsonNode line, final ZoneId zone, final String who) {
         final String stamp = line.path("timestamp").asString("");
         if (stamp.isEmpty()) {
             return who;
@@ -277,8 +281,23 @@ public final class TranscriptSearch implements SearchPort.Source {
                 final long end = lineEnd(at);
                 final Optional<JsonNode> line = parsed(lineStart(at), end);
                 if (line.isPresent()) {
-                    final String heading = heading(line.get(), ZoneId.systemDefault());
-                    for (final String message : messages(line.get())) {
+                    final JsonNode record = line.get();
+                    final Optional<DeliveredPrompts.QueuedPrompt> queued = DeliveredPrompts.queued(record);
+                    final String heading;
+                    final List<String> texts;
+                    if (queued.isPresent()) {
+                        final DeliveredPrompts.QueuedPrompt prompt = queued.get();
+                        heading = heading(record, ZoneId.systemDefault(), switch (prompt.author()) {
+                            case HUMAN -> "You";
+                            case RELAY -> "Relayed";
+                            case UNKNOWN -> "Queued prompt";
+                        });
+                        texts = List.of(prompt.text());
+                    } else {
+                        heading = heading(record, ZoneId.systemDefault());
+                        texts = messages(record);
+                    }
+                    for (final String message : texts) {
                         final int match = indexOf(message, word);
                         if (match >= 0 && !found.test(hit(message, match, heading))) {
                             return false;

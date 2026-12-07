@@ -429,8 +429,8 @@ Claude Code 2.1.332 uses that marker to exclude the relay from human attribution
 Prompts entered directly in comando keep their normal attribution. Claude Code still runs the relay's turn and its
 `UserPromptSubmit` hooks. A relay that starts a turn is stored as a meta line headed
 `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]`: a reloaded transcript shows it without that line, as a delivered
-prompt, and the transcript search finds it. A prompt sent while a turn runs, relayed or typed, is stored only as a
-queued-command attachment, which a reloaded transcript does not show.
+prompt, and the transcript search finds it. Claude Code can store a prompt sent during a turn as a queued-command
+attachment. Replay and search read typed prompts and relays from these attachments too.
 
 **The audit log.** comando appends every tool call and approval decision to `audit/audit-<UTC date>.jsonl` in the
 data root: time, session, event, tool, the arguments clipped to 2 000 characters, the outcome. It never reads the

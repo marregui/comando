@@ -170,16 +170,19 @@ final class StreamMapper {
             return;
         }
         final String type = e.path("type").asString("");
+        final Optional<DeliveredPrompts.QueuedPrompt> queued = DeliveredPrompts.queued(e);
+        final boolean startsTurn = queued.isPresent() && queued.get().hostsOwnTurn();
         final String messageId = e.path("message").path("id").asString("");
         // a message is stored a content block per line, each with its stop reason: the turn ends after its last one
-        if (turnEndingMessage != null && (type.equals("user") || type.equals("assistant") && !messageId.equals(turnEndingMessage))) {
+        if (turnEndingMessage != null && (queued.isPresent() || type.equals("user")
+                || type.equals("assistant") && !messageId.equals(turnEndingMessage))) {
             endHistoryTurn();
         }
-        if (typed(e)) {
+        if (startsTurn || typed(e)) {
             turnFirstLine = ""; // a turn that stopped with no end of its own lends the new one no time
         }
         lineMillis = epochMillis(e.path("timestamp").asString(""));
-        if (type.equals("user") || type.equals("assistant")) {
+        if (startsTurn || type.equals("user") || type.equals("assistant")) {
             turnLine(e.path("timestamp").asString(""));
         }
         switch (type) {
@@ -202,8 +205,19 @@ final class StreamMapper {
                     transcript.append(new Block.Note(Block.NoteKind.COMPACT, "Conversation compacted", ""));
                 }
             }
+            case "attachment" -> {
+                if (queued.isPresent()) {
+                    final DeliveredPrompts.QueuedPrompt prompt = queued.get();
+                    switch (prompt.author()) {
+                        case RELAY -> relayedPrompt(prompt.text());
+                        case UNKNOWN -> userText(prompt.text(), "", true);
+                        case HUMAN ->
+                                transcript.append(new Block.UserPrompt(prompt.text().strip(), "", "", lineMillis));
+                    }
+                }
+            }
             default -> {
-                // titles, snapshots, mode changes and attachments carry nothing to show
+                // titles, snapshots and mode changes carry nothing to show
             }
         }
     }

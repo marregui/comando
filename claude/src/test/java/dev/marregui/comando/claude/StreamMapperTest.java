@@ -316,6 +316,44 @@ class StreamMapperTest {
         });
     }
 
+    /// A typed copy between same-text relays keeps its author, with or without a matching delivery record.
+    @Test
+    void historyShowsQueuedPrompts(@TempDir final Path tmp) {
+        final DeliveredPrompts record = DeliveredPrompts.read(DeliveredPrompts.fileOf(tmp, "work"));
+        record.add(Instant.parse("2026-12-05T22:34:07Z").toEpochMilli(), "[from session cdb]\nrun it");
+        record.add(Instant.parse("2026-12-05T22:34:11Z").toEpochMilli(), "[from session cdb]\nrun it");
+        mapper.deliveries(record.matcher());
+        mapper.acceptHistory("""
+                {"type":"attachment","isSidechain":false,"timestamp":"2026-12-05T22:34:07.444Z","attachment":{\
+                "type":"queued_command","commandMode":"prompt","origin":{"kind":"unclassified"},"isMeta":true,\
+                "prompt":"[from session cdb]\\nrun it"}}""");
+        mapper.acceptHistory("""
+                {"type":"attachment","version":"2.1.337","timestamp":"2026-12-05T22:34:09Z","attachment":{\
+                "type":"queued_command","commandMode":"prompt","rowSource":"local","hostsOwnTurn":true,\
+                "prompt":"[from session cdb]\\nrun it"}}""");
+        mapper.acceptHistory("""
+                {"type":"attachment","timestamp":"2026-12-05T22:34:11Z","attachment":{\
+                "type":"queued_command","commandMode":"prompt","origin":{"kind":"unclassified"},"isMeta":true,\
+                "prompt":"[from session cdb]\\nrun it"}}""");
+        mapper.deliveries(DeliveredPrompts.NONE.matcher());
+        mapper.acceptHistory("""
+                {"type":"attachment","version":"2.1.337","timestamp":"2026-12-05T22:35:00Z","attachment":{\
+                "type":"queued_command","commandMode":"prompt","rowSource":"local","hostsOwnTurn":true,\
+                "prompt":"[from session cdb]\\nrun it"}}""");
+        mapper.acceptHistory("""
+                {"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt",\
+                "origin":{"kind":"peer"},"isMeta":true,"prompt":"background message"}}""");
+        assertThat(blocks()).containsExactly(
+                new Block.UserPrompt("[from session cdb]\nrun it", "", "",
+                        Instant.parse("2026-12-05T22:34:07.444Z").toEpochMilli(), true),
+                new Block.UserPrompt("[from session cdb]\nrun it", "", "",
+                        Instant.parse("2026-12-05T22:34:09Z").toEpochMilli(), false),
+                new Block.UserPrompt("[from session cdb]\nrun it", "", "",
+                        Instant.parse("2026-12-05T22:34:11Z").toEpochMilli(), true),
+                new Block.UserPrompt("[from session cdb]\nrun it", "", "",
+                        Instant.parse("2026-12-05T22:35:00Z").toEpochMilli(), false));
+    }
+
     /// A relay read from its stored meta line takes its delivery from the record, so the same text typed a minute later
     /// stays the user's.
     @Test
