@@ -105,6 +105,50 @@ class IndexParserTest {
         assertThat(task(6).needsYou()).isEmpty();
     }
 
+    /// Needs you that begins with the word nothing or none, in any case and whatever follows it, holds no decision,
+    /// and neither does such a sub-item, its wrapped line or a sub-item nested under it; a word that only starts with
+    /// them is a decision, and inline text whose sub-items all say nothing is the one decision.
+    @Test
+    void needsYouThatSaysNothingHoldsNoDecision() {
+        final Logbook l = IndexParser.parse("i", """
+                ## Open
+                #### 1. Plain
+                - **Needs you:** nothing
+                #### 2. With a reason
+                - **Needs you:** nothing (the pointer went out; Miguel, 2026-12-04).
+                #### 3. Until a reply
+                - **Needs you:** Nothing until the support desk replies.
+                #### 4. A sub-item that says nothing
+                - **Needs you:**
+                  - nothing: the colleague took the rework,
+                    on his own word
+                  - approve the plan
+                #### 5. Only a sub-item that says none
+                - **Needs you:**
+                  - None.
+                #### 6. A word that starts with none
+                - **Needs you:** nonetheless approve the budget
+                #### 7. Inline text whose only sub-item says nothing
+                - **Needs you:** approve the deploy plan
+                  - nothing on the rollback, that is settled
+                #### 8. A sub-item nested under one that says nothing
+                - **Needs you:**
+                  - nothing for now:
+                    - Kenneth reviews first
+                  - pick A or B
+                """);
+        assertThat(l.tasks()).extracting(LogbookTask::number, LogbookTask::needsYou).containsExactly(
+                tuple(1, List.of()),
+                tuple(2, List.of()),
+                tuple(3, List.of()),
+                tuple(4, List.of("approve the plan")),
+                tuple(5, List.of()),
+                tuple(6, List.of("nonetheless approve the budget")),
+                tuple(7, List.of("approve the deploy plan")),
+                tuple(8, List.of("pick A or B")));
+        assertThat(l.needingUser()).extracting(LogbookTask::number).containsExactly(4, 6, 7, 8);
+    }
+
     /// A plain key wins over one qualified in the heading's style, whatever their order; a qualified key fills a field
     /// whose plain key is absent.
     @Test
