@@ -46,6 +46,9 @@ public final class IndexParser {
     private static final Pattern NAMED = Pattern.compile("(\\p{Lu}\\p{Ll}+)(?:['\u2019]s\\s+\\p{L}+)?");
     private static final String NEEDS_YOU = "needs you";
     private static final String NEXT = "next";
+    /** A {@code Needs you} value or sub-item that holds no decision: it begins with the word none or nothing. */
+    private static final Pattern NO_DECISION =
+            Pattern.compile("(?:none|nothing)(?![\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE);
     private static final String OPEN_HEADING = "## Open";
     private static final Pattern PARTS = Pattern.compile("[,;]");
     private static final String STATE = "state";
@@ -210,21 +213,42 @@ public final class IndexParser {
         return text.toString();
     }
 
-    /** The decisions of a {@code Needs you} value: its bullets, else its text unless that says there are none. */
+    /**
+     * The decisions of a {@code Needs you} value: its bullets, else its text, leaving out a bullet or a text that says
+     * there are none ({@code none}, {@code nothing}, {@code nothing until the reply}, {@code Nothing (sent)}). A bullet
+     * that says none takes the lines indented below it, its wrapped text and its own bullets, with it.
+     */
     private static List<String> decisions(final List<String> lines) {
         final List<String> items = new ArrayList<>();
+        final List<String> text = new ArrayList<>(List.of(lines.getFirst()));
+        boolean bullets = false;
+        int skippedIndent = -1;
         for (final String line : lines.stream().skip(1).toList()) {
+            if (line.isBlank()) {
+                continue;
+            }
+            final int indent = line.length() - line.stripLeading().length();
+            if (skippedIndent >= 0 && indent > skippedIndent) {
+                continue;
+            }
             final Matcher bullet = BULLET.matcher(line);
             if (bullet.matches()) {
-                items.add(bullet.group(1).strip());
-            } else if (!line.isBlank() && !items.isEmpty()) {
+                bullets = true;
+                final String item = bullet.group(1).strip();
+                skippedIndent = NO_DECISION.matcher(item).lookingAt() ? indent : -1;
+                if (skippedIndent < 0) {
+                    items.add(item);
+                }
+            } else if (!bullets) {
+                text.add(line);
+            } else if (skippedIndent < 0 && !items.isEmpty()) {
                 items.set(items.size() - 1, items.getLast() + ' ' + line.strip());
             }
         }
         if (items.isEmpty()) {
-            final String text = joined(lines);
-            if (!text.isEmpty() && !text.equalsIgnoreCase("none")) {
-                items.add(text);
+            final String value = joined(text);
+            if (!value.isEmpty() && !NO_DECISION.matcher(value).lookingAt()) {
+                items.add(value);
             }
         }
         return items;
