@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-19 | accepted | Miguel and Claude |
+| 2026-10-19 | accepted; New connection… and the Connections tab removed by [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
 
 ## 1. Context
 

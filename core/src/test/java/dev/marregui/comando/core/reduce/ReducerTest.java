@@ -1723,6 +1723,22 @@ class ReducerTest {
         assertThat(state.notice().level()).isEqualTo(Notice.Level.ERROR);
     }
 
+    /// A save of a connection that is gone (removed or renamed elsewhere since the form was filled) is refused when
+    /// asked first, in the words of the notice the reducer posts, with the list unchanged; a taken name is refused the
+    /// same way, and a new connection under a free name is not.
+    @Test
+    void aSaveOfAConnectionThatIsGoneIsRefusedWhenAskedFirst() {
+        final Intent.SaveConnection gone = new Intent.SaveConnection("lab", ConnectionSpec.questDbDefaults("lab"));
+        assertThat(Reducer.refusal(state, gone)).contains("No connection called lab");
+        assertThat(Reducer.refusal(state, new Intent.SaveConnection("", ConnectionSpec.questDbDefaults("local"))))
+                .contains("A connection called local exists");
+        assertThat(Reducer.refusal(state, new Intent.SaveConnection("", ConnectionSpec.questDbDefaults("lab"))))
+                .isEmpty();
+        apply(gone);
+        assertThat(state.connections()).extracting(ConnectionState::name).containsExactly("local");
+        assertThat(state.notice().text()).isEqualTo("No connection called lab");
+    }
+
     /// Closing a connection cancels its active runs before closing it, marking them cancelled.
     @Test
     void closingAConnectionCancelsItsActiveRuns() {

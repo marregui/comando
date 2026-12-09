@@ -4,9 +4,14 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Consumer;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
 
 import org.junit.jupiter.api.Test;
 
+import dev.marregui.comando.ui.kit.action.ActionRegistry;
+import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.kit.action.MenuEntry;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.GroundIcon;
@@ -16,7 +21,7 @@ import dev.marregui.comando.ui.panels.SessionsSidebar;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// [Menus] declares the menu bar, the corner buttons, their icons, tooltips and the areas of commands in no menu.
-/// - The bar is Edit, Find, then Help, flat, the palette then the help items.
+/// - The bar is Edit, Find, then Help, flat, the palette, the connections' dialog, then the help items.
 /// - The corner holds the plots, and the server and frontear only when there are; the shell has no button.
 /// - Every item and button has an icon that exists and a tooltip of at most 80 characters; no tooltip outlives its
 ///   item.
@@ -56,13 +61,11 @@ class MenusTest {
     void theFolderTabsGainTheFoldersWindowAndTheKitTabTheJobs() {
         assertThat(Menus.folderTab(SessionsSidebar.KIT)).containsExactly("files.settings", "files.jobs");
         assertThat(Menus.folderTab(SessionsSidebar.BRAIN)).containsExactly("files.settings");
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS}) {
-            assertThat(Menus.folderTab(tab)).as("tab " + tab).isEmpty();
-        }
+        assertThat(Menus.folderTab(SessionsSidebar.SESSIONS)).as("the Sessions tab").isEmpty();
     }
 
     /// [Menus#bar] is exactly Edit, Find and Help with the listed item ids in order, no submenus, one separator before
-    /// Find in files and the search's hits, and one in Help.
+    /// Find in files and the search's hits, and two in Help, around the connections' dialog.
     @Test
     void editFindThenHelpFlatThePaletteThenTheHelp() {
         final List<MenuEntry.Menu> bar = Menus.bar();
@@ -72,22 +75,45 @@ class MenusTest {
                 "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.selectAll",
                 "view.find", "view.findNext", "view.findPrevious", "view.findInFiles",
                 "view.nextHit", "view.previousHit",
-                "view.palette", "help.tutorial", "help.keys", "help.markdown", "help.log", "help.cdbLog",
-                "help.dataRoot");
+                "view.palette", "connection.dialog", "help.tutorial", "help.keys", "help.markdown", "help.log",
+                "help.cdbLog", "help.dataRoot");
         assertThat(submenus(bar)).as("flat: the themes are the swatch's").isEmpty();
         assertThat(bar.get(1).entries().stream().filter(MenuEntry.Separator.class::isInstance).count())
                 .as("one separator between the view's Find and the window's").isEqualTo(1);
         assertThat(bar.get(2).entries().stream().filter(MenuEntry.Separator.class::isInstance).count())
-                .as("one separator between the palette and the help").isEqualTo(1);
+                .as("the connections' dialog between the palette and the help").isEqualTo(2);
     }
 
-    /// The corner groups plot and cdb buttons. The Connections tab's menu lists the same cdb actions.
+    /// Help holds the connections' dialog, their one place since the sidebar lost its tab (record 201): its item runs
+    /// `connection.dialog`, the palette's command, and has an icon and a tooltip.
+    @Test
+    void helpHoldsTheConnectionDialogWhoseItemRunsIt() {
+        final ActionRegistry actions = new ActionRegistry();
+        final List<String> ran = new ArrayList<>();
+        for (final String id : ids(Menus.bar())) {
+            actions.register(Command.of(id, id, null, null, "", () -> ran.add(id)));
+        }
+        final JMenuBar bar = actions.menuBar(Menus.bar(), Menus::tip, title -> null);
+        final JMenu help = bar.getMenu(bar.getMenuCount() - 1);
+        assertThat(help.getText()).isEqualTo("Help");
+        final List<JMenuItem> items = new ArrayList<>();
+        for (int i = 0; i < help.getItemCount(); i++) {
+            if (help.getItem(i) != null && "connection.dialog".equals(help.getItem(i).getText())) {
+                items.add(help.getItem(i));
+            }
+        }
+        assertThat(items).as("one item, in Help").hasSize(1);
+        items.getFirst().doClick();
+        assertThat(ran).as("the item runs connection.dialog").containsExactly("connection.dialog");
+        assertThat(Menus.icon("connection.dialog")).isEqualTo("database");
+        assertThat(items.getFirst().getToolTipText()).isEqualTo(Menus.tip("connection.dialog")).isNotBlank();
+    }
+
+    /// The corner groups plot and cdb buttons; the palette lists the cdb actions under Connection.
     @Test
     void theCornerHoldsThePlotsAndCdbWhenAvailable() {
         assertThat(Menus.corner(true)).containsExactly(List.of("run.plotStop"), List.of("server.start", "server.stop"));
         assertThat(Menus.corner(false)).containsExactly(List.of("run.plotStop"));
-        assertThat(Menus.toggles(true)).containsExactly("server.start", "server.stop");
-        assertThat(Menus.toggles(false)).isEmpty();
         assertThat(Menus.areas()).containsEntry("server.start", "Connection")
                 .containsEntry("server.stop", "Connection");
         assertThat(Menus.areas()).containsEntry("terminal.start", "Run").containsEntry("terminal.stop", "Run")

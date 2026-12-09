@@ -153,7 +153,7 @@ public final class Actions {
                             Arg.optional("answers", Type.OBJECT, "for answer: question text to the chosen option label")),
                     Set.of(Intent.ApprovalAnswered.class)),
 
-            // ---- connections: the Connections tab and its dialog
+            // ---- connections: the connections' dialog
             new Action("connection_save", Kind.ACT,
                     "Adds or changes a database connection, as its dialog does; previous_name renames one. A change keeps the fields it does not name.",
                     List.of(Arg.required("name", Type.STRING, ""), Arg.optional("previous_name", Type.STRING, ""),

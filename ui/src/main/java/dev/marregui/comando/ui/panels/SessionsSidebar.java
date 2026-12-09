@@ -63,11 +63,9 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.port.IntentSink;
-import dev.marregui.comando.core.resource.ConnectionKind;
 import dev.marregui.comando.core.resource.SessionKind;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Attention;
-import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -89,20 +87,20 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 
 /**
- * The left column, four tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
+ * The left column, three tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
  * the rest in its card and its menu; under them, the panels of comando's own that belong to no session:
- * {@link PanelsWithoutSession}), Connections, Kit and Brain (the folders the user chose, as trees, each tab the
+ * {@link PanelsWithoutSession}), Kit and Brain (the folders the user chose, as trees, each tab the
  * folders its {@link FilesShelf} holds, the scratchpad in the Brain tab: {@link FilesTab}; records 152, 200).
+ * Connections are not here: the connection dialog lists and manages them (record 201).
  * No tab has a bar of buttons: a tab's menu adds (and, for sessions, imports and sorts), and a row's menu edits,
- * clones and removes, through the same {@link ResourceActions}.
- * Double-click on a session opens it in a panel ({@link Intent.OpenSession}); on a connection, binds it to the focused
- * panel. A session row and a connection row are
- * alike: the state icon, which a click starts or stops (a session) or connects or disconnects (a connection), the name,
- * the ⓘ that shows its card (a connection's has no summary), and everything else in the row's menu. Sessions are
+ * clones and removes, through {@link ResourceActions}.
+ * Double-click on a session opens it in a panel ({@link Intent.OpenSession}). A session row has
+ * the state icon, which a click starts or stops, the name,
+ * the ⓘ that shows its card, and everything else in the row's menu. Sessions are
  * grouped by what they want from the user ({@link Attention}, record 136), a heading in the first row of each group
  * that has any; within a group they are listed running first, then by name, until the user drags one: from then on in
  * the order the user left them, until the tab menu's Sort. A drag orders a group: a drop in another group is ignored.
- * Each list's band is on the focused panel's row: its session, its connection, or the panel itself among those without
+ * Each list's band is on the focused panel's row: its session, or the panel itself among those without
  * a session, and on no row of a list that has none. The Sessions tab selects several rows as Finder does, ⇧ for a
  * range and ⌘ for one more: a right click inside a selection of several opens the menu that acts on all of them
  * ({@link SessionGroupMenu}), one outside it selects that row alone and opens its own menu, and ⌘C copies the details
@@ -122,12 +120,6 @@ public final class SessionsSidebar {
         ResourceActions.Editor sessions();
 
         void importSessions();
-
-        /** The connection dialog, as {@link #sessions()}. */
-        ResourceActions.Editor connections();
-
-        /** Shows the connection's schema explorer, as Explore the schema (⌘⇧E) does. */
-        void exploreSchema(String connection);
 
         /** Opens a file in a panel, or brings forward the panel that has it. */
         void openFile(Path file);
@@ -171,15 +163,6 @@ public final class SessionsSidebar {
             show(session, over, row);
         }
 
-        /** A connection row's card, of its facts alone (record 92). */
-        default void showConnection(final String connection, final JComponent over, final Rectangle row) {
-        }
-
-        /** As {@link #showConnection(String, JComponent, Rectangle)}, beside the rows from {@code beside} if room. */
-        default void showConnection(final String connection, final JComponent over, final Rectangle row, final int beside) {
-            showConnection(connection, over, row);
-        }
-
         /**
          * A card of facts not this window's own, another instance's or one of its sessions' (record 124): {@code title},
          * the {@code facts} as label and value, then under {@code heading} the {@code text} when there is any; under
@@ -212,12 +195,11 @@ public final class SessionsSidebar {
         }
     }
 
-    /** The rows the pointer is over, each drawn with its ⓘ; -1 for none. */
+    /** The row the pointer is over, drawn with its ⓘ; -1 for none. */
     private int hoveredSession = -1;
-    private int hoveredConnection = -1;
 
-    /** The row the pointer rests on over its text: a session's, or a connection's. */
-    private record Rest(boolean connection, String name) {
+    /** The session row the pointer rests on over its text. */
+    private record Rest(String name) {
     }
 
     /** Panel texts kept nowhere, for a sidebar built without the store. */
@@ -239,7 +221,6 @@ public final class SessionsSidebar {
     private final IntentSink intents;
     private final Dialogs dialogs;
     private final DefaultListModel<SessionState> sessionModel = new DefaultListModel<>();
-    private final DefaultListModel<ConnectionState> connectionModel = new DefaultListModel<>();
     /**
      * One row component per session: a row's HTML label is parsed again only when its own text changes, where one
      * shared renderer, filled with each row in turn, parsed every row on every paint of the list.
@@ -247,17 +228,11 @@ public final class SessionsSidebar {
     private final Map<String, SessionRow> rows = new HashMap<>();
     private final JList<SessionState> sessions = EmptyText.over(new SessionList(sessionModel),
             "No sessions yet. Right-click the tab to add one or import stored Claude Code conversations.");
-    /** One row for every connection, painted for each in turn: the list is short, and a row parses little. */
-    private final ConnectionRow connectionRow = new ConnectionRow();
-    private final JList<ConnectionState> connections = EmptyText.over(new ConnectionList(connectionModel),
-            "No connections yet. Right-click the tab to add one.");
     public static final int SESSIONS = 0;
-    public static final int CONNECTIONS = 1;
-    public static final int KIT = 2;
-    public static final int BRAIN = 3;
+    public static final int KIT = 1;
+    public static final int BRAIN = 2;
 
     private final ResourceActions<SessionState> sessionActions;
-    private final ResourceActions<ConnectionState> connectionActions;
     private final PanelsWithoutSession loosePanels;
     /** The panels' texts, which a session's menu has the session rewrite. */
     private final PanelTexts texts;
@@ -321,9 +296,7 @@ public final class SessionsSidebar {
         this.texts = texts;
         this.loosePanels = new PanelsWithoutSession(intents, texts, dialogs::newSession, questions);
         sessions.getAccessibleContext().setAccessibleName("Sessions");
-        connections.getAccessibleContext().setAccessibleName("Connections");
         sessions.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        connections.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         sessions.setCellRenderer((list, s, index, selected, focus) -> {
             final SessionRow r = row(s).show(s, state != null && state.homePanel(s.name()).isPresent(),
                     boundToFocused(s),
@@ -348,26 +321,6 @@ public final class SessionsSidebar {
                 final List<SessionState> selected = sessions.getSelectedValuesList();
                 return selected.isEmpty() ? null
                         : new StringSelection(String.join("\n", selected.stream().map(s -> details(s)).toList()));
-            }
-        });
-        // one line, as a session's (record 92): the state icon, which connects and disconnects, and the name
-        connections.setCellRenderer((list, c, index, selected, focus) -> {
-            final ConnectionRow r = connectionRow.show(c, usedByFocused(c), selected,
-                    selected ? list.getSelectionBackground() : list.getBackground(), selected ? list.getSelectionForeground() : list.getForeground());
-            r.hovered(index == hoveredConnection);
-            return r;
-        });
-        // ⌘C, and Edit ▸ Copy, which forwards it, copy the selected connection's details
-        connections.setTransferHandler(new TransferHandler() {
-            @Override
-            public int getSourceActions(final JComponent c) {
-                return COPY;
-            }
-
-            @Override
-            protected Transferable createTransferable(final JComponent c) {
-                final ConnectionState x = connections.getSelectedValue();
-                return x == null ? null : new StringSelection(ConnectionRow.details(x));
             }
         });
         sessions.addMouseListener(new MouseAdapter() {
@@ -440,66 +393,7 @@ public final class SessionsSidebar {
                 final boolean onControl = s != null && control(s, e).isPresent();
                 sessions.setCursor(onControl ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
                 // over a row's text its card, once an ⓘ opened one; over a control the control's own tip
-                restOn(s == null || onControl ? null : new Rest(false, s.name()));
-            }
-        });
-        connections.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(final MouseEvent e) {
-                final ConnectionState c = at(connections, e);
-                if (c == null || !SwingUtilities.isLeftMouseButton(e)) {
-                    return;
-                }
-                if (onInfo(c, e)) {
-                    if (e.getClickCount() == 1) {
-                        openCard(new Rest(true, c.name()));
-                    }
-                } else if (onIcon(c, e)) {
-                    if (e.getClickCount() == 1) {
-                        intents.dispatch(c.status().isUsable() ? new Intent.CloseConnection(c.name()) : new Intent.OpenConnection(c.name()));
-                    }
-                } else if (e.getClickCount() == 2) {
-                    // a click on the name selects; its card is the ⓘ's, so a double click acts with no card first
-                    leaveCard();
-                    intents.dispatch(new Intent.BindConnection(state.focused(), c.name()));
-                }
-            }
-
-            @Override
-            public void mouseExited(final MouseEvent e) {
-                hoveredConnection = hover(connections, hoveredConnection, -1);
-                restOn(null);
-            }
-
-            @Override
-            public void mousePressed(final MouseEvent e) {
-                // a press acts on the row: its click decides the card
-                cardWait.stop();
-                popup(e);
-            }
-
-            @Override
-            public void mouseReleased(final MouseEvent e) {
-                popup(e);
-            }
-
-            private void popup(final MouseEvent e) {
-                final ConnectionState c = at(connections, e);
-                if (e.isPopupTrigger() && c != null) {
-                    leaveCard(); // the menu, not the card
-                    connections.setSelectedValue(c, false);
-                    connectionMenu(c).show(connections, e.getX(), e.getY());
-                }
-            }
-        });
-        connections.addMouseMotionListener(new MouseAdapter() {
-            @Override
-            public void mouseMoved(final MouseEvent e) {
-                final ConnectionState c = at(connections, e);
-                hoveredConnection = hover(connections, hoveredConnection, c == null ? -1 : connections.locationToIndex(e.getPoint()));
-                final boolean onIcon = c != null && (onIcon(c, e) || onInfo(c, e));
-                connections.setCursor(onIcon ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
-                restOn(c == null || onIcon ? null : new Rest(true, c.name()));
+                restOn(s == null || onControl ? null : new Rest(s.name()));
             }
         });
         // one watch for the two: the intent that reads the open folders names all of them (record 152)
@@ -517,19 +411,14 @@ public final class SessionsSidebar {
                 ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop", () -> state),
                 dialogs.sessions(), name -> intents.dispatch(new Intent.RemoveSession(name)), questions);
         order(false);
-        connectionActions = new ResourceActions<>(connections,
-                ResourceActions.Rows.of(ConnectionKind.INSTANCE, ConnectionState::name, ConnectionState::status, "Disconnect", () -> state),
-                dialogs.connections(), name -> intents.dispatch(new Intent.RemoveConnection(name)), questions);
         // one row of icons: the resources, then the documents; a click moves nothing. No bar of
         // buttons: a tab's menu adds, a row's menu edits, clones and removes. A session and its own panel are one row,
         // so the panels have no tab of their own: those without a session sit under the sessions (record 91)
         final JPanel sessionsTab = section(new JScrollPane(sessions));
         sessionsTab.add(loosePanels.component(), BorderLayout.SOUTH);
         tabs.add("Sessions", "session", "Claude Code sessions and panels; right-click to add, import or sort", sessionsTab);
-        tabs.add("Connections", "database", "databases; right-click to add one", section(new JScrollPane(connections)));
         // the sidebar's look (record 98): the transcript's ground, ivory names, the tint for headers and the selection
         SidebarLook.list(sessions);
-        SidebarLook.list(connections);
         for (final FilesShelf shelf : FilesShelf.values()) {
             tabs.add(shelf.title(), shelf.icon(), shelf.tip(), section(folderTabs.get(shelf.ordinal()).component()));
         }
@@ -545,7 +434,6 @@ public final class SessionsSidebar {
         railButtons.add(ToolButton.of("more", KeyText.of("Show the sidebar (⌘B)"), toggle));
         final List<String[]> railTabs = new ArrayList<>();
         railTabs.add(new String[] {"Sessions", "session"});
-        railTabs.add(new String[] {"Connections", "database"});
         for (final FilesShelf shelf : FilesShelf.values()) {
             railTabs.add(new String[] {shelf.title(), shelf.icon()});
         }
@@ -580,7 +468,7 @@ public final class SessionsSidebar {
         root.repaint();
     }
 
-    /** The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT} or {@link #BRAIN}. */
+    /** The tab in front: {@link #SESSIONS}, {@link #KIT} or {@link #BRAIN}. */
     public int selectedTab() {
         return tabs.selectedIndex();
     }
@@ -663,7 +551,7 @@ public final class SessionsSidebar {
     }
 
     /**
-     * What a tab's header offers on a right click: the tab's own actions (a new session or connection, importing
+     * What a tab's header offers on a right click: the tab's own actions (a new session, importing
      * conversations, sorting the sessions while a drag ordered them by hand), then the window's commands for it, with
      * their keys (a new or reopened panel; the folder tabs' two configuration windows). Hiding the sidebar is ⌘B or ⋯.
      */
@@ -677,7 +565,6 @@ public final class SessionsSidebar {
                 sorting.setEnabled(manualOrder); // sorted already: nothing to do until a drag orders them by hand
                 menu.add(sorting);
             }
-            case CONNECTIONS -> menu.add(IconMenus.item("New connection…", "add", connectionActions::addNew));
             default -> {
             }
         }
@@ -724,7 +611,6 @@ public final class SessionsSidebar {
             sessions.repaint();
         }
         rows.keySet().retainAll(s.sessions().stream().map(SessionState::name).toList());
-        sync(connectionModel, s.connections(), connections);
         loosePanels.render(s);
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
@@ -1017,7 +903,7 @@ public final class SessionsSidebar {
     private void act(final SessionState s, final SessionRow.Control control) {
         switch (control) {
             case POWER -> intents.dispatch(s.status().isUsable() ? new Intent.StopSession(s.name()) : new Intent.StartSession(s.name()));
-            case INFO -> openCard(new Rest(false, s.name()));
+            case INFO -> openCard(new Rest(s.name()));
         }
     }
 
@@ -1278,7 +1164,7 @@ public final class SessionsSidebar {
         cardShown = false;
         cardRow = null;
         cardWait.stop();
-        following = at != null && (nameAt(sessions, at) != null || nameAt(connections, at) != null);
+        following = at != null && nameAt(sessions, at) != null;
     }
 
     /** The row whose name is at {@code screen}, a point on the screen, in {@code list}; null off its names. */
@@ -1292,29 +1178,13 @@ public final class SessionsSidebar {
         if (i < 0 || !list.getCellBounds(i, i).contains(p)) {
             return null;
         }
-        final Rectangle cell = list.getCellBounds(i, i);
-        if (list == sessions) {
-            final SessionState s = sessionModel.get(i);
-            return layOutRow(s, i).hit(cell, p).isPresent() ? null : new Rest(false, s.name());
-        }
-        final ConnectionState c = connectionModel.get(i);
-        final ConnectionRow r = layOutConnection(c, i);
-        return r.hit(cell, p) || r.onInfo(cell, p) ? null : new Rest(true, c.name());
+        final SessionState s = sessionModel.get(i);
+        return layOutRow(s, i).hit(list.getCellBounds(i, i), p).isPresent() ? null : new Rest(s.name());
     }
 
     /** The wait is over: the card of the row the pointer rests on shows under the row. */
     private void showCard() {
         if (cardRow == null || state == null) {
-            return;
-        }
-        if (cardRow.connection()) {
-            for (int i = 0; i < connectionModel.size(); i++) {
-                if (connectionModel.get(i).name().equals(cardRow.name())) {
-                    cardShown = true;
-                    cards.showConnection(cardRow.name(), connections, connections.getCellBounds(i, i), beside(connections));
-                    return;
-                }
-            }
             return;
         }
         for (int i = 0; i < sessionModel.size(); i++) {
@@ -1333,8 +1203,7 @@ public final class SessionsSidebar {
     int beside(final JList<?> list) {
         int widest = 0;
         for (int i = 0; i < list.getModel().getSize(); i++) {
-            final IconRow r = list == sessions ? layOutRow(sessionModel.get(i), i) : layOutConnection(connectionModel.get(i), i);
-            widest = Math.max(widest, r.getPreferredSize().width);
+            widest = Math.max(widest, layOutRow(sessionModel.get(i), i).getPreferredSize().width);
         }
         // the rows shown; a list laid out in no window shows its whole width
         final Rectangle shown = list.getVisibleRect();
@@ -1348,7 +1217,7 @@ public final class SessionsSidebar {
         showCard();
     }
 
-    /** The name of the row whose card waits or shows, a session's or a connection's; for tests. */
+    /** The name of the session row whose card waits or shows; for tests. */
     String cardRow() {
         return cardRow == null ? null : cardRow.name();
     }
@@ -1414,7 +1283,7 @@ public final class SessionsSidebar {
     }
 
     private static String name(final Object o) {
-        return o instanceof SessionState s ? s.name() : o instanceof ConnectionState c ? c.name() : String.valueOf(o);
+        return o instanceof SessionState s ? s.name() : String.valueOf(o);
     }
 
     /**
@@ -1509,26 +1378,6 @@ public final class SessionsSidebar {
         return Optional.of(i);
     }
 
-    JPopupMenu connectionMenu(final ConnectionState c) {
-        final JPopupMenu m = new JPopupMenu();
-        m.add(IconMenus.item("Bind to the focused panel", "database", () -> intents.dispatch(new Intent.BindConnection(state.focused(), c.name()))));
-        m.addSeparator();
-        if (c.status().isUsable()) {
-            m.add(IconMenus.item("Disconnect", "unplug", () -> intents.dispatch(new Intent.CloseConnection(c.name()))));
-        } else {
-            m.add(IconMenus.item("Connect", "plug", () -> intents.dispatch(new Intent.OpenConnection(c.name()))));
-        }
-        m.add(IconMenus.item("Test", "check", () -> intents.dispatch(new Intent.TestConnection(c.spec()))));
-        m.add(IconMenus.item("Explore the schema", "tree", () -> dialogs.exploreSchema(c.name())));
-        m.addSeparator();
-        m.add(IconMenus.item("Copy details", "copy", () -> copyDetails(c)));
-        m.addSeparator();
-        m.add(IconMenus.item("Edit…", "edit", () -> dialogs.connections().edit(c.name())));
-        m.add(IconMenus.item("Clone…", "copy", () -> cloneConnection(c)));
-        m.add(IconMenus.item("Remove…", "close", () -> removeConnection(c)));
-        return m;
-    }
-
     /** Puts {@code s}'s details on the clipboard: the session's menu's Copy details, and the palette's. */
     public void copyDetails(final SessionState s) {
         clipboard.accept(details(s));
@@ -1545,56 +1394,22 @@ public final class SessionsSidebar {
     }
 
     /**
-     * Puts {@code c}'s details, never its password, on the clipboard: the connection's menu's Copy details, and the
-     * palette's.
-     */
-    public void copyDetails(final ConnectionState c) {
-        clipboard.accept(ConnectionRow.details(c));
-    }
-
-    /** Opens the connection dialog on an unsaved copy of {@code c}: the connection's menu's Clone…, and the palette's. */
-    public void cloneConnection(final ConnectionState c) {
-        dialogs.connections().cloneOf(c.name());
-    }
-
-    /** Asks, then removes {@code c}: the connection's menu's Remove…, and the palette's. */
-    public void removeConnection(final ConnectionState c) {
-        connectionActions.remove(c);
-    }
-
-    /**
      * Puts each list's band on the focused panel's row when the focus, or what that panel is bound to, changes; a row
      * selected by hand keeps the band until then. A band is the list's selection, so moving it dispatches nothing.
      */
     private void followFocus(final AppState s) {
         final PanelState p = s.focusedPanel();
-        final Focus now = new Focus(p.id(), p.session(), p.connection());
+        final Focus now = new Focus(p.id(), p.session());
         if (now.equals(bandsFocus)) {
             return;
         }
         bandsFocus = now;
         band(sessions, x -> x.name().equals(now.session()));
-        band(connections, c -> c.name().equals(now.connection()));
         band(loosePanels.list(), r -> r.panel().id().equals(now.panel()));
     }
 
     private boolean boundToFocused(final SessionState s) {
         return state != null && state.focusedPanel().session().equals(s.name());
-    }
-
-    private boolean usedByFocused(final ConnectionState c) {
-        return state != null && state.focusedPanel().connection().equals(c.name());
-    }
-
-    /** Whether a mouse event on {@code c}'s cell is on its ⓘ. */
-    private boolean onInfo(final ConnectionState c, final MouseEvent e) {
-        final int i = connections.locationToIndex(e.getPoint());
-        return layOutConnection(c, i).onInfo(connections.getCellBounds(i, i), e.getPoint());
-    }
-
-    /** Where a connection row's ⓘ is, in the list's coordinates; for tests. */
-    Rectangle connectionInfoBounds(final int index) {
-        return layOutConnection(connectionModel.get(index), index).infoBounds(connections.getCellBounds(index, index));
     }
 
     /**
@@ -1613,57 +1428,6 @@ public final class SessionsSidebar {
             }
         }
         return now;
-    }
-
-    /** Whether a mouse event on {@code c}'s cell is on its state icon. */
-    private boolean onIcon(final ConnectionState c, final MouseEvent e) {
-        final int i = connections.locationToIndex(e.getPoint());
-        return layOutConnection(c, i).hit(connections.getCellBounds(i, i), e.getPoint());
-    }
-
-    /** The connection row at {@code index}, filled as it was painted, so its icon sits where it was drawn. */
-    private ConnectionRow layOutConnection(final ConnectionState c, final int index) {
-        return (ConnectionRow) connections.getCellRenderer().getListCellRendererComponent(connections, c, index, connections.isSelectedIndex(index), false);
-    }
-
-    /** Where a connection row's state icon is, in the list's coordinates; for tests. */
-    Rectangle connectionIconBounds(final int index) {
-        return layOutConnection(connectionModel.get(index), index).iconBounds(connections.getCellBounds(index, index));
-    }
-
-    /** The connection list: over a row's icon or ⓘ its tip; over its text no tooltip, the row's card follows there. */
-    private final class ConnectionList extends JList<ConnectionState> {
-        ConnectionList(final DefaultListModel<ConnectionState> model) {
-            super(model);
-            setToolTipText("");
-        }
-
-        /** The report's bar down the left edge of the selected row (record 98). */
-        @Override
-        protected void paintComponent(final Graphics g) {
-            super.paintComponent(g);
-            for (final int i : getSelectedIndices()) {
-                final Rectangle r = getCellBounds(i, i);
-                if (r != null) {
-                    SidebarLook.bar(g, r);
-                }
-            }
-        }
-
-        /** As wide as the tab while every name fits; wider than it, the tab scrolls sideways to a long name. */
-        @Override
-        public boolean getScrollableTracksViewportWidth() {
-            return fitsTab(this);
-        }
-
-        @Override
-        public String getToolTipText(final MouseEvent e) {
-            final int i = locationToIndex(e.getPoint());
-            if (i < 0 || !getCellBounds(i, i).contains(e.getPoint())) {
-                return null;
-            }
-            return layOutConnection(getModel().getElementAt(i), i).tip(getCellBounds(i, i), e.getPoint()).map(Plain::text).orElse(null);
-        }
     }
 
     private static <T> T at(final JList<T> list, final MouseEvent e) {
@@ -1700,7 +1464,7 @@ public final class SessionsSidebar {
         list.clearSelection();
     }
 
-    /** The focused panel and what it is bound to: what the bands stand on. */
-    private record Focus(PanelId panel, String session, String connection) {
+    /** The focused panel and its session: what the bands stand on. */
+    private record Focus(PanelId panel, String session) {
     }
 }

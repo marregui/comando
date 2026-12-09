@@ -24,7 +24,7 @@ The window has eight regions. The numbers match the picture above.
 
 | # | Region | Holds |
 |---|---|---|
-| 1 | Sidebar | four tabs: Sessions, Connections, Kit, Brain ([§1.4](#14-the-sidebar)) |
+| 1 | Sidebar | three tabs: Sessions, Kit, Brain ([§1.4](#14-the-sidebar)) |
 | 2 | Panel tabs | one tab per open panel ([§1.2](#12-panels)) |
 | 3 | Corner | Stop refreshing plots, the machine's cdb, the theme button, New panel |
 | 4 | Header and editor | the focused panel's icons and its text, with a gutter that marks each block's target |
@@ -38,8 +38,9 @@ You arrange the window; a session may arrange it too, and **Restore layout** und
 
 ### 1.1 One model for connections, sessions and folders
 
-A connection, a session and a folder are **resources**: you configure each once, comando stores it, and the sidebar
-lists it. One dialog edits connections and sessions. Folders have a window of their own
+A connection, a session and a folder are **resources**: you configure each once and comando stores it. The sidebar
+lists sessions and folders; the connection dialog lists connections (Help ▸ **Manage connections…**, ⌘⇧O). One
+dialog edits connections and sessions. Folders have a window of their own
 ([§6](#6-the-kit-and-brain-tabs)).
 
 | | Connection | Session | Folder |
@@ -48,7 +49,9 @@ lists it. One dialog edits connections and sessions. Folders have a window of th
 | Live state | closed, opening, open, closing, failed | the same, plus turns, context, activity, branch, background tasks | none |
 | Stored in | `connections.json` | `sessions.json` | `folders.json` |
 
-The dialog shows one resource: stored, new, or an unsaved copy. A hint sits under each field, and every field has an
+The dialog shows one resource: stored, new, or an unsaved copy. For connections a list sits left of the form: a picked
+row fills the form, after asking about unsaved changes, and **Add**, **Clone** and **Remove** sit under it. A hint
+sits under each field, and every field has an
 ⓘ that explains it. Rare fields sit under "▸ Advanced" ("▸ More" for a session). An empty choice shows the default it
 stands for.
 
@@ -61,9 +64,9 @@ stands for.
   without saving.
 - **Esc** asks before it drops unsaved changes.
 
-A row's menu in the sidebar edits, clones and removes a resource. Renaming one renames every binding; a running
-session must stop first. Removing one in use asks **Stop and remove**, **Disconnect and remove**, **Close and
-remove**, or **Leave it**. Why sessions are configured like connections:
+A session row's menu in the sidebar, and the connection dialog's list, edit, clone and remove a resource. Renaming
+one renames every binding; a running session must stop first. Removing one in use asks **Stop and remove**,
+**Disconnect and remove**, **Close and remove**, or **Leave it**. Why sessions are configured like connections:
 [ADR](adr/0013-sessions-configured-like-connections.md).
 
 ### 1.2 Panels
@@ -209,14 +212,13 @@ and the reason.
 
 ![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
 
-Four tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
+Three tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
 buttons: each row's menu holds its actions.
 
 | Tab | Shows | Its menu |
 |---|---|---|
 | Sessions | every session, grouped by what it asks of you; panels without a session | New session…, Import stored conversations…, Sort, New panel, Reopen closed panel |
-| Connections | every connection | New connection…; start and stop the machine's cdb |
 | Kit, Brain | folder trees ([§6](#6-the-kit-and-brain-tabs)) | the folders window; **Configure kit jobs** on Kit |
 
 **A session row** is one line: a state icon and the name.
@@ -271,11 +273,12 @@ a new conversation, Model, Effort. Each item skips the sessions it does not appl
 **Without a session** lists comando's own panels that no session has: ● open, ○ closed, with title, connection and
 file. A double click opens one. Its menu: Open (or Bring forward), Rename…, New session ‹title›…, Remove….
 
-**A connection row** is a state icon and the name: blue connected, grey disconnected, faint in between, red failed.
-A click on the icon connects or disconnects. A red "prod" marks a production database. A double click on the name
-binds the connection to the focused panel. The ⓘ shows its card: state, database, user, TLS, production, and the
-panels that use it. Its menu: Bind to the focused panel, Connect or Disconnect, Test, Explore the schema, Copy
-details (never the password), Edit…, Clone…, Remove…. A save that changes the host, port, database or user drops the
+**Connections** have no tab ([why](adr/0201-connections-are-managed-in-a-dialog.md)): Help ▸ **Manage connections…**
+(⌘⇧O) opens the connection dialog. Its list shows each connection as a state icon and the name: blue connected, grey
+disconnected, faint in between, red failed. The name is in the accent colour while the focused panel uses it, and a
+red "prod" marks a production database. A picked row fills the form; **Add**, **Clone** and **Remove** sit under the
+list. The form's **Connect** or **Disconnect** opens or closes it, as the toggle in the focused panel's header does;
+the name beside that toggle binds another connection. A save that changes the host, port, database or user drops the
 stored password unless you type it again.
 
 ### 1.5 The lower panel and views
@@ -496,7 +499,7 @@ Every other key, by the palette's area. A command of the Find or Help menu sits 
 | Session | ⌘⇧K | Session settings… |
 | | Home, End | the first block; the latest block, following the end |
 | | ⌥↑ ⌥↓, PgUp PgDn | the previous and next prompt; a page up and down |
-| Connection | ⌘⇧E, ⌘⇧O | Explore the schema, Connection settings… |
+| Connection | ⌘⇧E | Explore the schema |
 | Results | ⌘J, ⌘⇧J | Plot; Plot, refreshing… |
 | | ⌘⇧R, ⌘⇧I | Keep in a tab, Attach to the editor |
 | Window | ⌘⇧P, ⌘B, ⌘\ | Command palette, Sidebar, Side pane |
@@ -504,7 +507,7 @@ Every other key, by the palette's area. A command of the Find or Help menu sits 
 | | ⌃1–⌃4 (also ⌘⌥1–4) | Session, Approvals, Terminal, Results |
 | | ⌃Tab, ⌃⇧Tab, ⌘⇧W | Next tab, Previous tab, Close the view in front |
 | | ⌘=, ⌘-, ⌘0 | Zoom in, Zoom out, Reset zoom |
-| Help | ⌘⇧/ | Keyboard shortcuts |
+| Help | ⌘⇧O, ⌘⇧/ | Manage connections…, Keyboard shortcuts |
 
 Commands without a key, reached from the palette or a menu:
 
@@ -615,7 +618,7 @@ from the editor or from Claude reloads it. The schema feeds two things:
 
 [cdb](cdb.md) is comando's own time-series database, and this machine runs one server of it
 ([why](adr/0180-cdb-is-the-machine-server.md)). Every comando instance and every kit share it. The database button
-in the corner starts and stops it; so does the Connections tab's menu.
+in the corner starts and stops it; so do Start and Stop the machine's cdb in the palette.
 
 | Fact | Value |
 |---|---|

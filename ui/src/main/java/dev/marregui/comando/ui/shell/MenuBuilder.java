@@ -49,7 +49,6 @@ final class MenuBuilder {
     void tabMenu(final int tab, final JPopupMenu menu) {
         final List<String> ids = switch (tab) {
             case SessionsSidebar.SESSIONS -> List.of("panel.new", "panel.reopen");
-            case SessionsSidebar.CONNECTIONS -> Menus.toggles(deps.server() != null);
             default -> Menus.folderTab(tab);
         };
         for (final String id : ids) {

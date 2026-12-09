@@ -28,7 +28,8 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  * marks, and at its right edge, on the row the pointer is over, the ⓘ that shows the row's card; a click on the name
  * shows none, so a double click acts without a card first. Everything else is in the row's menu (records 90 and 92). A
  * list paints it as a cell renderer, so its buttons are not live: the list finds them under a click with
- * {@link #onIcon} and {@link #onInfo}.
+ * {@link #onIcon} and {@link #onInfo}. A connection's row, in the connections' dialog, shows the icon and the name
+ * alone and does nothing on a click (record 201).
  */
 abstract class IconRow extends JPanel {
 

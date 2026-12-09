@@ -371,14 +371,14 @@ class UiKeysTest {
         assertThat(onEdt(lowerArea::isVisible)).as("the document in front has its whole height").isFalse();
     }
 
-    /// Every act of a session's or a connection's menu in the sidebar is in the palette too: copy details, clone,
-    /// remove, and a connection's test.
+    /// Every act of a session's menu in the sidebar is in the palette too: copy details, clone, remove; so is every act
+    /// a connection's row menu had before the connections moved to their dialog (record 201), and the dialog itself.
     @Test
     void theSidebarMenusActsAreInThePalette() throws Exception {
         final Window w = open("mac");
         final List<String> ids = onEdt(() -> w.ui().commands().stream().map(Command::id).toList());
         assertThat(ids).contains("session.copyDetails", "session.clone", "session.remove", "connection.test",
-                "connection.copyDetails", "connection.clone", "connection.remove");
+                "connection.copyDetails", "connection.clone", "connection.remove", "connection.dialog");
     }
 
     private static Map<String, KeyStroke> keys(final Window w) {
@@ -722,9 +722,10 @@ class UiKeysTest {
                 return Stream.of(bar.getMenu(2).getMenuComponents()).filter(JMenuItem.class::isInstance).map(c
                         -> ((JMenuItem) c).getText()).toList();
             });
-            assertThat(help).as("the palette and the help; the theme, the shell, the plots and the server are buttons")
-                    .containsExactly("Command palette", "Tutorial", "Keyboard shortcuts", "Markdown sheet",
-                            "Show the log", "Show cdb's log", "Reveal comando folder");
+            assertThat(help).as("the palette, the connections' dialog (record 201) and the help; the theme, the shell, "
+                    + "the plots and the server are buttons")
+                    .containsExactly("Command palette", "Manage connections…", "Tutorial", "Keyboard shortcuts",
+                            "Markdown sheet", "Show the log", "Show cdb's log", "Reveal comando folder");
             onEdt(() -> {
                 swatch.doClick();
                 return null;

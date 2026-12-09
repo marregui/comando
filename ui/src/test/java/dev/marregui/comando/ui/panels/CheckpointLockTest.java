@@ -267,15 +267,6 @@ class CheckpointLockTest {
         }
 
         @Override
-        public ResourceActions.Editor connections() {
-            return null;
-        }
-
-        @Override
-        public void exploreSchema(final String connection) {
-        }
-
-        @Override
         public void openFile(final Path file) {
         }
     }

@@ -2,6 +2,8 @@ package dev.marregui.comando.ui.shell;
 
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.Arrays;
@@ -44,6 +46,7 @@ import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
+import dev.marregui.comando.ui.panels.ConnectionRow;
 import dev.marregui.comando.ui.panels.EditorPanel;
 import dev.marregui.comando.ui.panels.LowerPanel;
 import dev.marregui.comando.ui.panels.SessionBar;
@@ -254,18 +257,22 @@ final class Commands {
         cmd("panel.bindConnection", "Bind a connection…", null, () -> choose("Connection for this panel",
                 deps.state().get().connections().stream().map(x -> x.name()).toList(),
                 name -> deps.intents().dispatch(new Intent.BindConnection(deps.state().get().focused(), name))));
-        cmd("connection.dialog", "Connection settings…", key(KeyEvent.VK_O, shortcut | SHIFT),
+        // the one place connections are listed, added, cloned and removed (record 201); Help holds it too
+        cmd("connection.dialog", "Manage connections…", key(KeyEvent.VK_O, shortcut | SHIFT),
                 () -> ui.openConnections(deps.state().get().focusedPanel().connection()));
-        // the rest of the connection's menu in the sidebar, on the focused panel's connection
+        // what the dialog's form and list do, on the focused panel's connection
         cmd("connection.test", "Test the connection", null, () -> focusedConnection().ifPresent(c ->
                 deps.intents().dispatch(new Intent.TestConnection(c.spec()))), () -> focusedConnection().isPresent());
         cmd("connection.copyDetails", "Copy the connection's details", null, () -> focusedConnection().ifPresent(c -> {
-            parts.sidebar().copyDetails(c);
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(ConnectionRow.details(c)),
+                    null);
             deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Copied " + c.name() + "'s details", false));
         }), () -> focusedConnection().isPresent());
-        cmd("connection.clone", "Clone the connection…", null, () -> focusedConnection().ifPresent(parts.sidebar()::cloneConnection),
+        cmd("connection.clone", "Clone the connection…", null,
+                () -> focusedConnection().ifPresent(c -> ui.cloneConnection(c.name())),
                 () -> focusedConnection().isPresent());
-        cmd("connection.remove", "Remove the connection…", null, () -> focusedConnection().ifPresent(parts.sidebar()::removeConnection),
+        cmd("connection.remove", "Remove the connection…", null,
+                () -> focusedConnection().ifPresent(c -> ui.removeConnection(c.name())),
                 () -> focusedConnection().isPresent());
         if (deps.server() != null) {
             cmd("server.start", "Start the machine's cdb", null, () -> deps.server().toggle(),

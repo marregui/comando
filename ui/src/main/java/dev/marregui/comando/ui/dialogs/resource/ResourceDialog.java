@@ -19,6 +19,7 @@ import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -33,6 +34,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.DefaultListModel;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -48,6 +50,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListCellRenderer;
+import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
 import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
@@ -77,7 +80,8 @@ import dev.marregui.comando.ui.panels.TabCard;
 /**
  * The one dialog for configurable resources: the form of one resource, generated from the kind's attributes, with
  * Test, Open/Close, Assign and Save. It edits the resource the caller names, or a new one, or an unsaved copy of one;
- * the sidebar's lists add, pick, clone and remove resources. Connections and sessions are configurations of it.
+ * for sessions the sidebar's list adds, picks, clones and removes them; for connections the dialog's own list, left of
+ * the form, does (a {@link Listing}, record 201). Connections and sessions are configurations of it.
  *
  * <p>⏎ saves, ⌘⏎ saves when changed and assigns (a connection to the focused panel, a session to its own panel), Esc
  * or the window's close button closes and asks first when the form has unsaved changes, so a closed dialog never
@@ -91,6 +95,8 @@ public final class ResourceDialog<S> {
 
     /** The content's size when the dialog first opens: every control is visible at this size. */
     static final Dimension DEFAULT_SIZE = new Dimension(680, 520);
+    /** The width a {@link Listing}'s list adds to the content: a long connection name and its marks fit. */
+    static final int LIST_WIDTH = 220;
 
     /**
      * What differs between connections and sessions. {@code test}, {@code open} (with {@code close}) and
@@ -118,6 +124,17 @@ public final class ResourceDialog<S> {
         Intent apply(String editing, S spec, Set<String> typed);
     }
 
+    /**
+     * The list left of the form, for a kind managed in the dialog alone: its rows, the resources' names, painted by
+     * {@code renderer}; Add, Clone and Remove under it. Remove asks first in the dialog, then dispatches
+     * {@code remove} of the name; {@code closeVerb} names what ends a use first ("Disconnect").
+     */
+    public record Listing(
+            ListCellRenderer<? super String> renderer,
+            Function<String, Intent> remove,
+            String closeVerb) {
+    }
+
     private static final System.Logger LOG = System.getLogger(ResourceDialog.class.getName());
 
     /** The ⓘ after a label whose attribute says more; the sidebar's rows use the same mark. */
@@ -134,6 +151,14 @@ public final class ResourceDialog<S> {
     /** The resources' names as of the last render: a saved name must be free, a new one is made free. */
     private List<String> names = List.of();
     private final Map<String, JComponent> fields = new LinkedHashMap<>();
+    /** The resources left of the form, null for a kind listed elsewhere. */
+    private final Listing listing;
+    private final DefaultListModel<String> listModel = new DefaultListModel<>();
+    private final JList<String> list = new JList<>(listModel);
+    private final JButton cloneButton;
+    private final JButton removeButton;
+    /** The list is being set to the form: its selection changes are not the user's. */
+    private boolean syncing;
     /** Under the context line: what the session's working folder's own settings add, empty when nothing. */
     private final JLabel project = Plain.only(new JLabel());
     /** Counts the reads of the project's settings; only the newest is shown. */
@@ -152,6 +177,8 @@ public final class ResourceDialog<S> {
     private JRootPane root;
     private AppState state;
     private String editing = "";
+    /** The stored resource a render found gone while the form edited it, removed or renamed elsewhere. */
+    private String vanished = "";
     /** The values the form was last filled with: what the user has not changed since is refreshed from the state. */
     private Map<String, String> filled = Map.of();
     private boolean filling;
@@ -169,7 +196,13 @@ public final class ResourceDialog<S> {
     private Supplier<List<StoredConversation>> conversations = List::of;
 
     public ResourceDialog(final Window owner, final Config<S> config, final IntentSink intents) {
+        this(owner, config, null, intents);
+    }
+
+    /** A dialog whose {@code listing}, when not null, lists the resources left of the form. */
+    public ResourceDialog(final Window owner, final Config<S> config, final Listing listing, final IntentSink intents) {
         this.config = config;
+        this.listing = listing;
         this.intents = intents;
         this.owner = owner;
         this.noun = config.kind().noun();
@@ -302,8 +335,16 @@ public final class ResourceDialog<S> {
         south.add(actions, BorderLayout.SOUTH);
         right.add(south, BorderLayout.SOUTH);
 
+        cloneButton = button("Clone", "copy", "A copy of the " + noun + " in the form, not saved yet",
+                () -> replacingForm(() -> cloneOf(editing)));
+        removeButton = button("Remove", "close", "Remove the " + noun + " in the form, after asking",
+                () -> askRemove(editing));
+        if (listing != null) {
+            content.add(listPane(), BorderLayout.WEST);
+        }
         content.add(right, BorderLayout.CENTER);
-        content.setPreferredSize(DEFAULT_SIZE);
+        content.setPreferredSize(listing == null ? DEFAULT_SIZE
+                : new Dimension(DEFAULT_SIZE.width + LIST_WIDTH, DEFAULT_SIZE.height));
         Theme.followWithoutWindow(content);
     }
 
@@ -328,6 +369,19 @@ public final class ResourceDialog<S> {
     /** Shows the dialog on a copy of {@code of}, not saved yet, as Clone does. */
     public void showClone(final AppState s, final String of) {
         open(() -> prepareClone(s, of));
+    }
+
+    /**
+     * Shows the dialog on {@code name} and asks there whether to remove it, as the list's Remove does; with unsaved
+     * changes to another resource, the question about them comes first, and Remove is the user's to press after.
+     */
+    public void showRemove(final AppState s, final String name) {
+        open(() -> {
+            prepare(s, name);
+            if (listing != null && !name.isEmpty() && name.equals(editing)) {
+                askRemove(name);
+            }
+        });
     }
 
     private void open(final Runnable prepare) {
@@ -376,10 +430,94 @@ public final class ResourceDialog<S> {
         }
     }
 
+    /** The window's title, and the list's selection, follow what the form edits. */
     private void retitle() {
         if (dialog != null) {
             dialog.setTitle(title());
         }
+        syncList();
+    }
+
+    /** The list, Add, Clone and Remove under it: a row picked shows in the form, asking first about unsaved changes. */
+    private JComponent listPane() {
+        list.setName("resources");
+        list.getAccessibleContext().setAccessibleName(Character.toUpperCase(noun.charAt(0)) + noun.substring(1) + "s");
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setCellRenderer(listing.renderer());
+        list.addListSelectionListener(e -> {
+            final String picked = list.getSelectedValue();
+            if (syncing || e.getValueIsAdjusting() || picked == null || picked.equals(editing)) {
+                return;
+            }
+            // the row follows the form: it moves once the form shows the pick, not while a question waits
+            syncList();
+            replacingForm(() -> edit(picked));
+        });
+        final JButton add = button("Add", "add", "A new " + noun + ", in the form", () -> replacingForm(this::add));
+        add.setName("add");
+        cloneButton.setName("clone");
+        removeButton.setName("remove");
+        final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, Theme.GAP, 0));
+        buttons.add(add);
+        buttons.add(cloneButton);
+        buttons.add(removeButton);
+        final JPanel pane = new JPanel(new BorderLayout(0, Theme.GAP));
+        pane.setBorder(BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, 0));
+        pane.add(new JScrollPane(list), BorderLayout.CENTER);
+        pane.add(buttons, BorderLayout.SOUTH);
+        pane.setPreferredSize(new Dimension(LIST_WIDTH, DEFAULT_SIZE.height));
+        return pane;
+    }
+
+    /** Lists the resources of the last render, the one in the form selected; Clone and Remove need a stored one. */
+    private void syncList() {
+        if (listing == null) {
+            return;
+        }
+        syncing = true;
+        try {
+            // a row pressed and not yet released is a pick its release shows: the form's row must not undo it, and a
+            // rebuild keeps it by name
+            final boolean picking = list.getValueIsAdjusting();
+            final String pressed = picking ? list.getSelectedValue() : null;
+            if (!Collections.list(listModel.elements()).equals(names)) {
+                listModel.clear();
+                listModel.addAll(names);
+                if (pressed != null && names.contains(pressed)) {
+                    list.setSelectedValue(pressed, false);
+                }
+            }
+            if (!picking && names.contains(editing)) {
+                list.setSelectedValue(editing, true);
+            } else if (!picking) {
+                list.clearSelection();
+            }
+            // a row's state icon and marks change with the state, not with the names
+            list.repaint();
+        } finally {
+            syncing = false;
+        }
+        cloneButton.setEnabled(names.contains(editing));
+        removeButton.setEnabled(names.contains(editing));
+    }
+
+    /**
+     * Asks, in the dialog, whether to remove {@code name}, naming what removal does: one in use offers "Disconnect and
+     * remove" or "Leave it", one not in use "Remove" or "Cancel". Removing the one in the form leaves a new one there.
+     */
+    private void askRemove(final String name) {
+        if (state == null || !names.contains(name)) {
+            return;
+        }
+        final Status st = config.statuses().apply(state).getOrDefault(name, Status.CLOSED);
+        final boolean inUse = st != Status.CLOSED && st != Status.FAILED;
+        final String question = Plain.text(config.kind().removalQuestion(state, name));
+        confirm(question, inUse ? listing.closeVerb() + " and remove" : "Remove", inUse ? "Leave it" : "Cancel", () -> {
+            intents.dispatch(listing.remove().apply(name));
+            if (name.equals(editing)) {
+                add();
+            }
+        });
     }
 
     /** The window's title: what the form edits. */
@@ -426,11 +564,57 @@ public final class ResourceDialog<S> {
      */
     public void render(final AppState s) {
         state = s;
+        final List<String> before = names;
         names = config.specs().apply(s).stream().map(config.kind()::nameOf).toList();
         conversationField().ifPresent(c -> c.held(heldElsewhere(s)));
         refreshUntouchedFields();
         updateOpenClose();
         showOutcome(s);
+        syncList();
+        if (!editing.isEmpty() && before.contains(editing) && !names.contains(editing)) {
+            // removed or renamed by someone else (an agent's tool, another window): a Save of it would be refused
+            vanished = editing;
+            offerAsNew();
+        }
+    }
+
+    /** Asks whether to save the form, whose stored resource is gone, as a new one; a Save meanwhile is refused. */
+    private void offerAsNew() {
+        confirm(editing + " was removed or renamed elsewhere; save the form as a new " + noun + "?", "Save as new",
+                "Keep editing", this::saveAsNew);
+    }
+
+    /**
+     * Saves the form as a new resource under its name, as Clone copies one: a session renamed elsewhere still holds its
+     * conversation, so the new one forks it, as two sessions never write one conversation.
+     */
+    private void saveAsNew() {
+        final S spec;
+        try {
+            spec = config.kind().fromAttributes(read());
+        } catch (final IllegalArgumentException e) {
+            say(Theme.DANGER, e.getMessage());
+            return;
+        }
+        editing = "";
+        vanished = "";
+        fill(config.kind().toAttributes(config.kind().cloneOf(spec, config.kind().nameOf(spec))));
+        save();
+        retitle();
+    }
+
+    /**
+     * Whether the form's stored resource is gone, removed or renamed elsewhere since it was filled; when it is, the
+     * message says why nothing is sent, and Save as new is offered again.
+     */
+    private boolean refusedAsGone() {
+        // a name the form itself just saved is not in the list until the next render: only a render says it is gone
+        if (editing.isEmpty() || !editing.equals(vanished) || names.contains(editing)) {
+            return false;
+        }
+        say(Theme.DANGER, "No " + noun + " called " + editing);
+        offerAsNew();
+        return true;
     }
 
     private void refreshUntouchedFields() {
@@ -616,6 +800,9 @@ public final class ResourceDialog<S> {
             if (refused.isPresent()) {
                 // the reducer would drop it: "Saved" would close the dialog on an edit that is lost
                 say(Theme.DANGER, refused.get());
+                if (!editing.isEmpty() && !names.contains(editing)) {
+                    offerAsNew();
+                }
                 return false;
             }
             intents.dispatch(saving);
@@ -666,7 +853,7 @@ public final class ResourceDialog<S> {
 
     /** Opens the resource, saving the form first when it is new or changed; closes it when open. */
     private void toggleOpen() {
-        if (state == null || config.open() == null) {
+        if (state == null || config.open() == null || refusedAsGone()) {
             return;
         }
         if (!editing.isEmpty() && config.statuses().apply(state).getOrDefault(editing, Status.CLOSED).isUsable()) {
@@ -695,7 +882,7 @@ public final class ResourceDialog<S> {
      * new or changed.
      */
     private void assign() {
-        if (state == null || config.assign() == null) {
+        if (state == null || config.assign() == null || refusedAsGone()) {
             return;
         }
         boolean saved = false;

@@ -43,7 +43,6 @@ import org.junit.jupiter.api.Test;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalKind;
-import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.model.LinearTickets;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
@@ -54,7 +53,6 @@ import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Attention;
 import dev.marregui.comando.core.state.BackgroundTask;
-import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
@@ -635,52 +633,6 @@ class WorkspaceTest {
         SwingUtilities.invokeAndWait(() -> w[0].showCard(1));
         assertThat(card.statusText()).isEqualTo("query");
         assertThat(card.detailsText()).doesNotContain("Model", "Folder", "State");
-    }
-
-    /// A connection's card lists its state, database, user, TLS and panels, has no summary, reads nothing, is narrower
-    /// than a summary card, follows the connection's state and closes when the connection is removed.
-    @Test
-    void aConnectionsRowShowsACardOfItsFactsWithoutASummaryThatFollowsItsState() throws Exception {
-        final Asks asks = new Asks();
-        final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local"));
-        final AppState s = AppState.initial(List.of(new PanelState(P, "work", "local", ""), new PanelState(new PanelId("q"), "query", "", "")),
-                List.of(local), List.of());
-        final Workspace[] w = new Workspace[1];
-        final JRootPane root = new JRootPane();
-        final JList<String> rows = new JList<>(new String[]{"local"});
-        SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> 100_000L);
-            w[0].topics(asks, name -> null);
-            w[0].render(s);
-            root.getContentPane().setLayout(new BorderLayout());
-            root.getContentPane().add(rows, BorderLayout.WEST);
-            root.getContentPane().add(w[0].component(), BorderLayout.CENTER);
-            layOut(root, 900, 600);
-            w[0].rowCards().showConnection("local", rows, rows.getCellBounds(0, 0));
-        });
-        final TabCard card = w[0].card();
-        assertThat(card.shown()).isEqualTo(Workspace.CONNECTION_KEY + "local");
-        assertThat(w[0].cardShown()).as("no panel's").isNull();
-        assertThat(card.statusText()).isEqualTo("local");
-        assertThat(card.detailsText()).isEqualTo("State: disconnected\nDatabase: qdb on localhost:8812\nUser: admin\nTLS: prefer\nPanels: work");
-        assertThat(card.summarised()).as("no summary").isFalse();
-        assertThat(List.of(card.headingLabel().isVisible(), card.topicArea().isVisible(), card.refreshButton().getParent().isVisible()))
-                .containsOnly(false);
-        assertThat(asks.asks).as("nothing is read").isEmpty();
-        assertThat(card.component().getWidth()).as("as wide as its facts, not a summary").isLessThan(TabCard.SUMMARY_WIDTH);
-
-        SwingUtilities.invokeAndWait(() -> w[0].render(s.withConnections(List.of(local.with(Status.OPEN, "")))));
-        assertThat(card.detailsText()).as("it follows the connection").startsWith("State: connected\n");
-
-        // a session's card after it has its summary back
-        SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
-        assertThat(card.summarised()).isTrue();
-        assertThat(card.headingLabel().isVisible()).isTrue();
-
-        // a removed connection's card closes
-        SwingUtilities.invokeAndWait(() -> w[0].rowCards().showConnection("local", rows, rows.getCellBounds(0, 0)));
-        SwingUtilities.invokeAndWait(() -> w[0].render(s.withConnections(List.of())));
-        assertThat(card.shown()).isNull();
     }
 
     /// A spec change in the same conversation keeps the card's topic; a new conversation id drops it and the next show

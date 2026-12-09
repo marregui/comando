@@ -57,8 +57,7 @@ final class WindowLayout {
     static final Set<String> KEPT_SIDE_VIEWS = Set.of("search", "changes");
 
     /** The sidebar's tabs, each kept by its {@link #tabName}. */
-    private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-        SessionsSidebar.BRAIN};
+    private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN};
     /** The name the one Files tab was kept by, before it became Kit, Brain and Scratchpad (record 152): Kit's place. */
     private static final String FILES_TAB = "files";
     /** The name the Scratchpad tab was kept by, before the scratchpad joined the Brain tab (record 200). */
@@ -128,13 +127,14 @@ final class WindowLayout {
 
     /**
      * The sidebar tab in front when the window closed, saved by its name as {@code sidebar.shown} (record 150); a name
-     * no tab has reads as Sessions, a removed tab's included, {@code files}, the tab the Kit, Brain and Scratchpad
+     * no tab has reads as Sessions, a removed tab's included ({@code connections}, whose list moved to the connections'
+     * dialog, record 201), {@code files}, the tab the Kit, Brain and Scratchpad
      * tabs replaced, as Kit (record 152), and {@code scratchpad}, the tab whose folder the Brain tab now shows, as
      * Brain (record 200). Until it is, read from the older keys: {@code sidebar.selected}, an index in
      * an older order (Sessions, Connections, Files, Instances, and a fifth tab since removed, which reads as Sessions;
      * record 198), else {@code sidebar.front} (Sessions, Connections, Panels, Files), else {@code sidebar.tab}
      * (Sessions, Panels, Connections, Files). Panels reads as Sessions, which lists the panels without a session
-     * (record 91).
+     * (record 91), and so does Connections (record 201).
      */
     int sidebarTab() {
         final String shown = prefs.get("sidebar.shown", null);
@@ -155,7 +155,6 @@ final class WindowLayout {
         final int selected = prefs.getInt("sidebar.selected", -1);
         if (selected >= 0) {
             return switch (selected) {
-                case 1 -> SessionsSidebar.CONNECTIONS;
                 case 2 -> SessionsSidebar.KIT;
                 default -> SessionsSidebar.SESSIONS;
             };
@@ -163,13 +162,11 @@ final class WindowLayout {
         final int front = prefs.getInt("sidebar.front", -1);
         if (front >= 0) {
             return switch (front) {
-                case 1 -> SessionsSidebar.CONNECTIONS;
                 case 3 -> SessionsSidebar.KIT;
                 default -> SessionsSidebar.SESSIONS;
             };
         }
         return switch (prefs.getInt("sidebar.tab", 0)) {
-            case 2 -> SessionsSidebar.CONNECTIONS;
             case 3 -> SessionsSidebar.KIT;
             default -> SessionsSidebar.SESSIONS;
         };
@@ -178,7 +175,6 @@ final class WindowLayout {
     /** The name a sidebar tab is kept by; an index no tab has is Sessions'. */
     static String tabName(final int tab) {
         return switch (tab) {
-            case SessionsSidebar.CONNECTIONS -> "connections";
             case SessionsSidebar.KIT -> "kit";
             case SessionsSidebar.BRAIN -> "brain";
             default -> "sessions";

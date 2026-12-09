@@ -37,10 +37,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.loop.StateLoop;
-import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.StartMode;
-import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -49,9 +47,8 @@ import dev.marregui.comando.ui.kit.desktop.Platform;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A click on a row's ⓘ in the sidebar shows a card in the real window. Opens the window, so this runs in
-/// `./gradlew :app:uiTest`; the cards are painted to `build/snapshots/session-card.png` and `connection-card.png`.
+/// `./gradlew :app:uiTest`; the card is painted to `build/snapshots/session-card.png`.
 /// - a session's name shows the card its panel's tab shows, which follows the pointer onto other names until it closes
-/// - a connection's name shows a card of its facts alone, without a summary
 /// - New session (⌘⇧K on a panel without one) offers the conversations stored on disk by title; one picked is copied in
 ///   its folder
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
@@ -185,48 +182,6 @@ class SessionCardUiTest {
         }
     }
 
-    /// A click on a connection's ⓘ shows a card of the connection's facts with no summary area.
-    @Test
-    void aClickOnAConnectionsNameShowsACardOfItsFactsWithoutASummary() throws Exception {
-        try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
-                home.resolve("projects"), false),
-                "card", () -> {
-        })) {
-            app.start();
-            final StateLoop loop = app.loop();
-            // the tab in front is kept across starts: whatever an earlier window left, Sessions comes to the front
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(() -> loop.state().focused() != null && front("Sessions"));
-            Awaitility.await("the sessions").atMost(Duration.ofSeconds(5)).until(() -> sessions() != null);
-            // a port nothing listens on: the row stays disconnected
-            loop.dispatch(new Intent.SaveConnection("", new ConnectionSpec("live", "localhost", 1, "qdb", "admin", "secret", true)));
-            assertThat(front("Connections")).isTrue();
-            final JList<?> list = onEdt(() -> first(JList.class, l -> "Connections".equals(l.getAccessibleContext().getAccessibleName()) && l.isShowing()));
-            // the first start also writes a local cdb connection: find the row of the one saved here
-            Awaitility.await("the row").atMost(Duration.ofSeconds(10)).until(() -> onEdt(() -> rowOf(list, "live")) >= 0);
-            final int at = onEdt(() -> rowOf(list, "live"));
-
-            clickInfo(list, at);
-            Awaitility.await("the card").atMost(Duration.ofSeconds(5)).until(() -> card() != null);
-            final JComponent card = card();
-            assertThat(onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName())).getText())).isEqualTo("live");
-            final List<String> facts = onEdt(() -> {
-                final List<JLabel> out = new ArrayList<>();
-                collect(card, JLabel.class, l -> "tab-card-fact".equals(l.getName()), out);
-                return out.stream().map(JLabel::getText).toList();
-            });
-            assertThat(facts).first().asString().startsWith("disconnected");
-            assertThat(facts).contains("qdb on localhost:1", "admin", "yes; Claude's writes are refused").noneMatch(f -> f.contains("secret"));
-            assertThat(onEdt(() -> text(card, "tab-card-topic"))).as("no summary").isNull();
-            assertThat(onEdt(() -> first(JComponent.class, c -> "tab-card-heading".equals(c.getName()) && c.isShowing()))).isNull();
-
-            final Path out = Path.of("build/snapshots/connection-card.png");
-            Files.createDirectories(out.getParent());
-            ImageIO.write(onEdt(() -> paint(card, card.getHeight())), "png", out.toFile());
-            ImageIO.write(onEdt(() -> paint(list, list.getCellBounds(list.getModel().getSize() - 1, list.getModel().getSize() - 1).y
-                    + list.getCellBounds(0, 0).height + 8)), "png", out.resolveSibling("connection-rows.png").toFile());
-        }
-    }
-
     /// A conversation stored under the projects folder is offered by its title, folder and age; picked, it is copied
     /// in its folder, and Save adds the session with that conversation, FORK and the folder.
     @Test
@@ -315,11 +270,11 @@ class SessionCardUiTest {
         });
     }
 
-    /** The index of the connection or session named {@code name} in {@code list}, -1 while it is not there. */
+    /** The index of the session named {@code name} in {@code list}, -1 while it is not there. */
     private static int rowOf(final JList<?> list, final String name) {
         for (int i = 0; i < list.getModel().getSize(); i++) {
             final Object o = list.getModel().getElementAt(i);
-            if (o instanceof ConnectionState c && c.name().equals(name) || o instanceof SessionState s && s.name().equals(name)) {
+            if (o instanceof SessionState s && s.name().equals(name)) {
                 return i;
             }
         }
@@ -363,12 +318,6 @@ class SessionCardUiTest {
     /** The title of the card shown, or null. */
     private static String cardTitle() throws Exception {
         return card() == null ? null : onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName()) && l.isShowing()).getText());
-    }
-
-    private static BufferedImage paint(final JComponent c, final int height) {
-        final BufferedImage b = new BufferedImage(Math.max(1, c.getWidth()), Math.max(1, height), BufferedImage.TYPE_INT_ARGB);
-        c.paint(b.getGraphics());
-        return b;
     }
 
     /** The sidebar's sessions list, once the window shows it. */

@@ -94,6 +94,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.ThemeFiles;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
+import dev.marregui.comando.ui.panels.ConnectionRow;
 import dev.marregui.comando.ui.panels.EditorPanel;
 import dev.marregui.comando.ui.panels.LowerPanel;
 import dev.marregui.comando.ui.panels.SessionBar;
@@ -442,16 +443,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
             }
 
             @Override
-            public ResourceActions.Editor connections() {
-                return editor(() -> connectionsDialog);
-            }
-
-            @Override
-            public void exploreSchema(final String connection) {
-                ComandoUi.this.exploreSchema(connection);
-            }
-
-            @Override
             public void openFile(final Path file) {
                 ComandoUi.this.openFile(file);
             }
@@ -469,7 +460,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         }, deps.texts(), () -> actions.run("view.sidebar"));
         final MenuBuilder menus = new MenuBuilder(deps, actions);
         sidebar.onTabMenu(menus::tabMenu);
-        // a session row shows the card a tab shows, the workspace's; a connection row a card of its facts
+        // a session row shows the card a tab shows, the workspace's
         sidebar.cards(workspace.rowCards());
         sidebar.watchOpened(openedFiles);
         final StatusBar status = new StatusBar(deps.intents(), this::noticeTarget);
@@ -553,7 +544,10 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 Intent.TestConnection::new,
                 Intent.OpenConnection::new,
                 Intent.CloseConnection::new,
-                (s, name) -> new Intent.BindConnection(s.focused(), name)), deps.intents());
+                (s, name) -> new Intent.BindConnection(s.focused(), name)),
+                // the dialog lists the connections left of the form, the one place to add and remove them (record 201)
+                new ResourceDialog.Listing(ConnectionRow.renderer(deps.state()::get), Intent.RemoveConnection::new,
+                        "Disconnect"), deps.intents());
         sessionsDialog = new ResourceDialog<>(frame, new ResourceDialog.Config<>(
                 SessionKind.INSTANCE,
                 s -> s.sessions().stream().map(SessionState::spec).toList(),
@@ -974,6 +968,14 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     void openConnections(final String select) {
         connectionsDialog.show(deps.state().get(), select);
+    }
+
+    void cloneConnection(final String of) {
+        connectionsDialog.showClone(deps.state().get(), of);
+    }
+
+    void removeConnection(final String name) {
+        connectionsDialog.showRemove(deps.state().get(), name);
     }
 
     void openSessions(final String select) {

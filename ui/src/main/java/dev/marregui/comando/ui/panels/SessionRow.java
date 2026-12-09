@@ -26,7 +26,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  * session, the context in purple once its checkpoint is due, and the approvals waiting. Everything else a session does
  * is in its menu. Its folder, branch, context and the rest are on the card its ⓘ shows (record 87). The list paints it
  * as a cell renderer, so its controls are not live: the list finds them under a click with {@link #hit}. A connection's
- * row is the same row ({@link ConnectionRow}).
+ * row in the connections' dialog has the same look ({@link ConnectionRow}) and no live controls (record 201).
  */
 final class SessionRow extends IconRow {
 

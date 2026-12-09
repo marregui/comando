@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; its Scratchpad tab replaced by [record 49](0049-the-files-tab-shows-folders-the-user-chooses.md), its tab rows and headers by [record 70](0070-the-sidebars-tabs-in-one-row-with-a-menu-each.md) | Miguel and Claude |
+| 2026-10-15 | accepted; its Scratchpad tab replaced by [record 49](0049-the-files-tab-shows-folders-the-user-chooses.md), its tab rows and headers by [record 70](0070-the-sidebars-tabs-in-one-row-with-a-menu-each.md); its connection dialog without a list replaced by [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
 
 ## 1. Context
 

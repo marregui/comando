@@ -72,21 +72,21 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [SessionsSidebar] and its rows ([SessionRow], [ConnectionRow]): four tabs: sessions, connections, the
-/// kit and the brain.
-/// - the column is four icon tabs in one row and hides to a rail whose buttons show it again
+/// [SessionsSidebar] and its rows ([SessionRow]; [ConnectionRow], the connections' dialog's): three tabs: sessions,
+/// the kit and the brain; the connections are listed in their dialog (record 201).
+/// - the column is three icon tabs in one row, exactly Sessions, Kit and Brain, and hides to a rail whose buttons show
+///   it again
 /// - a folder tab shows one row per folder and opens a file with a double click
 /// - a session row's state icon connects, its name opens, its ⓘ shows the card, its menu holds the session's commands
 /// - several sessions are selected at once: a render keeps them, a right click inside them opens the group's menu, ⇧
 ///   and ⌘ presses pick rows and start no drag, ⌘C copies each one's details
-/// - every item of the session, connection and tab menus has an icon
+/// - every item of the session and tab menus has an icon
 /// - tab menus add; row menus edit, clone and remove, with no bar of buttons
 /// - sessions list running first, then by name, until a drag orders them; a started row stays put under the pointer
 /// - a row is one line: the state icon, the name dimmed while its own panel is closed, approvals, context and CLI
 ///   version
-/// - a connection row matches a session row, its icon connects, its name binds, its ⓘ shows the card, its details hide
-///   the password
-/// - the band follows the focused panel: its session, its connection, the panel itself in the panels without a session
+/// - a connection row in the dialog's list matches a session row; its details hide the password
+/// - the band follows the focused panel: its session, the panel itself in the panels without a session
 /// - each row is kept per session so its HTML is parsed once
 /// - CLI versions compare by number, a missing part as zero
 class SessionsSidebarTest {
@@ -107,17 +107,18 @@ class SessionsSidebarTest {
         UIManager.setLookAndFeel(previous);
     }
 
-    /// The Sessions, Connections, Kit and Brain tabs sit in one row as icons named by tooltip, packed under 280 px,
-    /// with no Panels tab and no Scratchpad tab (the scratchpad is in the Brain tab, record 200); the hide button is on
-    /// every tab, hiding leaves a 16–40 px rail whose buttons show the sidebar, at a given tab for the per-tab ones.
+    /// Exactly the Sessions, Kit and Brain tabs sit in one row as icons named by tooltip, packed under 280 px, with no
+    /// Connections tab (the connections are in their dialog, record 201), no Panels tab and no Scratchpad tab (the
+    /// scratchpad is in the Brain tab, record 200); the hide button is on every tab, hiding leaves a 16–40 px rail
+    /// whose buttons show the sidebar, at a given tab for the per-tab ones.
     @Test
-    void theColumnIsFourTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
+    void theColumnIsExactlySessionsKitAndBrainInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
         final AtomicInteger toggles = new AtomicInteger();
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
         }, NO_DIALOGS, toggles::incrementAndGet));
         final SessionsSidebar sidebar = s[0];
-        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain");
+        final List<String> order = List.of("Sessions", "Kit", "Brain");
         final List<String> headers = new ArrayList<>();
         // every tab header, in the strip's order: the walk matches none, so it visits them all
         SwingUtilities.invokeAndWait(() -> search(sidebar.component(), JToggleButton.class, b -> {
@@ -130,6 +131,12 @@ class SessionsSidebarTest {
         assertThat(search(sidebar.component(), AbstractButton.class,
                 b -> "Show the sidebar at Scratchpad".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Scratchpad button on the rail").isNull();
+        assertThat(search(sidebar.component(), AbstractButton.class,
+                b -> "Show the sidebar at Connections".equals(b.getAccessibleContext().getAccessibleName())))
+                .as("no Connections button on the rail").isNull();
+        assertThat(search(sidebar.component(), JList.class,
+                l -> "Connections".equals(l.getAccessibleContext().getAccessibleName())))
+                .as("no list of connections in the sidebar").isNull();
         final Map<String, Rectangle> at = new HashMap<>();
         final Map<String, String> text = new HashMap<>();
         SwingUtilities.invokeAndWait(() -> {
@@ -151,7 +158,7 @@ class SessionsSidebarTest {
         assertThat(header(sidebar, "Kit").getIcon()).as("the Kit tab's own mark, not the tree's folder")
                 .isSameAs(Icons.get("files-kit"));
         assertThat(header(sidebar, "Brain").getIcon()).as("the Brain tab's mark").isSameAs(Icons.get("files-brain"));
-        assertThat(at.get("Brain").x + at.get("Brain").width).as("four icons in a narrow sidebar")
+        assertThat(at.get("Brain").x + at.get("Brain").width).as("three icons in a narrow sidebar")
                 .isLessThan(280);
         for (final String t : order) {
             final JToggleButton h = header(sidebar, t);
@@ -161,22 +168,20 @@ class SessionsSidebarTest {
 
         assertThat(search(sidebar.component(), JToggleButton.class, b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Panels tab: a session and its panel are one row (record 91)").isNull();
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN}) {
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(sidebar.selectedTab()).isEqualTo(tab);
             assertThat(header(sidebar, order.get(tab)).isSelected()).as("tab " + tab + " is " + order.get(tab))
                     .isTrue();
         }
-        SwingUtilities.invokeAndWait(() -> header(sidebar, "Connections").doClick());
-        assertThat(sidebar.selectedTab()).as("a click selects").isEqualTo(SessionsSidebar.CONNECTIONS);
+        SwingUtilities.invokeAndWait(() -> header(sidebar, "Kit").doClick());
+        assertThat(sidebar.selectedTab()).as("a click selects").isEqualTo(SessionsSidebar.KIT);
 
         final AbstractButton hide = button(sidebar.component(), KeyText.of("Hide the sidebar (⌘B)"));
         final AbstractButton show = button(sidebar.component(), KeyText.of("Show the sidebar (⌘B)"));
         assertThat(sidebar.isShown()).isTrue();
         assertThat(shows(show, sidebar.component())).as("no rail beside the tabs").isFalse();
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN}) {
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(shows(hide, sidebar.component())).as("the hide button on every tab").isTrue();
         }
@@ -322,8 +327,8 @@ class SessionsSidebarTest {
                 new Intent.SetSessionEffort("eden", "max"));
     }
 
-    /// There is no button bar over the lists; tab menus open the new and import dialogs, row menus open edit and clone,
-    /// and removing an open connection asks to disconnect first before sending `RemoveConnection`.
+    /// There is no button bar over the lists; the tab menu opens the new and import dialogs, a row menu opens edit, and
+    /// removing a session sends `RemoveSession`.
     @Test
     void tabMenusAddAndRowMenusEditCloneAndRemoveWithNoBarOfButtons() throws Exception {
         final List<String> opened = new CopyOnWriteArrayList<>();
@@ -331,11 +336,6 @@ class SessionsSidebarTest {
             @Override
             public ResourceActions.Editor sessions() {
                 return recording("session", opened);
-            }
-
-            @Override
-            public ResourceActions.Editor connections() {
-                return recording("connection", opened);
             }
 
             @Override
@@ -365,18 +365,10 @@ class SessionsSidebarTest {
         SwingUtilities.invokeAndWait(() -> {
             menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), "New session…").doClick();
             menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), "Import stored conversations…").doClick();
-            menuItem(sidebar.tabMenu(SessionsSidebar.CONNECTIONS), "New connection…").doClick();
             menuItem(sidebar.sessionMenu(edge), "Edit…").doClick();
-            menuItem(sidebar.connectionMenu(local), "Clone…").doClick();
         });
-        assertThat(opened).containsExactly("new session", "import", "new connection", "edit session eden",
-                "clone connection local");
+        assertThat(opened).containsExactly("new session", "import", "edit session eden");
 
-        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.connectionMenu(local), "Remove…").doClick());
-        assertThat(asked).as("an open connection is disconnected first, or left")
-                .containsExactly("Remove local: [Disconnect and remove, Leave it]");
-        assertThat(intents).containsExactly(new Intent.RemoveConnection("local"));
-        intents.clear();
         SwingUtilities.invokeAndWait(() -> menuItem(sidebar.sessionMenu(edge), "Remove…").doClick());
         assertThat(intents).containsExactly(new Intent.RemoveSession("eden"));
     }
@@ -628,10 +620,10 @@ class SessionsSidebarTest {
         assertThat(list.getToolTipText(event(list, power, 0))).isEqualTo("Running; click to stop the session");
     }
 
-    /// Each list's band is on the row of the focused panel: its session, even for a document, its connection, and the
-    /// panel itself among the panels without a session; a list with no such row has no band. Moving it dispatches
-    /// nothing. A row selected by hand keeps the band over later renders, until the focus moves or the focused panel is
-    /// bound to something else.
+    /// Each list's band is on the row of the focused panel: its session, even for a document, and the panel itself
+    /// among the panels without a session; a list with no such row has no band. Moving it dispatches nothing. A row
+    /// selected by hand keeps the band over later renders, until the focus moves or the focused panel is bound to
+    /// another session.
     @Test
     void theBandFollowsTheFocusedPanelAndARowSelectedByHandHoldsItUntilTheNextFocus() throws Exception {
         final PanelState a = new PanelState(new PanelId("a"), "a", "db", "one");
@@ -653,34 +645,34 @@ class SessionsSidebarTest {
         });
         final JList<?> list = find(s[0].component(), JList.class,
                 l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
-        final JList<?> connections = find(s[0].component(), JList.class,
-                l -> "Connections".equals(l.getAccessibleContext().getAccessibleName()));
         final JList<?> panels = s[0].loosePanels().list();
-        assertThat(bands(list, connections, panels)).as("from the first render").containsExactly("one", "db", "");
+        assertThat(bands(list, panels)).as("from the first render").containsExactly("one", "");
 
         SwingUtilities.invokeAndWait(() -> s[0].render(base.withFocused(b.id())));
-        assertThat(bands(list, connections, panels)).as("no connection, no band").containsExactly("two", "", "");
+        assertThat(bands(list, panels)).as("the focused panel's session").containsExactly("two", "");
         SwingUtilities.invokeAndWait(() -> s[0].render(base.withFocused(loose.id())));
-        assertThat(bands(list, connections, panels)).as("no session, no band").containsExactly("", "", "loose");
+        assertThat(bands(list, panels)).as("no session, no band").containsExactly("", "loose");
         SwingUtilities.invokeAndWait(() -> s[0].render(base.withFocused(document.id())));
-        assertThat(bands(list, connections, panels)).as("a document's session").containsExactly("three", "", "");
+        assertThat(bands(list, panels)).as("a document's session").containsExactly("three", "");
 
         final AppState back = base.withFocused(a.id());
         SwingUtilities.invokeAndWait(() -> {
             s[0].render(back);
-            list.setSelectedIndex(rowIndex(list, "two"));
-            connections.setSelectedIndex(1);
+            list.setSelectedIndex(rowIndex(list, "three"));
             s[0].render(back);
         });
-        assertThat(bands(list, connections, panels)).as("by hand, the focus unmoved")
-                .containsExactly("two", "other", "");
+        assertThat(bands(list, panels)).as("by hand, the focus unmoved").containsExactly("three", "");
         SwingUtilities.invokeAndWait(() -> s[0].render(base.withFocused(b.id())));
-        assertThat(bands(list, connections, panels)).as("the next focus ends it").containsExactly("two", "", "");
+        assertThat(bands(list, panels)).as("the next focus ends it").containsExactly("two", "");
+        SwingUtilities.invokeAndWait(() -> {
+            list.setSelectedIndex(rowIndex(list, "one"));
+            s[0].render(base.withFocused(b.id()));
+        });
+        assertThat(bands(list, panels)).as("by hand again").containsExactly("one", "");
 
         final PanelState rebound = new PanelState(b.id(), "b", "other", "three");
         SwingUtilities.invokeAndWait(() -> s[0].render(AppState.initial(List.of(rebound, a), dbs, sessions)));
-        assertThat(bands(list, connections, panels)).as("bound to others, the focus unmoved")
-                .containsExactly("three", "other", "");
+        assertThat(bands(list, panels)).as("bound to another, the focus unmoved").containsExactly("three", "");
         assertThat(sent).as("the band moves no state").isEmpty();
     }
 
@@ -916,10 +908,10 @@ class SessionsSidebarTest {
                 .doesNotContain("Session: b");
     }
 
-    /// Every item of a session's menu, running or stopped, of a connection's menu and of the Sessions and Connections
-    /// tabs' menus has an icon, the Model and Effort submenus too.
+    /// Every item of a session's menu, running or stopped, and of the Sessions tab's menu has an icon, the Model and
+    /// Effort submenus too.
     @Test
-    void everyItemOfTheSessionConnectionAndTabMenusHasAnIcon() throws Exception {
+    void everyItemOfTheSessionAndTabMenusHasAnIcon() throws Exception {
         final SessionState stopped = SessionState.closed(SessionSpec.fresh("work", "/w/work").resumable("conv-1"));
         final SessionState running = stopped.withStatus(Status.OPEN, "");
         final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local"));
@@ -931,9 +923,7 @@ class SessionsSidebarTest {
         SwingUtilities.invokeAndWait(() -> {
             menus.put("running", sidebar.sessionMenu(running));
             menus.put("stopped", sidebar.sessionMenu(stopped));
-            menus.put("connection", sidebar.connectionMenu(local));
             menus.put("Sessions tab", sidebar.tabMenu(SessionsSidebar.SESSIONS));
-            menus.put("Connections tab", sidebar.tabMenu(SessionsSidebar.CONNECTIONS));
         });
         for (final Map.Entry<String, JPopupMenu> m : menus.entrySet()) {
             final List<String> bare = on(() -> {
@@ -1252,9 +1242,9 @@ class SessionsSidebarTest {
                 .isEqualTo("Working: Bash; running; click to stop the session");
     }
 
-    /// A production connection shows a "prod" mark, in the accent colour when focused; the icon follows the state, the
-    /// tooltip says what a click does, details and the card's facts never show the password, and the row is as tall as
-    /// a session row.
+    /// A production connection shows a "prod" mark, in the accent colour when focused; the icon follows the state,
+    /// details never show the password, and the row the connections' dialog's list paints is as tall as a session row,
+    /// with no tooltip: the row does nothing on a click (record 201).
     @Test
     void aConnectionRowIsItsStateIconAndItsNameAsASessionsIs() throws Exception {
         final ConnectionState open = ConnectionState.closed(new ConnectionSpec("live", "db.example", 8812, "qdb", "admin", "secret", true))
@@ -1264,95 +1254,25 @@ class SessionsSidebarTest {
                 .isEqualTo(Theme.tint().body);
         assertThat(List.of(ConnectionRow.icon(Status.OPEN), ConnectionRow.icon(Status.CLOSED), ConnectionRow.icon(Status.OPENING),
                 ConnectionRow.icon(Status.FAILED))).containsExactly("database", "database-off", "database-starting", "database-failed");
-        assertThat(ConnectionRow.powerTip(open)).isEqualTo("Connected; click to disconnect");
-        assertThat(ConnectionRow.powerTip(open.with(Status.FAILED, "refused"))).isEqualTo("Failed: refused; click to connect");
         assertThat(ConnectionRow.details(open)).as("never the password").doesNotContain("secret")
                 .isEqualTo("Connection: live\nHost: db.example:8812\nDatabase: qdb\nUser: admin\nTLS: prefer\nStatus: connected\n"
                         + "Production: Claude's writes are refused\n");
-        assertThat(CardFacts.of(open, List.of("main", "notes")).text()).as("the card: facts alone, each once")
-                .isEqualTo("State: connected\nDatabase: qdb on db.example:8812\nUser: admin\nTLS: prefer\n"
-                        + "Production: yes; Claude's writes are refused\nPanels: main · notes");
-        assertThat(CardFacts.of(open, List.of()).title()).isEqualTo("live");
 
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "live", "")),
+                List.of(open), List.of());
         final int[] height = new int[2];
+        final String[] painted = new String[2];
         SwingUtilities.invokeAndWait(() -> {
-            height[0] = new ConnectionRow().show(open, false, false, Color.BLACK, Color.WHITE).getPreferredSize().height;
+            final ListCellRenderer<String> renderer = ConnectionRow.renderer(() -> state);
+            final Component c = renderer.getListCellRendererComponent(new JList<>(), "live", 0, false, false);
+            height[0] = c.getPreferredSize().height;
+            painted[0] = ((ConnectionRow) c).titleText();
+            painted[1] = String.valueOf(((ConnectionRow) c).power.getToolTipText());
             height[1] = new SessionRow().show(SessionState.closed(SessionSpec.fresh("new", "/w/new")), true, false, 0, false,
                     Color.BLACK, Color.WHITE, "").getPreferredSize().height;
         });
         assertThat(height[0]).as("as tall as a session row").isEqualTo(height[1]);
-    }
-
-    /// A click on a connection's icon connects or disconnects; a double click on the name binds it to the focused
-    /// panel; a click on the ⓘ shows its card, a click on the name only selects, and moving onto the icon tells the
-    /// card it was left; "Copy details" copies its facts without the password.
-    @Test
-    void aConnectionRowsIconConnectsItsNameBindsAndShowsTheCardAndItsMenuCopies() throws Exception {
-        final List<String> told = new CopyOnWriteArrayList<>();
-        final List<Intent> intents = new CopyOnWriteArrayList<>();
-        final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local"));
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(local), List.of());
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intents::add, new Dialogs(), () -> {
-            });
-            s[0].cards(new SessionsSidebar.Cards() {
-                @Override
-                public void show(final String session, final JComponent over, final Rectangle row) {
-                    told.add("session " + session);
-                }
-
-                @Override
-                public void showConnection(final String connection, final JComponent over, final Rectangle row) {
-                    told.add("connection " + connection + " " + row.y);
-                }
-
-                @Override
-                public void left() {
-                    told.add("left");
-                }
-            });
-            s[0].render(state);
-        });
-        final SessionsSidebar sidebar = s[0];
-        final List<String> copied = new CopyOnWriteArrayList<>();
-        sidebar.clipboard = copied::add;
-        final JList<?> list = find(sidebar.component(), JList.class, l -> "Connections".equals(l.getAccessibleContext().getAccessibleName()));
-        SwingUtilities.invokeAndWait(() -> {
-            list.setSize(260, 400);
-            list.doLayout();
-        });
-        final Rectangle row = cell(list, 0);
-        final Rectangle[] icon = new Rectangle[1];
-        SwingUtilities.invokeAndWait(() -> icon[0] = sidebar.connectionIconBounds(0));
-        assertThat(icon[0].width).as("the icon is laid out").isPositive();
-
-        assertThat(on(() -> list.getToolTipText(event(list, icon[0], 0)))).isEqualTo("Disconnected; click to connect");
-        assertThat(on(() -> list.getToolTipText(mouse(list, MouseEvent.MOUSE_MOVED, row.x + 80, row.y + 6, 0))))
-                .as("over the name no tooltip: the card").isNull();
-
-        click(list, icon[0], 1);
-        assertThat(intents).as("a click on the icon connects").containsExactly(new Intent.OpenConnection("local"));
-        SwingUtilities.invokeAndWait(() -> sidebar.render(state.withConnections(List.of(local.with(Status.OPEN, "")))));
-        click(list, icon[0], 1);
-        assertThat(intents).last().as("and disconnects").isEqualTo(new Intent.CloseConnection("local"));
-        click(list, new Rectangle(row.x + 70, row.y, 20, row.height), 2);
-        assertThat(intents).last().as("a double click on the name binds it").isEqualTo(new Intent.BindConnection(new PanelId("p"), "local"));
-
-        SwingUtilities.invokeAndWait(() -> list.dispatchEvent(mouse(list, MouseEvent.MOUSE_MOVED, row.x + 80, row.y + 6, 0)));
-        assertThat(told).as("resting on the name shows nothing").isEmpty();
-        click(list, new Rectangle(row.x + 80, row.y + 6, 1, 1), 1);
-        assertThat(told).as("a click on the name selects: no card").isEmpty();
-        final Rectangle info = on(() -> sidebar.connectionInfoBounds(0));
-        assertThat(on(() -> list.getToolTipText(event(list, info, 0)))).as("the ⓘ's tip").isEqualTo(IconRow.INFO_TIP);
-        click(list, info, 0);
-        click(list, info, 1);
-        assertThat(told).as("a click on the ⓘ shows its card").containsExactly("connection local " + row.y);
-        SwingUtilities.invokeAndWait(() -> list.dispatchEvent(event(list, icon[0], 0)));
-        assertThat(told).as("onto the icon: its tip, the card told").containsExactly("connection local " + row.y, "left");
-
-        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.connectionMenu(local), "Copy details").doClick());
-        assertThat(copied).singleElement().asString().startsWith("Connection: local\nHost: localhost:8812").doesNotContain("quest\n");
+        assertThat(painted).containsExactly("live prod", "null");
     }
 
     /// A stopped session's chips read "default"; a running one shows the model as reported and the CLI's effort
@@ -1621,15 +1541,6 @@ class SessionsSidebarTest {
         }
 
         @Override
-        public ResourceActions.Editor connections() {
-            return recording("connection", new CopyOnWriteArrayList<>());
-        }
-
-        @Override
-        public void exploreSchema(final String connection) {
-        }
-
-        @Override
         public void openFile(final Path file) {
         }
     }
@@ -1663,7 +1574,6 @@ class SessionsSidebarTest {
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.BRAIN)).isEqualTo(SessionsSidebar.BRAIN);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.KIT)).isEqualTo(SessionsSidebar.KIT);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.SESSIONS)).isEqualTo(SessionsSidebar.KIT);
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.CONNECTIONS)).isEqualTo(SessionsSidebar.KIT);
     }
 
     /// A file shown from elsewhere brings to the front the folder tab whose folder holds it most closely: a scratchpad
@@ -1713,8 +1623,7 @@ class SessionsSidebarTest {
         sidebar.onTabMenu((tab, menu) -> menu.add(new JMenuItem("window command " + tab)));
         final Map<Integer, List<String>> items = new HashMap<>();
         SwingUtilities.invokeAndWait(() -> {
-            for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
-                SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
+            for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
                 final List<String> texts = new ArrayList<>();
                 for (final Component c : sidebar.tabMenu(tab).getComponents()) {
                     texts.add(c instanceof JMenuItem m ? m.getText() : "—");
@@ -1724,7 +1633,6 @@ class SessionsSidebarTest {
         });
         assertThat(items.get(SessionsSidebar.SESSIONS)).containsExactly("New session…", "Import stored conversations…",
                 "Sort: running first, then by name", "window command 0");
-        assertThat(items.get(SessionsSidebar.CONNECTIONS)).containsExactly("New connection…", "window command 1");
         for (final int tab : new int[] {SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
             assertThat(items.get(tab)).as("the configuration windows alone").containsExactly("window command " + tab);
         }
@@ -1741,14 +1649,14 @@ class SessionsSidebarTest {
         return found;
     }
 
-    /// A session's or a connection's name wider than the sidebar scrolls into view sideways instead of being cut at the
-    /// edge; while every name fits, the lists fill the tab and show no scrollbar.
+    /// A session's name wider than the sidebar scrolls into view sideways instead of being cut at the edge; while every
+    /// name fits, the list fills the tab and shows no scrollbar.
     @Test
     void aNameWiderThanTheSidebarScrollsIntoView() throws Exception {
         final String longName = "a-session-with-a-name-far-wider-than-a-narrow-sidebar";
         final SessionState session = SessionState.closed(SessionSpec.fresh(longName, "/w/eden"));
-        final ConnectionState connection = ConnectionState.closed(ConnectionSpec.questDbDefaults("a-connection-named-far-wider-than-the-sidebar"));
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(connection), List.of(session));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
+                List.of(session));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intent -> {
@@ -1757,28 +1665,27 @@ class SessionsSidebarTest {
             s[0].render(state);
         });
         final Component root = s[0].component();
-        final JList<?> sessions = search(root, JList.class, l -> l.getModel().getSize() > 0 && l.getModel().getElementAt(0) instanceof SessionState);
-        final JList<?> connections = search(root, JList.class, l -> l.getModel().getSize() > 0 && l.getModel().getElementAt(0) instanceof ConnectionState);
-        for (final JList<?> list : List.of(sessions, connections)) {
-            final JScrollPane sp = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, list);
-            assertThat(sp.getHorizontalScrollBarPolicy()).isEqualTo(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        final JList<?> list = search(root, JList.class,
+                l -> l.getModel().getSize() > 0 && l.getModel().getElementAt(0) instanceof SessionState);
+        final JScrollPane sp = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, list);
+        assertThat(sp.getHorizontalScrollBarPolicy()).isEqualTo(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
 
-            SwingUtilities.invokeAndWait(() -> {
-                sp.setSize(120, 300);
-                sp.doLayout();
-                sp.getViewport().doLayout();
-            });
-            assertThat(list.getScrollableTracksViewportWidth()).as("narrow: the list keeps its width").isFalse();
-            assertThat(list.getWidth()).as("narrow: the name is whole, past the edge").isGreaterThan(sp.getViewport().getWidth());
+        SwingUtilities.invokeAndWait(() -> {
+            sp.setSize(120, 300);
+            sp.doLayout();
+            sp.getViewport().doLayout();
+        });
+        assertThat(list.getScrollableTracksViewportWidth()).as("narrow: the list keeps its width").isFalse();
+        assertThat(list.getWidth()).as("narrow: the name is whole, past the edge")
+                .isGreaterThan(sp.getViewport().getWidth());
 
-            SwingUtilities.invokeAndWait(() -> {
-                sp.setSize(900, 300);
-                sp.doLayout();
-                sp.getViewport().doLayout();
-            });
-            assertThat(list.getScrollableTracksViewportWidth()).as("wide: the list fills the tab").isTrue();
-            assertThat(list.getWidth()).isEqualTo(sp.getViewport().getWidth());
-        }
+        SwingUtilities.invokeAndWait(() -> {
+            sp.setSize(900, 300);
+            sp.doLayout();
+            sp.getViewport().doLayout();
+        });
+        assertThat(list.getScrollableTracksViewportWidth()).as("wide: the list fills the tab").isTrue();
+        assertThat(list.getWidth()).isEqualTo(sp.getViewport().getWidth());
     }
 
     private static <T extends Component> T search(final Component root, final Class<T> type, final Predicate<T> match) {

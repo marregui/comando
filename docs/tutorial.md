@@ -45,7 +45,7 @@ Start comando: the installed application, or `./gradlew :app:run` in a clone. Th
 
 | Part | What it is |
 |---|---|
-| **Sidebar**, left | tabs in one row: Sessions, Connections, Kit, Brain |
+| **Sidebar**, left | tabs in one row: Sessions, Kit, Brain; connections are in Help ▸ **Manage connections…** |
 | **Panel tabs**, top | each tab is a panel: one editor with its own text |
 | **Panel header** | the panel's connection: a database icon and a name; then **Run** and **Stop** |
 | **Editor** | where you write SQL and prompts, mixed in one text |
@@ -81,7 +81,7 @@ and every comando window talks to that one.
 
 `local cdb` is an ordinary connection that a new comando already has: host `localhost`, port `8812`, database `qdb`,
 user `admin`. cdb speaks the PostgreSQL wire protocol there, so any PostgreSQL client can talk to it. If you removed
-`local cdb`, right-click the **Connections** tab and choose **New connection…**: its defaults reach the same server.
+`local cdb`, choose **Help ▸ Manage connections…** and click **Add**: its defaults reach the same server.
 
 | The machine's cdb | Value |
 |---|---|

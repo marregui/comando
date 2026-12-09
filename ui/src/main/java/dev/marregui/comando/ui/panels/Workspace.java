@@ -186,8 +186,6 @@ public final class Workspace {
     private final Set<String> topicReading = new HashSet<>();
     /** The key of a headless session's card: the session's name after it; a panel's card is keyed by the panel's id. */
     static final String SESSION_KEY = "session:";
-    /** The key of a connection's card, which has facts alone (record 92). */
-    static final String CONNECTION_KEY = "connection:";
     /**
      * A card of facts not this window's own (record 124), an instance's or one of its sessions': its owner keeps it
      * current.
@@ -679,16 +677,6 @@ public final class Workspace {
             }
 
             @Override
-            public void showConnection(final String connection, final JComponent over, final Rectangle row) {
-                showConnectionCard(connection, over, row, -1);
-            }
-
-            @Override
-            public void showConnection(final String connection, final JComponent over, final Rectangle row, final int beside) {
-                showConnectionCard(connection, over, row, beside);
-            }
-
-            @Override
             public void showFacts(final String key, final String title, final List<Map.Entry<String, String>> facts, final String heading, final String text,
                                   final JComponent over, final Rectangle row, final int beside) {
                 card.stay();
@@ -754,15 +742,6 @@ public final class Workspace {
         updateCard(key);
     }
 
-    void showConnectionCard(final String connection, final JComponent over, final Rectangle row, final int beside) {
-        if (shown == null || shown.connection(connection).isEmpty()) {
-            return;
-        }
-        card.stay();
-        final String key = CONNECTION_KEY + connection;
-        card.showFacts(key, over, row, beside, factsOf(key));
-    }
-
     /** The open panel a session's card is its card of: the focused one when it is the session's, else the first. */
     private Optional<EditorPanel> sessionPanel(final String session) {
         final List<EditorPanel> open = shown.panelsBoundToSession(session).stream().map(p -> panels.get(p.id())).filter(v -> v != null).toList();
@@ -776,11 +755,6 @@ public final class Workspace {
     private CardFacts factsOf(final String key) {
         if (shown == null) {
             return new CardFacts("", List.of());
-        }
-        if (key.startsWith(CONNECTION_KEY)) {
-            final String name = key.substring(CONNECTION_KEY.length());
-            final List<String> using = shown.panels().stream().filter(p -> p.connection().equals(name)).map(PanelState::title).toList();
-            return shown.connection(name).map(c -> CardFacts.of(c, using)).orElse(new CardFacts(name, List.of()));
         }
         final long now = clock.getAsLong();
         final String newest = SessionRow.newestCli(shown.sessions());
@@ -871,14 +845,11 @@ public final class Workspace {
         }));
     }
 
-    /** Whether card {@code key}'s panel is open, or its headless session or its connection still configured. */
+    /** Whether card {@code key}'s panel is open, or its headless session still configured. */
     private boolean exists(final String key) {
         if (key.startsWith(OTHER_KEY)) {
             // its owner, the Instances tab, keeps it current and closes it
             return true;
-        }
-        if (key.startsWith(CONNECTION_KEY)) {
-            return shown != null && shown.connection(key.substring(CONNECTION_KEY.length())).isPresent();
         }
         return key.startsWith(SESSION_KEY) ? shown != null && shown.session(key.substring(SESSION_KEY.length())).isPresent()
                 : panels.containsKey(new PanelId(key));
@@ -969,10 +940,6 @@ public final class Workspace {
         if (key.startsWith(OTHER_KEY)) {
             return;
         }
-        if (key.startsWith(CONNECTION_KEY)) {
-            card.update(factsOf(key), "", false, false); // facts alone: nothing is read
-            return;
-        }
         final boolean reading = topicReading.contains(key);
         final Topic topic = topicOf.get(key);
         String line;
@@ -1030,10 +997,10 @@ public final class Workspace {
         return delegation;
     }
 
-    /** The panel whose card shows, null when none, a headless session's or a connection's; for tests. */
+    /** The panel whose card shows, null when none or a headless session's; for tests. */
     PanelId cardShown() {
         final String key = card.shown();
-        return key == null || key.startsWith(SESSION_KEY) || key.startsWith(CONNECTION_KEY) ? null : new PanelId(key);
+        return key == null || key.startsWith(SESSION_KEY) ? null : new PanelId(key);
     }
 
     TabCard card() {

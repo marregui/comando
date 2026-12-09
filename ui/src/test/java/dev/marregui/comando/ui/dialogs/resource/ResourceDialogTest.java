@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import javax.swing.AbstractButton;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -66,7 +67,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// [ResourceDialog] edits one session or connection, guarding unsaved changes on every path that replaces the form.
 /// - A stored change reaches the form except in fields the user changed.
-/// - Every button is visible at the default size; the dialog edits one resource, with no list of its own.
+/// - Every button is visible at the default size; the sessions' dialog edits one resource, with no list of its own.
+/// - The connections' dialog lists them left of the form (record 201): a row picked fills the form, asking first about
+///   unsaved changes; Add, Clone and Remove add a new one, copy one and remove one after asking.
 /// - Enter saves and ⌘⏎ saves and assigns; Escape, the close button and opening another form ask before discarding.
 /// - New and clone open their own form; reopening the resource being edited keeps the edits.
 /// - Assign and Start save an unsaved form first and say so; an invalid form says why; Test reads the unsaved form.
@@ -645,6 +648,219 @@ class ResourceDialogTest {
         assertThat(saved.claudeSessionId()).isEqualTo("c0ffee");
     }
 
+    /// The connections' dialog lists `local` and `lab` left of the form, the one in the form selected, and every button
+    /// of the list and the form is visible at the dialog's default size. A row picked fills the form; with unsaved
+    /// changes the form asks first, the row staying on the one in the form until Discard.
+    @Test
+    void theConnectionsDialogListsThemAndARowPickedFillsTheForm() {
+        final ResourceDialog<ConnectionSpec> d = listed(new RecordingSink());
+        d.prepare(LAB, "local");
+        final JList<?> list = resources(d);
+        assertThat(listed(list)).containsExactly("local", "lab");
+        assertThat(list.getSelectedValue()).isEqualTo("local");
+        assertThat(list.getAccessibleContext().getAccessibleName()).isEqualTo("Connections");
+
+        final JComponent content = d.content();
+        content.setSize(content.getPreferredSize());
+        assertThat(content.getWidth()).as("the list adds its width to the form's")
+                .isEqualTo(ResourceDialog.DEFAULT_SIZE.width + ResourceDialog.LIST_WIDTH);
+        layout(content);
+        for (final String name : List.of("add", "clone", "remove")) {
+            final JButton b = button(d, name);
+            assertThat(isShownIn(b, content) && b.getVisibleRect().width == b.getWidth() && b.getWidth() > 0)
+                    .as("%s visible", name).isTrue();
+        }
+        assertThat(all(content, AbstractButton.class, b -> "Connect".equals(b.getText()) && isShownIn(b, content)))
+                .as("Open/Close in the form connects").hasSize(1);
+
+        list.setSelectedIndex(1);
+        assertThat(text(d, "name").getText()).isEqualTo("lab");
+        assertThat(text(d, "host").getText()).isEqualTo("h");
+        assertThat(d.title()).isEqualTo("Connection lab");
+
+        text(d, "host").setText("elsewhere");
+        list.setSelectedIndex(0);
+        assertThat(confirmRow(d).isVisible()).isTrue();
+        assertThat(label(confirmRow(d)).getText()).isEqualTo("Discard changes to lab?");
+        assertThat(list.getSelectedValue()).as("the row stays on the form's while the question waits").isEqualTo("lab");
+        assertThat(text(d, "host").getText()).isEqualTo("elsewhere");
+        click(d, "Discard", confirmRow(d));
+        assertThat(text(d, "name").getText()).isEqualTo("local");
+        assertThat(list.getSelectedValue()).isEqualTo("local");
+    }
+
+    /// Add fills the form with a new connection, which Save adds and the list then shows; Clone fills it with an
+    /// unsaved copy, which Save adds; Remove asks in the dialog, naming a disconnect first for an open connection, and
+    /// sends `RemoveConnection` only on yes, leaving a new connection in the form. Clone and Remove need a stored one.
+    @Test
+    void theListsAddCloneAndRemoveAddCopyAndRemoveAConnection() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = listed(sink);
+        d.prepare(LAB, "lab");
+        button(d, "add").doClick(0);
+        assertThat(text(d, "name").getText()).isEqualTo("new connection");
+        assertThat(resources(d).getSelectedValue()).as("no row: the new one is not stored").isNull();
+        assertThat(button(d, "clone").isEnabled()).isFalse();
+        assertThat(button(d, "remove").isEnabled()).isFalse();
+        click(d, "Save");
+        final Intent.SaveConnection added = sink.of(Intent.SaveConnection.class).getLast();
+        assertThat(added.spec().name()).isEqualTo("new connection");
+        d.render(new Reducer(new FakeClock()).apply(LAB, added).state());
+        assertThat(listed(resources(d))).containsExactly("local", "lab", "new connection");
+
+        d.prepare(LAB, "lab");
+        button(d, "clone").doClick(0);
+        assertThat(text(d, "name").getText()).isEqualTo("lab copy");
+        assertThat(text(d, "host").getText()).isEqualTo("h");
+        click(d, "Save");
+        assertThat(sink.of(Intent.SaveConnection.class).getLast().spec().name()).isEqualTo("lab copy");
+
+        final AppState open = LAB.withConnections(List.of(ConnectionState.closed(States.LOCAL),
+                LAB.connection("lab").orElseThrow().with(Status.OPEN, "")));
+        d.prepare(open, "lab");
+        button(d, "remove").doClick(0);
+        assertThat(confirmRow(d).isVisible()).isTrue();
+        assertThat(all(confirmRow(d), JButton.class, JButton::isVisible).stream().map(JButton::getText))
+                .containsExactlyInAnyOrder("Disconnect and remove", "Leave it");
+        click(d, "Leave it", confirmRow(d));
+        assertThat(sink.of(Intent.RemoveConnection.class)).as("left").isEmpty();
+
+        d.prepare(LAB, "lab");
+        button(d, "remove").doClick(0);
+        assertThat(all(confirmRow(d), JButton.class, JButton::isVisible).stream().map(JButton::getText))
+                .containsExactlyInAnyOrder("Remove", "Cancel");
+        click(d, "Remove", confirmRow(d));
+        assertThat(sink.of(Intent.RemoveConnection.class)).containsExactly(new Intent.RemoveConnection("lab"));
+        assertThat(text(d, "name").getText()).as("the removed one leaves the form").isEqualTo("new connection");
+    }
+
+    /// The connection in the form removed elsewhere while it is edited: the form says so and offers to save it as new;
+    /// Save shows the reducer's refusal instead of "Saved", sends nothing and keeps the edit; Save as new adds it back
+    /// with the edit.
+    @Test
+    void aConnectionRemovedElsewhereWhileEditedIsRefusedAndOfferedAsNew() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = listed(sink);
+        d.prepare(LAB, "lab");
+        text(d, "host").setText("elsewhere");
+        final AppState gone = new Reducer(new FakeClock()).apply(LAB, new Intent.RemoveConnection("lab")).state();
+        d.render(gone);
+        assertThat(confirmRow(d).isVisible()).as("the form notices").isTrue();
+        assertThat(label(confirmRow(d)).getText()).contains("lab was removed or renamed elsewhere");
+
+        click(d, "Save");
+        assertThat(message(d).getText()).isEqualTo("No connection called lab");
+        assertThat(sink.of(Intent.SaveConnection.class)).as("nothing the reducer would drop").isEmpty();
+        assertThat(text(d, "host").getText()).as("the edit kept").isEqualTo("elsewhere");
+        assertThat(confirmRow(d).isVisible()).as("offered again").isTrue();
+
+        click(d, "Save as new", confirmRow(d));
+        final Intent.SaveConnection added = sink.of(Intent.SaveConnection.class).getLast();
+        assertThat(added.previousName()).as("a new connection").isEmpty();
+        final AppState after = new Reducer(new FakeClock()).apply(gone, added).state();
+        assertThat(after.connection("lab").orElseThrow().spec().host()).isEqualTo("elsewhere");
+        assertThat(message(d).getText()).isEqualTo("Saved lab");
+    }
+
+    /// A row pressed, a render arriving before the release (any state change does it), then the release: the form
+    /// shows the row picked, as the render leaves a pending pick alone.
+    @Test
+    void aPickWithARenderBeforeTheReleaseIsKept() {
+        final ResourceDialog<ConnectionSpec> d = listed(new RecordingSink());
+        d.prepare(LAB, "local");
+        final JList<?> list = resources(d);
+        list.setValueIsAdjusting(true);
+        list.setSelectedIndex(1);
+        d.render(LAB);
+        list.setValueIsAdjusting(false);
+        assertThat(text(d, "name").getText()).isEqualTo("lab");
+        assertThat(list.getSelectedValue()).isEqualTo("lab");
+    }
+
+    /// A row pressed, a render that adds a row elsewhere before the release, then the release: the rebuilt list keeps
+    /// the pressed row by its name, and the form shows it.
+    @Test
+    void aPickWithARenderThatAddsARowBeforeTheReleaseIsKept() {
+        final ResourceDialog<ConnectionSpec> d = listed(new RecordingSink());
+        d.prepare(LAB, "local");
+        final JList<?> list = resources(d);
+        list.setValueIsAdjusting(true);
+        list.setSelectedIndex(1);
+        final List<ConnectionState> more = new ArrayList<>(LAB.connections());
+        more.add(ConnectionState.closed(ConnectionSpec.questDbDefaults("zz")));
+        d.render(LAB.withConnections(more));
+        list.setValueIsAdjusting(false);
+        assertThat(listed(list)).containsExactly("local", "lab", "zz");
+        assertThat(text(d, "name").getText()).isEqualTo("lab");
+        assertThat(list.getSelectedValue()).isEqualTo("lab");
+    }
+
+    /// A session gone while edited, renamed elsewhere (its conversation still held by the renamed one) or removed:
+    /// Save as new forks the conversation, as Clone does, so two sessions never continue one conversation.
+    @Test
+    void aSessionGoneWhileEditedIsSavedAsNewOnAForkOfItsConversation() {
+        final SessionSpec imp = new SessionSpec("imp", "/tmp", "", "", 0.0, "c0ffee", StartMode.RESUME,
+                SessionSpec.DEFAULT_CHECKPOINT, "");
+        final AppState s = States.twoPanels().withSessions(List.of(SessionState.closed(imp)));
+        final Reducer reducer = new Reducer(new FakeClock());
+        final Map<String, AppState> gone = new LinkedHashMap<>();
+        gone.put("renamed", reducer.apply(s, new Intent.SaveSession("imp", imp.withName("imp2"))).state());
+        gone.put("removed", reducer.apply(s, new Intent.RemoveSession("imp", "")).state());
+        for (final Map.Entry<String, AppState> e : gone.entrySet()) {
+            final RecordingSink sink = new RecordingSink();
+            final ResourceDialog<SessionSpec> d = sessions(sink);
+            d.prepare(s, "imp");
+            d.render(e.getValue());
+            click(d, "Save as new", confirmRow(d));
+            final Intent.SaveSession saved = sink.of(Intent.SaveSession.class).getLast();
+            assertThat(saved.previousName()).as(e.getKey()).isEmpty();
+            final AppState after = reducer.apply(e.getValue(), saved).state();
+            assertThat(after.session("imp").orElseThrow().spec().startMode()).as(e.getKey()).isEqualTo(StartMode.FORK);
+            assertThat(after.sessions().stream().filter(x -> "c0ffee".equals(x.spec().claudeSessionId())
+                    && x.spec().startMode() != StartMode.FORK)).as("%s: continuing c0ffee", e.getKey())
+                    .hasSizeLessThan(2);
+        }
+    }
+
+    /// While the form's connection is gone, Connect and Assign to panel refuse with the reason and send nothing, as
+    /// Save does, and offer Save as new again.
+    @Test
+    void connectAndAssignOfAConnectionGoneWhileEditedAreRefused() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = listed(sink);
+        d.prepare(LAB, "lab");
+        d.render(new Reducer(new FakeClock()).apply(LAB, new Intent.RemoveConnection("lab")).state());
+        for (final String action : List.of("Connect", "Assign to panel")) {
+            click(d, action);
+            assertThat(message(d).getText()).as(action).isEqualTo("No connection called lab");
+            assertThat(confirmRow(d).isVisible()).as(action).isTrue();
+        }
+        assertThat(sink.of(Intent.OpenConnection.class)).isEmpty();
+        assertThat(sink.of(Intent.BindConnection.class)).isEmpty();
+        assertThat(sink.of(Intent.SaveConnection.class)).isEmpty();
+    }
+
+    private static ResourceDialog<ConnectionSpec> listed(final RecordingSink sink) {
+        return new ResourceDialog<>(null, connectionConfig(), new ResourceDialog.Listing(new DefaultListCellRenderer(),
+                Intent.RemoveConnection::new, "Disconnect"), sink);
+    }
+
+    private static JList<?> resources(final ResourceDialog<?> d) {
+        return one(d.content(), JList.class, l -> "resources".equals(l.getName()));
+    }
+
+    private static List<Object> listed(final JList<?> list) {
+        final List<Object> rows = new ArrayList<>();
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            rows.add(list.getModel().getElementAt(i));
+        }
+        return rows;
+    }
+
+    private static JButton button(final ResourceDialog<?> d, final String name) {
+        return one(d.content(), JButton.class, b -> name.equals(b.getName()));
+    }
+
     private static JComboBox<?> picker(final ResourceDialog<?> d) {
         return one(d.content(), JComboBox.class, c -> "claudeSessionId".equals(c.getName()));
     }
@@ -693,7 +909,11 @@ class ResourceDialogTest {
     }
 
     private static ResourceDialog<ConnectionSpec> connections(final RecordingSink sink) {
-        return new ResourceDialog<>(null, new ResourceDialog.Config<>(
+        return new ResourceDialog<>(null, connectionConfig(), sink);
+    }
+
+    private static ResourceDialog.Config<ConnectionSpec> connectionConfig() {
+        return new ResourceDialog.Config<>(
                 ConnectionKind.INSTANCE,
                 s -> s.connections().stream().map(ConnectionState::spec).toList(),
                 s -> {
@@ -705,7 +925,7 @@ class ResourceDialogTest {
                 Intent.TestConnection::new,
                 Intent.OpenConnection::new,
                 Intent.CloseConnection::new,
-                (s, name) -> new Intent.BindConnection(s.focused(), name)), sink);
+                (s, name) -> new Intent.BindConnection(s.focused(), name));
     }
 
     private static void assertEveryButtonVisible(final JComponent content, final String... expected) {

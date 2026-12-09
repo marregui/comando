@@ -1448,7 +1448,7 @@ public final class EditorPanel extends JPanel {
                     () -> intents.dispatch(new Intent.BindConnection(panel.id(), ""))));
         }
         if (state.connections().isEmpty()) {
-            m.add(new JMenuItem("No connections; New connection… in the Connections tab's menu adds one",
+            m.add(new JMenuItem("No connections; Help ▸ Manage connections… adds one",
                     Icons.get("info"))).setEnabled(false);
         }
         return m;

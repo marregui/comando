@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-19 | accepted; the Files menu row replaced by [record 73](0073-the-claude-folders-window-explains-and-creates-the-index.md); Hide the sidebar taken out of the tab menus by [record 74](0074-the-sidebars-lists-have-no-bar-of-buttons.md); the row of four, the Panels menu and the saved tab amended by [record 91](0091-the-panels-tab-folds-into-the-sessions-tab.md) | Miguel and Claude |
+| 2026-10-19 | accepted; the Files menu row replaced by [record 73](0073-the-claude-folders-window-explains-and-creates-the-index.md); Hide the sidebar taken out of the tab menus by [record 74](0074-the-sidebars-lists-have-no-bar-of-buttons.md); the row of four, the Panels menu and the saved tab amended by [record 91](0091-the-panels-tab-folds-into-the-sessions-tab.md); the Connections tab and its menu removed by [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
 
 ## 1. Context
 

@@ -13,11 +13,12 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.ui.kit.text.Plain;
 
 /**
- * What a list of resources (sessions, connections, panels) does besides its rows' own actions: add one, which its tab's
- * menu offers, and remove one, which each row's menu offers with edit and clone. Remove asks first, naming what removal
- * does: a resource in use (a running session, an open connection or panel) offers "Stop and remove" ("Disconnect and
- * remove", "Close and remove") or "Leave it", one not in use "Remove" or "Cancel". The safe answer is the default, and
- * closing the question gives it. The list has no bar of buttons (record 74).
+ * What a list of resources (sessions, panels) does besides its rows' own actions: add one, which its tab's menu
+ * offers, and remove one, which each row's menu offers with edit and clone. Remove asks first, naming what removal
+ * does: a resource in use (a running session, an open panel) offers "Stop and remove" ("Close and remove") or "Leave
+ * it", one not in use "Remove" or "Cancel". The safe answer is the default, and closing the question gives it. The
+ * list has no bar of buttons (record 74). Connections are listed in their dialog, which asks the same question there
+ * (record 201).
  *
  * @param <T> the list's rows
  */

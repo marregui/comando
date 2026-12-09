@@ -268,28 +268,36 @@ final class QueryRules {
         return Transition.of(notice(clock, next, i.failed() ? Notice.Level.ERROR : Notice.Level.WARN, i.text(), Notice.panel(run.get().panel().value())));
     }
 
+    /**
+     * Why {@code i} is refused, in the words of the reducer's notice: a name another connection has, or an edited
+     * connection that is gone (removed or renamed since the form was filled); empty when it is saved.
+     */
+    static Optional<String> saveRefusal(final AppState s, final Intent.SaveConnection i) {
+        final String name = i.spec().name();
+        if (!i.previousName().isEmpty() && s.connection(i.previousName()).isEmpty()) {
+            return Optional.of("No connection called " + i.previousName());
+        }
+        if (!i.previousName().equals(name) && s.connection(name).isPresent()) {
+            return Optional.of("A connection called " + name + " exists");
+        }
+        return Optional.empty();
+    }
+
     static Transition saveConnection(final Clock clock, final AppState s, final Intent.SaveConnection i) {
+        final Optional<String> refused = saveRefusal(s, i);
+        if (refused.isPresent()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, refused.get()));
+        }
         ConnectionSpec spec = i.spec();
-        final boolean isNew = i.previousName().isEmpty();
-        if (isNew) {
-            if (s.connection(spec.name()).isPresent()) {
-                return Transition.of(notice(clock, s, Notice.Level.ERROR, "A connection called " + spec.name() + " exists"));
-            }
+        if (i.previousName().isEmpty()) {
             final List<ConnectionState> conns = new ArrayList<>(s.connections());
             conns.add(ConnectionState.closed(spec));
             final AppState next = s.withConnections(conns);
             return new Transition(next, List.of(new Effect.SaveConnections(specs(next))));
         }
-        final Optional<ConnectionState> previous = s.connection(i.previousName());
-        if (previous.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No connection called " + i.previousName()));
-        }
         final boolean renamed = !i.previousName().equals(spec.name());
-        if (renamed && s.connection(spec.name()).isPresent()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "A connection called " + spec.name() + " exists"));
-        }
         final List<Effect> effects = new ArrayList<>();
-        final ConnectionState old = previous.get();
+        final ConnectionState old = s.connection(i.previousName()).orElseThrow();
         // a stored password belongs to the host, port, database and user it was given for: pointed elsewhere, the
         // connection keeps it only when the save gives it again (record 20)
         final boolean dropped = !i.passwordGiven() && !spec.password().isEmpty() && spec.password().equals(old.spec().password())

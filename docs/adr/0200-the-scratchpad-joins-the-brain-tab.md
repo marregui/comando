@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-12-09 | accepted; built; supersedes the Scratchpad tab of [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md) | Miguel and Claude |
+| 2026-12-09 | accepted; built; supersedes the Scratchpad tab of [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md); its tab list amended by [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
 
 ## 1. Context
 

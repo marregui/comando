@@ -33,7 +33,7 @@ window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showCha
 
 | Region | Class | What it holds |
 |---|---|---|
-| Left column | `SessionsSidebar` | Four tabs: Sessions, Connections, Kit, Brain. It collapses to a rail. |
+| Left column | `SessionsSidebar` | Three tabs: Sessions, Kit, Brain. It collapses to a rail. Connections are listed in the connection dialog, a `ResourceDialog` with a list. |
 | Centre | `Workspace` | The open panels as tabs. Each is an `EditorPanel`: a header, a `CommandEditor` and an `OutlinePane`. |
 | Right | `SidePane` | The panels and views you place beside the editor. |
 | Below | `LowerPanel` | The tabs Session, Approvals, Terminal and Results, then one tab per view. |

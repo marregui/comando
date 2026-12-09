@@ -76,7 +76,7 @@ class PanelMenusIconsTest {
         items.addAll(items(alone.connectionMenu()));
 
         assertThat(texts(items)).hasSize(3).contains("Unbind",
-                "No connections; New connection… in the Connections tab's menu adds one");
+                "No connections; Help ▸ Manage connections… adds one");
         assertThat(bare(items)).as("items without an icon").isEmpty();
     }
 

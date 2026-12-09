@@ -21,7 +21,8 @@ import static dev.marregui.comando.ui.kit.action.MenuEntry.menu;
 /**
  * The menu bar, the icons and tooltips of its entries, and where every other command belongs. The bar holds only what
  * has no key and no control in the window, and what macOS expects in a menu: after the application menu macOS draws,
- * Edit (the clipboard and undo), Find (the view's and the files'), and Help, the palette and the help, flat. The
+ * Edit (the clipboard and undo), Find (the view's and the files'), and Help: the palette, the connections' dialog
+ * (record 201), and the help, flat. The
  * theme, the refreshing plots and cdb are buttons at the tab row's right end
  * ({@link #corner}); the shell has none (record 114, amended 2026-11-01). Every other command keeps its key, its
  * control and the palette, and is listed by its area ("Session", "Results") in the palette and the keyboard shortcuts.
@@ -48,6 +49,7 @@ final class Menus {
             Map.entry("view.nextHit", "search"),
             Map.entry("view.previousHit", "search"),
             Map.entry("view.palette", "palette"),
+            Map.entry("connection.dialog", "database"),
             Map.entry("help.tutorial", "tutorial"),
             Map.entry("help.keys", "keyboard"),
             Map.entry("help.markdown", "markdown"),
@@ -107,6 +109,7 @@ final class Menus {
             Map.entry("view.nextHit", "Show the search's next hit in the preview tab"),
             Map.entry("view.previousHit", "Show the search's previous hit in the preview tab"),
             Map.entry("view.palette", "Run any command by typing part of its name"),
+            Map.entry("connection.dialog", "List, add, clone and remove connections; edit one in the form"),
             Map.entry("run.plotStop", "Stop every refreshing plot; the plots stay as they are"),
             Map.entry("server.start", "Start the cdb every instance shares: PostgreSQL wire 8812, HTTP 9000"),
             Map.entry("server.stop", "Stop the machine's cdb this comando started; its data stays"),
@@ -148,14 +151,17 @@ final class Menus {
         return KeyText.of(TIPS.get(id));
     }
 
-    /** The menu bar after the application menu macOS draws: Edit, Find, then Help: the palette, then the help. */
+    /**
+     * The menu bar after the application menu macOS draws: Edit, Find, then Help: the palette, the connections' dialog,
+     * then the help.
+     */
     static List<MenuEntry.Menu> bar() {
         return List.of(
                 menu("Edit", null, "edit.undo", "edit.redo", SEPARATOR, "edit.cut", "edit.copy", "edit.paste", "edit.selectAll"),
                 menu("Find", null, "view.find", "view.findNext", "view.findPrevious", SEPARATOR, "view.findInFiles",
                         "view.nextHit", "view.previousHit"),
-                menu("Help", null, "view.palette", SEPARATOR, "help.tutorial", "help.keys", "help.markdown",
-                        "help.log", "help.cdbLog", "help.dataRoot"));
+                menu("Help", null, "view.palette", SEPARATOR, "connection.dialog", SEPARATOR, "help.tutorial",
+                        "help.keys", "help.markdown", "help.log", "help.cdbLog", "help.dataRoot"));
     }
 
     /**
@@ -184,11 +190,6 @@ final class Menus {
         };
     }
 
-    /** The Connections tab's menu gains the cdb server's start and stop actions when available. */
-    static List<String> toggles(final boolean server) {
-        return server ? List.of("server.start", "server.stop") : List.of();
-    }
-
     private static Map<String, String> areasOf() {
         final Map<String, String> a = new HashMap<>();
         put(a, "Panels", "panel.new", "panel.reopen", "panel.openSpec", "panel.save", "panel.rename", "file.close", "panel.next", "panel.previous",
@@ -207,8 +208,8 @@ final class Menus {
         SessionSpec.MODELS.forEach(m -> a.put("session.model." + m, "Session ▸ Model"));
         SessionSpec.EFFORTS.forEach(e -> a.put("session.effort." + e, "Session ▸ Effort"));
         put(a, "Connection", "server.start", "server.stop",
-                "connection.toggle", "connection.schema", "panel.bindConnection", "connection.dialog",
-                "connection.test", "connection.copyDetails", "connection.clone", "connection.remove");
+                "connection.toggle", "connection.schema", "panel.bindConnection", "connection.test",
+                "connection.copyDetails", "connection.clone", "connection.remove");
         put(a, "Results", "run.insertResult", "run.keep", "run.plot", "run.plotLive", "run.plotStop");
         put(a, "Edit", "view.copy", "edit.complete", "edit.completeAlt");
         put(a, "Files", "files.settings", "files.jobs");

@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [WindowLayout] reads and writes the window's layout settings, including keys from older layouts.
 /// - The sidebar tab in front is kept by its name, and read from the older layouts' indexes until it is, the newest
 ///   key winning.
-/// - A tab that is gone, or a name no tab has, reads as Sessions.
+/// - A tab that is gone, Connections among them, or a name no tab has, reads as Sessions.
 /// - Each panel's lower divider is kept, and a save replaces the ones before.
 /// - The Search and Changes views on the right side are kept in their order; other types are left out.
 /// - An icon set kept by an older comando is ignored and left in the settings.
@@ -22,30 +22,30 @@ class WindowLayoutTest {
 
     private final Settings prefs = Settings.inMemory();
 
-    /// With only the oldest key, indexes of Sessions, Panels, Connections, Files map to the current tabs, Panels
-    /// reading as Sessions; nothing saved reads as Sessions.
+    /// With only the oldest key, indexes of Sessions, Panels, Connections, Files map to the current tabs, Panels and
+    /// Connections reading as Sessions; nothing saved reads as Sessions.
     @Test
     void theTabInFrontBeforeTheOneRowStaysInFront() {
         final WindowLayout layout = new WindowLayout(prefs);
         assertThat(layout.sidebarTab()).as("nothing saved").isEqualTo(SessionsSidebar.SESSIONS);
         // Sessions, Panels, Connections, Files: the Panels tab reads as Sessions, which lists the panels without one
-        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.SESSIONS}, {2, SessionsSidebar.CONNECTIONS},
-                {3, SessionsSidebar.KIT}};
+        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.SESSIONS},
+                {2, SessionsSidebar.SESSIONS}, {3, SessionsSidebar.KIT}};
         for (final int[] pair : oldToNew) {
             prefs.putInt("sidebar.tab", pair[0]);
             assertThat(layout.sidebarTab()).as("old index " + pair[0]).isEqualTo(pair[1]);
         }
     }
 
-    /// The middle key, from the layout with a Panels tab (record 70), wins over the oldest and maps Panels to Sessions;
-    /// the index key wins over both.
+    /// The middle key, from the layout with a Panels tab (record 70), wins over the oldest and maps Panels and
+    /// Connections to Sessions; the index key wins over both.
     @Test
     void theTabInFrontWithAPanelsTabStaysInFront() {
         final WindowLayout layout = new WindowLayout(prefs);
         prefs.putInt("sidebar.tab", 2);
         // Sessions, Connections, Panels, Files (record 70), read over the older key
-        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.CONNECTIONS}, {2, SessionsSidebar.SESSIONS},
-                {3, SessionsSidebar.KIT}};
+        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.SESSIONS},
+                {2, SessionsSidebar.SESSIONS}, {3, SessionsSidebar.KIT}};
         for (final int[] pair : oldToNew) {
             prefs.putInt("sidebar.front", pair[0]);
             assertThat(layout.sidebarTab()).as("index " + pair[0] + " with a Panels tab").isEqualTo(pair[1]);
@@ -55,11 +55,12 @@ class WindowLayoutTest {
     }
 
     /// Without a name kept, the index key is read in its older order (Sessions, Connections, Files, Instances,
-    /// Logbook), each index to the same tab in today's order. Removed tabs and unknown indices read as Sessions.
+    /// Logbook), each index to the same tab in today's order. Removed tabs, Connections among them, and unknown
+    /// indices read as Sessions.
     @Test
     void theIndexKeptInTheOlderOrderReadsAsTheSameTab() {
         final WindowLayout layout = new WindowLayout(prefs);
-        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.CONNECTIONS},
+        final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.SESSIONS},
                 {2, SessionsSidebar.KIT}, {3, SessionsSidebar.SESSIONS}, {4, SessionsSidebar.SESSIONS},
                 {7, SessionsSidebar.SESSIONS}};
         for (final int[] pair : oldToNew) {
@@ -76,8 +77,8 @@ class WindowLayoutTest {
         prefs.putInt("sidebar.tab", 3);
         prefs.putInt("sidebar.front", 3);
         prefs.putInt("sidebar.selected", 2);
-        final Map<Integer, String> names = Map.of(SessionsSidebar.SESSIONS, "sessions",
-                SessionsSidebar.CONNECTIONS, "connections", SessionsSidebar.KIT, "kit", SessionsSidebar.BRAIN, "brain");
+        final Map<Integer, String> names = Map.of(SessionsSidebar.SESSIONS, "sessions", SessionsSidebar.KIT, "kit",
+                SessionsSidebar.BRAIN, "brain");
         names.forEach((tab, name) -> {
             assertThat(WindowLayout.tabName(tab)).isEqualTo(name);
             prefs.put("sidebar.shown", WindowLayout.tabName(tab));
@@ -97,6 +98,23 @@ class WindowLayoutTest {
                 .isEqualTo(SessionsSidebar.SESSIONS);
         prefs.put("sidebar.shown", "panels");
         assertThat(layout.sidebarTab()).as("a name no tab has, not the index kept beside it")
+                .isEqualTo(SessionsSidebar.SESSIONS);
+    }
+
+    /// The Connections tab, whose list moved to the connections' dialog (record 201), saved in front by its name or
+    /// by any older index reads as Sessions, whatever older key is kept beside it.
+    @Test
+    void aSavedConnectionsTabOpensSessions() {
+        final WindowLayout layout = new WindowLayout(prefs);
+        prefs.putInt("sidebar.tab", 2);
+        assertThat(layout.sidebarTab()).as("the oldest key's Connections").isEqualTo(SessionsSidebar.SESSIONS);
+        prefs.putInt("sidebar.front", 1);
+        assertThat(layout.sidebarTab()).as("the middle key's Connections").isEqualTo(SessionsSidebar.SESSIONS);
+        prefs.putInt("sidebar.selected", 1);
+        assertThat(layout.sidebarTab()).as("the index key's Connections").isEqualTo(SessionsSidebar.SESSIONS);
+        prefs.putInt("sidebar.selected", 2);
+        prefs.put("sidebar.shown", "connections");
+        assertThat(layout.sidebarTab()).as("the name, over the index of Kit kept beside it")
                 .isEqualTo(SessionsSidebar.SESSIONS);
     }
 
