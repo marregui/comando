@@ -85,9 +85,8 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
      * runs in a process group of its own ({@code set -m}), immune to the launcher's hang-up ({@code nohup}), so it
      * outlives the launcher and whoever ran it.
      * <p>
-     * The JVM options are the kit's {@code cdb-serve}'s (measured 2026-11-15 on Cosa's load: 116-138 MiB resident under
-     * a 256 MiB heap with two GC threads and a periodic GC). {@code stdout.log}, cdb's only log, appended to at every
-     * start, is rotated past 10 MiB.
+     * The 1 GiB heap cap gives concurrent sorts headroom after heap exhaustion at 256 MiB.
+     * {@code stdout.log}, cdb's only log, is appended to at every start and rotated past 10 MiB.
      */
     static final String SCRIPT = """
             #!/bin/bash
@@ -100,7 +99,7 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             fi
             (umask 077 && : >> "%1$s/stdout.log")
             nohup "%4$s/bin/java" -XX:+UseG1GC -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 \\
-              -XX:G1PeriodicGCInterval=10000 -XX:+UseCompactObjectHeaders -Xms16m -Xmx256m \\
+              -XX:G1PeriodicGCInterval=10000 -XX:+UseCompactObjectHeaders -Xms16m -Xmx1g \\
               -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 \\
               -cp "%1$s/lib/%5$s" dev.marregui.comando.cdb.CdbServe "%1$s/cdb" %2$d --pg-port %3$d \\
               --bind 127.0.0.1 --auth-dir "%1$s" >> "%1$s/stdout.log" 2>&1 < /dev/null &

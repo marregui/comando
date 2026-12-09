@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,8 +50,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// [MachineCdb]: the machine's one database server, cdb, a process of its own that outlives the comando that
 /// started it.
 /// - `start.sh` runs cdb's server from the copied jar on the machine folder's `cdb/`, its HTTP and PG wire listeners
-///   on `127.0.0.1`, with the kit's heap and GC options, refuses a path it cannot quote, and sets `stdout.log` aside
-///   past 10 MiB; the machine folder is its auth folder, and every request it makes carries the owner secret
+///   on `127.0.0.1` with the machine's heap and GC options. It refuses a path it cannot quote and rotates
+///   `stdout.log` past 10 MiB. The machine folder is its auth folder, and every request carries the owner secret.
 /// - a port another process holds, and a `server.json` of a later version, start nothing
 /// - a start makes `start.sh`, `lib/` and `server.json` v1 with its owner and a token the server answers; another
 ///   instance uses it, starts no second one, and may not stop it; the owner's close leaves it up, its stop ends it
@@ -85,14 +86,18 @@ class MachineCdbTest {
                 .isInstanceOf(IOException.class);
     }
 
-    /// The server runs with the kit's `cdb-serve` options: G1 with two parallel and one concurrent GC thread, a
-    /// periodic GC every 10 s, compact headers, and a heap of 16 MiB growing to 256 MiB.
+    /// The server runs with G1, two parallel and one concurrent GC thread, a periodic GC every 10 s,
+    /// compact headers, a heap of 16 MiB growing to 1 GiB, and the JVM's default thread stack size.
     @Test
-    void theServerRunsWithTheKitsHeapAndGc(@TempDir final Path dir) throws IOException {
+    void theServerRunsWithTheMachineHeapAndGc(@TempDir final Path dir) throws IOException {
         final String script = MachineCdb.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
 
         assertThat(script).contains("-XX:+UseG1GC", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1",
-                "-XX:G1PeriodicGCInterval=10000", "-XX:+UseCompactObjectHeaders", "-Xms16m", "-Xmx256m");
+                "-XX:G1PeriodicGCInterval=10000", "-XX:+UseCompactObjectHeaders");
+        final List<String> memoryFlags = Pattern
+                .compile("\\s-(?:Xms|Xmx|Xss|XX:(?:InitialHeapSize|MaxHeapSize|ThreadStackSize)=)\\S+")
+                .matcher(script).results().map(match -> match.group().strip()).toList();
+        assertThat(memoryFlags).containsExactlyInAnyOrder("-Xms16m", "-Xmx1g");
     }
 
     /// The copied jar's name follows its bytes: the same jar gives the same name, another gives another.
