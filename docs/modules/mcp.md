@@ -124,7 +124,7 @@ card. The exception is a `Bash` command that contains the word `rm` or `rmdir`, 
 > and some of it may try to steer it. So comando's tools default to reading and showing; changing and removing
 > need your grant or your answer.
 
-## 7. The audit log
+## 6. The audit log
 
 `AuditLog` appends one JSON line for every tool call and every approval decision. Lines go to
 `audit/audit-<UTC date>.jsonl`, one file per day, readable by your user only. Each line names the session, the
@@ -134,7 +134,7 @@ tool, its arguments and the outcome. Credentials in arguments are written as `**
 > When something goes wrong, you read the log and see what was done, by whom and in which order. An append-only
 > file gives a program the same memory. With agents acting for you, "what did it do?" needs an answer you can check.
 
-## 8. Threads and dependencies
+## 7. Threads and dependencies
 
 | Thread | Work |
 |---|---|
@@ -145,7 +145,7 @@ tool, its arguments and the outcome. Credentials in arguments are written as `**
 - Only `app` depends on `mcp`. [claude](claude.md) knows it only as `McpGateway`.
 - No tool touches the state: a tool reads a snapshot and dispatches intents.
 
-## 9. Tests
+## 8. Tests
 
 Run them with `./gradlew :mcp:test`.
 

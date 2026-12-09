@@ -143,7 +143,7 @@ comando reloads into its panel ([§7.4](#74-panel-files)).
 | `#heading` | that heading at the top of the view, in this document or the other one |
 
 **Each panel keeps its lower area.** The lower divider and the lower tab are each panel's own, and come back with it
-([why](adr/0160-each-panel-keeps-its-lower-tab.md)). A file opened to read takes the whole height; ⌃1–⌃5 bring the
+([why](adr/0160-each-panel-keeps-its-lower-tab.md)). A file opened to read takes the whole height; ⌃1–⌃4 bring the
 lower area back for it.
 
 ### 1.3 Themes

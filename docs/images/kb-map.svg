@@ -99,12 +99,11 @@
     <text x="381" y="654" text-anchor="middle" class="cap" fill="#D98E5F">AGENTS</text>
     <text x="380" y="677" text-anchor="middle" class="d">helpers a session sends</text>
     <circle cx="260" cy="616" r="4" fill="#D98E5F"/><circle cx="260" cy="642" r="4" fill="#6FAEE8"/>
-    <circle cx="260" cy="668" r="4" fill="#6FAEE8"/><circle cx="260" cy="694" r="4" fill="#AEB6C1"/>
+    <circle cx="260" cy="668" r="4" fill="#6FAEE8"/>
     <g text-anchor="end">
       <text x="246" y="621"><tspan class="d">a spec each</tspan><tspan class="s" dx="10">sub-agents</tspan></text>
       <text x="246" y="647"><tspan class="d">you watch them work</tspan><tspan class="s" dx="10">tabs</tspan></text>
       <text x="246" y="673"><tspan class="d">prompt each other</tspan><tspan class="s" dx="10">sessions</tspan></text>
-      <text x="246" y="699"><tspan class="d">consult each other</tspan><tspan class="s" dx="10">instances</tspan></text>
     </g>
   </g>
 

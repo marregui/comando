@@ -217,7 +217,7 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 The server itself: [the `cdb` module](cdb.md) and [the cdb guide](../cdb.md). Why one server for the machine:
 [cdb is the machine server](../adr/0180-cdb-is-the-machine-server.md).
 
-## 8. What `app` may depend on
+## 7. What `app` may depend on
 
 | `app` uses | For |
 |---|---|
@@ -243,7 +243,7 @@ No module depends on `app`. The module is one package, `dev.marregui.comando.app
 | `Searcher` | `SearchPort`: one search at a time, at most 1 000 hits |
 | `Welcome` | The text of the first panel on a fresh data root |
 
-## 9. Tests
+## 8. Tests
 
 `app` is the only module that can build the whole program, so the tests of the whole program live here.
 
@@ -294,8 +294,7 @@ Four rule tests read the classes of every module, because only `app` sees every 
 | `LibraryRulesTest` | Libraries that comando replaced with its own code stay out |
 | `FileReadRulesTest` | A file is read through `core.files.Mapped` |
 
-All tests run with `comando.peers=false` and `comando.metrics=false`, so no test joins your instances or writes to
-your machine's cdb.
+All tests run with `comando.metrics=false`, so no test writes to your machine's cdb.
 
 ### Tasks that run and ship
 

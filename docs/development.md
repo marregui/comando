@@ -135,7 +135,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `DiffThemeUiTest` | the comparison window opens on the theme chosen, its texts and rendered sides, and follows the next ([record 135](adr/0135-the-comparison-follows-the-theme-and-lies-level.md)) |
 | `ConsoleStyleUiTest` | a console theme frames the four regions and shows the plan usage and the context as gauges; a plain theme's bounds are the same after the console was chosen and left ([record 151](adr/0151-a-theme-has-a-style-the-console.md)) |
 | `OneIconSetUiTest` | one icon set: the theme chooser offers none to choose and the palette no `icons.*` command; the palette's Reflect, Compact the conversation and Clear the conversation send their commands to a stand-in for `claude -p`; the panel tab menu has an icon on each item, under a dark and a light theme ([record 156](adr/0156-one-icon-set-and-a-split-checkpoint.md)) |
-| `PanelMenusIconsUiTest` | every item of the panels' context menus (connection, instances, notices) has an icon, and each popup paints from a dark and a light theme |
+| `PanelMenusIconsUiTest` | every item of the panels' context menus (connection, notices) has an icon, and each popup paints from a dark and a light theme |
 | `WidgetMenusIconsUiTest` | the tree, console, Changes, Search and jobs editor right-click menus: their items, each with an icon, under a dark and a light theme |
 
 **Layout, files and search**

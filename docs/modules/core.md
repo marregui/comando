@@ -71,8 +71,8 @@ comes back later as a new intent, through `port.IntentSink.dispatch`, and goes t
 
 ## 3. State, intents and effects
 
-`AppState` is a Java record. Its fields are lists of smaller records: panels, connections, sessions, folders, SQL
-runs, approvals, views, notices, instances. A change builds a new `AppState` through a `with…` method and shares
+`AppState` is a Java record. Its fields are mostly lists of smaller records: panels, connections, sessions, folders,
+SQL runs, approvals, views, notices. A change builds a new `AppState` through a `with…` method and shares
 everything it did not touch. Its constructor refuses a state with no panel, or a focus on a panel that is not there.
 
 `Intent` and `Effect` are *sealed* interfaces: the full list of their records sits in one file each.

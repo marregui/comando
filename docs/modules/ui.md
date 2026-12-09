@@ -108,7 +108,7 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 |---|---|---|
 | shell | `ui.shell` | `ComandoUi`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
 | dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections), `FoldersDialog`, `JobsDialog`, `ImportSessionsDialog` |
-| panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `InstancesTab`, `ThemeChooser` |
+| panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `ThemeChooser` |
 | widgets | `ui.widgets.*` | One folder per widget |
 | widget | `ui.widget` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
 | kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `resource`, `vcs` |
@@ -326,7 +326,7 @@ Why Swing: [Swing and FlatLaf as the UI toolkit](../adr/0002-swing-and-flatlaf-a
 | The real window: keys, focus, layout, themes, replay | `app` | `./gradlew :app:uiTest` |
 
 The window tests live in `app`, because only `app` can build the whole window:
-see [the tests of app](app.md#9-tests).
+see [the tests of app](app.md#8-tests).
 
 ## Where next
 

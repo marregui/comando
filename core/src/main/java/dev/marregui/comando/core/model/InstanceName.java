@@ -71,8 +71,8 @@ public final class InstanceName {
     }
 
     /**
-     * An instance's id for local records: its name in lowercase letters, digits and dashes,
-     * or {@code main} when unnamed.
+     * An instance's name in lowercase letters, digits and dashes, or {@code main} when nothing is left: {@link
+     * #refusal} uses it to keep a name from passing for the main instance.
      */
     public static String slug(final String name) {
         final String s = name == null ? "" : name.strip().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-")

@@ -7,8 +7,9 @@ import java.util.Objects;
  * Configuration of one Claude Code session. Empty strings mean "the CLI's configured default". How Claude asks before a
  * tool, and which folders it may reach, is not a session's: the kit's {@code settings.json} rules hold for every session
  * (record 7), so a session an agent creates has its creator's permissions by construction. The one exception is
- * plan mode: a session that answers an instance on another machine with no more than a peer's grant only plans
- * (record 189), which narrows the kit's rules and never widens them.
+ * plan mode, which narrows the kit's rules and never widens them. Machine pairing set it on a session that answered
+ * another machine (record 189); nothing sets it since instances run in isolation (record 199), and it is kept so a
+ * session saved with it does not gain rights at its next start.
  *
  * @param name            unique name, the key panels bind to; also passed as {@code --name}
  * @param workDir         working directory of the CLI process

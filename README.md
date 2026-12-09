@@ -15,8 +15,8 @@
 
 comando is a desktop workbench for people who work with databases and with Claude Code. You write in one editor. A
 block of text runs as SQL on the panel's database, or goes as a prompt to the panel's Claude Code session. Claude
-answers in the same window, with tables, plots, diffs and approval cards. Around that editor sit a database, a message
-gateway, and a way to give an agent a memory. All three are written for comando, and its documentation explains each.
+answers in the same window, with tables, plots, diffs and approval cards. Around that editor sit a database and a way to give
+an agent a memory. Both are written for comando, and its documentation explains each.
 
 ## What you get
 
@@ -27,7 +27,7 @@ gateway, and a way to give an agent a memory. All three are written for comando,
 | **Claude drives the window** | an MCP server inside the app; approvals are cards you answer | [Claude Code in comando](docs/claude-code.md) |
 | **Databases** | PostgreSQL and QuestDB over the PG wire protocol, and comando's own database, cdb | [cdb](docs/cdb.md) |
 | **A kit and a brain** | the tools, rules and memory an agent works with | [Kit and brain](docs/kit-and-brain.md) |
-| **Several instances** | comandos on one machine that ask each other questions | [Architecture](docs/architecture.md) |
+| **Isolated instances** | several comandos on one machine, each with its own kit, brain and data | [Architecture](docs/architecture.md) |
 
 ## Install
 
