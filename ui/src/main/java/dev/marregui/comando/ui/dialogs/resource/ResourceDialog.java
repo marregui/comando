@@ -95,7 +95,10 @@ public final class ResourceDialog<S> {
 
     /** The content's size when the dialog first opens: every control is visible at this size. */
     static final Dimension DEFAULT_SIZE = new Dimension(680, 520);
-    /** The width a {@link Listing}'s list adds to the content: a long connection name and its marks fit. */
+    /**
+     * The least width a {@link Listing}'s list adds to the content: a long connection name and its marks fit; wider
+     * when its Add, Clone and Remove need more.
+     */
     static final int LIST_WIDTH = 220;
 
     /**
@@ -339,12 +342,13 @@ public final class ResourceDialog<S> {
                 () -> replacingForm(() -> cloneOf(editing)));
         removeButton = button("Remove", "close", "Remove the " + noun + " in the form, after asking",
                 () -> askRemove(editing));
-        if (listing != null) {
-            content.add(listPane(), BorderLayout.WEST);
+        final JComponent listPane = listing == null ? null : listPane();
+        if (listPane != null) {
+            content.add(listPane, BorderLayout.WEST);
         }
         content.add(right, BorderLayout.CENTER);
         content.setPreferredSize(listing == null ? DEFAULT_SIZE
-                : new Dimension(DEFAULT_SIZE.width + LIST_WIDTH, DEFAULT_SIZE.height));
+                : new Dimension(DEFAULT_SIZE.width + listPane.getPreferredSize().width, DEFAULT_SIZE.height));
         Theme.followWithoutWindow(content);
     }
 
@@ -465,7 +469,9 @@ public final class ResourceDialog<S> {
         pane.setBorder(BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, 0));
         pane.add(new JScrollPane(list), BorderLayout.CENTER);
         pane.add(buttons, BorderLayout.SOUTH);
-        pane.setPreferredSize(new Dimension(LIST_WIDTH, DEFAULT_SIZE.height));
+        // at least as wide as its buttons: a larger font would wrap Remove onto a row the pane has no height for
+        pane.setPreferredSize(new Dimension(Math.max(LIST_WIDTH, buttons.getPreferredSize().width + Theme.PAD),
+                DEFAULT_SIZE.height));
         return pane;
     }
 

@@ -2,6 +2,7 @@ package dev.marregui.comando.ui.dialogs.resource;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Font;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.io.File;
@@ -31,6 +32,7 @@ import javax.swing.ListCellRenderer;
 import javax.swing.LookAndFeel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.plaf.FontUIResource;
 
 import com.formdev.flatlaf.FlatDarkLaf;
 import org.awaitility.Awaitility;
@@ -648,6 +650,28 @@ class ResourceDialogTest {
         assertThat(saved.claudeSessionId()).isEqualTo("c0ffee");
     }
 
+    /// With a button font large enough that Add, Clone and Remove need more than the list's least width, the list
+    /// widens so that all three stay visible on one row: Remove once wrapped onto a row with no height (2026-12-09).
+    @Test
+    void theListsButtonsStayVisibleWithALargeFont() {
+        final Object before = UIManager.get("Button.font");
+        UIManager.put("Button.font", new FontUIResource(Font.SANS_SERIF, Font.PLAIN, 26));
+        try {
+            final ResourceDialog<ConnectionSpec> d = listed(new RecordingSink());
+            d.prepare(LAB, "local");
+            final JComponent content = d.content();
+            content.setSize(content.getPreferredSize());
+            layout(content);
+            for (final String name : List.of("add", "clone", "remove")) {
+                final JButton b = button(d, name);
+                assertThat(isShownIn(b, content) && b.getVisibleRect().width == b.getWidth() && b.getWidth() > 0)
+                        .as("%s visible", name).isTrue();
+            }
+        } finally {
+            UIManager.put("Button.font", before);
+        }
+    }
+
     /// The connections' dialog lists `local` and `lab` left of the form, the one in the form selected, and every button
     /// of the list and the form is visible at the dialog's default size. A row picked fills the form; with unsaved
     /// changes the form asks first, the row staying on the one in the form until Discard.
@@ -662,8 +686,8 @@ class ResourceDialogTest {
 
         final JComponent content = d.content();
         content.setSize(content.getPreferredSize());
-        assertThat(content.getWidth()).as("the list adds its width to the form's")
-                .isEqualTo(ResourceDialog.DEFAULT_SIZE.width + ResourceDialog.LIST_WIDTH);
+        assertThat(content.getWidth()).as("the list adds at least its width to the form's")
+                .isGreaterThanOrEqualTo(ResourceDialog.DEFAULT_SIZE.width + ResourceDialog.LIST_WIDTH);
         layout(content);
         for (final String name : List.of("add", "clone", "remove")) {
             final JButton b = button(d, name);
