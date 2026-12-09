@@ -28,7 +28,7 @@
     <text x="60" y="276" class="num">3</text><text x="82" y="276" class="t">checkpoints the session</text>
     <text x="82" y="296" class="s">at 40 % of its context, by default</text>
     <text x="60" y="332" class="num">4</text><text x="82" y="332" class="t">shows it</text>
-    <text x="82" y="352" class="s">Brain, Scratchpad and Logbook tabs</text>
+    <text x="82" y="352" class="s">the Brain and Scratchpad tabs</text>
     <text x="60" y="388" class="num">5</text><text x="82" y="388" class="t">backs it up</text>
     <text x="82" y="408" class="s">only when you click</text>
   </g>

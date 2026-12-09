@@ -294,8 +294,7 @@ stored. Other sessions are not touched.
 **It asks nothing.** An automatic checkpoint never waits for you
 ([record 131](adr/0131-an-automatic-checkpoint-asks-nothing.md)). Its command carries `--auto`. A command that knows
 the argument writes each decision it would have asked as a `**Needs you:**` line in its task's entry of the
-scratchpad's `INDEX.md`. The Logbook tab lists those tasks, and its "Ask me its decisions in" prompts a session to
-ask them as ordinary question cards. Reflect and a typed command carry no argument and ask as usual.
+scratchpad's `INDEX.md`, which gathers them under **Needs you**. Reflect and a typed command carry no argument and ask as usual.
 
 ## 3. MCP tools
 

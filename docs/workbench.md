@@ -24,7 +24,7 @@ The window has eight regions. The numbers match the picture above.
 
 | # | Region | Holds |
 |---|---|---|
-| 1 | Sidebar | seven tabs: Sessions, Connections, Kit, Brain, Scratchpad, Logbook, Instances ([§1.4](#14-the-sidebar)) |
+| 1 | Sidebar | six tabs: Sessions, Connections, Kit, Brain, Scratchpad, Instances ([§1.4](#14-the-sidebar)) |
 | 2 | Panel tabs | one tab per open panel ([§1.2](#12-panels)) |
 | 3 | Corner | Stop refreshing plots, the machine's cdb, frontear, the theme button, New panel |
 | 4 | Header and editor | the focused panel's icons and its text, with a gutter that marks each block's target |
@@ -209,7 +209,7 @@ and the reason.
 
 ![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
 
-Seven tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
+Six tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
 buttons: each row's menu holds its actions.
 
@@ -218,7 +218,6 @@ buttons: each row's menu holds its actions.
 | Sessions | every session, grouped by what it asks of you; panels without a session | New session…, Import stored conversations…, Sort, New panel, Reopen closed panel |
 | Connections | every connection | New connection…; start and stop the machine's cdb and frontear |
 | Kit, Brain, Scratchpad | folder trees ([§6](#6-the-kit-brain-and-scratchpad-tabs)) | the folders window; **Configure kit jobs** on Kit |
-| Logbook | the scratchpad's open tasks | none; each task has a menu |
 | Instances | the comando instances on this machine and the paired ones ([§4.3](#43-the-instances-tab)) | **Machines…** while comando has frontear; each instance and machine has a menu |
 
 **A session row** is one line: a state icon and the name.
@@ -279,13 +278,6 @@ binds the connection to the focused panel. The ⓘ shows its card: state, databa
 panels that use it. Its menu: Bind to the focused panel, Connect or Disconnect, Test, Explore the schema, Copy
 details (never the password), Edit…, Clone…, Remove…. A save that changes the host, port, database or user drops the
 stored password unless you type it again.
-
-**The Logbook tab** lists the open tasks of the scratchpad's newest day folder, read from its `INDEX.md`
-([why](adr/0150-a-card-only-when-a-session-cannot-go-on.md)). **Needs you (N)** comes first: the tasks that hold a
-decision for you. Then one group per topic, the newest task first. A click shows a task's card. A double click or ⏎
-opens the task as a Markdown view. Its menu: **Show the task**, **Open ID in Linear**, **Resume in ▸** a running
-session, **Ask me its decisions in ▸** a running session, **Open document ▸**. The tab reads the index and never
-writes it.
 
 ### 1.5 The lower panel and views
 

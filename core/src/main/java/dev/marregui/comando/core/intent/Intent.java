@@ -7,7 +7,6 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import dev.marregui.comando.core.dispatch.Target;
-import dev.marregui.comando.core.logbook.Logbook;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ChangeAsk;
@@ -222,16 +221,6 @@ public sealed interface Intent {
     record FoldersRead(List<FolderRoot> folders) implements Intent {
         public FoldersRead {
             folders = List.copyOf(folders);
-        }
-    }
-
-    /**
-     * The scratchpad's open tasks as the newest day folder's {@code INDEX.md} now lists them, read again after it
-     * changed.
-     */
-    record LogbookRead(Logbook logbook) implements Intent {
-        public LogbookRead {
-            Objects.requireNonNull(logbook, "logbook");
         }
     }
 

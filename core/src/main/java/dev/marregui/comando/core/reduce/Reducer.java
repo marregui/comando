@@ -195,7 +195,7 @@ public final class Reducer {
                     Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _, Intent.SqlCompleted _,
                     Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _, Intent.SaveConnection _,
                     Intent.RemoveConnection _, Intent.AddFolder _, Intent.SaveFolders _, Intent.FoldersRead _,
-                    Intent.LogbookRead _, Intent.OpenConnection _, Intent.CloseConnection _, Intent.TestConnection _,
+                    Intent.OpenConnection _, Intent.CloseConnection _, Intent.TestConnection _,
                     Intent.ConnectionOpened _, Intent.ConnectionClosed _, Intent.ConnectionFailed _,
                     Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _, Intent.ConnectionTested _,
                     Intent.RemoveSession _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
@@ -306,7 +306,6 @@ public final class Reducer {
             case Intent.AddFolder i -> FolderRules.addFolder(clock, s, i.spec());
             case Intent.SaveFolders i -> FolderRules.saveFolders(clock, s, i);
             case Intent.FoldersRead i -> FolderRules.foldersRead(s, i);
-            case Intent.LogbookRead i -> Transition.of(s.withLogbook(i.logbook()));
             case Intent.BrowseFolders i -> FolderRules.browseFolders(s, i);
             case Intent.WatchFolders i -> FolderRules.watchFolders(s, i);
             case Intent.DeleteFiles i -> FolderRules.deleteFiles(clock, s, i);

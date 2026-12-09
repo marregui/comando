@@ -194,7 +194,7 @@ set another command. An empty one hides **Reflect** and turns the automatic chec
 | automatic: `--auto` | steps 1 and 2 and the open tasks' state; it asks nothing and writes inside the brain only |
 
 An automatic run still meets decisions: a memory change to confirm, a statement for the gate. It writes each one as
-a `**Needs you:**` line in its task. comando's Logbook tab lists those tasks first.
+a `**Needs you:**` line in its task. The scratchpad's `INDEX.md` gathers those lines under **Needs you**.
 
 ### Why it works this way
 
@@ -322,11 +322,9 @@ comando watches each session's context. A turn that ends at or above the thresho
 |---|---|
 | **Brain** | the brain's folders and their git changes |
 | **Scratchpad** | the scratchpad and its git changes |
-| **Logbook** | the open tasks of the newest day folder's `INDEX.md`; tasks that wait on you come first |
 
-A Logbook task offers **Resume in**, followed by your running sessions. It sends the one you pick
-`Resume task N from the scratchpad.` A task that waits on you also offers **Ask me its decisions in**. Search
-covers the same folders, with no index to maintain.
+Search covers the same folders, with no index to maintain. The open tasks live in the scratchpad's `INDEX.md`
+(**Needs you**, **Moved today**, then one card per task); the Scratchpad tab opens it.
 The tabs only show and open files; [the workbench](workbench.md) describes them.
 
 ### It backs the brain up
@@ -376,5 +374,5 @@ A new brain is a skeleton: the indexes, the rules and nothing else. Use fills it
 - [The kit and the brain](kit-and-brain.md): the mind map of both, and how they meet.
 - [The kit](kit.md): the hooks, skills, agents and tools that write and guard a brain.
 - [Claude Code in comando](claude-code.md): sessions, the checkpoint and the tools a session calls.
-- [The workbench](workbench.md): the Brain, Scratchpad and Logbook tabs in the window.
+- [The workbench](workbench.md): the Brain and Scratchpad tabs in the window.
 - [Architecture](architecture.md): where the brain sits among comando's processes and files.

@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import dev.marregui.comando.core.logbook.Logbook;
-import dev.marregui.comando.core.logbook.LogbookTask;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ApprovalKind;
@@ -69,9 +67,6 @@ final class JsonSamples {
                 6L, "a note", true, true);
         final Approval approval = new Approval(9L, "eden", ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 11L,
                 "toolu_1");
-        final Logbook logbook = new Logbook("/brain/INDEX.md", List.of(new LogbookTask(137, "JSON", "harness",
-                "replace Jackson", "open", "write the binder", List.of("plan.md"), List.of("Miguel"), "#### 137. JSON",
-                "2026-11-14", "Claude", "Miguel", List.of("EDG-2"))), "no problem");
         final List<ViewState> views = List.of(
                 new ViewState(1L, "table", new ViewSpec.Table(List.of("a", "b"), List.of(Arrays.asList("1", null))),
                         Placement.LOWER, true, "eden", 2L, Placement.SIDE),
@@ -111,7 +106,6 @@ final class JsonSamples {
                 List.of(new FolderRoot("Kit", "/kit", "INDEX.md", List.of("tmp"), "skills", true, "INDEX.md", "Brain")),
                 List.of(run),
                 List.of(approval),
-                logbook,
                 views,
                 LowerTab.view(10L),
                 Map.of("p1", LowerTab.APPROVALS),

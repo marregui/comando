@@ -90,9 +90,6 @@ showing, or no comando window active, no tree is read at all.
 > looking, so a good poller looks only where someone is looking. comando polls every 5 s, only the open folders,
 > and only while a window is active.
 
-The same poll feeds one more reader. `watchLogbook` reads the `INDEX.md` of the newest dated folder under a
-scratchpad and hands its contents on whenever they differ from the last time.
-
 ## 4. Git changes
 
 `Git` runs the `git` program as a child process; `tools` contains no git library. One status call returns the
@@ -161,7 +158,6 @@ in temporary directories.
 |---|---|
 | `ToolsAdapterTest` | Gradle runs and their console, failed tests with their place, cancel of a process tree that ignores SIGTERM, tree order and limits, moves to the Trash |
 | `ToolsAdapterReposTest` | Repository status, ignored entries left out of trees, both texts of a change, roll back, remove |
-| `ToolsAdapterLogbookTest` | The newest dated folder wins; an unchanged index is not sent twice |
 | `GitTest` | Every kind of change, binary files, a repository with no commits, a missing git |
 | `KitGitTest` | Version and newer tags; a backup commits, pushes and reports a failed push |
 | `FolderSearchTest` | Names before lines, snippets, binary files skipped, the same order whichever fork reads first |

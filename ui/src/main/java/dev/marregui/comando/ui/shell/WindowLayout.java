@@ -58,7 +58,7 @@ final class WindowLayout {
 
     /** The sidebar's tabs, each kept by its {@link #tabName}. */
     private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-        SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.LOGBOOK, SessionsSidebar.INSTANCES};
+        SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.INSTANCES};
     /** The name the one Files tab was kept by, before it became Kit, Brain and Scratchpad (record 152): Kit's place. */
     private static final String FILES_TAB = "files";
 
@@ -126,11 +126,12 @@ final class WindowLayout {
 
     /**
      * The sidebar tab in front when the window closed, saved by its name as {@code sidebar.shown} (record 150); a name
-     * no tab has reads as Sessions, and {@code files}, the tab the Kit, Brain and Scratchpad tabs replaced, as Kit
-     * (record 152). Until it is, read from the older keys: {@code sidebar.selected}, an index in the
-     * order before the Logbook moved ahead of Instances (Sessions, Connections, Files, Instances, Logbook), else
-     * {@code sidebar.front} (Sessions, Connections, Panels, Files), else {@code sidebar.tab} (Sessions, Panels,
-     * Connections, Files). Panels reads as Sessions, which lists the panels without a session (record 91).
+     * no tab has reads as Sessions, a removed tab's included, and {@code files}, the tab the Kit, Brain and Scratchpad
+     * tabs replaced, as Kit (record 152). Until it is, read from the older keys: {@code sidebar.selected}, an index in
+     * an older order (Sessions, Connections, Files, Instances, and a fifth tab since removed, which reads as Sessions;
+     * record 198), else {@code sidebar.front} (Sessions, Connections, Panels, Files), else {@code sidebar.tab}
+     * (Sessions, Panels, Connections, Files). Panels reads as Sessions, which lists the panels without a session
+     * (record 91).
      */
     int sidebarTab() {
         final String shown = prefs.get("sidebar.shown", null);
@@ -151,7 +152,6 @@ final class WindowLayout {
                 case 1 -> SessionsSidebar.CONNECTIONS;
                 case 2 -> SessionsSidebar.KIT;
                 case 3 -> SessionsSidebar.INSTANCES;
-                case 4 -> SessionsSidebar.LOGBOOK;
                 default -> SessionsSidebar.SESSIONS;
             };
         }
@@ -177,7 +177,6 @@ final class WindowLayout {
             case SessionsSidebar.KIT -> "kit";
             case SessionsSidebar.BRAIN -> "brain";
             case SessionsSidebar.SCRATCHPAD -> "scratchpad";
-            case SessionsSidebar.LOGBOOK -> "logbook";
             case SessionsSidebar.INSTANCES -> "instances";
             default -> "sessions";
         };

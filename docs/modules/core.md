@@ -154,7 +154,6 @@ comments.
 | `console` | `Console`, `ConsoleRegistry` | A command's output; past 4 Mi characters only the last 64 Ki are added |
 | `view` | `ViewSpec`, `Placement`, `Layout`, `FileView` | What a side or lower view shows: a table, a plot, a tree, a diff, a file |
 | `action` | `Action`, `Actions` | The registry of everything you, or an agent, can do |
-| `logbook` | `Logbook`, `IndexParser` | The scratchpad's open tasks, read from its newest `INDEX.md` |
 | `resource` | `ResourceKind`, `ConnectionKind`, `SessionKind`, `FolderKind` | The kinds of thing you configure in a form: connections, sessions, folders |
 
 Why comando owns its JSON code:
@@ -192,7 +191,7 @@ Run them with `./gradlew :core:test`. They need no display, no network and no da
 | Files | `AtomicFilesTest`, `MappedTest`, `MappedCutTest`, `ByteScanTest`, `OwnerOnlyTest` |
 | Results, transcripts, consoles | `FormatsTest`, `ResultTextTest`, `ResultStatsTest`, `TranscriptTest`, `TopicSourceTest`, `ConsoleTest` |
 | Kit and model | `KitRootTest`, `KitVersionTest`, `KitFoldersTest`, `KitJobTest`, `HomeDirTest`, `InstanceNameTest`, `LinearTicketsTest` |
-| State, views, logbook | `AttentionTest`, `ReflectionTest`, `SessionEtaTest`, `ResourceKindTest`, `FileViewTest`, `ClipTest`, `IndexParserTest`, `IndexParserLiveTest` |
+| State, views | `AttentionTest`, `ReflectionTest`, `SessionEtaTest`, `ResourceKindTest`, `FileViewTest`, `ClipTest` |
 
 ## Where next
 

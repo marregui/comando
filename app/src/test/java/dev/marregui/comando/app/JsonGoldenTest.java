@@ -22,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonException;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.json.ObjectNode;
 import dev.marregui.comando.core.json.bind.Binder;
 import dev.marregui.comando.core.json.bind.TypeRef;
 import dev.marregui.comando.core.model.ApprovalDecision;
@@ -111,6 +112,15 @@ class JsonGoldenTest {
             thresholds.add(i < 3 ? 40 : 75);
         }
         assertThat(replay.thresholds()).isEqualTo(thresholds);
+    }
+
+    /// A state an intent log wrote while comando had a Logbook tab still reads: its `logbook` property is ignored.
+    @Test
+    void aStateWrittenWithTheRemovedLogbookStillReads() {
+        final ObjectNode old = (ObjectNode) IntentLog.BINDER.toTree(JsonSamples.state());
+        old.set("logbook", Json.readTree("""
+                {"index":"/brain/INDEX.md","tasks":[{"number":137,"title":"JSON"}],"problem":""}"""));
+        assertThat(IntentLog.BINDER.fromTree(old, AppState.class)).isEqualTo(JsonSamples.state());
     }
 
     /// Intent logs written before question feedback still replay the answer with an empty feedback map.

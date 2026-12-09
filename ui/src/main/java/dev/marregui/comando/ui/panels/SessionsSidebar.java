@@ -57,7 +57,6 @@ import javax.swing.border.Border;
 
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.intent.Intent;
-import dev.marregui.comando.core.logbook.Logbook;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.KitJobs;
 import dev.marregui.comando.core.model.LinearTickets;
@@ -93,12 +92,12 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 
 /**
- * The left column, seven tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
+ * The left column, six tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
  * the rest in its card and its menu; under them, the panels of comando's own that belong to no session:
  * {@link PanelsWithoutSession}), Connections, Kit, Brain and Scratchpad (the folders the user chose, as trees, each
- * tab the folders its {@link FilesShelf} holds: {@link FilesTab}; record 152), Logbook (the scratchpad's open tasks:
- * {@link LogbookTab}) and Instances ({@link InstancesTab}). No tab has a bar of buttons: a tab's menu adds (and, for
- * sessions, imports and sorts), and a row's menu edits, clones and removes, through the same {@link ResourceActions}.
+ * tab the folders its {@link FilesShelf} holds: {@link FilesTab}; record 152) and Instances ({@link InstancesTab}).
+ * No tab has a bar of buttons: a tab's menu adds (and, for sessions, imports and sorts), and a row's menu edits,
+ * clones and removes, through the same {@link ResourceActions}.
  * Double-click on a session opens it in a panel ({@link Intent.OpenSession}); on a connection, binds it to the focused
  * panel. A session row and a connection row are
  * alike: the state icon, which a click starts or stops (a session) or connects or disconnects (a connection), the name,
@@ -264,15 +263,12 @@ public final class SessionsSidebar {
     public static final int KIT = 2;
     public static final int BRAIN = 3;
     public static final int SCRATCHPAD = 4;
-    public static final int LOGBOOK = 5;
-    public static final int INSTANCES = 6;
+    public static final int INSTANCES = 5;
 
     private final ResourceActions<SessionState> sessionActions;
     /** The Instances tab (record 124) and what it acts through, set by the window once it has it. */
     private final InstancesTab instances;
     private volatile InstancesPort instancesPort = InstancesPort.NONE;
-    /** The Logbook tab: the scratchpad's open tasks, which it only reads. */
-    private final LogbookTab logbook;
     private final ResourceActions<ConnectionState> connectionActions;
     private final PanelsWithoutSession loosePanels;
     /** The panels' texts, which a session's menu has the session rewrite. */
@@ -530,7 +526,6 @@ public final class SessionsSidebar {
         folderTabs = List.copyOf(made);
         files = folderTabs.get(FilesShelf.KIT.ordinal());
         instances = new InstancesTab(intents, () -> instancesPort, () -> cards);
-        logbook = new LogbookTab(intents, dialogs::openFile, () -> cards);
         sessionActions = new ResourceActions<>(sessions,
                 ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop", () -> state),
                 dialogs.sessions(), name -> intents.dispatch(new Intent.RemoveSession(name)), questions);
@@ -551,7 +546,6 @@ public final class SessionsSidebar {
         for (final FilesShelf shelf : FilesShelf.values()) {
             tabs.add(shelf.title(), shelf.icon(), shelf.tip(), section(folderTabs.get(shelf.ordinal()).component()));
         }
-        tabs.add("Logbook", "logbook", LogbookTab.tip(Logbook.NONE), logbook.component());
         tabs.add("Instances", "instances", "the comando instances on frontear and the questions between them",
                 instances.component());
         tabs.trailing(ToolButton.of("more", KeyText.of("Hide the sidebar (⌘B)"), toggle));
@@ -570,7 +564,6 @@ public final class SessionsSidebar {
         for (final FilesShelf shelf : FilesShelf.values()) {
             railTabs.add(new String[] {shelf.title(), shelf.icon()});
         }
-        railTabs.add(new String[] {"Logbook", "logbook"});
         railTabs.add(new String[] {"Instances", "instances"});
         for (int i = 0; i < railTabs.size(); i++) {
             final int tab = i;
@@ -604,8 +597,8 @@ public final class SessionsSidebar {
     }
 
     /**
-     * The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT}, {@link #BRAIN}, {@link #SCRATCHPAD},
-     * {@link #LOGBOOK} or {@link #INSTANCES}.
+     * The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT}, {@link #BRAIN}, {@link #SCRATCHPAD}
+     * or {@link #INSTANCES}.
      */
     public int selectedTab() {
         return tabs.selectedIndex();
@@ -757,8 +750,6 @@ public final class SessionsSidebar {
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
         instances.render(s);
-        logbook.render(s);
-        tabs.header(LOGBOOK).setToolTipText("Logbook: " + LogbookTab.tip(s.logbook()));
     }
 
     /** Once a second: a session whose reading turn never came moves to To read with no state change to say so. */

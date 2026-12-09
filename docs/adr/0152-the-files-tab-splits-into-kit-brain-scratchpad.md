@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-12 | accepted; built | Miguel and Claude |
+| 2026-11-12 | accepted; built; the Logbook in its tab order superseded by [record 198](0198-the-logbook-tab-is-removed.md) | Miguel and Claude |
 
 ## 1. Context
 

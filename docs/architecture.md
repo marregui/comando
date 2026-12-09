@@ -119,7 +119,6 @@ one, and publishes it for every thread to read.
 | `views`, `lowerTab`, `panelTabs` | what the lower half of each panel shows |
 | `notice`, `notices` | the status bar's message, and the recent ones |
 | `instances` | the other comandos, and the questions between you |
-| `logbook` | the open tasks the Logbook tab lists |
 | `nextId` | a counter: every run and request gets a fresh id |
 
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They

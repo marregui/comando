@@ -318,7 +318,7 @@ public final class Actions {
             Intent.SessionBranch.class, Intent.SessionSubjectRead.class, Intent.SessionContext.class,
                     Intent.CommandFinished.class, Intent.FolderLoaded.class,
             Intent.ReposLoaded.class, Intent.ChangeRead.class, Intent.PlanUsageRead.class,
-            Intent.InstancesChanged.class, Intent.LogbookRead.class);
+            Intent.InstancesChanged.class);
 
     /** Intents the window sends by itself, not on a gesture, with the reason. */
     public static final Map<Class<? extends Intent>, String> WINDOW = Map.of(

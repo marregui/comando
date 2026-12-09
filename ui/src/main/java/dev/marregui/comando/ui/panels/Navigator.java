@@ -21,7 +21,7 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
 /**
- * A sidebar tab's tree of rows, as the Logbook and Instances tabs show theirs: the rows drawn by a {@link TreeView},
+ * A sidebar tab's tree of rows, as the Instances tab shows its own: the rows drawn by a {@link TreeView},
  * a row's card at a click that then follows the pointer ({@link CardFollower}) in place of a tooltip, a menu on a
  * right click, and a double click or Enter to open a row. The tab gives what its rows stand for and what each offers;
  * the tree and its pointer are the navigator's.

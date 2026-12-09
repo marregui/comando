@@ -372,10 +372,6 @@ public final class App implements AutoCloseable {
         tools.watchRepos(loop.state().folders(), false);
         // the folder tabs' open folders stay in sync whether a tab shows or not; closed ones are not read
         tools.pollFolders(FOLDERS_EVERY);
-        // the Logbook tab: the open tasks of the brain's newest scratchpad day folder, read on the folder poll
-        // (record 150)
-        root.brain().ifPresent(brain -> tools.watchLogbook(brain.resolve("SCRATCHPAD"),
-                logbook -> loop.dispatch(new Intent.LogbookRead(logbook))));
         claude.watchPlanUsage(PLAN_USAGE_EVERY);
         final List<SessionSpec> withHistory = loop.state().sessions().stream().map(SessionState::spec)
                 .filter(s -> !s.claudeSessionId().isEmpty()).toList();

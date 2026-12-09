@@ -57,7 +57,7 @@ class MenusTest {
         assertThat(Menus.folderTab(SessionsSidebar.KIT)).containsExactly("files.settings", "files.jobs");
         assertThat(Menus.folderTab(SessionsSidebar.BRAIN)).containsExactly("files.settings");
         assertThat(Menus.folderTab(SessionsSidebar.SCRATCHPAD)).containsExactly("files.settings");
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.LOGBOOK,
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
             SessionsSidebar.INSTANCES}) {
             assertThat(Menus.folderTab(tab)).as("tab " + tab).isEmpty();
         }
