@@ -551,6 +551,31 @@ class ResourceDialogTest {
         assertThat(d.explainer().shown()).as("saved: the dialog closes, its card with it").isNull();
     }
 
+    /// The connections' dialog, which lists them, stays open after Save, the ⓘ's card with it, the form on the saved
+    /// connection and its row selected once the state holds it: Save closing it was a surprise (Miguel, 2026-12-09).
+    @Test
+    void saveKeepsTheListingDialogOpenOnTheSavedConnection() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = listed(sink);
+        final JRootPane pane = new JRootPane();
+        pane.getContentPane().add(d.content());
+        pane.setSize(1100, 700);
+        layout(pane);
+        d.prepare(LAB, "");
+        text(d, "name").setText("fresh");
+        text(d, "host").setText("h2 ");
+        final Attribute name = ConnectionKind.INSTANCE.attributes().stream().filter(a -> "name".equals(a.key()))
+                .findFirst().orElseThrow();
+        final JLabel label = one(d.content(), JLabel.class, l -> name.label().equals(l.getText()));
+        d.explain(label, name);
+        click(d, "Save");
+        assertThat(sink.of(Intent.SaveConnection.class)).hasSize(1);
+        assertThat(d.explainer().shown()).as("saved: the dialog stays open").isEqualTo("name");
+        assertThat(d.title()).isEqualTo("Connection fresh");
+        assertThat(text(d, "host").getText()).as("the form shows what was saved").isEqualTo("h2");
+        assertThat(d.isDirty()).as("saved: switching rows asks nothing").isFalse();
+    }
+
     /// A session whose checkpoint runs takes no save (record 130): Save keeps the form open with the reason and sends
     /// nothing the reducer would drop, so the edit is not reported saved and lost.
     @Test

@@ -329,7 +329,8 @@ public final class ResourceDialog<S> {
                             : "Save if changed, then bind it to the focused panel (⌘⏎)"),
                     this::assign));
         }
-        save = button("Save", "check", "Save the form and close (⏎)", this::saveAndClose);
+        save = button("Save", "check", listing == null ? "Save the form and close (⏎)"
+                : "Save the form; the dialog stays open on it (⏎)", this::saveAndClose);
         save.putClientProperty("JButton.buttonType", "default");
         actions.add(save);
         final JPanel south = new JPanel(new BorderLayout(0, Theme.GAP));
@@ -760,9 +761,12 @@ public final class ResourceDialog<S> {
         retitle();
     }
 
-    /** Save and ⏎: the form saved, the dialog closes; an invalid or refused form stays open with the reason. */
+    /**
+     * Save and ⏎: the form saved, the dialog closes, but one with a list stays open on the saved resource, its row
+     * selected at the next render; an invalid or refused form stays open with the reason.
+     */
     private void saveAndClose() {
-        if (save()) {
+        if (save() && listing == null) {
             hide();
         }
     }
@@ -812,8 +816,10 @@ public final class ResourceDialog<S> {
                 return false;
             }
             intents.dispatch(saving);
-            typed.clear();
             filled = config.kind().toAttributes(spec);
+            // the form shows what was saved (trimmed, defaulted): a dialog that stays open is otherwise left dirty
+            refill(filled);
+            typed.clear();
             editing = config.kind().nameOf(spec);
             for (final Attribute a : config.kind().attributes()) {
                 if (a.kind() == Attribute.Kind.DIRECTORY && !filled.getOrDefault(a.key(), "").isBlank()) {
