@@ -728,6 +728,25 @@ class McpServerTest {
         assertThat(sink.of(Intent.SessionLayout.class)).isEmpty();
     }
 
+    /// A request for the retired tab is refused. The view's id selects it even if another view has that title.
+    @Test
+    void aRetiredTabNameDoesNotSelectAView() throws Exception {
+        final ViewSpec.Table table = new ViewSpec.Table(List.of("a"), List.of(List.of("1")));
+        final ViewState numericTitle = new ViewState(1L, "2", table, Placement.LOWER, false, "work", 1L);
+        final ViewState view = new ViewState(2L, "frontear", table, Placement.LOWER, false, "work", 2L);
+        state.set(state.get().withViews(List.of(numericTitle, view)));
+
+        assertThat(tool("ui_set_layout", "{\"lower_tab\":\"frontear\"}").path("isError").asBoolean()).isTrue();
+        assertThat(sink.of(Intent.SessionLayout.class)).isEmpty();
+
+        assertThat(tool("ui_set_layout", "{\"lower_tab\":\"2\"}").path("isError").asBoolean()).isFalse();
+        assertThat(sink.await(Intent.SessionLayout.class, WAIT).tab()).isEqualTo(LowerTab.view(2L));
+
+        state.set(state.get().withViews(List.of(numericTitle, view.placed(Placement.SIDE))));
+        assertThat(tool("ui_set_layout", "{\"lower_tab\":\"2\"}").path("isError").asBoolean()).isTrue();
+        assertThat(sink.of(Intent.SessionLayout.class)).hasSize(1);
+    }
+
     /// `ui_get_state` lists the two panels, the connection and the session by name, and no decisions kept for later:
     /// a card waits only while its session waits.
     @Test
@@ -756,9 +775,9 @@ class McpServerTest {
         // the focused panel needs no focus: the reply says so rather than promise a pending one
         assertThat(text(tool("ui_set_layout", "{\"panel\":\"one\",\"lower_tab\":\"session\"}")))
                 .isEqualTo("panel one already has the focus; selected lower tab session");
-        tool("ui_set_layout", "{\"lower_tab\":\"frontear\"}");
-        assertThat(sink.await(Intent.SessionLayout.class, l -> LowerTab.FRONTEAR.equals(l.tab()), WAIT))
-                .as("the frontear tab by its name").isNotNull();
+        tool("ui_set_layout", "{\"lower_tab\":\"terminal\"}");
+        assertThat(sink.await(Intent.SessionLayout.class, l -> LowerTab.TERMINAL.equals(l.tab()), WAIT))
+                .as("the terminal tab by its name").isNotNull();
         assertThat(text(tool("ui_set_layout", "{\"lower_tab\":\"nope\"}"))).contains("no view 'nope'");
         assertThat(text(tool("ui_set_layout", "{\"lower_share\":2}"))).contains("between 0.05 and 0.95");
         assertThat(text(tool("ui_set_layout", "{}"))).contains("nothing to change");

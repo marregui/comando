@@ -79,8 +79,8 @@ class JobActionsTest {
                 return new JobsDone(true, "");
             }
         };
-        return new JobActions(new ComandoUi.Dependencies(sent::add, () -> null, null, null, null, null, null, null, List::of, null, null, setup,
-                "test", null, null, () -> {
+        return new JobActions(new ComandoUi.Dependencies(sent::add, () -> null, null, null, null, null, null, null,
+                List::of, null, setup, "test", null, null, () -> {
         }), () -> null, p -> { });
     }
 

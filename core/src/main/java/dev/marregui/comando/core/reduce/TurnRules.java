@@ -201,14 +201,14 @@ final class TurnRules {
                     Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
                     Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
                     Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _,
+                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
                     Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> false;
         };
     }
 
     /**
      * Whether text sent to {@code session} asks for a checkpoint: below the {@code [from …]} lines that head a prompt
-     * from another session or instance, it is the session's checkpoint command or {@code /reflect}, alone or with
+     * from another session, it is the session's checkpoint command or {@code /reflect}, alone or with
      * arguments. {@code /reflect} counts beside a command of the session's own, as a sender asks for a reflect by it.
      */
     static boolean asksCheckpoint(final AppState s, final String session, final String text) {
@@ -261,7 +261,7 @@ final class TurnRules {
                     Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
                     Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
                     Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _,
+                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
                     Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
         };
     }
@@ -359,7 +359,7 @@ final class TurnRules {
                     Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
                     Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
                     Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _,
+                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
                     Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> "";
         };
     }

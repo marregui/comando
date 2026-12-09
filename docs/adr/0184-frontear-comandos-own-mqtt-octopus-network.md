@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-19 | proposed; v1 being built in task 200; superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md) | Miguel and Claude |
+| 2026-11-19 | proposed; v1 being built in task 200; superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); the comando integration superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
 
 ## 1. Context
 

@@ -55,13 +55,12 @@ class WindowLayoutTest {
     }
 
     /// Without a name kept, the index key is read in its older order (Sessions, Connections, Files, Instances,
-    /// Logbook), each index to the same tab in today's order; the Logbook, removed since, and an index no tab had read
-    /// as Sessions.
+    /// Logbook), each index to the same tab in today's order. Removed tabs and unknown indices read as Sessions.
     @Test
     void theIndexKeptInTheOlderOrderReadsAsTheSameTab() {
         final WindowLayout layout = new WindowLayout(prefs);
         final int[][] oldToNew = {{0, SessionsSidebar.SESSIONS}, {1, SessionsSidebar.CONNECTIONS},
-                {2, SessionsSidebar.KIT}, {3, SessionsSidebar.INSTANCES}, {4, SessionsSidebar.SESSIONS},
+                {2, SessionsSidebar.KIT}, {3, SessionsSidebar.SESSIONS}, {4, SessionsSidebar.SESSIONS},
                 {7, SessionsSidebar.SESSIONS}};
         for (final int[] pair : oldToNew) {
             prefs.putInt("sidebar.selected", pair[0]);
@@ -79,7 +78,7 @@ class WindowLayoutTest {
         prefs.putInt("sidebar.selected", 2);
         final Map<Integer, String> names = Map.of(SessionsSidebar.SESSIONS, "sessions",
                 SessionsSidebar.CONNECTIONS, "connections", SessionsSidebar.KIT, "kit", SessionsSidebar.BRAIN, "brain",
-                SessionsSidebar.SCRATCHPAD, "scratchpad", SessionsSidebar.INSTANCES, "instances");
+                SessionsSidebar.SCRATCHPAD, "scratchpad");
         names.forEach((tab, name) -> {
             assertThat(WindowLayout.tabName(tab)).isEqualTo(name);
             prefs.put("sidebar.shown", WindowLayout.tabName(tab));
@@ -90,6 +89,9 @@ class WindowLayoutTest {
                 .isEqualTo(SessionsSidebar.KIT);
         prefs.put("sidebar.shown", "logbook");
         assertThat(layout.sidebarTab()).as("the Logbook tab, removed since, reads as Sessions")
+                .isEqualTo(SessionsSidebar.SESSIONS);
+        prefs.put("sidebar.shown", "instances");
+        assertThat(layout.sidebarTab()).as("the retired Instances tab reads as Sessions")
                 .isEqualTo(SessionsSidebar.SESSIONS);
         prefs.put("sidebar.shown", "panels");
         assertThat(layout.sidebarTab()).as("a name no tab has, not the index kept beside it")

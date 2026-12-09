@@ -211,7 +211,7 @@ public final class Reducer {
                     Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _, Intent.CancelCommand _,
                     Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _, Intent.ReposLoaded _,
                     Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _, Intent.RollBack _,
-                    Intent.RemoveFiles _, Intent.Unstage _, Intent.InstancesChanged _, Intent.PlanUsageRead _,
+                    Intent.RemoveFiles _, Intent.Unstage _, Intent.PlanUsageRead _,
                     Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
         };
     }
@@ -327,7 +327,6 @@ public final class Reducer {
             case Intent.SelectLowerTab i -> ViewRules.selectLowerTab(s, i);
             case Intent.Arrange i -> ViewRules.arrange(s, i);
             case Intent.PlanUsageRead i -> ViewRules.planUsageRead(s, i);
-            case Intent.InstancesChanged i -> Transition.of(s.withInstances(i.instances()));
             case Intent.RunGradle i -> ViewRules.runGradle(clock, s, i);
             case Intent.CommandFinished i -> ViewRules.commandFinished(s, i);
             case Intent.CancelCommand i -> ViewRules.cancelCommand(s, i);

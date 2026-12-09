@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-14 | accepted; built | Miguel and Claude |
+| 2026-11-14 | accepted; built; the MQTT client removed by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
 
 ## 1. Context
 

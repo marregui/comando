@@ -310,7 +310,7 @@
   },
   {
     "name": "ui_get_state",
-    "description": "Returns comando's panels with their bindings and last SQL run, the connections, the sessions, the open views and the local servers (frontear, cdb) with whether each runs.",
+    "description": "Returns comando's panels with their bindings and last SQL run, the connections, the sessions, the open views and the local cdb server's status.",
     "inputSchema": {
       "type": "object",
       "properties": {}
@@ -318,7 +318,7 @@
   },
   {
     "name": "ui_set_layout",
-    "description": "Arranges comando's window. Every argument is optional: panel focuses an editor panel by id or title; lower_tab selects results, session, approvals, terminal, frontear, or a view in the lower panel by id or title; sidebar and side_pane show (true) or hide (false) those panes; lower_share sets the lower panel's share of the window height, 0.05 to 0.95; transcript_above puts the lower panel, with the session's transcript, above a session's panel (true) or below it (false), kept for the next start. The window is the user's: panel must be one bound to this session; lower_tab is selected only while the user looks at a panel of this session; a panel to focus (with its lower_tab) and pane changes wait until the user pauses typing, and the user can undo pane changes. Use it when the user asks, not to follow your own work.",
+    "description": "Arranges comando's window. Every argument is optional: panel focuses an editor panel by id or title; lower_tab selects results, session, approvals, terminal, or a view in the lower panel by id or title; sidebar and side_pane show (true) or hide (false) those panes; lower_share sets the lower panel's share of the window height, 0.05 to 0.95; transcript_above puts the lower panel, with the session's transcript, above a session's panel (true) or below it (false), kept for the next start. The window is the user's: panel must be one bound to this session; lower_tab is selected only while the user looks at a panel of this session; a panel to focus (with its lower_tab) and pane changes wait until the user pauses typing, and the user can undo pane changes. Use it when the user asks, not to follow your own work.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -545,150 +545,6 @@
       "required": [
         "session"
       ]
-    }
-  },
-  {
-    "name": "instances_list",
-    "description": "Lists the other comando instances on this machine that are connected to frontear, and those of the machines paired with it, as <slug>@<machine>: each one's name, instance id, version, whether it is busy, and its sessions; nothing is asked of the user. Needs frontear running (its toggle at the top of any instance's workspace); without it, the answer says so.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {}
-    }
-  },
-  {
-    "name": "instance_ask",
-    "description": "Asks another comando instance a question; nothing is asked of either user. The text, headed [from instance <this instance> · session <this session>] (with · overseer after the name when this instance is main), is prompted in that instance's session named by session, else its session consult-<this instance>; a session it lacks is made, in its panel, so its user sees what was asked and by whom; a busy session takes it after its current turn, and one waiting on an instance_ask of its own is refused at once. Write the text as markdown (short lines, headings, lists, tables): its user reads it in that panel. The reply is Claude's text in the turn that answers it, not its tool output. Only the text you send and the reply travel, never either instance's brain or kit files. An instance whose user denied this one in agents.json answers refused. Waits up to wait_seconds for the reply; one not ready by then is read later with instance_reply and the id the answer gives. A brainstorm between instances: ask each in turn, pass the others' answers on in your next question to each, and summarise for the user; there is no broadcast.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "instance": {
-          "type": "string",
-          "description": "The instance to ask: its id or name, from instances_list; one on another machine as <slug>@<machine>. A bare id or name is this machine's instance first, else the one instance of a paired machine with it, and refused when several machines have one."
-        },
-        "text": {
-          "type": "string",
-          "description": "The question, self-contained, in markdown: the other instance sees nothing of this conversation."
-        },
-        "session": {
-          "type": "string",
-          "description": "The session in that instance to prompt, from instances_list or a new name, made there when missing; absent, its session consult-<this instance>. An instance on an older comando ignores it and answers from consult-<this instance>, and the answer says so; one on another machine always answers from consult-<this instance>@<this machine>."
-        },
-        "wait_seconds": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 600,
-          "default": 300
-        }
-      },
-      "required": [
-        "instance",
-        "text"
-      ]
-    }
-  },
-  {
-    "name": "instance_reply",
-    "description": "Reads the reply to an earlier instance_ask by the id it returned, waiting up to wait_seconds for it; a reply is read once. The peer gives up on its turn after 600 s and replies timeout.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "The id instance_ask returned."
-        },
-        "wait_seconds": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 600,
-          "default": 300
-        }
-      },
-      "required": [
-        "id"
-      ]
-    }
-  },
-  {
-    "name": "frontear_read",
-    "description": "Reads this instance's frontear node as JSON, the figures behind its frontear tab's Health and Traffic views; nothing is asked of the user. view overview: the gateway's totals and each link's state, msg/s and bytes/s over 5 s and queue; traffic: the packets after since (each with seq, kind, origin or link, topic, qos, retain, bytes, hops, offset, correlation hex, head, detail), at most max, with missed (packets no longer kept) and last (the next since); octopus: each link's cursor, tail, sent, dropped, reordered, deliveries queued and last connect or disconnect; store: each link log's cursor, tail, bytes, segments and force rounds (per second, the last, p50 and p99 ms). The watch is on within 250 ms of the node's start, a restarted node's too, so traffic holds what came after that, up to the last 10000 packets. node.up is false when this instance runs no node.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "view": {
-          "type": "string",
-          "enum": [
-            "overview",
-            "traffic",
-            "octopus",
-            "store"
-          ],
-          "default": "overview"
-        },
-        "since": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "traffic: the packets after this seq; the last of an answer is the next since."
-        },
-        "payload": {
-          "type": "boolean",
-          "default": false,
-          "description": "traffic: each packet's payload as text, whole up to 8 KiB, else its first 8 KiB."
-        },
-        "max": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2000,
-          "default": 200,
-          "description": "traffic: at most this many packets."
-        }
-      }
-    }
-  },
-  {
-    "name": "machines",
-    "description": "This machine and the machines paired with it, whose instances are reached as <slug>@<machine>. view self: this machine's id, the address its border gateway listens on, port, fingerprint, its token (the line another machine pairs with) and the questions from other machines dropped; view list: each paired machine's host, port, fingerprint, grant, whether its link is connected and when it last was. action listen: listen on host for the paired machines, after the user allows it on a card; an empty host stops listening, with no card. action pair: pair the machine of token as grant peer (its instances' questions answered here in plan mode) or overseer (its main's run as the user's own), after the user allows it on a card that shows the token's fingerprint; do it on both machines. action unpair: unpair machine, with no card.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "view": {
-          "type": "string",
-          "enum": [
-            "self",
-            "list"
-          ],
-          "default": "self"
-        },
-        "action": {
-          "type": "string",
-          "enum": [
-            "listen",
-            "pair",
-            "unpair"
-          ],
-          "description": "An action in place of a view."
-        },
-        "host": {
-          "type": "string",
-          "description": "listen: an address of this machine (a Tailscale or LAN one), never the wildcard; empty stops listening."
-        },
-        "token": {
-          "type": "string",
-          "description": "pair: the other machine's token, comando-pair:1:<machine>:<host>:<port>:<fingerprint>, from its view self."
-        },
-        "grant": {
-          "type": "string",
-          "enum": [
-            "peer",
-            "overseer"
-          ],
-          "default": "peer"
-        },
-        "machine": {
-          "type": "string",
-          "description": "unpair: the machine's id."
-        }
-      }
     }
   }
 ]

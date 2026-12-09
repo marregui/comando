@@ -1,12 +1,12 @@
 package dev.marregui.comando.core.port;
 
 /**
- * A local server an agent starts and stops as the user's toggle does (record 121): frontear or the machine's cdb.
+ * A local server an agent starts and stops as the user's toggle does (record 121).
  * Unlike the toggle, the caller names the direction, so a stale "running" never turns a start into a stop.
  */
 public interface ServerSwitch {
 
-    /** As the toggle's tooltip names it: {@code frontear}, {@code cdb}. */
+    /** As the toggle's tooltip names it. */
     String name();
 
     boolean isRunning();

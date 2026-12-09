@@ -1,23 +1,23 @@
 # comando's documentation
 
-![The comando universe: you and the window in the centre; around it the workbench, Claude Code, the kit, the database cdb, the brain, messaging with frontear, the code and the instances, each with the pages that explain it](images/arch-universe.svg)
+![The comando universe: you and the window in the centre; around it the workbench, Claude Code, the kit, the database cdb, the brain, and the code, each with the pages that explain it](images/arch-universe.svg)
 
 ## In one paragraph
 
 This is the map of comando's documentation. comando is a desktop workbench: one editor that sends SQL to your databases
-and prompts to Claude Code. Around it sit a database, a message gateway, and a kit and a brain that give an agent tools
+and prompts to Claude Code. Around it sit a database and a kit and a brain that give an agent tools
 and memory. Every page here starts with a picture and one paragraph, so you can stop early and still know the idea.
 Boxes marked **Learn** explain the computer science behind a design, in plain words. Pick a path below, or jump
 to any page from the table.
 
 ## Three reading paths
 
-![Three reading paths: a newcomer goes from INSTALL to the tutorial, the workbench and Claude Code; a learner goes from kit and brain to the kit, the brain, cdb's SQL, cdb and frontear; a developer goes from the architecture to the module pages, development and the decision records](images/arch-paths.svg)
+![Three reading paths: a newcomer goes from INSTALL to the tutorial, the workbench and Claude Code; a learner goes from kit and brain to the kit, the brain, cdb's SQL, and cdb; a developer goes from the architecture to the module pages, development and the decision records](images/arch-paths.svg)
 
 | You are | You want | Read, in this order |
 |---|---|---|
 | **A newcomer** | to use comando today | [INSTALL](../INSTALL.md) → [Tutorial](tutorial.md) → [Workbench](workbench.md) → [Claude Code in comando](claude-code.md) |
-| **A learner** | to understand how agents, databases and gateways work | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) → [cdb's SQL](cdb-sql.md) → [cdb](cdb.md) → [frontear](frontear.md) |
+| **A learner** | to understand how agents and databases work | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) → [cdb's SQL](cdb-sql.md) → [cdb](cdb.md) |
 | **A developer** | to read or change the code | [Architecture](architecture.md) → [the module pages](#the-code) → [Development](development.md) → [the decision records](adr/README.md) |
 
 ## Every page
@@ -28,7 +28,7 @@ to any page from the table.
 |---|---|
 | [INSTALL](../INSTALL.md) | how Claude Code installs comando for you |
 | [Tutorial](tutorial.md) | a guided first session: a query, a prompt, an answer |
-| [Workbench](workbench.md) | the window: panels, running text, databases, instances, tools |
+| [Workbench](workbench.md) | the window: panels, running text, databases and tools |
 | [Claude Code in comando](claude-code.md) | sessions, the tools Claude has in comando, approvals |
 
 ### Give an agent tools and a memory
@@ -45,7 +45,6 @@ to any page from the table.
 |---|---|
 | [cdb](cdb.md) | a database for time series: how it stores, writes and queries |
 | [cdb's SQL](cdb-sql.md) | the SQL cdb speaks |
-| [frontear](frontear.md) | an MQTT gateway and client: how messages travel between programs |
 
 ### The code
 
@@ -56,7 +55,6 @@ to any page from the table.
 | [testkit](modules/testkit.md) | the fakes the tests share |
 | [db](modules/db.md) | connections, lanes, results |
 | [cdb](modules/cdb.md) | the database's code |
-| [frontear](modules/frontear.md) | the gateway's code |
 | [claude](modules/claude.md) | the `claude -p` process and its stream |
 | [mcp](modules/mcp.md) | the MCP server and its tools |
 | [tools](modules/tools.md) | Gradle, folders, git |

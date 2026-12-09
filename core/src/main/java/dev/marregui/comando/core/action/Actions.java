@@ -26,8 +26,7 @@ public final class Actions {
     private static final Arg SESSION = Arg.required("session", Type.STRING, "the session's name");
     private static final Arg PANEL = Arg.required("panel", Type.STRING, "the panel's title or id");
     private static final Arg SERVER = Arg.required("server", Type.STRING,
-            "frontear: comando's octopus network between instances; cdb: the machine's cdb")
-            .among(List.of("frontear", "cdb"));
+            "cdb: the machine's cdb").among(List.of("cdb"));
 
     /** Every action, in the order the tools are listed. */
     public static final List<Action> ALL = List.of(
@@ -211,16 +210,13 @@ public final class Actions {
             new Action("result_read", Kind.READ, "A page of a held result's rows.", List.of(), Set.of()),
             new Action("result_stats", Kind.READ, "A held result summarised per column.", List.of(), Set.of()),
 
-            // ---- servers: the toggles at the top of the workspace, which call the server and send no intent
+            // ---- cdb: the workspace toggle calls the server and sends no intent
             new Action("server_start", Kind.ACT,
-                    "Starts a local server, as its toggle at the top of the workspace does: frontear "
-                            + "(this instance's node, linked to the other instances' nodes) or the machine's cdb. "
+                    "Starts the machine's cdb, as its toggle at the top of the workspace does. "
                             + "Answers at once; the outcome comes as a notice, and ui_get_state's servers show it.",
                     List.of(SERVER), Set.of()),
             new Action("server_stop", Kind.ACT,
-                    "Stops a local server this instance started, as its toggle does. Stopping frontear stops "
-                            + "this instance's node: its peer link is down, and the other instances' links to it "
-                            + "queue its messages until it starts again.",
+                    "Stops the machine's cdb when this instance started it, as its toggle does.",
                     List.of(SERVER), Set.of()),
 
             // ---- commands and folders
@@ -317,8 +313,7 @@ public final class Actions {
             Intent.SessionTasksChanged.class, Intent.SessionTurnRunning.class, Intent.SessionTurnEnded.class, Intent.SessionExited.class,
             Intent.SessionBranch.class, Intent.SessionSubjectRead.class, Intent.SessionContext.class,
                     Intent.CommandFinished.class, Intent.FolderLoaded.class,
-            Intent.ReposLoaded.class, Intent.ChangeRead.class, Intent.PlanUsageRead.class,
-            Intent.InstancesChanged.class);
+            Intent.ReposLoaded.class, Intent.ChangeRead.class, Intent.PlanUsageRead.class);
 
     /** Intents the window sends by itself, not on a gesture, with the reason. */
     public static final Map<Class<? extends Intent>, String> WINDOW = Map.of(

@@ -19,7 +19,6 @@ import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.state.ConnectionState;
-import dev.marregui.comando.core.state.InstancesState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
@@ -87,15 +86,6 @@ final class JsonSamples {
                         Placement.LOWER, false, "eden", 1L),
                 new ViewState(11L, "agent", new ViewSpec.Agent("eden", "toolu_2", "explore", "running"),
                         Placement.LOWER, false, "eden", 1L));
-        final InstancesState instances = new InstancesState(true,
-                new InstancesState.Instance("me", "Comando", "1.0", "lead", "/kit", true, "2026-11-14T08:00:00Z",
-                        List.of(new InstancesState.Member("eden", true, "OPEN", "thinking", 5L, "opus", "high", 40,
-                                "~/w", "main", List.of("build"), "do it", "done")), true, true, 0L),
-                List.of(new InstancesState.Instance("peer", "Peer", "0.9", "", "", false, "",
-                        List.of(new InstancesState.Member("s", false)), false, false, 12L)),
-                List.of(new InstancesState.Consult("c1", InstancesState.Direction.ASKED, "peer", "Peer", "eden", "why?",
-                        InstancesState.Status.OK, 1L, 2L, "because")),
-                List.of("intruder"));
         return new AppState(
                 List.of(new PanelState(one, "one", "lab", "eden", false, false, false),
                         new PanelState(two, "two", "", "", true, true, true)),
@@ -112,7 +102,6 @@ final class JsonSamples {
                 new Notice(Notice.Level.ERROR, "it failed", 13L, "eden"),
                 List.of(new Notice(Notice.Level.WARN, "careful", 14L),
                         new Notice(Notice.Level.INFO, "fine", 15L, "lab")),
-                instances,
                 42L);
     }
 

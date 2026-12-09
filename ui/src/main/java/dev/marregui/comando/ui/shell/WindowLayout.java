@@ -58,7 +58,7 @@ final class WindowLayout {
 
     /** The sidebar's tabs, each kept by its {@link #tabName}. */
     private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-        SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.INSTANCES};
+        SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD};
     /** The name the one Files tab was kept by, before it became Kit, Brain and Scratchpad (record 152): Kit's place. */
     private static final String FILES_TAB = "files";
 
@@ -151,7 +151,6 @@ final class WindowLayout {
             return switch (selected) {
                 case 1 -> SessionsSidebar.CONNECTIONS;
                 case 2 -> SessionsSidebar.KIT;
-                case 3 -> SessionsSidebar.INSTANCES;
                 default -> SessionsSidebar.SESSIONS;
             };
         }
@@ -177,7 +176,6 @@ final class WindowLayout {
             case SessionsSidebar.KIT -> "kit";
             case SessionsSidebar.BRAIN -> "brain";
             case SessionsSidebar.SCRATCHPAD -> "scratchpad";
-            case SessionsSidebar.INSTANCES -> "instances";
             default -> "sessions";
         };
     }

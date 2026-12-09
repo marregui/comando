@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-29 | accepted; R5's third-session clause and R6 superseded by [record 186](0186-instances-trust-the-overseer.md) | Miguel and Claude |
+| 2026-10-29 | accepted; R5's third-session clause and R6 superseded by [record 186](0186-instances-trust-the-overseer.md); superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
 
 ## 1. Context
 

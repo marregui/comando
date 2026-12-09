@@ -23,10 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.app.App;
 import dev.marregui.comando.app.AppConfig;
 import dev.marregui.comando.core.loop.StateLoop;
-import dev.marregui.comando.core.port.InstancesPort;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
-import dev.marregui.comando.core.state.InstancesState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.testkit.States;
@@ -36,9 +34,7 @@ import dev.marregui.comando.ui.kit.theme.Tint;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The panels' own context menus on the theme, with comando running (`./gradlew :app:uiTest`): an instance's row menu,
-/// the recent notices and a notice's menu, a panel's connection menu. Each is built as a right click builds it, after
-/// the theme was chosen, and painted into an image, so no popup reaches the desktop.
+/// The panels' context menus follow the theme, with comando running (`./gradlew :app:uiTest`).
 /// - under a dark theme every item has an icon and the popup paints the dark ground
 /// - under a light theme the same menus have their icons and paint the light ground
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
@@ -73,7 +69,7 @@ class PanelMenusIconsUiTest {
         final String theme = light ? "the light theme" : "the dark theme";
         assertThat(onEdt(Theme::light)).as(theme).isEqualTo(light);
         final List<JPopupMenu> menus = onEdt(PanelMenusIconsUiTest::menus);
-        assertThat(menus).hasSize(8);
+        assertThat(menus).hasSize(5);
         for (final JPopupMenu menu : menus) {
             assertThat(onEdt(() -> bare(menu))).as("items without an icon under " + theme).isEmpty();
             assertThat(onEdt(() -> bright(menu.getBackground()))).as("the popup's background under " + theme)
@@ -82,10 +78,8 @@ class PanelMenusIconsUiTest {
         }
     }
 
-    /// An instance's row menu for this instance, one that left and one present; the recent notices with none and with
-    /// one, and a notice's own menu; the connection menu of a bound panel and of one with no connection to bind.
+    /// The recent notices and their menu, and the connection menu with and without a binding.
     private static List<JPopupMenu> menus() {
-        final InstancesTab tab = new InstancesTab(_ -> { }, () -> InstancesPort.NONE, () -> null);
         final StatusBar empty = new StatusBar(_ -> { });
         empty.render(States.twoPanels());
         final Notice saved = new Notice(Notice.Level.INFO, "Saved notes", 6L);
@@ -98,15 +92,8 @@ class PanelMenusIconsUiTest {
         final PanelState unbound = new PanelState(States.P2, "two", "", "");
         final EditorPanel alone = new EditorPanel(unbound, _ -> { }, new SchemaRegistry());
         alone.render(unbound, AppState.initial(List.of(unbound), List.of(), List.of()));
-        return List.of(tab.menuFor(new InstancesTab.Row(instance("main", "comando", true), null, true)),
-                tab.menuFor(new InstancesTab.Row(instance("gone", "Expert", false), null, false)),
-                tab.menuFor(new InstancesTab.Row(instance("x", "Reviewer", true), null, false)),
-                empty.historyMenu(), some.historyMenu(), StatusBar.noticeMenu(saved),
+        return List.of(empty.historyMenu(), some.historyMenu(), StatusBar.noticeMenu(saved),
                 panel.connectionMenu(), alone.connectionMenu());
-    }
-
-    private static InstancesState.Instance instance(final String slug, final String name, final boolean present) {
-        return new InstancesState.Instance(slug, name, "2.0.0", "", "", false, "", List.of(), false, present, 0L);
     }
 
     /// The text of each item of `menu`, its submenus' included, whose icon is missing or paints nothing.

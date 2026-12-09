@@ -9,7 +9,7 @@
 An instance publishes its state retained: its presence on `comando/v1/local/instance/<slug>/presence` and its
 sessions' details on `…/sessions` beside it ([record 192](0192-presence-schema-2-and-a-sessions-topic.md)), each
 time it changes, sessions first. Its questions and answers travel on `…/inbox` and `…/reply`, not retained. A link
-logs every message under its `out` filters before it sends it ([frontear §6](../frontear.md#6-how-a-link-carries-a-message)),
+logs every message under its `out` filters before it sends it ([record 184](0184-frontear-comandos-own-mqtt-octopus-network.md)),
 so while its peer is down the log holds every presence the instance published since. The peer needs only the newest
 of each retained topic: a retained message replaces the one before it on the peer's gateway at once. The inbox
 messages between them it needs every one of, once and in order.

@@ -68,14 +68,13 @@ Start at [docs/README.md](docs/README.md). It is a map with three reading paths.
 |---|---|
 | use comando | [Tutorial](docs/tutorial.md) |
 | learn how an agent gets tools and a memory | [Kit and brain](docs/kit-and-brain.md) |
-| learn how a database or a gateway works inside | [cdb](docs/cdb.md), [frontear](docs/frontear.md) |
+| learn how the database works inside | [cdb](docs/cdb.md) |
 | read or change the code | [Architecture](docs/architecture.md) |
 
 ## Built with
 
 Java 25 and Swing, FlatLaf, jsvg, RSyntaxTextArea, JediTerm and pty4j, commonmark-java, the PostgreSQL JDBC driver.
-The database, the MQTT gateway and client, JSON, diffs, SQL completion and the icons are comando's own code. Ten Gradle
-modules: about 139 000 lines of Java and 134 000 lines of tests.
+The database, JSON, diffs, SQL completion and the icons are comando's own code. The build has nine Gradle modules.
 
 ## Licence
 

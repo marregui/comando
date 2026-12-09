@@ -24,7 +24,7 @@ Facts at `0c7f8aad` (verified in source):
 | F4 | a card waits 24 h for its answer, so a walk of any length finds it still pending | `App.APPROVAL_TIMEOUT` |
 | F5 | in a session in bypass, comando answers Bash, Edit, Write, MultiEdit and NotebookEdit cards itself; a removal (`rm`, `rmdir` as a word), an MCP tool, a question, a plan and comando's own cards still reach the user | [record 164](0164-comando-allows-claude-codes-own-cards-in-bypass.md), `McpTools.REMOVES` |
 | F6 | no agent answers a `CONNECTION` or `TERMINAL` card, nor a card of its own creation family: those are the user's | [record 121](0121-an-agent-has-every-action-the-user-has.md) rule 1, [record 23](0023-sql-from-claude-lexical-policy-production-refused.md), [record 148](0148-agents-drive-a-panel-terminal.md) |
-| F7 | frontear has no WebSocket listener, so a browser cannot reach it | [frontear](../frontear.md) |
+| F7 | frontear has no WebSocket listener, so a browser cannot reach it | [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) |
 | F8 | machines pair over mutual TLS ([record 189](0189-frontear-across-machines.md)); a machine is a comando instance, which a phone is not | record 189 |
 | F9 | this Mac runs Tailscale, its tailnet has MagicDNS and HTTPS certificates (`tail251ad.ts.net`) | `tailscale status`, 2026-11-23 |
 

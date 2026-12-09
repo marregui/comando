@@ -1,6 +1,6 @@
 # Architecture
 
-![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server and an in-process cdb; each running session is a claude -p process; beside them run the machine's cdb server, your own database servers, frontear and the other comando instances](images/arch-processes.svg)
+![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server and an in-process cdb; each running session is a claude -p process; beside them run the machine's cdb server, and your own database servers](images/arch-processes.svg)
 
 ## In one paragraph
 
@@ -12,7 +12,7 @@ how they fit.
 
 ## 1. What runs on your machine
 
-Look at the picture above. It holds six things.
+Look at the picture above. It holds four kinds of process.
 
 | Thing | What it is | How comando talks to it |
 |---|---|---|
@@ -20,8 +20,6 @@ Look at the picture above. It holds six things.
 | A session | one `claude -p` process per running session: Claude Code without its own screen | two pipes, and HTTP back to comando |
 | The machine's cdb | comando's own database as a server; one per machine, it outlives comando | the PG wire protocol, on `127.0.0.1` |
 | Your databases | PostgreSQL or QuestDB servers you connect to | the PG wire protocol (JDBC) |
-| frontear | a local MQTT gateway on `127.0.0.1`, one node inside each instance's JVM, each on a port from 18883 up, linked to the others | MQTT 5 |
-| Other instances | more comandos, each its own JVM and data root | messages through frontear |
 
 Nothing here listens on the network: every server comando starts binds `127.0.0.1`.
 
@@ -32,9 +30,9 @@ Nothing here listens on the network: every server comando starts binds `127.0.0.
 
 ## 2. Modules
 
-![comando's ten modules and their dependencies: app on top depends on ui, claude, mcp, tools, frontear and db; each of those depends on core; db also depends on cdb; core and cdb depend on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
+![comando's nine modules and their dependencies: app on top depends on ui, claude, mcp, tools and db; each of those depends on core; db also depends on cdb; core and cdb depend on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
 
-The code is ten Gradle modules. An arrow in the picture means "depends on". Arrows only point down, so there are no
+The code is nine Gradle modules. An arrow in the picture means "depends on". Arrows only point down, so there are no
 cycles.
 
 | Module | What it holds | Depends on | Page |
@@ -42,10 +40,9 @@ cycles.
 | `core` | the state, the intents, the reducer, the effects, the ports, the thread kit, JSON | the JDK | [core](modules/core.md) |
 | `testkit` | fakes for the ports, fixtures; used by tests only | `core` | [testkit](modules/testkit.md) |
 | `cdb` | comando's own database: columnar, partitioned by time, with SQL | the JDK | [cdb](modules/cdb.md) |
-| `frontear` | an MQTT 5 client, a gateway, and links between gateways | `core` | [frontear](modules/frontear.md) |
 | `db` | one lane per connection, results, schema reads | `core`, `cdb`, the PostgreSQL JDBC driver | [db](modules/db.md) |
 | `claude` | one `claude -p` process per session, its stream turned into transcript blocks | `core` | [claude](modules/claude.md) |
-| `mcp` | the MCP server: the tools Claude calls, approvals, questions between instances | `core` | [mcp](modules/mcp.md) |
+| `mcp` | the MCP server: the tools Claude calls and approvals | `core` | [mcp](modules/mcp.md) |
 | `tools` | Gradle runs, folder reads, git | `core` | [tools](modules/tools.md) |
 | `ui` | the Swing window: panels, widgets, themes, the terminal | `core`, and the UI libraries | [ui](modules/ui.md) |
 | `app` | the wiring, the store files, the servers comando starts, `main` | every module above except `cdb` and `testkit` | [app](modules/app.md) |
@@ -118,7 +115,6 @@ one, and publishes it for every thread to read.
 | `approvals` | the cards waiting for your answer |
 | `views`, `lowerTab`, `panelTabs` | what the lower half of each panel shows |
 | `notice`, `notices` | the status bar's message, and the recent ones |
-| `instances` | the other comandos, and the questions between you |
 | `nextId` | a counter: every run and request gets a fresh id |
 
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They
@@ -171,11 +167,10 @@ over by `app`.
 | `IntentSink` | any adapter send an intent | `StateLoop` |
 | `QueryPort` | the MCP tools run SQL for Claude | `DbRouter` |
 | `McpGateway` | a session's process get its MCP address and token | `McpServer` |
-| `InstancesPort` | the Instances tab act on other instances | `Peers` in `mcp` |
 | `TerminalPort` | the MCP tools reach a panel's terminal | `TerminalAccess` in `ui` |
 | `SearchPort` | the window search files and conversations | `Searcher` in `app` |
 | `TopicPort` | the window ask for a panel's topic line | `ClaudeTopics` in `claude` |
-| `ServerSwitch` | the MCP tools start or stop a local server, as your button does | `MachineCdb`, `FrontearOctopus` in `app` |
+| `ServerSwitch` | the MCP tools start or stop a local server, as your button does | `MachineCdb` in `app` |
 | `Clock`, `WaitLog` | code read the time, and record how long a wait took | the system clock, `MetricsLog` in `claude` |
 
 In a test, `testkit` brings the plugs instead: `RecordingPorts` implements all six effect ports and writes each call
@@ -213,10 +208,9 @@ A few named threads sit [outside the budget](#outside-the-budget).
    (`Executors.newVirtualThreadPerTaskExecutor`). No other executor, thread pool or `java.util.Timer` is built
    outside it. Platform threads are started by `StateLoop`, `Watchdog` and `ClaudeProcess`, and by `Main` for
    quitting: its `exit` and `shutdown` threads.
-3. **`cdb` and `frontear` keep short lists of their own.** `cdb` depends on the JDK alone, so it cannot take the
+3. **`cdb` owns its threads.** `cdb` depends on the JDK alone, so it cannot take the
    thread kit. Its platform threads come from `Applier`, `QueryPool`, `LogForcer` and its launcher's shutdown hook.
-   Its server's admission starts the request threads, which are virtual. In `frontear`: its `LogForcer` and its
-   launcher's shutdown hook. [cdb](modules/cdb.md) and [frontear](modules/frontear.md) say why.
+   Its server's admission starts virtual request threads. See [cdb](modules/cdb.md).
 4. **Nothing runs on the shared fork-join pool.** No `parallelStream`, no `.parallel()` on a stream, no parallel
    `StreamSupport` stream, no `Arrays.parallel*`, no `ForkJoinPool` or `ForkJoinTask` call, and no
    `CompletableFuture.*Async` without an executor. Work spread over the cores goes to forks.
@@ -238,11 +232,10 @@ The budget counts the window's own threads. These platform threads are the named
 | Who | Platform threads | When |
 |---|---|---|
 | `cdb` | `cdb-applier-<name>` and `cdb-log-force-<name>`, one each per store; the `cdb-query-<n>` workers, one pool per process | a connection of kind cdb opens the database in this process |
-| `frontear` | `frontear-log-force-<name>`, one per link log | the instance's frontear node runs |
 | The MCP server | `HTTP-Dispatcher`, made by the JDK's HTTP server | while the MCP server runs; its close stops it |
 | `Main` | `exit` and `shutdown` | at quit |
 
-For `cdb` and `frontear` the reason is one: a file force or a CPU-bound query holds an operating-system thread anyway.
+A cdb file force or a CPU-bound query holds an operating-system thread.
 
 ### Who owns what
 
@@ -253,7 +246,7 @@ For `cdb` and `frontear` the reason is one: a file force or a CPU-bound query ho
 | `ClaudeProcess` | K3 | `claude-out-<session>` |
 | `ClaudeAdapter` | K4 | `claude-strand-<session>`: owns a session's process and writes its transcript |
 | `db`'s `Lane` | K4 | one per connection; it ends when it has no connection and no work |
-| `Errands` of `App`, `MachineCdb`, `FrontearOctopus`, `MetricsSink`, `ClaudeAdapter`, `DbAdapter`, `Peers`, `ToolsAdapter`, `UiErrands` | K5 | one virtual thread per call |
+| `Errands` of `App`, `MachineCdb`, `MetricsSink`, `ClaudeAdapter`, `DbAdapter`, `ToolsAdapter`, `UiErrands` | K5 | one virtual thread per call |
 
 Each module's page lists its own threads and what stops each.
 
@@ -277,12 +270,11 @@ The watchdog looks at both event loops. A slow handler is the one bug an event l
 
 ### Bounded waits
 
-A wait that could last forever carries a bound, and says what happens when it runs out. Three examples:
+A wait that could last forever carries a bound and says what happens when it runs out.
 
 | Wait | Bound | When it runs out |
 |---|---|---|
 | An approval card | 24 h | the call is denied, the card withdrawn |
-| `instance_ask`, `instance_reply` with `wait_seconds` | at most 600 s, 300 s by default | an id to read the reply with later |
 | The reducer at close | 2 s (`CLOSE_MILLIS`) | logged with its stack |
 
 The other bounds belong to the adapter that waits: see its module page. The reasons for the six kinds and the budget:
@@ -325,42 +317,12 @@ What a session can do, and every tool it has: [Claude Code in comando](claude-co
 
 ## 8. Instances
 
-![A question from one instance to another: the asking session calls instance_ask; its instance publishes the question to the other's inbox on frontear with a response topic and correlation data; the instance asked makes or reuses a consult session and sends it the question as a prompt; the turn's closing text goes back to the asker's reply topic, where the correlation data matches it to the waiting call](images/instance-ask.svg)
-
-You can run several comandos on one machine. Each is an *instance*: its own JVM, its own data root, its own window.
-`COMANDO_HOME` names the data root, and `comando.lock` in it refuses a second start on the same root.
-
-Instances find and ask each other through frontear, a local MQTT gateway of linked nodes. Each instance uses three topics
-under `comando/v1/local/instance/<id>/`.
-
-| Topic | Carries |
-|---|---|
-| `presence` | "I am here", as a retained message; its own node clears it if the instance dies (a *last will*), and the other instances drop it once its process is gone |
-| `inbox` | questions for this instance |
-| `reply` | answers to the questions this instance asked |
-
-A session asks with the tool `instance_ask`. The instance asked answers in a session of its own, named
-`consult-<asker>`. The file `agents.json` in the data root can refuse instances by id.
-
-Each instance runs a frontear node of its own inside its JVM, named as its id, on the port the registry
-`~/.comando-fabric.json` keeps for it, and connects to that node alone. Each node keeps a link to every other node
-the registry names, which carries the instance's presence there and the questions and answers for that instance; a
-link to a node that is down queues until it starts again. A node lets the links in only once its instance has
-subscribed its topics on it, so what was queued for that instance finds its subscriber. A node starts at launch and
-stops with its instance.
-`-Dcomando.peers=false` turns the whole feature off ([why](adr/0187-frontear-lab-node-per-instance.md)).
-
-Using instances: [Workbench](workbench.md). The gateway comando wrote for itself: [frontear](frontear.md). Why
-instances consult each other: [the record](adr/0123-instances-consult-each-other.md).
-
-> **Learn: publish and subscribe.** In a phone call you must know who to dial. In *publish/subscribe* you do not. A
-> sender publishes a message to a named *topic*; a gateway delivers it to whoever subscribed to that topic. Sender and
-> receiver never meet, and either can start first. MQTT is a small protocol for exactly this. A *retained* message is
-> one the gateway keeps, so a late subscriber still learns the last value. That is how a new instance sees who is here.
+Each running instance has its own JVM, window and data root. See [Workbench](workbench.md#4-running-an-instance)
+for how to choose the root and kit.
 
 ## 9. Data on disk
 
-![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the servers' data (cdb, octopus network) and the instance's identity; outside it sit the machine's cdb, the octopus network registry, and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
+![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the local cdb and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
 
 Everything an instance keeps is under one folder, the *data root*: `-Dcomando.home`, else `COMANDO_HOME`, else
 `~/.comando`.
@@ -371,18 +333,17 @@ Everything an instance keeps is under one folder, the *data root*: `-Dcomando.ho
 | `panels/<title>.md` | each panel's text, a Markdown file you can diff or keep in git |
 | `settings.json`, `themes/` | the window's kept state, your own themes |
 | `run/` | the MCP configuration of each running session, readable by you alone |
-| `delivered/` | per session, the prompts comando delivered to it from another session or instance (send time and a hash of the text, at most 1,000), so a reloaded transcript draws their sender and a typed `[from …]` line as yours |
+| `delivered/` | per session, the prompts comando delivered to it from another session (send time and a hash of the text, at most 1,000), so a reloaded transcript draws their sender and a typed `[from …]` line as yours |
 | `logs/` | `comando-<n>.log`, and the intent log when recording |
 | `audit/` | every MCP tool call and approval decision, one file per day |
 | `cache/` | drawn diagrams and pictures; safe to delete |
-| `cdb/`, `fabric/` | the data of the local cdb, of this instance's frontear node (`fabric/` is a legacy name, kept so that an existing data root's keys and logs are found) |
-| `instance.json`, `comando.lock`, `agents.json`, `instances-seen.json` | who this instance is, and who it talks to |
+| `cdb/` | the local cdb data |
+| `instance.json`, `comando.lock`, `agents.json` | the local instance identity, lock and grants |
 
-Three things live outside it.
+Two things live outside it.
 
 - **`~/.comando-cdb/`**: the machine's cdb, one server for every instance. Its registry `server.json` holds the pid,
   the ports and the token.
-- **`~/.comando-fabric.json`** (a legacy name, kept so that running instances still find each other): the registry of the one frontear node, shared by every instance; `~/.comando-fabric.json.lock` serialises its changes across processes.
 - **Claude Code's own root**: the kit and each session's conversation. comando reads them; Claude Code writes them.
   See [Kit and brain](kit-and-brain.md).
 
@@ -410,10 +371,7 @@ close in reverse order, each once. A program that starts cleanly and stops clean
 - **Every part has one owner.** The owner creates it and closes it. Nobody else does.
 - **`close()` is safe to call twice, never throws, and works on a half-built part.** A start that fails rolls back
   through the same path.
-- **Three parts close last**: frontear, after this instance has left it; the machine's cdb's errands; and the
-  window, greyed until everything behind it has closed.
-- **The servers have their own lives.** The machine's cdb keeps running after comando exits. An instance's
-  frontear node stops with it; the other instances' nodes keep running, their links to it queueing.
+- The machine's cdb controller and the window close last. The cdb server keeps running after comando exits.
 
 Quit asks first when work would stop: a running query, a turn, a Gradle run, a shell job. Then `App.close()` runs,
 then the JVM exits. The order of every part and what closing it does: [app](modules/app.md).

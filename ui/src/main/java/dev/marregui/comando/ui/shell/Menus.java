@@ -22,7 +22,7 @@ import static dev.marregui.comando.ui.kit.action.MenuEntry.menu;
  * The menu bar, the icons and tooltips of its entries, and where every other command belongs. The bar holds only what
  * has no key and no control in the window, and what macOS expects in a menu: after the application menu macOS draws,
  * Edit (the clipboard and undo), Find (the view's and the files'), and Help, the palette and the help, flat. The
- * theme, the refreshing plots, the embedded server and frontear are buttons at the tab row's right end instead
+ * theme, the refreshing plots and cdb are buttons at the tab row's right end
  * ({@link #corner}); the shell has none (record 114, amended 2026-11-01). Every other command keeps its key, its
  * control and the palette, and is listed by its area ("Session", "Results") in the palette and the keyboard shortcuts.
  * <p>
@@ -58,12 +58,9 @@ final class Menus {
             Map.entry("run.plotStop", "chart-stop"),
             Map.entry("server.start", "database-start"),
             Map.entry("server.stop", "database-stop"),
-            Map.entry("frontear.start", "frontear-start"),
-            Map.entry("frontear.stop", "frontear-stop"),
             // in no menu: the icon of the button or tab-menu item that does the same, shown in the palette
             Map.entry("panel.openSpec", "open-file"),
             Map.entry("files.settings", "folders"),
-            Map.entry("frontear.machines", "connection"),
             Map.entry("files.jobs", "sidebar/jobs"),
             Map.entry("kit.upgrade", "kit"),
             Map.entry("kit.backup", "export"),
@@ -113,8 +110,6 @@ final class Menus {
             Map.entry("run.plotStop", "Stop every refreshing plot; the plots stay as they are"),
             Map.entry("server.start", "Start the cdb every instance shares: PostgreSQL wire 8812, HTTP 9000"),
             Map.entry("server.stop", "Stop the machine's cdb this comando started; its data stays"),
-            Map.entry("frontear.start", "Start this comando's frontear node, linked to the other instances' nodes"),
-            Map.entry("frontear.stop", "Stop this comando's frontear node; the others' links to it queue meanwhile"),
             Map.entry("help.tutorial", "A hands-on tour of comando and its database, as a document"),
             Map.entry("help.keys", "Every key, in the side pane"),
             Map.entry("help.markdown", "What a panel's Markdown may hold and how its preview shows it"),
@@ -165,17 +160,14 @@ final class Menus {
 
     /**
      * The buttons left of the theme's swatch, each its commands, shown by the first that can run: the refreshing
-     * plots, then the embedded server and frontear, each only when comando has one. The shell has no button
+     * plots, then the cdb server when available. The shell has no button
      * (record 114, amended 2026-11-01): it starts when its tab is shown; Start, Stop and Restart the shell are in the
      * palette.
      */
-    static List<List<String>> corner(final boolean server, final boolean octopus) {
+    static List<List<String>> corner(final boolean server) {
         final List<List<String>> buttons = new ArrayList<>(List.of(List.of("run.plotStop")));
         if (server) {
             buttons.add(List.of("server.start", "server.stop"));
-        }
-        if (octopus) {
-            buttons.add(List.of("frontear.start", "frontear.stop"));
         }
         return List.copyOf(buttons);
     }
@@ -192,21 +184,9 @@ final class Menus {
         };
     }
 
-    /** The Instances tab's menu: the Machines window (record 189), when comando has frontear. */
-    static List<String> instancesTab(final boolean octopus) {
-        return octopus ? List.of("frontear.machines") : List.of();
-    }
-
-    /** The Connections tab's menu: the embedded server's start and stop, then frontear's, each when comando has one. */
-    static List<String> toggles(final boolean server, final boolean octopus) {
-        final List<String> ids = new ArrayList<>();
-        if (server) {
-            ids.addAll(List.of("server.start", "server.stop"));
-        }
-        if (octopus) {
-            ids.addAll(List.of("frontear.start", "frontear.stop"));
-        }
-        return List.copyOf(ids);
+    /** The Connections tab's menu gains the cdb server's start and stop actions when available. */
+    static List<String> toggles(final boolean server) {
+        return server ? List.of("server.start", "server.stop") : List.of();
     }
 
     private static Map<String, String> areasOf() {
@@ -226,7 +206,7 @@ final class Menus {
         }
         SessionSpec.MODELS.forEach(m -> a.put("session.model." + m, "Session ▸ Model"));
         SessionSpec.EFFORTS.forEach(e -> a.put("session.effort." + e, "Session ▸ Effort"));
-        put(a, "Connection", "server.start", "server.stop", "frontear.start", "frontear.stop", "frontear.machines",
+        put(a, "Connection", "server.start", "server.stop",
                 "connection.toggle", "connection.schema", "panel.bindConnection", "connection.dialog",
                 "connection.test", "connection.copyDetails", "connection.clone", "connection.remove");
         put(a, "Results", "run.insertResult", "run.keep", "run.plot", "run.plotLive", "run.plotStop");
@@ -236,9 +216,9 @@ final class Menus {
         put(a, "Window", "view.export", "view.sidebar", "view.sidePane", "view.files", "view.changes",
                 "view.deliverables", "view.restoreLayout", "view.transcriptAbove", "view.transcriptBelow",
                 "view.session", "view.approvals",
-                "view.terminal", "view.results", "view.frontear", "view.nextTab", "view.previousTab", "view.closeLower",
+                "view.terminal", "view.results", "view.nextTab", "view.previousTab", "view.closeLower",
                 "view.zoomIn", "view.zoomOut", "view.zoomReset", "view.notices", "view.session.alt",
-                "view.approvals.alt", "view.terminal.alt", "view.results.alt", "view.frontear.alt");
+                "view.approvals.alt", "view.terminal.alt", "view.results.alt");
         put(a, "comando", "app.about", "app.quit");
         for (final NamedTheme t : NamedTheme.values()) {
             a.put(t.commandId(), "Theme");

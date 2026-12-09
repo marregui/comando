@@ -76,6 +76,8 @@ final class ActionTools {
      * {@code {"grants": {"<caller>": ["terminal"]}}} (record 148).
      */
     static final String TERMINAL = "terminal";
+    /** The grants schema this version reads. Files without a version use the original schema. */
+    private static final int AGENTS_FILE_VERSION = 1;
     private final IntentSink sink;
     private final Supplier<AppState> state;
     private final Asker asker;
@@ -583,7 +585,7 @@ final class ActionTools {
         try {
             final JsonNode root = Json.readTree(Mapped.text(file));
             // a file of a later version grants nothing this comando could misread (record 133)
-            if (Peers.later(root)) {
+            if (root.path("version").asInt(1) > AGENTS_FILE_VERSION) {
                 return false;
             }
             final JsonNode grants = root.path("grants").path(caller);

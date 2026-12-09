@@ -173,6 +173,38 @@ class IntentLogTest {
         }
     }
 
+    /// Old logs select Session for the retired tab and skip presence events without losing subsequent intents.
+    @Test
+    void aLogWithRetiredTabsAndPresenceStillReplays(@TempDir final Path dir) throws Exception {
+        final ObjectNode initial = (ObjectNode) IntentLog.BINDER.toTree(States.twoPanels());
+        final ObjectNode oldTab = Json.object().put("kind", "FRONTEAR").put("viewId", 0);
+        initial.set("lowerTab", oldTab);
+        initial.putObject("panelTabs").set(States.P2.value(), oldTab);
+        final ObjectNode start = Json.object().put("type", IntentLog.STATE);
+        start.set("state", initial);
+        final Layout layout = new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, 0.4,
+                States.P2, LowerTab.SESSION, "work");
+        final ObjectNode oldLayout = (ObjectNode) IntentLog.BINDER.toTree(layout);
+        oldLayout.set("tab", oldTab);
+        final String oldLayoutJson = Json.write(oldLayout);
+        final Path file = Files.writeString(dir.resolve("old.jsonl"), Json.write(start) + '\n' + """
+                {"type":"InstancesChanged","intent":{"instances":{"connected":true}}}
+                {"type":"Arrange","intent":{"layout":%s}}
+                {"type":"SessionLayout","intent":{"session":"work","panel":null,"tab":%s,"layout":%s}}
+                {"type":"SessionFocus","intent":{"session":"work","panel":%s,"tab":{"kind":"FRONTEAR","viewId":0}}}
+                {"type":"SelectLowerTab","intent":{"tab":{"kind":"FRONTEAR","viewId":0}}}
+                """.formatted(oldLayoutJson, Json.write(oldTab), oldLayoutJson,
+                Json.write(IntentLog.BINDER.toTree(States.P2))));
+        final IntentLog.Replay replay = IntentLog.read(file);
+        assertThat(replay.initial().lowerTab()).isEqualTo(LowerTab.SESSION);
+        assertThat(replay.initial().panelTabs()).containsEntry(States.P2.value(), LowerTab.SESSION);
+        assertThat(replay.intents()).containsExactly(new Intent.Arrange(layout),
+                new Intent.SessionLayout("work", null, LowerTab.SESSION, layout),
+                new Intent.SessionFocus("work", States.P2, LowerTab.SESSION),
+                new Intent.SelectLowerTab(LowerTab.SESSION));
+        assertThat(replay.thresholds()).containsExactly(0, 0, 0, 0);
+    }
+
     /// A prompt for a particular provider run keeps its target when replayed with a different wall clock.
     @Test
     void aProviderPromptKeepsItsRunWhenRecordedAndReplayed() throws Exception {

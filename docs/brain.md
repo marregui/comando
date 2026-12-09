@@ -350,9 +350,7 @@ never asks for credentials. It gives a commit step 60 seconds and a remote step 
 
 ### It keeps brains apart
 
-Each comando instance names its own kit and brain. When two instances talk, only the text a session chose to send
-travels, and the reply. A brain's files never do. The record:
-[instances name kit, brain, data root](adr/0122-instances-name-kit-brain-data-root-edge.md).
+Each comando instance has its own kit and brain. See [Running an instance](workbench.md#4-running-an-instance).
 
 ## 10. A new brain
 

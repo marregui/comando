@@ -336,7 +336,7 @@ scratchpad's `INDEX.md`, which gathers them under **Needs you**. Reflect and a t
 | `ui_insert` | `text`, `panel`, `mode`, `force` | adds text as its own block, at the end (`append`) or after the block that ran last (`insert`); your caret and selection stay put |
 | `ui_open_file` | `path`, `line` | shows a file in the side pane: Markdown rendered when no `line` is given, other text read-only at the line; at most 4 MB. An HTML page with no `line`, at most 2 MB, opens rendered in a panel instead. An MP4 video plays in the lower panel, at any size ([record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) |
 | `ui_notify` | `text`, `level` | a status-bar message, and a desktop notification while the window is not active |
-| `ui_get_state` | none | what the window holds: panels with bindings and last run, connections, sessions with model, effort and creator, open views, pending cards, the folder tabs' folders, the local servers, the other instances |
+| `ui_get_state` | none | what the window holds: panels with bindings and last run, connections, sessions with model, effort and creator, open views, pending cards, the folder tabs' folders, the local cdb server |
 | `ui_set_layout` | `panel`, `lower_tab`, `sidebar`, `side_pane`, `lower_share`, `transcript_above` | arranges the window for this session's panel; panes and shares change once you have not typed for 2 s; "Restore layout" in the palette undoes it |
 | `ui_close_view` | `id` | closes a view this session placed; yours and pinned views are refused |
 | `db_run_sql` | `sql`, `connection`, `max_rows`, `show`, `title` | runs SQL under the policy ([§4.2](#42-sql-from-claude)); returns the first result as tab-separated text in PostgreSQL COPY text form (`\N` is SQL NULL); `show` also opens it as a table |
@@ -347,11 +347,6 @@ scratchpad's `INDEX.md`, which gathers them under **Needs you**. Reflect and a t
 | `session_send` | `session`, `text` | prompts another running session, headed `[from session <sender>]`, without a card ([record 44](adr/0044-sessions-prompt-each-other-without-asking.md)); returns a cursor for `session_read` |
 | `session_read` | `session`, `after`, `wait_seconds` | another session's transcript as numbered blocks after a cursor, or the last 40; can wait up to 600 s until its turns are over |
 | `slack_read_thread` | `provider`, `channel_id`, `message_ts` | reads one Slack thread through a named Claude session with the Slack connector |
-| `instances_list` | none | the other comando instances on frontear: name, id, version, busy, and their sessions ([record 123](adr/0123-instances-consult-each-other.md)) |
-| `instance_ask` | `instance`, `text`, `wait_seconds` | asks another instance, `<slug>` on this machine or `<slug>@<machine>` on a paired one ([record 189](adr/0189-frontear-across-machines.md)); the reply is Claude's text in the turn that answers; waits 300 s by default, at most 600 s, else returns an id |
-| `instance_reply` | `id`, `wait_seconds` | the reply to an earlier `instance_ask`, read once |
-| `machines` | `view` (`self`, `list`) or `action` (`listen`, `pair`, `unpair`) with `host`, `token`, `grant`, `machine` | this machine's id, border gateway address, fingerprint and token, and the paired machines; listening and pairing are allowed by the user on a card ([record 189](adr/0189-frontear-across-machines.md)) |
-| `frontear_read` | `view`, `since`, `max` | this instance's frontear node, the figures its frontear tab shows ([record 187](adr/0187-frontear-lab-node-per-instance.md)): `overview`, `octopus`, `store`, or `traffic`, the packets after `since`, 200 by default, at most 2 000, with how many were missed and the next `since` |
 
 To read Slack from a Claude Code or Codex session, name another running Claude session with an open panel and the
 Slack connector already connected. Supply the Slack channel ID and the thread parent's timestamp as text with six
@@ -371,7 +366,7 @@ window sends an intent that has no action.
 | approvals | `ask_user`: raise a question card and wait for its answer. `approval_answer`: answer an existing card |
 | connections | `connection_save`, `connection_test`, `connection_open`, `connection_close`, `connection_schema`, `connection_remove`\* |
 | views and the window | `view_pin`, `view_place`, `view_close`, `notice_dismiss` |
-| servers | `server_start`, `server_stop` for `frontear` or `cdb`; `frontear` is this instance's own node |
+| servers | `server_start`, `server_stop` for the local `cdb` server |
 | commands and folders | `gradle_run`, `command_cancel`, `folders_browse` |
 | terminals | `terminal_list`, `terminal_start`, `terminal_send`, `terminal_read`, `terminal_interrupt`, `terminal_stop`\* ([record 148](adr/0148-agents-drive-a-panel-terminal.md)) |
 | pages | `page_list`, `page_snapshot`, `page_read` ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)) |
@@ -386,8 +381,6 @@ Tools marked \* are destructive. Notes on single tools:
   raises a card ([§4.1](#41-approval-cards)).
 - `page_snapshot` draws the page a panel shows into a PNG and answers its path, for the Read tool; `page_read`
   answers its title, the user's selection and its visible text, at most 256 kB.
-- The three instance tools are not in the registry: the window has no gesture for them. They work while this
-  instance is connected to frontear ([Workbench](workbench.md)).
 
 Rules every action follows:
 
@@ -410,20 +403,7 @@ Rules the `ui_` and `db_` tools follow:
 | Limits | 100 000 table rows; 2 000 000 plot points; 200 SQL rows to Claude by default, up to 10 000 with `max_rows`; 64 kB of text to Claude. |
 | Placement | A session's view replaces its own unpinned view with the same title and placement, without moving you to it. A pinned view is never replaced. Titles are clipped to 80 characters. |
 
-**Other instances.** The instance asked makes a session `consult-<asker>` on the first question and prompts it in
-its panel, so its user sees the question. It replies when the turn ends, with one of four statuses:
-
-| Status | When |
-|---|---|
-| `ok` | the turn ended; the text is the reply, at most 64 kB |
-| `refused` | its user denied the asker in `agents.json`: `{"peers": {"deny": ["<id>"]}}` |
-| `timeout` | the turn has not ended within 600 s |
-| `error` | anything else |
-
-The deny list trusts the name an asker gives; frontear does not check it. So the list refuses an instance
-that names itself truly, and is not access control.
-
-A prompt relayed by another session or instance carries `isSynthetic: true` on its stream-JSON user message.
+A prompt relayed by another session carries `isSynthetic: true` on its stream-JSON user message.
 Claude Code 2.1.332 uses that marker to exclude the relay from human attribution at its trust checks.
 Prompts entered directly in comando keep their normal attribution. Claude Code still runs the relay's turn and its
 `UserPromptSubmit` hooks. A relay that starts a turn is stored as a meta line headed
@@ -582,7 +562,7 @@ send a network request. A link opens in the browser only at your double click.
 ## Where next
 
 - [Tutorial](tutorial.md): start a session and answer your first card.
-- [Workbench](workbench.md): the window the tools act on, and frontear.
+- [Workbench](workbench.md): the window the tools act on.
 - [claude](modules/claude.md) and [mcp](modules/mcp.md): the classes behind this page.
 - [The kit](kit.md): the root a session runs on, and what a kit adds to it.
 - [Architecture](architecture.md): intents, the reducer, and why a tool and a gesture are the same thing.

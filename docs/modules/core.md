@@ -157,7 +157,7 @@ comments.
 | `resource` | `ResourceKind`, `ConnectionKind`, `SessionKind`, `FolderKind` | The kinds of thing you configure in a form: connections, sessions, folders |
 
 Why comando owns its JSON code:
-[its own JSON, MQTT, diff, completion and icons](../adr/0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md).
+[its own JSON implementation](../adr/0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md).
 Why every file is mapped: [every file is read mapped](../adr/0140-every-file-is-read-mapped.md).
 
 > **Learn: the atomic file write.** If the power fails while you overwrite a file, you can end up with half the old

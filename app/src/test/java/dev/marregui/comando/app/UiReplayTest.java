@@ -79,7 +79,7 @@ class UiReplayTest {
         final Deferred effects = new Deferred();
         try (final StateLoop loop = replay.loop(Clock.SYSTEM, effects)) {
             final ComandoUi ui = new ComandoUi(new ComandoUi.Dependencies(loop, loop::state, loop, new TranscriptRegistry(), new ResultRegistry(),
-                    new ConsoleRegistry(), new SchemaRegistry(), new Texts(), List::of, null, null, Setup.NONE,
+                    new ConsoleRegistry(), new SchemaRegistry(), new Texts(), List::of, null, Setup.NONE,
                     "replay", null, null, () -> { }));
             effects.target = new EffectRouter(ports, ports, ports, ui, ports, ports);
             try (ui) {

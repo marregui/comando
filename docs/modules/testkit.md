@@ -106,7 +106,7 @@ through the real loop, router and window, with `RecordingPorts` behind the other
 | Direction | Rule |
 |---|---|
 | `testkit` depends on | [core](core.md) only, exported as `api`, so a test gets `core` with it |
-| Depends on `testkit` | Tests only: `testImplementation(project(":testkit"))` in `core`, `db`, `claude`, `mcp`, `tools`, `frontear`, `ui`, `app` |
+| Depends on `testkit` | Tests only: `testImplementation(project(":testkit"))` in `core`, `db`, `claude`, `mcp`, `tools`, `ui`, `app` |
 | Never | Production code. Nothing that ships imports `testkit` |
 
 Its classes sit in `src/main`, not `src/test`, because Gradle shares a module's main code with other modules, not

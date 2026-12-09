@@ -2,7 +2,7 @@ package dev.marregui.comando.ui.shell;
 
 import java.nio.file.Path;
 
-/** A local server comando starts and stops from the top of the workspace: the machine's cdb, or frontear. */
+/** The machine's cdb controls in the workspace. */
 public interface ServerToggle {
 
     String name();

@@ -18,7 +18,7 @@ Each branch answers one question.
 | [Kit](#the-kit) | How do sessions behave? | A folder of Claude Code configuration, in git | [The kit](kit.md) |
 | [Brain](#the-brain) | What do sessions remember and know? | A second folder, in git | [The brain](brain.md) |
 | [Sessions](#sessions) | Who does the work? | One Claude Code process per session tab | [Claude Code in comando](claude-code.md) |
-| [Agents](#agents) | Who helps, on what? | Sub-agents, other sessions, other instances | [Claude Code in comando](claude-code.md) |
+| [Agents](#agents) | Who helps, on what? | Sub-agents and other sessions in this window | [Claude Code in comando](claude-code.md) |
 | [Gates](#gates) | What may stop an action? | The kit's rules and hooks, comando's approval card | [The kit](kit.md#agents-and-gates) |
 
 No kit ships with comando. You bring one or make one: [Make a minimal kit](kit.md#make-a-minimal-kit).
@@ -77,16 +77,14 @@ Read [Claude Code in comando](claude-code.md) for sessions, models, effort and t
 
 ## Agents
 
-One session cannot hold a large task in its head. So it hands narrow tasks to helpers. There are three kinds.
+One session can hand narrow tasks to two kinds of helper.
 
 | Helper | What it is | In comando |
 |---|---|---|
 | Sub-agent | A helper a session starts, with a context of its own and a type from the kit's `agents/` | A tab you can read ([ADR 0109](adr/0109-a-sub-agent-is-a-session-tab.md)) |
 | Another session | A peer with its own topic | Sessions prompt each other ([ADR 0041](adr/0041-a-session-can-prompt-another.md)) |
-| Another instance | A second comando with its own name, kit, brain and data | Instances consult each other ([ADR 0123](adr/0123-instances-consult-each-other.md)) |
 
-The kit says how helpers are briefed: [Agents and gates](kit.md#agents-and-gates). Each instance has a map of
-its own, with its own kit and brain: [The workbench](workbench.md) shows where instances appear in the window.
+The kit says how helpers are briefed. See [Agents and gates](kit.md#agents-and-gates).
 
 ## Gates
 
