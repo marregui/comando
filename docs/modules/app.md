@@ -5,8 +5,7 @@
 **In one paragraph.** `app` is where comando becomes one program. Every other module is a part with no knowledge of
 its neighbours. `app` holds `main`, builds each part, plugs them together and closes them in the right order. It also
 owns what belongs to no single part: the files comando keeps, the keychain, the intent log, the machine's database
-server and the gateway that lets instances talk. Read this page to learn how comando starts, stops, remembers and
-ships.
+server. Read this page to learn how comando starts, stops, remembers and ships.
 
 ## 1. The idea: one place that knows everything
 
@@ -33,11 +32,9 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 | `claude` `ClaudeAdapter` | The MCP server of `mcp` | Given at construction |
 | `ui` | `claude` `ClaudeTopics` | `ComandoUi.topics` |
 | `ui`, the Search view | `Searcher` | `ComandoUi.search` |
-| `ui`, the Instances tab | `mcp` `Peers` | `ComandoUi.instances` |
 | `ui` | `RootSetup`: the kit root, its version and its jobs | `ui`'s `Setup` |
-| `mcp` `McpTools` | The octopus network and `MachineCdb`, to start and stop | `core`'s `ServerSwitch` |
+| `mcp` `McpTools` | `MachineCdb`, to start and stop it | `core`'s `ServerSwitch` |
 | `mcp` `McpTools` | The terminals of the window | `ComandoUi.terminals` |
-| `mcp` `Peers` | The gateway | `mcp`'s `PeerGateway`, implemented by `MqttPeerGateway` |
 
 > **Learn: dependency injection and the composition root.** A lamp does not contain a power station. It has a plug,
 > and someone else decides what the plug goes into. Code built this way asks for what it needs through an interface
@@ -63,7 +60,6 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 | The instance's name | `-Dcomando.name`, else `COMANDO_NAME` | from `instance.json` |
 | Record the intent log | `-Dcomando.recordIntents=true` | off |
 | Use the keychain | `-Dcomando.keychain` | on for `~/.comando` only |
-| Talk to other instances | `-Dcomando.peers=false` | on |
 | Use the machine's cdb | `-Dcomando.metrics=false` | on |
 
 > **Learn: a file lock.** Two programs that write the same files corrupt them. A lock file is a "busy" sign on the
@@ -73,36 +69,32 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 
 ### The life of the parts
 
-![The life of the parts: built in dependency order, closed in reverse, with the octopus network, the machine's cdb and the window kept for the end](../images/mod-app-lifecycle.svg)
+![The life of the parts: built in dependency order, closed in reverse, with the machine's cdb controller and the window kept for the end](../images/mod-app-lifecycle.svg)
 
 `App` keeps every long-lived part on a stack. The constructor pushes each part as it builds it. `close()` pops, so
-the last part built closes first. The picture shows the ten main parts. The table shows them all, in closing order:
+the last part built closes first. The table lists the parts in closing order.
 
 | Closes | Part | What it is |
 |---|---|---|
 | 1 | The kit check's strand | The periodic read of the kit's version and of the queues |
-| 2 | `Peers` | This instance among the others |
-| 3 | `MqttPeerGateway` | This instance's link to the gateway |
-| 4 | `Searcher` | The Search view's searches |
-| 5 | `ClaudeTopics` | The short asks behind the tabs' cards |
-| 6 | `ToolsAdapter` | Repositories, folders and runs |
-| 7 | The metrics log | What the sessions measure |
-| 8 | `ClaudeAdapter` | The Claude Code sessions and their processes |
-| 9 | `McpServer` | The tools Claude calls, and the approvals |
-| 10 | `LocalImages`, then `MermaidDiagrams` | The pictures and diagrams of previews |
-| 11 | `DbRouter` | Your connections, over `DbAdapter` and `CdbAdapter` |
-| 12 | `StateLoop` | The reducer and its thread |
-| 13 | `IntentLog`, when recording | After the loop, so the last intents are on record |
-| 14 | `App`'s errands | The checks made at start |
-| 15 | `Store` | The stored files; it writes what is pending |
-| 16 | `KitGit` | The git runs on the kit root |
-| 17 | The kit root | The root named before is named again |
-| 18 | The octopus network | This instance's node stops and its registry entry is marked down |
-| 19 | `MachineCdb` | Its errands stop; the server keeps running |
-| 20 | `ComandoUi` | The window, greyed and titled "closing…" until then |
+| 2 | `Searcher` | The Search view's searches |
+| 3 | `ClaudeTopics` | The short asks behind the tabs' cards |
+| 4 | `ToolsAdapter` | Repositories, folders and runs |
+| 5 | The metrics log | What the sessions measure |
+| 6 | `ClaudeAdapter` | The Claude Code sessions and their processes |
+| 7 | `McpServer` | The tools Claude calls, and the approvals |
+| 8 | `LocalImages`, then `MermaidDiagrams` | The pictures and diagrams of previews |
+| 9 | `DbRouter` | Your connections, over `DbAdapter` and `CdbAdapter` |
+| 10 | `StateLoop` | The reducer and its thread |
+| 11 | `IntentLog`, when recording | After the loop, so the last intents are on record |
+| 12 | `App`'s errands | The checks made at start |
+| 13 | `Store` | The stored files; it writes what is pending |
+| 14 | `KitGit` | The git runs on the kit root |
+| 15 | The kit root | The root named before is named again |
+| 16 | `MachineCdb` | Its errands stop; the server keeps running |
+| 17 | `ComandoUi` | The window, greyed and titled "closing…" until then |
 
-Parts 1 to 17 are built in the reverse of this order. The last three are built earlier and moved to the end, because
-other parts, and other instances, still need them.
+The last two parts are built earlier and kept until the other parts have closed.
 
 The rules of closing:
 
@@ -121,11 +113,10 @@ The rules of closing:
 | Every 12 min | The plans' usage |
 | Every 6 h | The kit's version, on a kit root |
 | Every minute | The queues' readings |
-| Last | `Peers`, then `MqttPeerGateway` |
 
 ## 3. The files comando keeps
 
-![The files comando keeps: the data root in four groups, three files for the whole machine, the keychain, and a safe write](../images/mod-app-files.svg)
+![The files comando keeps: the data root, shared cdb files, the keychain, and a safe write](../images/mod-app-files.svg)
 
 Everything one instance remembers lives in its data root. `Store` implements `core`'s `PersistencePort` and `ui`'s
 `PanelTexts`.
@@ -138,7 +129,7 @@ Everything one instance remembers lives in its data root. `Store` implements `co
 | `panels.json` | The panels and where they sit | `Store`, through `JsonFile` |
 | `panels/*.md` | Each panel's text, one Markdown file a panel | `PanelFiles` |
 | `settings.json`, `themes/*.json` | The window's arrangement, your themes | [`ui`](ui.md) |
-| `agents.json` | What you grant to agents and refuse to instances | read by `mcp` |
+| `agents.json` | What you grant to agents | read by `mcp` |
 | `logs/comando-<n>.log` | The log: ten files of 1 MiB, in rotation | `Logging` |
 | `audit/` | Every tool call and approval, one file a day | `mcp`'s `AuditLog` |
 | `run/` | The MCP configuration of each running session | `claude` |
@@ -226,63 +217,6 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 The server itself: [the `cdb` module](cdb.md) and [the cdb guide](../cdb.md). Why one server for the machine:
 [cdb is the machine server](../adr/0180-cdb-is-the-machine-server.md).
 
-## 7. The octopus network
-
-![The octopus network: three instances, each with a frontear node inside its own JVM on its own port and its MqttPeerGateway as that node's client; each node has a link to every other node, one each way, and each link keeps a log at its sender until the peer acknowledges](../images/mod-app-octopus.svg)
-
-Several comando instances can run on one machine and consult each other. They meet on the octopus network: one frontear node
-inside each instance's JVM, hosted by its `FrontearOctopus`, and a link from each node to every other one
-([record 187](../adr/0187-frontear-lab-node-per-instance.md)).
-
-| Fact | frontear |
-|---|---|
-| Class | `FrontearOctopus`, named `frontear` to the window and the agents |
-| Runs as | A frontear node named as the instance's id, inside its JVM; the node refuses a link client named for another node, and every link client (`0x88`, Server unavailable, which the link retries after its backoff) until `MqttPeerGateway` has its subscriptions acknowledged on it, so what the other nodes queued for this instance is delivered after its inbox is subscribed. An acknowledgement that comes before the start has published the node opens it once published; a refused one is renewed at the next look (every 5 s) |
-| Port on `127.0.0.1` | MQTT: the lowest port from 18883 up that is free and that no other instance's entry holds, kept in the registry for that instance from then on |
-| Registry | `~/.comando-fabric.json` (a legacy name, kept so that running instances still find each other), version 2: per instance id, the node's port, the pid while it runs (0 once down), its start, the instance's name and data root. Every read-modify-write of it runs under an OS lock on `~/.comando-fabric.json.lock` (bounded wait), so instances starting at once take distinct ports. A file of version 1 is replaced |
-| Links | One per other instance in the registry, put through the node's own control plane at each look (every 5 s): to `127.0.0.1` at that instance's port, out its inbox and reply topics and this instance's presence, nothing in, hop limit 1; also at once when `Peers` first sees an instance's presence and before each question to it, as the link is the only subscriber of its inbox on this node. A link to an instance that is merely down stays and queues; forgetting an instance removes its link and its entry |
-| Keeps in the data root | `fabric/` (a legacy name, kept so that existing keys and logs are found), with the key pair `pod.key` and `pod.pub` (Ed25519) and a folder per link with its spec and log |
-| Starts | At the peer link's first look, and at any later look while it is down |
-| Stops | By hand or at the instance's close; the other nodes keep running. A stop by hand holds in that instance until it is asked again |
-| A port held by another process | The node takes the next free port; the process is probed, never signalled |
-| Peers gone or back | A look that finds an instance's process gone tells the peer link, which drops that instance's presence if its start matches; a link that connects again, or an instance whose registry entry names a new start, makes this instance send its presence again |
-
-`FrontearOctopus` implements `ServerToggle` and `ServerSwitch`, so the window and the agents treat it as they treat the
-machine's cdb.
-
-`MqttPeerGateway` is each instance's client of its own node. It connects as the MQTT 5 client `comando-<instance>`.
-Every 5 s it checks whether the node runs, and moves to the node's port if that changed. It reconnects after a drop
-and renews its subscriptions. The MQTT client it uses lives in [`frontear`](frontear.md), in the package
-`frontear.protocol`.
-
-> **Learn: publish and subscribe.** A school notice board has topics: sports, lost property, exams. Whoever pins a
-> note does not know who reads it. Whoever reads a topic does not know who pinned the note. A gateway is that board
-> for programs: one publishes to a topic, and the gateway hands the message to every subscriber. Nobody needs
-> anybody's address, only the board's. comando's instances meet this way: each pins on its own board, and the boards
-> copy to each other the notes meant for one another.
-
-### The frontear tab's packets in cdb
-
-`LabDrain` reads the node's watch four times a second, keeps the last 10,000 packets in a `LabWindow` for the frontear
-tab, and hands each packet to `PacketSink`, which writes them in batches of up to 1,000 lines to the machine's cdb
-through `CdbWriter` ([record 187](../adr/0187-frontear-lab-node-per-instance.md)). The sink never waits: its queue
-holds 8,192 packets.
-
-| Fact | Value |
-|---|---|
-| Table | `frontear_packet`, `PARTITION BY HOUR TTL 24 HOURS WAL`. On 2026-11-22 a load test filled one day partition to 705 MB; rewriting it ran cdb out of memory, and cdb suspended the table. An hour's partition is a 24th of that |
-| A table made by an earlier comando | Keeps its day partitions: cdb has no `ALTER` for the partitioning. `ALTER TABLE frontear_packet SET TTL 24 HOURS`, sent with the columns' `ALTER`s before the first write, gives it the 24 h TTL, a whole number of days as cdb asks. To get hour partitions, drop the table; the next write makes it again |
-| `payload` or `payload_text` | `payload` (JSON) only when the payload is whole (8 KiB at most), its first non-blank character is `{` or `[`, and it reads as one JSON document; anything else, a bare number or string included, goes to `payload_text`. The check makes no exception per packet: a payload that is not JSON is refused before the parser, and the parser's quiet entry, `Json.tryReadTree`, answers null instead of throwing |
-| Sampling | Above 2,000 packets a second from one node, the sink keeps 1 in N, N the last second's count over 2,000, rising within a second as its count passes each multiple. The packets left out are counted as `sampled`, not as dropped. The limit was set after that load test, where cdb ran out of memory during the step at 40,000 messages a second; it is not cdb's measured limit |
-| Full or down | A packet that finds the queue full is counted `dropped full`. The lines of a batch cdb does not take are counted `dropped down`, and the sink waits 1 s before the next write, doubling to at most 1 min; what comes meanwhile is dropped and counted the same way |
-| A suspended table | When cdb refuses a write and its answer names a failed or suspended table, the sink keeps cdb's reason until a write lands, for Health's faults line (`cdb table suspended`, the reason in its tooltip) |
-
-How frontear works: [the `frontear` module](frontear.md) and [the frontear guide](../frontear.md). What instances say
-to each other: [the `mcp` module](mcp.md). The reasons:
-[instances consult each other](../adr/0123-instances-consult-each-other.md) and
-[frontear, comando's own MQTT octopus network](../adr/0184-frontear-comandos-own-mqtt-octopus-network.md) and
-[frontear is the only octopus network](../adr/0185-frontear-is-the-only-octopus-network.md).
-
 ## 8. What `app` may depend on
 
 | `app` uses | For |
@@ -290,8 +224,7 @@ to each other: [the `mcp` module](mcp.md). The reasons:
 | `core` | The state loop, the reducer, the ports, the kit root (`KitRoot`) |
 | `db` | `DbRouter`; `app` reaches `cdb` only through it |
 | `claude` | `ClaudeAdapter`, `ClaudeTopics`, the metrics log |
-| `mcp` | `McpServer`, `McpTools`, `Peers` |
-| `frontear` | The octopus network and the MQTT client |
+| `mcp` | `McpServer`, `McpTools` |
 | `tools` | `ToolsAdapter`, `KitGit` |
 | `ui` | `ComandoUi` |
 
@@ -306,7 +239,6 @@ No module depends on `app`. The module is one package, `dev.marregui.comando.app
 | `IntentLog` | The intent log |
 | `Logging` | `System.Logger` to the log files, warnings to stderr |
 | `MachineCdb` | The machine's cdb |
-| `FrontearOctopus`, `MqttPeerGateway` | The octopus network and the link to it |
 | `RootSetup` | `ui`'s `Setup`: the kit root, its version and its jobs |
 | `Searcher` | `SearchPort`: one search at a time, at most 1 000 hits |
 | `Welcome` | The text of the first panel on a fresh data root |
@@ -351,8 +283,7 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `StoreTest`, `JsonFileTest`, `PanelFilesTest`, `JsonGoldenTest` | The store files, byte for byte |
 | `IntentLogTest`, `LoggingTest`, `MainTest`, `AppConfigTest` | The intent log, logging, the lock, the data root |
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
-| `MachineCdbTest`, `FrontearOctopusTest`, `MqttPeerGatewayTest` | The servers, each instance's node, its port and registry entry, the links between the nodes, and the client to its own node |
-| `LabDrainTest`, `LabWindowTest`, `PacketSinkTest`, `CdbWriterTest` | The frontear tab's reads of the node; the packets in cdb: the table and its `ALTER`s, JSON or text without an exception per packet (a JFR recording counts them), sampling, drops and backoff, a suspended table |
+| `MachineCdbTest` | The machine cdb server and its registry |
 
 Four rule tests read the classes of every module, because only `app` sees every module:
 
@@ -380,6 +311,5 @@ your machine's cdb.
 
 - [The `ui` module](ui.md): the window that `app` builds.
 - [The `core` module](core.md): the state loop and the ports.
-- [The `frontear` module](frontear.md): the gateway inside the octopus.
 - [Architecture](../architecture.md): the whole picture.
 - [Development](../development.md): build, run, test and configure.

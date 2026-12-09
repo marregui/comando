@@ -45,7 +45,7 @@ Start comando: the installed application, or `./gradlew :app:run` in a clone. Th
 
 | Part | What it is |
 |---|---|
-| **Sidebar**, left | tabs in one row: Sessions, Connections, Kit, Brain, Scratchpad, Instances |
+| **Sidebar**, left | tabs in one row: Sessions, Connections, Kit, Brain, Scratchpad |
 | **Panel tabs**, top | each tab is a panel: one editor with its own text |
 | **Panel header** | the panel's connection: a database icon and a name; then **Run** and **Stop** |
 | **Editor** | where you write SQL and prompts, mixed in one text |
@@ -767,7 +767,7 @@ To remove the session, right-click `tutor` in the **Sessions** tab and choose **
 | ⌘⇧E | explore the schema |
 | ⌘F, ⌘G, ⌘⇧G | find in the view, next, previous |
 | ⌘⇧C / ⌘⇧S | copy / export the view |
-| ⌃1 ⌃2 ⌃3 ⌃4 ⌃5 | Session, Approvals, Terminal, Results, frontear |
+| ⌃1 ⌃2 ⌃3 ⌃4 | Session, Approvals, Terminal, Results |
 | ⌘E | focus the editor |
 | ⌘T / ⌘W / ⌘⇧T | new panel / close / reopen the last closed panel |
 | ⌘⇧O / ⌘⇧K | the panel's connection / session settings |

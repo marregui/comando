@@ -45,8 +45,6 @@ import dev.marregui.comando.core.model.PermissionRules;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.IntentSink;
-import dev.marregui.comando.core.port.LabPort;
-import dev.marregui.comando.core.port.MachinesPort;
 import dev.marregui.comando.core.port.PagePort;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.port.ServerSwitch;
@@ -150,23 +148,11 @@ public final class McpTools {
     /** The first tools' names, from {@code tools.json}; the registry's other actions are {@link ActionTools}'. */
     private final Set<String> builtIn;
     private final ActionTools actions;
-    /** The other comando instances, through frontear (records 123 and 186); null until the application wires them. */
-    private volatile Peers peers;
     /**
      * The rows of the panels' runs (record 145), written once by the application thread before the server starts and
      * read by the request threads; null until then.
      */
     private volatile ResultRegistry results;
-    /**
-     * This instance's frontear node, for {@code frontear_read} (record 187): written once by the application thread
-     * when the node's watch is built, read by the request threads; {@link LabPort#NONE} until then.
-     */
-    private volatile LabPort lab = LabPort.NONE;
-    /**
-     * This machine and the machines paired with it, for {@code machines} (record 189): written once by the application
-     * thread at wiring, read by the request threads; {@link MachinesPort#NONE} until then.
-     */
-    private volatile MachinesPort machines = MachinesPort.NONE;
     /** Permits for {@link #MAX_SCANS} scans; a call that finds none is refused, never queued. */
     private final Semaphore scans = new Semaphore(MAX_SCANS);
     private final AtomicLong approvalIds = new AtomicLong(1_000_000L);
@@ -243,21 +229,6 @@ public final class McpTools {
         actions.pages(port);
     }
 
-    /** The other comando instances this one consults and answers (record 123); the application sets it once. */
-    public void peers(final Peers peers) {
-        this.peers = peers;
-    }
-
-    /** This instance's frontear node, which {@code frontear_read} reads (record 187); the application sets it once. */
-    public void lab(final LabPort lab) {
-        this.lab = lab;
-    }
-
-    /** This machine and its paired machines, which {@code machines} reads and changes (record 189); set once. */
-    public void machines(final MachinesPort port) {
-        this.machines = port == null ? MachinesPort.NONE : port;
-    }
-
     /** The rows of the panels' runs, which the result tools read (record 145); the application sets it once. */
     public void results(final ResultRegistry results) {
         this.results = results;
@@ -327,11 +298,6 @@ public final class McpTools {
                 case "session_send" -> sessionSend(session, args);
                 case "session_read" -> sessionRead(args);
                 case "slack_read_thread" -> slackReadThread(session, args);
-                case "instances_list" -> peers().list();
-                case "instance_ask" -> peers().ask(session, args);
-                case "instance_reply" -> peers().replyOf(session, args);
-                case "frontear_read" -> LabTools.read(lab, args);
-                case "machines" -> machines(session, args);
                 default -> ActionTools.handles(name, builtIn) ? actions.run(session, name, args) : Outcome.fail("unknown tool " + name);
             };
         } catch (final IllegalArgumentException e) {
@@ -725,13 +691,8 @@ public final class McpTools {
                 case "session" -> LowerTab.SESSION;
                 case "approvals" -> LowerTab.APPROVALS;
                 case "terminal" -> LowerTab.TERMINAL;
-                case "frontear" -> LowerTab.FRONTEAR;
-                default -> s.views().stream().filter(v -> v.placement() == Placement.LOWER
-                                && (String.valueOf(v.id()).equals(tab) || v.title().equals(tab))).findFirst()
-                        .map(v -> LowerTab.view(v.id()))
-                        .orElseThrow(() -> new IllegalArgumentException("lower_tab is results, session, approvals, "
-                                + "terminal, frontear, or the id or title of a view in the lower panel; no view '"
-                                + tab + "'"));
+                case "frontear" -> throw new IllegalArgumentException("the Frontear tab was removed; pass a view id");
+                default -> lowerView(s.views(), tab);
             };
         }
         final Layout layout = new Layout(toggle(args.path("sidebar")), toggle(args.path("side_pane")),
@@ -764,6 +725,27 @@ public final class McpTools {
             done.append("arranged ").append(layout).append(" once the user pauses typing; ");
         }
         return Outcome.ok(done.substring(0, done.length() - 2));
+    }
+
+    /** A view id takes precedence over a title that happens to be the same number. */
+    private static LowerTab lowerView(final List<ViewState> views, final String selector) {
+        ViewState byTitle = null;
+        for (final ViewState view : views) {
+            if (Long.toString(view.id()).equals(selector)) {
+                if (view.placement() != Placement.LOWER) {
+                    throw new IllegalArgumentException("select a view in the lower panel [id=" + selector + "]");
+                }
+                return LowerTab.view(view.id());
+            }
+            if (byTitle == null && view.placement() == Placement.LOWER && view.title().equals(selector)) {
+                byTitle = view;
+            }
+        }
+        if (byTitle != null) {
+            return LowerTab.view(byTitle.id());
+        }
+        throw new IllegalArgumentException("lower_tab is results, session, approvals, terminal, "
+                + "or the id or title of a view in the lower panel; no view '" + selector + "'");
     }
 
     /**
@@ -878,13 +860,6 @@ public final class McpTools {
             n.put("placement", v.placement().name().toLowerCase(Locale.ROOT));
             n.put("pinned", v.pinned());
         }
-        // the other comando instances on frontear (record 124)
-        final ObjectNode instances = root.putObject("instances");
-        instances.put("connected", s.instances().connected());
-        final ArrayNode others = instances.putArray("others");
-        s.instances().others().forEach(o -> others.addObject().put("name", o.name()).put("instance", o.slug()).put("role", o.role())
-                .put("version", o.version()).put("busy", o.busy()).put("denied", s.instances().denied().contains(o.slug()))
-                .put("present", o.present()).put("host", o.host()));
         final ArrayNode servers = root.putArray("servers");
         for (final ServerSwitch x : actions.servers()) {
             servers.addObject().put("name", x.name().toLowerCase(Locale.ROOT)).put("running", x.isRunning()).put("status", x.status());
@@ -1024,36 +999,6 @@ public final class McpTools {
         }
         final String assistant = x != null && Engine.of(x.spec().model()) == Engine.CODEX ? "Codex" : "Claude";
         return Outcome.ok(TranscriptText.read(of, status, assistant, t, after, MAX_RESULT_CHARS).text());
-    }
-
-    private Peers peers() {
-        final Peers p = peers;
-        if (p == null) {
-            throw new IllegalArgumentException("this comando has no connection to other instances");
-        }
-        return p;
-    }
-
-    /**
-     * {@code machines} (record 189): a view, or an action on this machine's pairings; listening on an address and
-     * pairing open this machine to another, so each waits for the user's yes on a card.
-     */
-    private Outcome machines(final String session, final JsonNode args) {
-        final String refusal = MachinesTools.refusal(args);
-        if (!refusal.isEmpty()) {
-            return Outcome.fail(refusal);
-        }
-        final MachinesPort port = machines;
-        final String card = MachinesTools.card(port, args);
-        if (!card.isEmpty()) {
-            final ApprovalDecision d = ask(session, ApprovalKind.CONNECTION, "machines", args.toString(), card, "");
-            audit.record(session, "approval", "machines", redacted(args), d.toString());
-            if (d instanceof ApprovalDecision.Deny deny) {
-                return Outcome.fail("The user denied it" + (deny.message().isBlank() ? "." : ": " + deny.message()));
-            }
-        }
-        final Peers p = peers;
-        return MachinesTools.run(port, p == null ? 0L : p.dropped(), args);
     }
 
     private static String sessionNames(final AppState s) {

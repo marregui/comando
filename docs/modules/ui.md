@@ -33,7 +33,7 @@ window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showCha
 
 | Region | Class | What it holds |
 |---|---|---|
-| Left column | `SessionsSidebar` | Six tabs: Sessions, Connections, Kit, Brain, Scratchpad, Instances. It collapses to a rail. |
+| Left column | `SessionsSidebar` | Five tabs: Sessions, Connections, Kit, Brain, Scratchpad. It collapses to a rail. |
 | Centre | `Workspace` | The open panels as tabs. Each is an `EditorPanel`: a header, a `CommandEditor` and an `OutlinePane`. |
 | Right | `SidePane` | The panels and views you place beside the editor. |
 | Below | `LowerPanel` | The tabs Session, Approvals, Terminal and Results, then one tab per view. |
@@ -302,8 +302,8 @@ The reasons: [a theme is four tiers of tokens](../adr/0100-a-theme-is-four-tiers
 | OpenJFX 25 (`javafx-web`, `javafx-media`, `javafx-swing`), per platform | HTML pages in a panel (`kit.web`, [record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)); MP4 videos in the lower panel, one playing at a time (`kit.media`, [record 196](../adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)); JavaFX started once by `kit.fx.FxToolkit` |
 
 `ui` sees no adapter module and no JDBC. Where the window needs something from outside, it declares an interface and
-[`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over three ports of `core`
-(`SearchPort`, `TopicPort`, `InstancesPort`) through `ComandoUi.search`, `topics` and `instances`. Only `app`
+[`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over `SearchPort`
+and `TopicPort` through `ComandoUi.search` and `topics`. Only `app`
 constructs `ComandoUi`, through `ComandoUi.Dependencies`.
 
 `UiArchitectureTest` holds these rules with ArchUnit: no widget imports another widget, the kit knows no layer above

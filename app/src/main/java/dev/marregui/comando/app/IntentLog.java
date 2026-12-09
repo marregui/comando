@@ -248,13 +248,16 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
                 }
                 inForce = n.path("checkpointThreshold").asInt(0);
                 try {
-                    initial = BINDER.fromTree(n.path("state"), AppState.class);
+                    final JsonNode state = n.path("state");
+                    restoreTab(state.path("lowerTab"));
+                    state.path("panelTabs").forEach(IntentLog::restoreTab);
+                    initial = BINDER.fromTree(state, AppState.class);
                 } catch (final JsonException e) {
                     throw new IOException(e.getMessage(), e);
                 }
             } else if (type.equals(THRESHOLD)) {
                 inForce = n.path("percent").asInt(0);
-            } else {
+            } else if (!type.equals("InstancesChanged")) {
                 out.add(parse(line));
                 thresholds.add(inForce);
             }
@@ -275,9 +278,23 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
             throw new IOException("unknown intent type " + type, e);
         }
         try {
-            return (Intent) BINDER.fromTree(n.path("intent"), c);
+            final JsonNode intent = n.path("intent");
+            if (c == Intent.SelectLowerTab.class || c == Intent.SessionLayout.class || c == Intent.SessionFocus.class) {
+                restoreTab(intent.path("tab"));
+            }
+            if (c == Intent.Arrange.class || c == Intent.SessionLayout.class) {
+                restoreTab(intent.path("layout").path("tab"));
+            }
+            return (Intent) BINDER.fromTree(intent, c);
         } catch (final JsonException e) {
             throw new IOException(e.getMessage(), e);
+        }
+    }
+
+    /** A replay that selected the retired Frontear tab selects Session in its place. */
+    private static void restoreTab(final JsonNode tab) {
+        if (tab instanceof final ObjectNode selected && selected.path("kind").asString("").equals("FRONTEAR")) {
+            selected.put("kind", "SESSION");
         }
     }
 

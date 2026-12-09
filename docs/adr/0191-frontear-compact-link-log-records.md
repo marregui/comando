@@ -6,7 +6,7 @@
 
 ## 1. Context
 
-A link's log ([frontear §2.4](../frontear.md#24-the-store-link-logs)) kept each record whole: a frame of a u32
+A link's log ([record 184](0184-frontear-comandos-own-mqtt-octopus-network.md)) kept each record whole: a frame of a u32
 length and a u32 CRC32C, then the PUBLISH as MQTT 5 writes it. A message a link queues with a 128-byte payload on a
 35-character topic took 234 bytes on disk, 71 over its payload and topic:
 

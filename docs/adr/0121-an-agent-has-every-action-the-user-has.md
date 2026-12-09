@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-29 | accepted; increment 1 built, increments 2–4 proposed (§3); amended 2026-11-01 (see Amendments: rule 1 covers the asker's whole creation family); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md) | Miguel and Claude |
+| 2026-10-29 | accepted; increment 1 built, increments 2–4 proposed (§3); amended 2026-11-01 (see Amendments: rule 1 covers the asker's whole creation family); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); outside-instance grants retired by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
 
 ## 1. Context
 

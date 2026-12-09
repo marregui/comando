@@ -55,6 +55,6 @@
     <rect x="40" y="466" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="478">platform threads: 2 + one per running session</text>
     <rect x="400" y="466" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="422" y="478">virtual threads, from the thread kit</text>
     <text x="960" y="478" text-anchor="end">comando · docs/architecture</text>
-    <text x="40" y="504">Outside the budget, by name: cdb, frontear, the MCP dispatcher and quitting. A build fails when other code starts a platform thread.</text>
+    <text x="40" y="504">Outside the budget, by name: cdb, the MCP dispatcher and quitting. A build fails when other code starts a platform thread.</text>
   </g>
 </svg>

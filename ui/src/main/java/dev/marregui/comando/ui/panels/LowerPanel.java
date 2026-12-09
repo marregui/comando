@@ -10,7 +10,6 @@ import javax.swing.SwingUtilities;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.PanelId;
-import dev.marregui.comando.core.port.LabPort;
 import dev.marregui.comando.core.result.ResultRegistry;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.LowerTab;
@@ -31,22 +30,20 @@ import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 
 /**
  * The lower panel: Session (the focused panel's transcript), Approvals (every session, the focused panel's first),
- * Terminal (the focused panel's shell), Results, frontear (this instance's node, record 187), then one tab per view
- * placed below. The selected tab follows the state, and selecting a tab updates the state; frontear is no state's
- * tab, so it stays in front until the state selects another. Results and Session carry a dot when something new
- * arrived while another tab was in front. The palette's Clear empties the Session tab (record 104);
+ * Terminal (the focused panel's shell), Results, then one tab per view placed below. Selecting a tab updates the
+ * state. Results and Session carry a dot when something new arrived while another tab was in front.
+ * The palette's Clear empties the Session tab (record 104);
  * the conversation goes on, whole in Claude Code's files.
  */
 public final class LowerPanel {
 
-    // the session's tabs first, then the database's results, then frontear's node
+    // the session's tabs first, then the database's results
     static final int SESSION = 0;
     static final int APPROVALS = 1;
     static final int TERMINAL = 2;
     static final int RESULTS = 3;
-    static final int FRONTEAR = 4;
     /** The fixed tabs; placed views follow them. */
-    static final int FIXED_TABS = 5;
+    static final int FIXED_TABS = 4;
 
     private final WidgetContext context;
     private final TranscriptRegistry transcripts;
@@ -61,7 +58,6 @@ public final class LowerPanel {
     private final ApprovalInbox inbox;
     private final ViewTabs views;
     private final TerminalTabs terminals = new TerminalTabs();
-    private final FrontearTab frontear = new FrontearTab();
     private AppState state;
     private boolean rendering;
     private String transcriptSession = "";
@@ -83,7 +79,6 @@ public final class LowerPanel {
         tabs.addTab("Approvals", Icons.get("check"), inbox.component());
         tabs.addTab("Terminal", Icons.get("terminal"), terminals.component());
         tabs.addTab("Results", Icons.get("table"), this.results.component());
-        tabs.addTab("frontear", Icons.get("frontear"), frontear.component());
         tabs.putClientProperty("JTabbedPane.tabType", "underlined");
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         // the region's frame under the console style; none, and no room, under the plain one (record 151)
@@ -100,7 +95,6 @@ public final class LowerPanel {
                 case SESSION -> LowerTab.SESSION;
                 case APPROVALS -> LowerTab.APPROVALS;
                 case TERMINAL -> LowerTab.TERMINAL;
-                case FRONTEAR -> LowerTab.FRONTEAR;
                 default -> {
                     final long id = views.viewAt(i);
                     yield id < 0 ? null : LowerTab.view(id);
@@ -140,22 +134,12 @@ public final class LowerPanel {
         return transcript;
     }
 
-    /** The node the frontear tab shows; the application sets it once its node's watch is built. */
-    public void lab(final LabPort port) {
-        frontear.lab(port);
-    }
-
-    /** The frontear tab's views, which take the keyboard when the tab is chosen by its key. */
-    public JComponent frontear() {
-        return frontear.component();
-    }
-
     /** The component of the tab in front: a fixed tab's view or a placed view. */
     public Component selected() {
         return tabs.getSelectedComponent();
     }
 
-    /** The placed view in front, or -1 when a fixed tab (Session, Approvals, Terminal, Results, frontear) is. */
+    /** The placed view in front, or -1 when a fixed tab is in front. */
     public long selectedView() {
         final int i = tabs.getSelectedIndex();
         return i < FIXED_TABS ? -1 : views.viewAt(i);
@@ -211,7 +195,6 @@ public final class LowerPanel {
                 case SESSION -> SESSION;
                 case APPROVALS -> APPROVALS;
                 case TERMINAL -> TERMINAL;
-                case FRONTEAR -> FRONTEAR;
                 case VIEW -> views.indexOf(s.lowerTab().viewId());
             };
             if (want >= 0 && tabs.getSelectedIndex() != want) {

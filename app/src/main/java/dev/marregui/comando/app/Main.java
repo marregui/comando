@@ -31,7 +31,6 @@ public final class Main {
         // and badge, and a preferences node of its own (record 122)
         final String given = System.getProperty("comando.name", System.getenv("COMANDO_NAME"));
         final String name = InstanceName.of(config.home(), given == null || given.isBlank() ? nameFile(config.home()) : given);
-        // no instance but the main one passes for it, or for its overseer role, in another's headers
         final Optional<String> refused = InstanceName.refusal(name);
         if (refused.isPresent()) {
             final String message = "comando cannot start: " + refused.get();
@@ -83,22 +82,6 @@ public final class Main {
             return name.isBlank() ? null : name;
         } catch (final IOException | JsonException _) {
             return null;
-        }
-    }
-
-    /**
-     * What the instance is for, from its data root's {@code instance.json} ({@code {"role": "comando specialist"}}), or
-     * empty when the file is missing, unreadable or says nothing; other instances show it in their Instances tab.
-     */
-    static String roleFile(final Path home) {
-        final Path file = home.resolve(InstanceName.FILE);
-        if (!Files.isRegularFile(file)) {
-            return "";
-        }
-        try {
-            return Mapped.read(file, m -> Json.readFirst(m.stream())).path("role").asString("").strip();
-        } catch (final IOException | JsonException _) {
-            return "";
         }
     }
 

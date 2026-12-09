@@ -32,7 +32,6 @@ import dev.marregui.comando.core.model.PanelId;
  *                replaces it, or an event about the same subject clears it
  * @param notices the most recent notices, oldest first, at most {@link #NOTICE_HISTORY}, including those that did
  *                not reach the status bar because an error was standing
- * @param instances the other comando instances on frontear and the questions between them (record 124)
  * @param lowerTab  the lower tab selected for the focused panel
  * @param panelTabs the lower tab each other open panel had when it was last focused, by panel id: a panel focused
  *                  again selects its own, the Session tab when it has none, or when its own is gone (Approvals with
@@ -52,7 +51,6 @@ public record AppState(
         Map<String, LowerTab> panelTabs,
         Notice notice,
         List<Notice> notices,
-        InstancesState instances,
         long nextId) {
 
     public AppState {
@@ -69,7 +67,6 @@ public record AppState(
         panelTabs = panelTabs == null ? Map.of() : Map.copyOf(panelTabs);
         Objects.requireNonNull(notice, "notice");
         notices = notices == null ? List.of() : List.copyOf(notices);
-        instances = instances == null ? InstancesState.NONE : instances;
         if (panels.isEmpty()) {
             throw new IllegalArgumentException("state needs at least one panel");
         }
@@ -88,7 +85,7 @@ public record AppState(
     public static AppState initial(final List<PanelState> panels, final List<ConnectionState> connections, final List<SessionState> sessions,
                                    final List<FolderRoot> folders) {
         return new AppState(panels, List.of(), panels.getFirst().id(), connections, sessions, folders, List.of(),
-                List.of(), List.of(), LowerTab.SESSION, Map.of(), Notice.NONE, List.of(), InstancesState.NONE, 1L);
+                List.of(), List.of(), LowerTab.SESSION, Map.of(), Notice.NONE, List.of(), 1L);
     }
 
     public Optional<PanelState> panel(final PanelId id) {
@@ -214,14 +211,14 @@ public record AppState(
         }
         if (newFocused.equals(focused)) {
             return new AppState(newPanels, closed, newFocused, connections, sessions, folders, runs, approvals, views,
-                    lowerTab, tabs, notice, notices, instances, nextId);
+                    lowerTab, tabs, notice, notices, nextId);
         }
         if (newPanels.stream().anyMatch(p -> p.id().equals(focused))) {
             tabs.put(focused.value(), lowerTab);
         }
         final LowerTab tab = tabOf(tabs.remove(newFocused.value()));
         return new AppState(newPanels, closed, newFocused, connections, sessions, folders, runs, approvals, views,
-                tab, tabs, notice, notices, instances, nextId);
+                tab, tabs, notice, notices, nextId);
     }
 
     /** The tab a panel focused again selects: its own while it still has something to show, else Session. */
@@ -236,7 +233,7 @@ public record AppState(
 
     public AppState withClosed(final List<PanelState> newClosed) {
         return new AppState(panels, newClosed, focused, connections, sessions, folders, runs, approvals, views,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     /** A closed panel of comando's own, by id. */
@@ -268,7 +265,7 @@ public record AppState(
 
     public AppState withConnections(final List<ConnectionState> newConnections) {
         return new AppState(panels, closed, focused, newConnections, sessions, folders, runs, approvals, views,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     public AppState withConnection(final ConnectionState connection) {
@@ -277,7 +274,7 @@ public record AppState(
 
     public AppState withFolders(final List<FolderRoot> newFolders) {
         return new AppState(panels, closed, focused, connections, sessions, newFolders, runs, approvals, views,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     public Optional<FolderRoot> folder(final String name) {
@@ -286,7 +283,7 @@ public record AppState(
 
     public AppState withSessions(final List<SessionState> newSessions) {
         return new AppState(panels, closed, focused, connections, newSessions, folders, runs, approvals, views,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     public AppState withSession(final SessionState session) {
@@ -299,7 +296,7 @@ public record AppState(
 
     public AppState withRuns(final List<SqlRun> newRuns) {
         return new AppState(panels, closed, focused, connections, sessions, folders, newRuns, approvals, views,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     public AppState withRun(final SqlRun run) {
@@ -321,12 +318,12 @@ public record AppState(
             tabs.values().removeIf(LowerTab.APPROVALS::equals);
         }
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, newApprovals, views,
-                lowerTab, tabs, notice, notices, instances, nextId);
+                lowerTab, tabs, notice, notices, nextId);
     }
 
     public AppState withViews(final List<ViewState> newViews) {
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, newViews,
-                lowerTab, panelTabs, notice, notices, instances, nextId);
+                lowerTab, panelTabs, notice, notices, nextId);
     }
 
     /** The state with {@code tab} selected for panel {@code id}: now when it is focused, else when it is focused next. */
@@ -340,7 +337,7 @@ public record AppState(
         final Map<String, LowerTab> tabs = new HashMap<>(panelTabs);
         tabs.put(id.value(), tab);
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, lowerTab,
-                tabs, notice, notices, instances, nextId);
+                tabs, notice, notices, nextId);
     }
 
     /** The state with {@code tab} selected; this one when it already is. */
@@ -349,32 +346,25 @@ public record AppState(
             return this;
         }
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, tab,
-                panelTabs, notice, notices, instances, nextId);
+                panelTabs, notice, notices, nextId);
     }
 
     /** The standing notice only; the history is unchanged. */
     public AppState withNotice(final Notice newNotice) {
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, lowerTab,
-                panelTabs, newNotice, notices, instances, nextId);
+                panelTabs, newNotice, notices, nextId);
     }
 
     /** The standing notice and the history. */
     public AppState withNotices(final Notice newNotice, final List<Notice> newNotices) {
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, lowerTab,
-                panelTabs, newNotice, newNotices, instances, nextId);
+                panelTabs, newNotice, newNotices, nextId);
     }
 
     /** Returns this state with the id counter advanced; the id handed out is {@link #nextId()} of the receiver. */
     public AppState withIdTaken() {
         return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, lowerTab,
-                panelTabs, notice, notices, instances, nextId + 1);
-    }
-
-    /** The instances on frontear as last read. */
-    public AppState withInstances(final InstancesState newInstances) {
-        return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views, lowerTab,
-                panelTabs, notice, notices, newInstances,
-                nextId);
+                panelTabs, notice, notices, nextId + 1);
     }
 
     static <T> Optional<T> find(final List<T> list, final Predicate<T> match) {

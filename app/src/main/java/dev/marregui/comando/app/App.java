@@ -12,14 +12,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
-import javax.swing.SwingUtilities;
 
 import org.jetbrains.annotations.TestOnly;
 
-import dev.marregui.comando.app.lab.CdbWriter;
-import dev.marregui.comando.app.lab.FrontearSource;
-import dev.marregui.comando.app.lab.LabDrain;
-import dev.marregui.comando.app.lab.PacketSink;
 import dev.marregui.comando.claude.ClaudeAdapter;
 import dev.marregui.comando.claude.ClaudeSettings;
 import dev.marregui.comando.claude.ClaudeTopics;
@@ -49,14 +44,12 @@ import dev.marregui.comando.core.loop.ExecutorStop;
 import dev.marregui.comando.core.loop.Queues;
 import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.loop.Threads;
-import dev.marregui.comando.core.model.HomeDir;
 import dev.marregui.comando.core.model.InstanceName;
 import dev.marregui.comando.core.model.KitRoot;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.EnginePort;
 import dev.marregui.comando.core.port.IntentSink;
-import dev.marregui.comando.core.port.MachinesPort;
 import dev.marregui.comando.core.port.McpGateway;
 import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.resource.SessionKind;
@@ -75,7 +68,6 @@ import dev.marregui.comando.db.DbSettings;
 import dev.marregui.comando.mcp.AuditLog;
 import dev.marregui.comando.mcp.McpServer;
 import dev.marregui.comando.mcp.McpTools;
-import dev.marregui.comando.mcp.Peers;
 import dev.marregui.comando.tools.FolderSearch;
 import dev.marregui.comando.tools.KitGit;
 import dev.marregui.comando.tools.ToolSettings;
@@ -89,11 +81,8 @@ import dev.marregui.comando.ui.shell.ComandoUi;
 import dev.marregui.comando.ui.shell.Setup;
 
 /**
- * The ownership tree. Builds every part in dependency order and closes them in reverse, each once: this instance's
- * presence among the other instances and its link to frontear, the tool runs, Claude's processes, the MCP server,
- * the database lanes, the reducer, the intent log, the store (which writes the panels last), the frontear node this
- * instance hosts, the machine cdb's errands, and last the window, which stays up, greyed, until the rest has closed;
- * quitting has already ended its shells and live plots.
+ * The ownership tree. Builds each component in dependency order and closes it once. The window stays up, greyed,
+ * until the remaining components have closed. Quitting has already ended its shells and live plots.
  */
 public final class App implements AutoCloseable {
 
@@ -120,12 +109,6 @@ public final class App implements AutoCloseable {
     /** How often the unbounded queues are read for the metrics log; a reading is written only when it changed. */
     static final Duration QUEUES_EVERY = Duration.ofMinutes(1);
     /**
-     * {@code -Dcomando.peers=false}, set by every test and picture tool, keeps this instance off frontear: it neither
-     * connects to the node nor starts one, so none binds the machine's port; the toggle and {@code server_start
-     * frontear} work on a registry in the data root and a port the OS picks, never the machine's.
-     */
-    static final String PEERS_PROPERTY = "comando.peers";
-    /**
      * {@code -Dcomando.metrics=false}, set by every test and picture tool, keeps this instance off the machine's cdb:
      * no metrics are kept, and the toggle works on a folder in the data root, never on the machine's.
      */
@@ -143,9 +126,6 @@ public final class App implements AutoCloseable {
     private final KitRoot root;
     private final RootLaunch launch;
     private final RootSetup setup;
-    /** frontear as the instances' gateway, and this instance among them (record 123); null when left out. */
-    private final MqttPeerGateway peerGateway;
-    private final Peers peers;
     /** Reads the kit's version at start and every {@link #KIT_EVERY}, and the queues every {@link #QUEUES_EVERY}. */
     private final ScheduledExecutorService kitCheck = Threads.timedStrand("kit-check");
     /** Where the queues' readings go: the sessions' metrics log. */
@@ -261,87 +241,28 @@ public final class App implements AutoCloseable {
             claude.checkpointByComando();
             final ToolsAdapter devTools = own(new ToolsAdapter(loop, consoles, ToolSettings::now, DesktopTrash::moveToTrash));
             tools = devTools;
-            // the instances' gateways, a node per instance, linked to the others' (record 187); off the peers, a
-            // registry of the data root's own, so no toggle of a test or picture tool touches the machine's
-            final boolean onPeers = Boolean.parseBoolean(System.getProperty(PEERS_PROPERTY, "true"));
-            final FrontearOctopus octopus = FrontearOctopus.of(config.home(), InstanceName.current(), loop, onPeers);
-            // agents start and stop them as the toggles do (record 121)
-            mcpTools.servers(List.of(octopus, cdb));
+            // agents start and stop cdb as the toggle does (record 121)
+            mcpTools.servers(List.of(cdb));
             final SessionCatalogue catalogue = new SessionCatalogue(root.projects());
             ui = new ComandoUi(new ComandoUi.Dependencies(
                     loop, loop::state, loop, transcripts, results, consoles, schemas, store,
                     () -> catalogue.scan(500).stream().map(e -> new StoredConversation(e.sessionId(), e.cwd(), e.branch(), e.title(),
                             e.lastPrompt(), e.modifiedMillis(), e.sizeBytes())).toList(),
-                    cdb, octopus, setup, version, config.home(), config.logDir(), onQuit));
+                    cdb, setup, version, config.home(), config.logDir(), onQuit));
             // the tabs' topics: one reader, one Haiku process at a time, whatever the number of panels
             ui.topics(own(new ClaudeTopics(config.claudeExecutable(), launch, config.runDir())));
             // the search window's answers: its threads end with the application (record 139)
             ui.search(own(new Searcher(List.of(new FolderSearch(Searcher.SCANNERS, Searcher.MAX_HITS + 1),
                     new TranscriptSearch(root.projects())))));
             ui.checkpointThreshold(checkpointThreshold::set);
-            // the frontear tab and frontear_read read this node's watch, drained every 250 ms from launch, so the
-            // watch is on with each node, a restarted one too; the packets go to the machine cdb when this instance
-            // writes there; the drain closes first, then the sink, both before the octopus (record 187)
-            final PacketSink packets = own(onPeers && machineCdb ? new PacketSink(new CdbWriter(cdb))
-                    : PacketSink.off());
-            final FrontearSource source = new FrontearSource(octopus::node, octopus::nativeNode);
-            final LabDrain lab = own(new LabDrain(source, SwingUtilities::invokeLater, packets));
-            ui.lab(lab);
-            mcpTools.lab(lab);
-            lab.open();
             // agents reach the panels' Terminals through the window, which refuses them until it is built (record 148)
             mcpTools.terminals(ui.terminals());
             // and the HTML pages the panels render, as the user sees them (record 190)
             mcpTools.pages(ui.pages());
-            // the instances consult each other through frontear (record 123), each on its own node, whose links carry
-            // the questions, replies and presences to the others' (record 187); the peer link starts the node at
-            // launch; this instance's presence is cleared, and its link closed, before its node stops
-            if (onPeers) {
-                final Peers.Me me = Peers.Me.of(InstanceName.current(), version, Main.roleFile(config.home()));
-                peerGateway = own(new MqttPeerGateway(me.clientId(), octopus::mqttPort, octopus::runningOrHost,
-                        octopus::generation));
-                // a consult session is made where a new session is: the home folder
-                peers = own(new Peers(peerGateway, me, loop, loop::state, transcripts, HomeDir.home(),
-                        config.home().resolve("agents.json")));
-                // the instances seen are remembered in the data root, and the presence says whether this one's node
-                // runs (records 124, 187)
-                peers.dataRoot(config.home());
-                peers.host(octopus::isRunning);
-                // a peer whose process is gone is dropped, a link that connects gets this presence again, and a peer
-                // forgotten loses its link and registry entry (record 187)
-                octopus.onPeers(peers::gone, peers::resendPresence);
-                peers.onForget(octopus::forget);
-                // the others' links are let in once this instance's peer link has its subscriptions, so a question
-                // queued for it while it was down is not routed to nobody (record 187)
-                peerGateway.onSubscribed(octopus::openLinks);
-                // a peer first seen gets its link at once, and a question to it waits for that link, as the link is
-                // the only subscriber of its inbox here (record 187)
-                peers.linkTo(octopus::linkTo);
-                mcpTools.peers(peers);
-                // the sidebar's Instances tab asks and refuses through it (record 124)
-                ui.instances(peers);
-                // this machine and its pairings: the border gateway's node links to the paired machines' and every node
-                // carries their topics to it; a question from another machine is answered as its grant says
-                // (record 189)
-                final Machines machines = Machines.of();
-                octopus.machines(machines);
-                peers.machine(machines.self().machine());
-                peers.grants(machines::grantOf);
-                mcpTools.machines(machines);
-                ui.machines(machines);
-            } else {
-                peerGateway = null;
-                peers = null;
-                // no node, no other machine: the tools and the window say so
-                mcpTools.machines(MachinesPort.NONE);
-                ui.machines(MachinesPort.NONE);
-            }
             engines = new EnginePort(claude, codex);
             effects.target = new EffectRouter(db, engines, mcp, ui, store, devTools);
-            // the kit check uses KitGit, Peers and the window: its strand stops before them
+            // the kit check uses KitGit and the window: its strand stops before them
             own(() -> ExecutorStop.now("app", kitCheck));
-            // this instance's node stops before the machine's cdb; the others' keep running, their links to it queueing
-            owned.addLast(octopus);
             // the machine's cdb is left running: its errands stop last, after the metrics log that writes to it
             owned.addLast(cdb);
             // the window closes last: it stays, greyed and titled "closing…", until everything behind it has closed
@@ -390,11 +311,6 @@ public final class App implements AutoCloseable {
             kitCheck.scheduleWithFixedDelay(this::checkKit, 0, KIT_EVERY.toMillis(), TimeUnit.MILLISECONDS);
         }
         kitCheck.scheduleWithFixedDelay(this::readQueues, QUEUES_EVERY.toMillis(), QUEUES_EVERY.toMillis(), TimeUnit.MILLISECONDS);
-        if (peers != null) {
-            // the last will and the subscriptions are set before the first connect
-            peers.start();
-            peerGateway.start();
-        }
     }
 
     /**
@@ -449,10 +365,6 @@ public final class App implements AutoCloseable {
         try {
             final Setup.Status status = setup.status();
             ui.kitStatus(status);
-            if (peers != null) {
-                // the kit's commit travels in this instance's presence
-                peers.kit(status.version().described());
-            }
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot read the kit's version", e);
         }

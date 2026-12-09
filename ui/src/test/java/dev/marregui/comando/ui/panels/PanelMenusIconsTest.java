@@ -15,10 +15,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
-import dev.marregui.comando.core.port.InstancesPort;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
-import dev.marregui.comando.core.state.InstancesState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.testkit.States;
@@ -27,7 +25,6 @@ import dev.marregui.comando.ui.kit.async.OnEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Every item of the panels' own context menus carries an icon, as every menu of comando does.
-/// - an instance's row menu, for this instance, one that left and one present
 /// - the recent notices, with none and with one, and a notice's own menu
 /// - a panel's connection menu, bound and with no connection to bind
 @ExtendWith(OnEdt.class)
@@ -44,22 +41,6 @@ class PanelMenusIconsTest {
     @AfterAll
     static void restore() throws Exception {
         UIManager.setLookAndFeel(previous);
-    }
-
-    /// This instance's row offers Set the role and Copy, one that left Forget and Copy, a present one Ask, Refuse and
-    /// Copy; each with its icon, the check box item too.
-    @Test
-    void everyItemOfAnInstancesRowMenuHasAnIcon() {
-        final InstancesTab tab = new InstancesTab(_ -> { }, () -> InstancesPort.NONE, () -> null);
-        final List<JMenuItem> items = new ArrayList<>();
-        items.addAll(items(tab.menuFor(new InstancesTab.Row(instance("main", "comando", true), null, true))));
-        items.addAll(items(tab.menuFor(new InstancesTab.Row(instance("gone", "Expert", false), null, false))));
-        items.addAll(items(tab.menuFor(new InstancesTab.Row(instance("x", "Reviewer", true), null, false))));
-
-        assertThat(texts(items)).containsExactly("Set the role…", "Copy the instance id (main)", "Forget Expert",
-                "Copy the instance id (gone)", "Ask Reviewer…", "Refuse questions from Reviewer",
-                "Copy the instance id (x)");
-        assertThat(bare(items)).as("items without an icon").isEmpty();
     }
 
     /// The recent notices say there are none and offer Dismiss, or list the notices and offer Dismiss; a notice's own
@@ -97,10 +78,6 @@ class PanelMenusIconsTest {
         assertThat(texts(items)).hasSize(3).contains("Unbind",
                 "No connections; New connection… in the Connections tab's menu adds one");
         assertThat(bare(items)).as("items without an icon").isEmpty();
-    }
-
-    private static InstancesState.Instance instance(final String slug, final String name, final boolean present) {
-        return new InstancesState.Instance(slug, name, "2.0.0", "", "", false, "", List.of(), false, present, 0L);
     }
 
     /// Every item of `menu`, those of its submenus included.

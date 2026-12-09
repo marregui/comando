@@ -5,7 +5,7 @@
 ## In one paragraph
 
 `mcp` is a small server inside comando that gives Claude Code tools. Through it a session shows you a table or a
-plot, queries a database, asks your permission, talks to another session or instance, and drives the workbench.
+plot, queries a database, asks your permission, talks to another local session, and drives the workbench.
 The server listens on this machine only. Every call names its session, passes the same checks and leaves a line
 in an audit log. This page is for engineers who add or change a tool. For what the tools do for you, read
 [Claude Code in comando](../claude-code.md).
@@ -35,12 +35,11 @@ The module is one package, `dev.marregui.comando.mcp`:
 | Class | Role |
 |---|---|
 | `McpServer` | The HTTP endpoint, its checks and its bounds. |
-| `McpTools` | The approval tool, the view tools, SQL, held results, sessions and instances. |
+| `McpTools` | The approval tool, the view tools, SQL, held results and local sessions. |
 | `ActionTools` | The workbench's own actions as tools, from `core`'s `Actions.ALL`. |
 | `TerminalTools` | Read and type in a panel's terminal. |
 | `ViewSpecs` | Checks a view's data before it becomes a `ViewSpec`. |
 | `SqlPolicy` | Decides whether a statement only reads. |
-| `Peers`, `PeerGateway` | Presence, questions and answers among instances. |
 | `TranscriptText`, `Turns`, `Summaries` | A transcript as text; waiting for a turn's end; a card's one line. |
 | `AuditLog` | One JSON line per tool call and per approval. |
 
@@ -53,9 +52,6 @@ The tools, by family:
 | Query | `db_run_sql`, `db_describe` | `QueryPort`, read-only. |
 | Held results | `result_list`, `result_read`, `result_stats` | The results a panel holds. |
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
-| Instances | `instances_list`, `instance_ask`, `instance_reply` | `Peers`. |
-| frontear | `frontear_read` | `LabTools`, over `LabPort`: the node's watch as the frontear tab reads it. |
-| Machines | `machines` | `MachinesTools`, over `MachinesPort`: this machine and the machines paired with it ([record 189](../adr/0189-frontear-across-machines.md)); listen and pair ask the user on a card. |
 | Actions | `panel_*`, `session_*`, `server_start`, `server_stop` and more | The same actions you run by hand. |
 | Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_start`, `terminal_stop`, `terminal_interrupt` | `TerminalPort`. |
 | Pages | `page_list`, `page_snapshot`, `page_read` | `PageTools`, over `PagePort`: the HTML pages the panels render ([record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)). |
@@ -128,30 +124,6 @@ card. The exception is a `Bash` command that contains the word `rm` or `rmdir`, 
 > and some of it may try to steer it. So comando's tools default to reading and showing; changing and removing
 > need your grant or your answer.
 
-## 6. Instances
-
-`Peers` connects this comando to the others through a `PeerGateway`, an interface `app` implements over MQTT.
-It publishes this instance's presence every 2 s and keeps a list of the instances it sees.
-
-- The presence, retained on `comando/v1/local/instance/<slug>/presence`, says whether the instance hosts frontear
-  and, for each session, its name, whether it is busy and its state. It changes only when a session starts or ends a
-  turn or changes state, and is sent only then: about 1.3 KB for 20 sessions.
-- The sessions' details go retained on `comando/v1/local/instance/<slug>/sessions`, before the presence, each time
-  they change: since when each turn runs, model, effort, context, folder, branch, background tasks, and the first
-  line of the last prompt and reply. A peer reads them beside the presence; details with no presence, left by an
-  instance that died, show nothing, and its next start replaces them.
-- What a turn is doing now is not sent: it changes too often. A peer shows the session busy, without it.
-- Both carry `schema` 2 (`Peers.PRESENCE_SCHEMA`). A presence of schema 1, from an older comando, carries every
-  detail in its sessions and is read as it is; an older comando reads a schema 2 presence for the keys it has and
-  shows its sessions without details. Questions and replies stay at schema 1 (`Peers.PEER_SCHEMA`).
-
-- `instance_ask` sends a question to another instance, optionally to a named session there (`session`, sent as
-  `to`), and waits for the answer.
-- The asked instance answers in the session named, made when it is missing, else in `consult-<asker>`. A session
-  waiting on its own question is refused at once.
-- Every session is told the trust rules (record 186) through `UiInstructions.text`: main is the overseer.
-- A question delivered twice is answered once.
-
 ## 7. The audit log
 
 `AuditLog` appends one JSON line for every tool call and every approval decision. Lines go to
@@ -167,8 +139,6 @@ tool, its arguments and the outcome. Credentials in arguments are written as `**
 | Thread | Work |
 |---|---|
 | One virtual thread per request | The whole call, including a wait for your answer. |
-| `peers` | Presence, on a timer. |
-| `peer-ask`, `peer-answer` | A question sent; a question answered. |
 | `mcp-deadlines` | The 5 s limit on a request's body. |
 
 - `mcp` depends on `core` and the JDK. It reaches databases, terminals and the window through `core`'s ports.
@@ -187,7 +157,6 @@ Run them with `./gradlew :mcp:test`.
 | `SqlPolicyTest` | What counts as read-only. |
 | `ViewSpecsPlotTest`, `ViewSpecsDeliverablesTest` | Valid and invalid view data. |
 | `McpToolsAuditTest`, `AuditLogTest` | Credentials written as `***`; the folder and files are your user's alone. |
-| `PeersTest` | Instances consulting each other through a gateway in memory. |
 | `SelfAllowTest`, `PermissionRulesTest` | What a bypass session allows itself; the rule an approval saves. |
 
 ## Where next

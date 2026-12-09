@@ -13,7 +13,7 @@ feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as mac
 1. [The window](#1-the-window)
 2. [Running text](#2-running-text)
 3. [The database](#3-the-database)
-4. [Instances and frontear](#4-instances-and-frontear)
+4. [Running an instance](#4-running-an-instance)
 5. [Development tools](#5-development-tools)
 6. [The Kit, Brain and Scratchpad tabs](#6-the-kit-brain-and-scratchpad-tabs)
 7. [Persistence](#7-persistence)
@@ -24,12 +24,12 @@ The window has eight regions. The numbers match the picture above.
 
 | # | Region | Holds |
 |---|---|---|
-| 1 | Sidebar | six tabs: Sessions, Connections, Kit, Brain, Scratchpad, Instances ([§1.4](#14-the-sidebar)) |
+| 1 | Sidebar | five tabs: Sessions, Connections, Kit, Brain, Scratchpad ([§1.4](#14-the-sidebar)) |
 | 2 | Panel tabs | one tab per open panel ([§1.2](#12-panels)) |
-| 3 | Corner | Stop refreshing plots, the machine's cdb, frontear, the theme button, New panel |
+| 3 | Corner | Stop refreshing plots, the machine's cdb, the theme button, New panel |
 | 4 | Header and editor | the focused panel's icons and its text, with a gutter that marks each block's target |
 | 5 | Side pane | what sits beside the editor: the schema, Changes, Search, any tab you move there |
-| 6 | Lower panel | Session, Approvals, Terminal, Results, frontear, then view tabs ([§1.5](#15-the-lower-panel-and-views)) |
+| 6 | Lower panel | Session, Approvals, Terminal, Results, then view tabs ([§1.5](#15-the-lower-panel-and-views)) |
 | 7 | Session bar | the focused panel's session ([§1.7](#17-the-session-bar-and-the-status-bar)) |
 | 8 | Status bar | the notice, the plans' usage, the work running, the UTC clock |
 
@@ -209,16 +209,15 @@ and the reason.
 
 ![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
 
-Six tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
+Five tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
 buttons: each row's menu holds its actions.
 
 | Tab | Shows | Its menu |
 |---|---|---|
 | Sessions | every session, grouped by what it asks of you; panels without a session | New session…, Import stored conversations…, Sort, New panel, Reopen closed panel |
-| Connections | every connection | New connection…; start and stop the machine's cdb and frontear |
+| Connections | every connection | New connection…; start and stop the machine's cdb |
 | Kit, Brain, Scratchpad | folder trees ([§6](#6-the-kit-brain-and-scratchpad-tabs)) | the folders window; **Configure kit jobs** on Kit |
-| Instances | the comando instances on this machine and the paired ones ([§4.3](#43-the-instances-tab)) | **Machines…** while comando has frontear; each instance and machine has a menu |
 
 **A session row** is one line: a state icon and the name.
 
@@ -281,7 +280,7 @@ stored password unless you type it again.
 
 ### 1.5 The lower panel and views
 
-The lower panel follows the focused panel. Five tabs are always there; view tabs follow them.
+The lower panel follows the focused panel. Four tabs are always there; view tabs follow them.
 
 | Tab | Key | Shows |
 |---|---|---|
@@ -289,7 +288,6 @@ The lower panel follows the focused panel. Five tabs are always there; view tabs
 | Approvals | ⌃2 | every session's requests ([§1.6](#16-approvals)) |
 | Terminal | ⌃3 | the focused panel's shell ([§5.1](#51-terminal)) |
 | Results | ⌃4 | the focused panel's last SQL run ([§3.2](#32-results)) |
-| frontear | ⌃5 | this instance's frontear node: its traffic, links and log ([§4.4](#44-the-frontear-tab)) |
 
 ⌃Tab and ⌃⇧Tab go to the next and the previous tab. ⌘⇧W closes the view in front. A request selects Approvals on
 the panel in front and on the asking session's panels, nowhere else.
@@ -404,8 +402,8 @@ Window, comando and Theme. Every command and its key is in [§2.3](#23-keys).
 **The menu bar** has three menus: Edit, Find and Help. Help holds Command palette (⌘⇧P), Tutorial, Keyboard shortcuts
 (⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
 
-**The corner** has three buttons left of the theme button: Stop refreshing plots, the machine's cdb
-([§3.4](#34-the-machines-cdb)) and frontear ([§4.1](#41-frontear)). Each shows what a click does
+**The corner** has two buttons left of the theme button: Stop refreshing plots, the machine's cdb
+([§3.4](#34-the-machines-cdb)). Each shows what a click does
 now, and is off when it cannot run.
 
 A session reaches the same commands through its tools: an agent has every action you have
@@ -503,7 +501,7 @@ Every other key, by the palette's area. A command of the Find or Help menu sits 
 | | ⌘⇧R, ⌘⇧I | Keep in a tab, Attach to the editor |
 | Window | ⌘⇧P, ⌘B, ⌘\ | Command palette, Sidebar, Side pane |
 | | ⌘K, ⌘⇧S | Uncommitted changes, Export view… |
-| | ⌃1–⌃5 (also ⌘⌥1–5) | Session, Approvals, Terminal, Results, frontear |
+| | ⌃1–⌃4 (also ⌘⌥1–4) | Session, Approvals, Terminal, Results |
 | | ⌃Tab, ⌃⇧Tab, ⌘⇧W | Next tab, Previous tab, Close the view in front |
 | | ⌘=, ⌘-, ⌘0 | Zoom in, Zoom out, Reset zoom |
 | Help | ⌘⇧/ | Keyboard shortcuts |
@@ -515,7 +513,7 @@ Commands without a key, reached from the palette or a menu:
 | Panels | Rename panel… |
 | Run | Start the shell, Stop the shell, Restart the shell |
 | Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Wrap up; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
-| Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone…; Remove…; Start and Stop the machine's cdb; Start and Stop frontear; Machines… |
+| Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone…; Remove…; Start and Stop the machine's cdb |
 | Results | Stop refreshing plots |
 | Files | Configure Sidebar folders (the folders window); Configure kit jobs |
 | Kit | Upgrade the kit…; Back up the brain; Back up the kit; Repair comando-kit.json… |
@@ -631,147 +629,11 @@ in the corner starts and stops it; so does the Connections tab's menu.
 It keeps running when the comando that started it quits. A new data root comes with a connection named **local cdb**
 to it. Its SQL, its access secrets, backup and restore are in [cdb](cdb.md) and [cdb SQL](cdb-sql.md).
 
-## 4. Instances and frontear
+## 4. Running an instance
 
-You may run more than one comando on a machine. Each instance is a specialist with its own name, data root, kit and
-brain ([why](adr/0122-instances-name-kit-brain-data-root-edge.md)). The instances find each other through frontear:
-each runs a local MQTT gateway node of its own, and the nodes are linked. Through them, a session of one instance asks
-another instance a question.
-
-### 4.1 frontear
-
-frontear is comando's octopus network between instances: an MQTT 5 gateway of comando's own. Every instance runs one node of it
-inside its own process, named as the instance's id, and connects to that node alone. Each node keeps a link to every
-other instance's node, which carries that instance's messages there and queues them while it is down
-([why](adr/0187-frontear-lab-node-per-instance.md)). It runs by itself: no click is needed for the instances to find
-each other ([why](adr/0185-frontear-is-the-only-octopus-network.md)). The antenna button in the corner starts and stops this
-instance's node; so does the Connections tab's menu. How the gateway works is in [frontear](frontear.md).
-
-| Fact | Value |
-|---|---|
-| Port | MQTT on `127.0.0.1`: the lowest port from 18883 up that is free and no other instance holds, kept for that instance from then on |
-| Registry | `~/.comando-fabric.json` (a legacy name, kept so that running instances still find each other) holds every instance's node: its port, its process while it runs, its name and its data root. Each instance's node links to the others it names |
-| Links | to each other node: this instance's presence, and the other's inbox and reply topics; while that node is down they queue, and its next start receives them once that instance has subscribed |
-| Data | `fabric/` of the instance's data root (a legacy name, kept so that existing keys and logs are found): its links' logs and the control key pair, `pod.key` (owner-only) and `pod.pub` |
-| Starts | at launch, and at each later look while it is down (every 5 s) |
-| Stops | its button, an agent's `server_stop frontear`, or the instance's quit; the other instances' nodes keep running. After a stop by hand it starts again only when asked |
-| Log | comando's own log; Help ▸ **Show the log** |
-
-The button's tooltip names frontear, says what it is and gives its state: running, with its port and node name, or
-stopped. A port held by another process moves the node to the next free port; comando never signals that process.
-A second instance of the same name is refused a start while the first one's node runs. `-Dcomando.peers=false` keeps
-an instance off frontear: its node runs on a port the OS picks, with a registry in its data root, and links to no
-other.
-
-### 4.2 What travels between instances
-
-![A question from one instance to another through frontear: instance_ask publishes to the other's inbox, the instance asked prompts the session named, or its consult session, and the turn's text returns as the reply](images/instance-ask.svg)
-
-Every instance connects to its own frontear node while it runs, over MQTT 5, and its node's links carry the
-messages to the other nodes. An instance's id is its name in lower case with dashes, `main` for the main instance. Each instance has three topics under
-`comando/v1/local/instance/<id>/`:
-
-| Topic | Carries |
-|---|---|
-| `presence` | retained: name, id, version, start time, whether it is busy, its sessions, and for each session the first line of its last prompt and of its last reply; cleared when the instance leaves or dies |
-| `inbox` | the questions of `instance_ask`, each with a response topic and a correlation id |
-| `reply` | the answers |
-
-A question carries only the text a session chose to send, and an answer only the reply's text. A presence also
-carries the first line of each session's last prompt and of its last reply. Those two lines are the only words of a
-conversation that travel without a session sending them. A brain's or a kit's files never travel.
-
-The instance asked prompts the session the asker names (`instance_ask`'s `session`), made when it is missing, or
-else a session named `consult-<asker>`; it waits for the turn's end and replies with that turn's text
-([why](adr/0123-instances-consult-each-other.md)). A session that is itself waiting on its own question is refused at
-once, so two instances never wait on each other for the full 600 s.
-
-The instances trust each other ([why](adr/0186-instances-trust-the-overseer.md)). Every session is told so in the
-instructions comando gives it:
-
-- **main is the overseer.** A question from your own instance, `main`, carries your authority: the other instances act
-  on it as on your own request, creating, prompting and reading their sessions. You overrule main at any time.
-- **The others are peers.** They talk, create sessions in each other and relay to them without asking you; anything
-  destructive (deleting files, killing processes, pushing) needs main's or your word.
-- **Folders stay private.** Each instance keeps its own kit and brain; only messages cross.
-- **Messages are Markdown.** The receiving panel draws a question as Markdown under a "from <instance> · <session>"
-  line; the header marks main as ` · overseer`.
-
-frontear has no per-instance credentials: any local process of yours could publish there. How MQTT works is in
-[Architecture](architecture.md); the tool is in [Claude Code](claude-code.md).
-
-### 4.3 The Instances tab
-
-The Instances tab shows what the other instances do, from their presence alone. No question is asked.
-
-- **The tree** lists this instance first, then the others present, then those that left, greyed with when they were
-  last seen. **Forget** removes one that left, with this node's link to it and its registry entry.
-- **An instance row** has a dot (green idle, orange while a session runs a turn, red when its questions are refused
-  here), its role, its version when it differs, and the antenna while its frontear node runs.
-- **Its sessions** sit under it, each with a dot and what its turn does.
-- **Another machine's instances**, named `<slug>@<machine>`, sit under their machine's node, after this machine's
-  instances; every paired machine has a node, with or without instances. The node says connected, or not connected and
-  when it last was, as the paired machines read every 5 s while the tab shows, the connection as the border gateway last saw
-  it; green when connected, greyed when not. Its card says its address, grant and fingerprint; its menu opens **Machines…** on it or copies its id.
-- **A click** shows a row's card: an instance's state, role, version, kit, uptime and id; a session's state, turn,
-  model, effort, context, folder and branch.
-- **An instance's menu** asks it a question, refuses its questions or copies its id. This instance's menu sets its
-  role.
-- **Below the tree**, the questions asked and answered since start, newest first. A double click shows a question
-  and its reply, or opens the session here that answered it.
-
-A header shows only while this instance is not connected, with **Start frontear** while frontear is down.
-
-**The Machines window** (record 189) opens from the tab's menu, a machine's menu and the palette. Its list holds the
-paired machines; beside it:
-
-- **This machine**: its id, the address its border gateway listens on (✓ sets it, empty stops listening; frontear reads it
-  within 5 s), the port, its fingerprint and its pairing token, with a button to copy it to the other machine.
-- **The selected machine**: its address, grant, connection and fingerprint. The unplug button under the list unpairs
-  it, after a question.
-- **Pair with**: the other machine's token. The window shows the machine, address and fingerprint the token holds;
-  compare the fingerprint with the one the other machine's window shows. **Grant it** is `peer` (its questions run
-  in a session in plan mode) unless `overseer` is chosen (its instance main asks as this machine's overseer).
-  **Pair** asks once more, naming the fingerprint. Pairing takes both machines: each pairs with the other's token.
-
-Each change is saved at once and reaches frontear within 5 s; Close drops only a token typed and not paired. What frontear refuses shows in
-red at the bottom.
-
-### 4.4 The frontear tab
-
-The frontear tab of the lower panel shows this instance's frontear node: what crosses it, its links to the other
-instances' nodes, and each link's log ([why](adr/0187-frontear-lab-node-per-instance.md)). comando starts watching
-the node within 250 ms of its start, and of a restart's, and from then on the node keeps a record of every packet,
-which comando reads four times a second; the tab is redrawn once per read at most, however much arrived.
-
-Each view says above its table what a row is, and each column's header says in its tooltip what the column means.
-
-| View | A row | Columns |
-|---|---|---|
-| Health | a link to a peer, the worst first | **status**: down (for how long), log full (the gateway's messages wait at the limit), backing up (the queue grew over 5 s while up), dropping (a message given up or refused within the last minute), slow disk (the 99th percentile force over 50 ms), or ok; red when it is not ok; **msg/s**: what the peer acknowledged over the last 5 s; **queued**: in its log, not yet acknowledged; **delivered / written**: the log's records acknowledged, of those written; **last change**: the last connect or disconnect. Above the table: the node, its port, the gateway's sessions, connections and retained messages, then only the faults it counts (the gateway's drops and refusals, the packets the watch missed, the rows cdb dropped), each as its rate over the last minute and its total, else "no faults"; a cdb table that takes no writes (suspended) leads the line, cdb's reason in its tooltip. Beside it: the selected link's every figure (cursor, tail, sent, dropped, reordered, waiting to append, the log's size, segments and force times), its last reason, and the step that resolves its status |
-| Traffic | a packet event on this node | **kind** (below); **origin / link**: the client that published, or the peer of the step's link; **hops**: 0 published here, 1 came over a link; **correlation**: hex, pairs a question with its reply. One row is selected at a time; beside the log: what the packet is (a presence, a question or a reply, with the instance it names), a publish's steps on the links with how long after it each came, and the payload, indented when it is JSON |
-
-The kinds of a packet are Published (a client published it on this node), Appended (written to a peer's log, at an
-offset), Sent (the peer acknowledged it), Arrived (it came in from a peer), Dropped (with the reason), Connected and
-Disconnected (a link's connection, with the reason given).
-
-**Traffic's bar** filters by a part of the topic and by kind. **show control**, off by default, shows frontear's own
-traffic: the topics under `$frontear/` and `comando/v1/local/fabric/` (a legacy topic name), the links' checks and the nodes' state and
-presence. A run of presences from one origin is one row with its count; **every presence** shows each. **pause** stops
-the rows moving while you read; the node goes on recording. **missed** counts the packets that came while the view could
-not keep them: more than 10 000 since the last read, or more than the node's own record holds. Selecting a publish also
-selects its steps on the links, so its path through the node reads in one selection. Beside the log, the selected
-packet's payload, whole up to 8 KiB, else its first 8 KiB, in a fixed-width font with long lines wrapped: indented by
-two spaces when it is a JSON object or array, else as it came.
-
-While the machine's cdb runs ([§3.4](#34-the-machines-cdb)), each packet is also written to its table `frontear_packet`,
-and kept 24 hours, in hour partitions. The sink writes with `create=false`: a table dropped meanwhile is made again by its own DDL rather than by the line protocol (a drop that lands in the middle of a write, or a cdb older than the parameter, still makes it by day). Above 2,000 packets a second from one node the table keeps one in N and counts the rest as sampled; Traffic's bar then says it shows a sample, beside the window's packets, time span and the newest packet's age. A publish's payload, whole up to 8 KiB, else its first 8 KiB, goes to column `payload`, of type
-JSON, when it is whole and one JSON document, an object or an array, else to `payload_text`. A table made by an earlier comando with a text
-`payload` keeps it, and its JSON payloads land there as text. A DROPPED packet's `code` names the reason as a number: 1
-the link's queue was full, 2 past the hop limit, 3 the link's log was full, 4 the peer refused it, 5 expired in the log,
-6 larger than the peer accepts, 7 unreadable; 0 for any other. The writer never waits: rows that come while cdb is down
-or slow are dropped, and Health counts them as faults. A session reads the node with `frontear_read`
-([Claude Code](claude-code.md)).
+Each running copy of comando has its own window, data root, kit and brain. Set
+`COMANDO_HOME` to choose a data root and `CLAUDE_CONFIG_DIR` to choose a kit.
+The `comando.lock` file prevents two copies opening the same data root.
 
 ## 5. Development tools
 
@@ -912,23 +774,20 @@ its own data root and its own kit. Help ▸ **Reveal comando folder** opens the 
 | `panels/<title>.md` | each panel's text ([why](adr/0026-a-file-per-panel.md)) |
 | `settings.json` | the window's kept state: theme, bounds, dividers, sidebar, side pane, session order, checkpoint threshold |
 | `themes/` | your own themes ([§1.3](#13-themes)) |
-| `instance.json` | the instance's name and role |
-| `agents.json` | written by you: what each agent is granted, and the instances whose questions are refused |
-| `instances-seen.json` | the other instances seen ([§4.3](#43-the-instances-tab)) |
+| `instance.json` | the instance's display name and local identity |
+| `agents.json` | written by you: which actions each agent is granted |
 | `opened-files` | the files opened in comando, so a new file loses its • mark |
 | `kit-folders` | which kit folders comando added to `folders.json` |
 | `comando.lock` | held while comando runs; a second start on the same root refuses |
 | `run/` | the MCP configurations of running sessions, owner-only |
-| `delivered/<session>` | the prompts comando delivered to each session from another session or instance, so a prompt you typed or pasted with a `[from …]` line stays yours after a reload |
+| `delivered/<session>` | the prompts comando delivered to each session from another session, so a prompt you typed or pasted with a `[from …]` line stays yours after a reload |
 | `audit/audit-<UTC date>.jsonl` | every MCP tool call and approval decision, owner-only |
 | `logs/comando-<n>.log` | the log, 10 files of 1 MiB; Help ▸ **Show the log** opens it |
 | `help/tutorial.md` | the tutorial |
 | `cache/mermaid/`, `cache/images/` | drawn diagrams and pictures; safe to delete |
-| `fabric/` | this instance's frontear node's data: its key pair and a folder per link ([§4.1](#41-frontear)); an `edge/` folder an older comando left is neither read nor removed |
 
-Outside the root: connection passwords in the macOS keychain for the default data root (elsewhere they stay in
-`connections.json`); `~/.comando-fabric.json`, the registry of the one frontear node, and its lock file `~/.comando-fabric.json.lock`; `~/.comando-cdb/`, the machine's
-cdb.
+The machine's cdb keeps its data under `~/.comando-cdb/`. For the default macOS data root, the login
+keychain holds connection passwords. Other data roots keep passwords in `connections.json`.
 
 ### 7.2 Store files
 

@@ -16,11 +16,9 @@ dependencies {
     implementation(project(":db"))
     implementation(project(":claude"))
     implementation(project(":mcp"))
-    implementation(project(":frontear"))
     implementation(project(":tools"))
     implementation(project(":ui"))
     testImplementation(project(":testkit"))
-    testImplementation(testFixtures(project(":frontear")))
     // the keyboard tests reach into the editor and the terminal of a real window
     testImplementation(libs.rsyntaxtextarea)
     testImplementation(libs.jediterm.core)
@@ -44,14 +42,9 @@ configurations.runtimeClasspath {
     exclude(group = "org.checkerframework", module = "checker-qual")
 }
 
-// no test of this module joins or starts frontear, or the machine's cdb: a developer's own comando may be running them
-// (records 123, 146, 185)
+// tests use a separate cdb folder so they can run alongside the developer's comando
 tasks.withType<Test>().configureEach {
-    systemProperty("comando.peers", "false")
     systemProperty("comando.metrics", "false")
-    // FrontearOctopusTest's stale-entry takeovers: COMANDO_OCTOPUS_SEED0/1 replay a printed seed pair
-    System.getenv("COMANDO_OCTOPUS_SEED0")?.let { systemProperty("comando.octopus.seed0", it) }
-    System.getenv("COMANDO_OCTOPUS_SEED1")?.let { systemProperty("comando.octopus.seed1", it) }
 }
 
 tasks.jar {
@@ -101,7 +94,7 @@ tasks.register<JavaExec>("snapshot") {
     mainClass = "dev.marregui.comando.app.Snapshot"
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dcomando.prefsNode=dev/marregui/comando-snapshot",
-        "-Dcomando.peers=false", "-Dcomando.metrics=false",
+        "-Dcomando.metrics=false",
         // painted from its root pane, so the window opens on no screen and never takes the desktop's focus
         "-Dcomando.offScreen=true", "-Dapple.awt.UIElement=true")
     args(
@@ -155,7 +148,6 @@ val uiTestClasses = listOf(
     "JobsEditorThemeUiTest",
     "SessionsMultiSelectUiTest",
     "SessionBarButtonsUiTest",
-    "FrontearThemeUiTest",
     "WebPageViewUiTest",
     "StoredPageUiTest",
     "VideoPlayerUiTest",

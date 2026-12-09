@@ -57,8 +57,7 @@ class MenusTest {
         assertThat(Menus.folderTab(SessionsSidebar.KIT)).containsExactly("files.settings", "files.jobs");
         assertThat(Menus.folderTab(SessionsSidebar.BRAIN)).containsExactly("files.settings");
         assertThat(Menus.folderTab(SessionsSidebar.SCRATCHPAD)).containsExactly("files.settings");
-        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
-            SessionsSidebar.INSTANCES}) {
+        for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS}) {
             assertThat(Menus.folderTab(tab)).as("tab " + tab).isEmpty();
         }
     }
@@ -83,39 +82,17 @@ class MenusTest {
                 .as("one separator between the palette and the help").isEqualTo(1);
     }
 
-    /// [Menus#corner] groups plot, server and frontear buttons, frontear's after the server's, and leaves the server
-    /// or the frontear group out when comando has none; the shell has no button, its commands are in the palette's
-    /// Run area;
-    /// [Menus#toggles] lists the same pairs for the Connections tab's menu.
+    /// The corner groups plot and cdb buttons. The Connections tab's menu lists the same cdb actions.
     @Test
-    void theCornerHoldsThePlotsTheServerAndFrontearOnlyWhenThereAreSomeAndNoShellButton() {
-        assertThat(Menus.corner(true, true).stream().flatMap(List::stream)).as("no shell button (record 114, amended)")
-                .doesNotContain("terminal.start", "terminal.stop", "terminal.restart");
-        assertThat(Menus.areas()).as("the shell's commands stay in the palette")
-                .containsEntry("terminal.start", "Run").containsEntry("terminal.stop", "Run").containsEntry("terminal.restart", "Run");
-        assertThat(Menus.corner(true, true)).containsExactly(List.of("run.plotStop"),
-                List.of("server.start", "server.stop"), List.of("frontear.start", "frontear.stop"));
-        assertThat(Menus.corner(false, false)).as("no embedded server or frontear, no button for them")
-                .containsExactly(List.of("run.plotStop"));
-        assertThat(Menus.corner(true, false)).as("no frontear, no button for it")
-                .containsExactly(List.of("run.plotStop"), List.of("server.start", "server.stop"));
-        assertThat(Menus.corner(false, true)).as("no embedded server, frontear's button alone")
-                .containsExactly(List.of("run.plotStop"), List.of("frontear.start", "frontear.stop"));
-        assertThat(Menus.toggles(true, true)).containsExactly("server.start", "server.stop", "frontear.start",
-                "frontear.stop");
-        assertThat(Menus.toggles(false, false)).isEmpty();
-        assertThat(Menus.areas()).containsEntry("frontear.start", "Connection")
-                .containsEntry("frontear.stop", "Connection");
-    }
-
-    /// [Menus#instancesTab]: the Instances tab's menu gains the Machines window (record 189) when comando has frontear,
-    /// nothing without; in the palette it is a Connection command, with an icon.
-    @Test
-    void theInstancesTabGainsTheMachinesWindowOnlyWithFrontear() {
-        assertThat(Menus.instancesTab(true)).containsExactly("frontear.machines");
-        assertThat(Menus.instancesTab(false)).isEmpty();
-        assertThat(Menus.areas()).containsEntry("frontear.machines", "Connection");
-        assertThat(Menus.icon("frontear.machines")).isEqualTo("connection");
+    void theCornerHoldsThePlotsAndCdbWhenAvailable() {
+        assertThat(Menus.corner(true)).containsExactly(List.of("run.plotStop"), List.of("server.start", "server.stop"));
+        assertThat(Menus.corner(false)).containsExactly(List.of("run.plotStop"));
+        assertThat(Menus.toggles(true)).containsExactly("server.start", "server.stop");
+        assertThat(Menus.toggles(false)).isEmpty();
+        assertThat(Menus.areas()).containsEntry("server.start", "Connection")
+                .containsEntry("server.stop", "Connection");
+        assertThat(Menus.areas()).containsEntry("terminal.start", "Run").containsEntry("terminal.stop", "Run")
+                .containsEntry("terminal.restart", "Run");
     }
 
     /// Every placed id has an icon whose SVG is a resource and a non-blank tooltip of at most 80 characters, the bar's
@@ -123,7 +100,7 @@ class MenusTest {
     @Test
     void everyItemAndButtonHasAnIconThatExistsAndATooltip() {
         final List<String> placed = new ArrayList<>(ids(Menus.bar()));
-        Menus.corner(true, true).forEach(placed::addAll);
+        Menus.corner(true).forEach(placed::addAll);
         for (final String id : placed) {
             assertThat(Menus.icon(id)).as(id + " has an icon").isNotNull();
             assertThat(MenusTest.class.getResource("/icons/" + Menus.icon(id) + ".svg")).as(id + "'s icon is a resource").isNotNull();
@@ -146,7 +123,7 @@ class MenusTest {
         assertThat(new HashSet<>(placed)).hasSameSizeAs(placed);
         assertThat(Menus.areas().keySet()).doesNotContainAnyElementsOf(placed);
         assertThat(Menus.areas()).as("the corner's commands are in no menu: each has its area")
-                .containsKeys(Menus.corner(true, true).stream().flatMap(List::stream).toArray(String[]::new));
+                .containsKeys(Menus.corner(true).stream().flatMap(List::stream).toArray(String[]::new));
         assertThat(Menus.areas()).containsEntry("run", "Run").containsEntry("session.model.opus", "Session ▸ Model")
                 .containsEntry("panel.9", "Panels").containsEntry("theme.slate_silver", "Theme").containsEntry("view.results.alt", "Window").doesNotContainKey("view.lastPrompt");
         assertThat(Menus.areas()).as("the session bar's and the session menu's acts, in the palette too")

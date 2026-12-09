@@ -28,7 +28,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -63,9 +62,7 @@ import dev.marregui.comando.core.model.LinearTickets;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.model.SessionSpec;
-import dev.marregui.comando.core.port.InstancesPort;
 import dev.marregui.comando.core.port.IntentSink;
-import dev.marregui.comando.core.port.MachinesPort;
 import dev.marregui.comando.core.resource.ConnectionKind;
 import dev.marregui.comando.core.resource.SessionKind;
 import dev.marregui.comando.core.state.AppState;
@@ -92,10 +89,10 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 
 /**
- * The left column, six tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
+ * The left column, five tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
  * the rest in its card and its menu; under them, the panels of comando's own that belong to no session:
  * {@link PanelsWithoutSession}), Connections, Kit, Brain and Scratchpad (the folders the user chose, as trees, each
- * tab the folders its {@link FilesShelf} holds: {@link FilesTab}; record 152) and Instances ({@link InstancesTab}).
+ * tab the folders its {@link FilesShelf} holds: {@link FilesTab}; record 152).
  * No tab has a bar of buttons: a tab's menu adds (and, for sessions, imports and sorts), and a row's menu edits,
  * clones and removes, through the same {@link ResourceActions}.
  * Double-click on a session opens it in a panel ({@link Intent.OpenSession}); on a connection, binds it to the focused
@@ -142,10 +139,6 @@ public final class SessionsSidebar {
         /** As {@link #openFile}, showing the file's text to edit rather than rendered. */
         default void editFile(final Path file) {
             openFile(file);
-        }
-
-        /** The Machines window (record 189), machine {@code select} selected when not empty. */
-        default void machines(final String select) {
         }
     }
 
@@ -263,12 +256,8 @@ public final class SessionsSidebar {
     public static final int KIT = 2;
     public static final int BRAIN = 3;
     public static final int SCRATCHPAD = 4;
-    public static final int INSTANCES = 5;
 
     private final ResourceActions<SessionState> sessionActions;
-    /** The Instances tab (record 124) and what it acts through, set by the window once it has it. */
-    private final InstancesTab instances;
-    private volatile InstancesPort instancesPort = InstancesPort.NONE;
     private final ResourceActions<ConnectionState> connectionActions;
     private final PanelsWithoutSession loosePanels;
     /** The panels' texts, which a session's menu has the session rewrite. */
@@ -525,7 +514,6 @@ public final class SessionsSidebar {
         }
         folderTabs = List.copyOf(made);
         files = folderTabs.get(FilesShelf.KIT.ordinal());
-        instances = new InstancesTab(intents, () -> instancesPort, () -> cards);
         sessionActions = new ResourceActions<>(sessions,
                 ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop", () -> state),
                 dialogs.sessions(), name -> intents.dispatch(new Intent.RemoveSession(name)), questions);
@@ -546,8 +534,6 @@ public final class SessionsSidebar {
         for (final FilesShelf shelf : FilesShelf.values()) {
             tabs.add(shelf.title(), shelf.icon(), shelf.tip(), section(folderTabs.get(shelf.ordinal()).component()));
         }
-        tabs.add("Instances", "instances", "the comando instances on frontear and the questions between them",
-                instances.component());
         tabs.trailing(ToolButton.of("more", KeyText.of("Hide the sidebar (⌘B)"), toggle));
         tabs.onMenu((tab, e) -> tabMenu(tab).show(e.getComponent(), e.getX(), e.getY()));
         rail = new JPanel(new BorderLayout());
@@ -564,7 +550,6 @@ public final class SessionsSidebar {
         for (final FilesShelf shelf : FilesShelf.values()) {
             railTabs.add(new String[] {shelf.title(), shelf.icon()});
         }
-        railTabs.add(new String[] {"Instances", "instances"});
         for (int i = 0; i < railTabs.size(); i++) {
             final int tab = i;
             railButtons.add(Box.createVerticalStrut(Theme.SPACE_XS));
@@ -597,8 +582,7 @@ public final class SessionsSidebar {
     }
 
     /**
-     * The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT}, {@link #BRAIN}, {@link #SCRATCHPAD}
-     * or {@link #INSTANCES}.
+     * The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT}, {@link #BRAIN} or {@link #SCRATCHPAD}.
      */
     public int selectedTab() {
         return tabs.selectedIndex();
@@ -749,7 +733,6 @@ public final class SessionsSidebar {
         loosePanels.render(s);
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
-        instances.render(s);
     }
 
     /** Once a second: a session whose reading turn never came moves to To read with no state change to say so. */
@@ -762,40 +745,6 @@ public final class SessionsSidebar {
     /** What a double click on a To read row asks for besides the open: {@code report} shows that session's report. */
     public void onReport(final Consumer<String> report) {
         onReport = report;
-    }
-
-    /**
-     * What the Instances tab acts through: the other instances ({@code port}) and frontear's toggle, which it offers
-     * to start while frontear is down.
-     */
-    public void instances(
-            final InstancesPort port,
-            final BooleanSupplier octopusRunning,
-            final BooleanSupplier octopusBusy,
-            final Runnable startOctopus
-    ) {
-        instancesPort = port == null ? InstancesPort.NONE : port;
-        instances.octopus(new InstancesTab.Octopus() {
-            @Override
-            public boolean running() {
-                return octopusRunning.getAsBoolean();
-            }
-
-            @Override
-            public boolean busy() {
-                return octopusBusy.getAsBoolean();
-            }
-
-            @Override
-            public void start() {
-                startOctopus.run();
-            }
-        });
-    }
-
-    /** What the Instances tab's machine nodes read (record 189); their menu opens the Machines window. */
-    public void machines(final MachinesPort port) {
-        instances.machines(port, dialogs::machines);
     }
 
     private static final String SORT_TIP = "Sort: running first, then by name";

@@ -10,9 +10,6 @@ import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,18 +54,15 @@ import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
-import dev.marregui.comando.core.port.InstancesPort;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Attention;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.state.ConnectionState;
-import dev.marregui.comando.core.state.InstancesState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.ViewSpec;
-import dev.marregui.comando.testkit.States;
 import dev.marregui.comando.ui.PanelTexts;
 import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.format.Versions;
@@ -77,7 +71,6 @@ import dev.marregui.comando.ui.kit.resource.ResourceActions;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 /// [SessionsSidebar] and its rows ([SessionRow], [ConnectionRow]): six tabs: sessions, connections, the
 /// kit, the brain, the scratchpad and instances.
@@ -114,17 +107,17 @@ class SessionsSidebarTest {
         UIManager.setLookAndFeel(previous);
     }
 
-    /// The Sessions, Connections, Kit, Brain, Scratchpad and Instances tabs sit in one row as icons named by
+    /// The Sessions, Connections, Kit, Brain and Scratchpad tabs sit in one row as icons named by
     /// tooltip, packed under 280 px, with no Panels tab; the hide button is on every tab, hiding leaves a 16–40 px
     /// rail whose buttons show the sidebar, at a given tab for the per-tab ones.
     @Test
-    void theColumnIsSixTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
+    void theColumnIsFiveTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
         final AtomicInteger toggles = new AtomicInteger();
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
         }, NO_DIALOGS, toggles::incrementAndGet));
         final SessionsSidebar sidebar = s[0];
-        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain", "Scratchpad", "Instances");
+        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain", "Scratchpad");
         final Map<String, Rectangle> at = new HashMap<>();
         final Map<String, String> text = new HashMap<>();
         SwingUtilities.invokeAndWait(() -> {
@@ -148,8 +141,7 @@ class SessionsSidebarTest {
         assertThat(header(sidebar, "Brain").getIcon()).as("the Brain tab's mark").isSameAs(Icons.get("files-brain"));
         assertThat(header(sidebar, "Scratchpad").getIcon()).as("the Scratchpad tab's mark")
                 .isSameAs(Icons.get("files-scratchpad"));
-        assertThat(header(sidebar, "Instances").getIcon()).as("the Instances tab's mark").isSameAs(Icons.get("instances"));
-        assertThat(at.get("Instances").x + at.get("Instances").width).as("packed: six icons in a narrow sidebar")
+        assertThat(at.get("Scratchpad").x + at.get("Scratchpad").width).as("five icons in a narrow sidebar")
                 .isLessThan(280);
         for (final String t : order) {
             final JToggleButton h = header(sidebar, t);
@@ -160,7 +152,7 @@ class SessionsSidebarTest {
         assertThat(search(sidebar.component(), JToggleButton.class, b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Panels tab: a session and its panel are one row (record 91)").isNull();
         for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.INSTANCES}) {
+                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(sidebar.selectedTab()).isEqualTo(tab);
             assertThat(header(sidebar, order.get(tab)).isSelected()).as("tab " + tab + " is " + order.get(tab))
@@ -174,7 +166,7 @@ class SessionsSidebarTest {
         assertThat(sidebar.isShown()).isTrue();
         assertThat(shows(show, sidebar.component())).as("no rail beside the tabs").isFalse();
         for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD, SessionsSidebar.INSTANCES}) {
+                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(shows(hide, sidebar.component())).as("the hide button on every tab").isTrue();
         }
@@ -1662,7 +1654,7 @@ class SessionsSidebarTest {
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.SCRATCHPAD)).isEqualTo(SessionsSidebar.SCRATCHPAD);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.KIT)).isEqualTo(SessionsSidebar.KIT);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.SESSIONS)).isEqualTo(SessionsSidebar.KIT);
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.INSTANCES)).isEqualTo(SessionsSidebar.KIT);
+        assertThat(SessionsSidebar.folderTab(SessionsSidebar.CONNECTIONS)).isEqualTo(SessionsSidebar.KIT);
     }
 
     /// A file shown from elsewhere brings to the front the folder tab whose folder holds it most closely: a scratchpad
@@ -1694,188 +1686,6 @@ class SessionsSidebarTest {
         }
         assertThat(shown.values()).containsExactly(SessionsSidebar.SCRATCHPAD, SessionsSidebar.BRAIN,
                 SessionsSidebar.KIT, SessionsSidebar.KIT);
-    }
-
-    /// The Instances tab's header, which says why no instance shows, never widens the sidebar: the sidebar's minimum
-    /// width, the widest of its tabs', bounds the window's divider, and a label's minimum is its whole text; the row of
-    /// seven tab icons (record 152) is the widest, under 280 px.
-    @Test
-    void theInstancesHeaderDoesNotWidenTheSidebarsMinimum() throws Exception {
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
-            }, NO_DIALOGS, () -> {
-            });
-            s[0].instances(InstancesPort.NONE, () -> false, () -> false, () -> {
-            });
-            s[0].render(States.twoPanels());
-            s[0].component().setSize(420, 500);
-            layout(s[0].component());
-        });
-        final int[] min = new int[1];
-        SwingUtilities.invokeAndWait(() -> min[0] = s[0].component().getMinimumSize().width);
-        assertThat(min[0]).as("frontear is down: the header shows its longest text").isLessThan(280);
-    }
-
-    /// The Instances tab lists this instance, the others present and one that left, with their sessions; a click on a
-    /// row shows its card (an instance's facts, a session's state and last exchange) and a double click does nothing;
-    /// an instance's menu asks and refuses, one that left is forgotten, this instance's sets its role, a session's has
-    /// none; a question asked opens its reply in a side view, a question answered opens the session that answered it
-    /// here; the questions list shows the newest first.
-    @Test
-    void theInstancesTabShowsWhatEachInstanceDoesAndActsThroughItsPort() throws Exception {
-        final List<Intent> intents = new CopyOnWriteArrayList<>();
-        final List<String> acts = new CopyOnWriteArrayList<>();
-        final InstancesPort port = new InstancesPort() {
-            @Override
-            public void ask(final String instance, final String text) {
-                acts.add("ask " + instance + " " + text);
-            }
-
-            @Override
-            public void deny(final String instance, final boolean denied) {
-                acts.add("deny " + instance + " " + denied);
-            }
-
-            @Override
-            public void forget(final String instance) {
-                acts.add("forget " + instance);
-            }
-
-            @Override
-            public void role(final String role) {
-                acts.add("role " + role);
-            }
-        };
-        final List<String> shownCards = new CopyOnWriteArrayList<>();
-        final SessionsSidebar.Cards cards = new SessionsSidebar.Cards() {
-            @Override
-            public void show(final String session, final JComponent over, final Rectangle row) {
-            }
-
-            @Override
-            public void showFacts(final String key, final String title, final List<Map.Entry<String, String>> facts, final String heading, final String text, final JComponent over,
-                                  final Rectangle row, final int beside) {
-                shownCards.add(key + " " + title);
-            }
-
-            @Override
-            public void left() {
-                shownCards.add("left");
-            }
-        };
-        final long now = Instant.parse("2026-10-30T10:00:00Z").toEpochMilli();
-        final ZoneId utc = ZoneOffset.UTC;
-        final InstancesState.Instance me = new InstancesState.Instance("main", "comando", "2.0.0", "", "a710bbf", false, "2026-10-30T07:00:00Z",
-                List.of(new InstancesState.Member("work", true)), true, true, 0L);
-        final InstancesState.Member consult = new InstancesState.Member("consult-main", true, "OPEN", "running Bash", now - 125_000, "opus", "high", 42,
-                "~/work", "main", List.of("gradle check"), "what is X?", "X is a gateway.");
-        final InstancesState.Instance expert = new InstancesState.Instance("comando-expert", "Comando Expert", "1.9.0", "comando specialist",
-                "17be4f5", true, "2026-10-30T07:30:00Z", List.of(consult));
-        final InstancesState.Instance gone = new InstancesState.Instance("b", "comando · b", "2.0.0", "", "eb16ce5", false, "2026-10-29T07:30:00Z",
-                List.of(), false, false, now - 3_600_000);
-        final InstancesState.Consult asked = new InstancesState.Consult("1", InstancesState.Direction.ASKED, "comando-expert", "Comando Expert", "",
-                "what is X?", InstancesState.Status.OK, 1_000, 3_000, "X is a gateway.");
-        final InstancesState.Consult answered = new InstancesState.Consult("2", InstancesState.Direction.ANSWERED, "comando-expert", "Comando Expert",
-                "consult-comando-expert", "and Y?", InstancesState.Status.WAITING, 2_000, 0, "");
-        final AppState s = States.twoPanels().withSessions(List.of(SessionState.closed(SessionSpec.fresh("consult-comando-expert", "/tmp"))))
-                .withInstances(new InstancesState(true, me, List.of(expert, gone), List.of(asked, answered), List.of()));
-        final InstancesTab[] t = new InstancesTab[1];
-        SwingUtilities.invokeAndWait(() -> {
-            t[0] = new InstancesTab(intents::add, () -> port, () -> cards);
-            t[0].render(s);
-        });
-        final InstancesTab tab = t[0];
-
-        final JTree tree = find(tab.component(), JTree.class, x -> true);
-        final Object root = tree.getModel().getRoot();
-        assertThat(tree.getModel().getChildCount(root)).as("this instance, the other, the one that left").isEqualTo(3);
-        final Object other = tree.getModel().getChild(root, 1);
-        assertThat(tree.getModel().getChildCount(other)).as("its sessions under it").isEqualTo(1);
-        assertThat(InstancesTab.line(me, true, "2.0.0", now, utc)).isEqualTo("comando (this one)");
-        assertThat(InstancesTab.line(expert, false, "2.0.0", now, utc)).as("its role, and its version as it differs")
-                .isEqualTo("Comando Expert · comando specialist · comando 1.9.0");
-        assertThat(InstancesTab.line(gone, false, "2.0.0", now, utc)).as("when it was last seen").isEqualTo("comando · b · left 09:00");
-        assertThat(InstancesTab.line(consult)).as("what its turn is doing").isEqualTo("consult-main · running Bash");
-        assertThat(InstancesTab.line(asked, 5_000)).isEqualTo("→ Comando Expert · you · answered · 2 s — what is X?");
-
-        final InstancesTab.Card mine = InstancesTab.cardOf(new InstancesTab.Row(me, null, true), "2.0.0", false, now, utc);
-        assertThat(mine.title()).isEqualTo("comando (this one)");
-        assertThat(mine.facts()).extracting(Map.Entry::getKey).as("the same facts as another's")
-                .containsExactly("State", "comando", "Kit", "Up", "Host", "Id");
-        assertThat(mine.facts().getFirst().getValue()).isEqualTo("busy: 1 of 1 session running a turn");
-        final InstancesTab.Card theirs = InstancesTab.cardOf(new InstancesTab.Row(expert, null, false), "2.0.0", true, now, utc);
-        assertThat(theirs.facts()).contains(Map.entry("Role", "comando specialist"), Map.entry("comando", "1.9.0 · this one runs 2.0.0"),
-                Map.entry("Kit", "17be4f5"), Map.entry("Questions", "refused here"));
-        assertThat(InstancesTab.cardOf(new InstancesTab.Row(gone, null, false), "2.0.0", false, now, utc).facts().getFirst())
-                .isEqualTo(Map.entry("State", "left; last seen 09:00"));
-        final InstancesTab.Card session = InstancesTab.cardOf(new InstancesTab.Row(expert, consult, false), "2.0.0", false, now, utc);
-        assertThat(session.facts()).containsExactly(Map.entry("State", "busy: running Bash · 2 min"), Map.entry("Model", "opus · effort high"),
-                Map.entry("Context", "42% used"), Map.entry("Folder", "~/work · main"), Map.entry("Background", "gradle check"),
-                Map.entry("Instance", "Comando Expert"));
-        final InstancesState.Member stopped = new InstancesState.Member("old", false, "CLOSED", "", 0L, "", "", -1, "", "", List.of(), "", "");
-        final InstancesState.Member failed = new InstancesState.Member("bad", false, "FAILED", "", 0L, "", "", -1, "", "", List.of(), "", "");
-        final InstancesState.Member idle = new InstancesState.Member("idle", false, "OPEN", "", 0L, "", "", -1, "", "", List.of(), "", "");
-        assertThat(List.of(InstancesTab.dot(consult), InstancesTab.dot(idle), InstancesTab.dot(stopped), InstancesTab.dot(failed)))
-                .as("busy, idle, stopped, failed: as the Sessions tab colours them")
-                .containsExactly(Theme.CLAUDE, Theme.OK, Theme.MUTED, Theme.DANGER);
-        assertThat(session.text()).isEqualTo("Asked: what is X?\n\nSaid: X is a gateway.");
-
-        SwingUtilities.invokeAndWait(() -> {
-            tree.setSize(400, 400);
-            tree.doLayout();
-            final Rectangle row = tree.getRowBounds(1);
-            for (int clicks = 1; clicks <= 2; clicks++) {
-                tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, 0, 0, row.x + 5, row.y + 2, clicks, false, MouseEvent.BUTTON1));
-            }
-        });
-        assertThat(shownCards).as("a click shows the card; a double click adds nothing").containsExactly("instance:comando-expert Comando Expert");
-        assertThat(acts).as("a double click asks nothing").isEmpty();
-
-        final List<String> items = new ArrayList<>();
-        final List<String> own = new ArrayList<>();
-        final List<String> left = new ArrayList<>();
-        final List<String> sessionItems = new ArrayList<>();
-        SwingUtilities.invokeAndWait(() -> {
-            final JPopupMenu menu = tab.menuFor(new InstancesTab.Row(expert, null, false));
-            for (final Component c : menu.getComponents()) {
-                items.add(c instanceof JMenuItem m ? m.getText() : "—");
-            }
-            ((JMenuItem) menu.getComponent(1)).doClick();
-            for (final Component c : tab.menuFor(new InstancesTab.Row(me, null, true)).getComponents()) {
-                own.add(c instanceof JMenuItem m ? m.getText() : "—");
-            }
-            final JPopupMenu goneMenu = tab.menuFor(new InstancesTab.Row(gone, null, false));
-            for (final Component c : goneMenu.getComponents()) {
-                left.add(c instanceof JMenuItem m ? m.getText() : "—");
-            }
-            ((JMenuItem) goneMenu.getComponent(0)).doClick();
-            for (final Component c : tab.menuFor(new InstancesTab.Row(expert, consult, false)).getComponents()) {
-                sessionItems.add(c instanceof JMenuItem m ? m.getText() : "—");
-            }
-        });
-        assertThat(items).containsExactly("Ask Comando Expert…", "Refuse questions from Comando Expert", "—",
-                "Copy the instance id (comando-expert)");
-        assertThat(own).containsExactly("Set the role…", "—", "Copy the instance id (main)");
-        assertThat(left).containsExactly("Forget comando · b", "—", "Copy the instance id (b)");
-        assertThat(sessionItems).as("a session's row has no menu").isEmpty();
-        await("the refusal and the forgetting, each written on its own errand").atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertThat(acts).containsExactlyInAnyOrder("deny comando-expert true", "forget b"));
-
-        @SuppressWarnings("unchecked")
-        final JList<InstancesState.Consult> list = find(tab.component(), JList.class, x -> true);
-        assertThat(list.getModel().getElementAt(0)).as("newest first").isEqualTo(answered);
-        SwingUtilities.invokeAndWait(() -> {
-            tab.open(asked);
-            tab.open(answered);
-        });
-        assertThat(intents).filteredOn(Intent.ShowView.class::isInstance).singleElement().satisfies(i -> {
-            final Intent.ShowView v = (Intent.ShowView) i;
-            assertThat(v.title()).isEqualTo("Question to Comando Expert");
-            assertThat(((ViewSpec.Markdown) v.spec()).markdown()).contains("what is X?", "X is a gateway.");
-        });
-        assertThat(intents).filteredOn(Intent.OpenSession.class::isInstance).extracting(i -> ((Intent.OpenSession) i).session())
-                .containsExactly("consult-comando-expert");
     }
 
     private static AbstractButton button(final Component root, final String name) {

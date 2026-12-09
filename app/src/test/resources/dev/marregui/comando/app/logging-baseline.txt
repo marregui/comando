@@ -3,7 +3,6 @@
 # leaves this file in the same change; a new site is fixed, not added here.
 app/src/main/java/dev/marregui/comando/app/Logging.java:shape:"uncaught in thread " + t.getName()
 app/src/main/java/dev/marregui/comando/app/MachineCdb.java:shape:"cdb did not stop within " + STOP_WAIT.toSeconds() + " s; killing it [pid=" + h.pid() + ']'
-app/src/main/java/dev/marregui/comando/app/Machines.java:shape:"machine named " + UNNAMED + ": the host's name does not read [cause=" + e.getMessage() + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain did not answer within " + TIMEOUT_SECONDS + " s [command=" + cmd.get(1) + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain did not delete the password of " + name + " [exit=" + r.exit() + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain refused the password of " + name + " [exit=" + r.exit() + ']'
@@ -14,9 +13,6 @@ core/src/main/java/dev/marregui/comando/core/loop/StateLoop.java:shape:"the redu
 core/src/main/java/dev/marregui/comando/core/loop/StateLoop.java:shape:"the reducer was busy for " + stall.millis() + " ms [part=" + stall.part() + ']'
 core/src/main/java/dev/marregui/comando/core/loop/Watchdog.java:shape:what + " again [" + context + ", times=" + times + ", last=" + last + ']'
 core/src/main/java/dev/marregui/comando/core/loop/Watchdog.java:shape:what + "; repeats are counted [" + context + ']'
-frontear/src/main/java/dev/marregui/comando/frontear/alexander/ControlPlane.java:shape:"cannot publish control " + what + " [node=" + node + ", topic=" + message.topic() + ']'
-frontear/src/main/java/dev/marregui/comando/frontear/gateway/Gateway.java:shape:what + "; repeats are counted [" + context + ", times=" + times + ", last=" + cause + ']'
-mcp/src/main/java/dev/marregui/comando/mcp/Peers.java:shape:"a question from another machine, dropped: " + why + " [origin=" + origin + ", from=" + from + ", topic=" + m.topic() + ", responseTopic=" + m.responseTopic() + ']'
 ui/src/main/java/dev/marregui/comando/ui/kit/text/MermaidDiagrams.java:shape:"Mermaid diagram not drawn [key=" + key + "]: " + failed
 ui/src/main/java/dev/marregui/comando/ui/kit/text/MermaidDiagrams.java:shape:"Mermaid diagram not shown [key=" + key + "]: " + why
 ui/src/main/java/dev/marregui/comando/ui/shell/ComandoUi.java:shape:"the EDT has not answered [millis=" + stall.millis() + ", " + fields(stall) + "]:\n" + stall.stack()

@@ -9,7 +9,7 @@ import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 
-/** Waits for a session's turns to end: {@code session_read} with a wait, and an answer to another instance. */
+/** Waits for a session's turns to end when {@code session_read} requests a wait. */
 final class Turns {
 
     static final Duration POLL_INTERVAL = Duration.ofMillis(200);

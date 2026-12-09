@@ -6,7 +6,7 @@
 
 ## 1. Context
 
-A link's messages wait for its strand to append them to the log in a queue ([frontear §6](../frontear.md#6-how-a-link-carries-a-message)). The
+A link's messages wait for its strand to append them to the log in a queue ([record 184](0184-frontear-comandos-own-mqtt-octopus-network.md)). The
 queue held at most 1,000 messages, under one publisher's Receive Maximum of 1,024. Four publishers with 512 messages
 in flight each fill it within one append batch. In task 232's load rounds, alice's link to bob answered 283,080
 publishes `0x97` at 80,000 msg/s. `FrontearStress` (two nodes in one JVM, 128-byte payloads, 4 publishers × 512,

@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-30 | accepted; built; amended the same day (§4); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md) | Miguel and Claude |
+| 2026-10-30 | accepted; built; amended the same day (§4); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
 
 ## 1. Context
 
