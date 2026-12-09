@@ -15,7 +15,7 @@ feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as mac
 3. [The database](#3-the-database)
 4. [Running an instance](#4-running-an-instance)
 5. [Development tools](#5-development-tools)
-6. [The Kit, Brain and Scratchpad tabs](#6-the-kit-brain-and-scratchpad-tabs)
+6. [The Kit and Brain tabs](#6-the-kit-and-brain-tabs)
 7. [Persistence](#7-persistence)
 
 ## 1. The window
@@ -24,7 +24,7 @@ The window has eight regions. The numbers match the picture above.
 
 | # | Region | Holds |
 |---|---|---|
-| 1 | Sidebar | five tabs: Sessions, Connections, Kit, Brain, Scratchpad ([§1.4](#14-the-sidebar)) |
+| 1 | Sidebar | four tabs: Sessions, Connections, Kit, Brain ([§1.4](#14-the-sidebar)) |
 | 2 | Panel tabs | one tab per open panel ([§1.2](#12-panels)) |
 | 3 | Corner | Stop refreshing plots, the machine's cdb, the theme button, New panel |
 | 4 | Header and editor | the focused panel's icons and its text, with a gutter that marks each block's target |
@@ -40,7 +40,7 @@ You arrange the window; a session may arrange it too, and **Restore layout** und
 
 A connection, a session and a folder are **resources**: you configure each once, comando stores it, and the sidebar
 lists it. One dialog edits connections and sessions. Folders have a window of their own
-([§6](#6-the-kit-brain-and-scratchpad-tabs)).
+([§6](#6-the-kit-and-brain-tabs)).
 
 | | Connection | Session | Folder |
 |---|---|---|---|
@@ -209,7 +209,7 @@ and the reason.
 
 ![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
 
-Five tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
+Four tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
 buttons: each row's menu holds its actions.
 
@@ -217,7 +217,7 @@ buttons: each row's menu holds its actions.
 |---|---|---|
 | Sessions | every session, grouped by what it asks of you; panels without a session | New session…, Import stored conversations…, Sort, New panel, Reopen closed panel |
 | Connections | every connection | New connection…; start and stop the machine's cdb |
-| Kit, Brain, Scratchpad | folder trees ([§6](#6-the-kit-brain-and-scratchpad-tabs)) | the folders window; **Configure kit jobs** on Kit |
+| Kit, Brain | folder trees ([§6](#6-the-kit-and-brain-tabs)) | the folders window; **Configure kit jobs** on Kit |
 
 **A session row** is one line: a state icon and the name.
 
@@ -415,8 +415,8 @@ A session reaches the same commands through its tools: an agent has every action
 through the matches. In the transcript it counts over the whole conversation and opens the folded rows that hold a
 match.
 
-**Find in files** (⌘⇧F) opens the Search view in the side pane. It looks through the folders of the Kit, Brain and
-Scratchpad tabs and through the stored conversations ([why](adr/0139-one-window-finds-in-files-and-conversations.md)).
+**Find in files** (⌘⇧F) opens the Search view in the side pane. It looks through the folders of the Kit and Brain
+tabs and through the stored conversations ([why](adr/0139-one-window-finds-in-files-and-conversations.md)).
 
 - The field starts with your selection when it is one line, else with the last search.
 - Two check boxes, Files and Conversations, say where to look.
@@ -673,24 +673,24 @@ panel's session: the nearest folder at or above its working folder with an execu
 | Tests | The JUnit XML the run wrote becomes a tree, failures first. A failure links to its source line. **Send failures to Claude** sends messages and stacks to the panel's session. |
 | Long runs | A run of 10 s or more ends with a desktop notification while the window is not active. |
 
-## 6. The Kit, Brain and Scratchpad tabs
+## 6. The Kit and Brain tabs
 
 ![From a folder tab to the Uncommitted changes view to the side-by-side comparison with HEAD](images/wb-files.svg)
 
-Three sidebar tabs show the folders your sessions work from: the kit, the brain and the scratchpad
-([why three](adr/0152-the-files-tab-splits-into-kit-brain-scratchpad.md)). What a kit and a brain are is in
+Two sidebar tabs show the folders your sessions work from: the kit, and the brain with its scratchpad
+([why](adr/0152-the-files-tab-splits-into-kit-brain-scratchpad.md), [why two](adr/0200-the-scratchpad-joins-the-brain-tab.md)). What a kit and a brain are is in
 [The kit and the brain](kit-and-brain.md). The tabs are navigators, not a browser of code repositories. A tab shows
 and opens; it writes nothing but the Trash of a deletable folder.
 
-**Which tab.** `folders.json` lists the folders. The Scratchpad tab holds those whose icon is `scratchpad`. The
-Brain tab holds the other folders of the group `Brain`. The Kit tab holds every other folder. Without a kit and
+**Which tab.** `folders.json` lists the folders. The Brain tab holds the folders of the group `Brain` and those
+whose icon is `scratchpad`: the BRAIN row first, then the SCRATCHPAD row. The Kit tab holds every other folder. Without a kit and
 without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening `CLAUDE.md`.
 
 **The tree.**
 
 | Aspect | Rule |
 |---|---|
-| Top rows | One per group, in capitals (KIT, BRAIN, SCRATCHPAD), with its repository's short commit. KIT's also names a newer kit release. |
+| Top rows | One per group, in capitals (KIT; BRAIN, then SCRATCHPAD), with its repository's short commit. KIT's also names a newer kit release. |
 | Order | The index file first. Then folders, date-named folders (`yyyy-MM-dd`) oldest first, then files, by name. |
 | Left out | Hidden entries, `node_modules`, `build`, `target`, `__pycache__`, `out`, the folder's own exclusions, and what git ignores. |
 | Bounds | 12 levels and 20,000 entries per tree; past a bound the folder ends with `…`. |
@@ -839,5 +839,5 @@ in git.
 - [Tutorial](tutorial.md): the same window as a guided first hour.
 - [Claude Code in comando](claude-code.md): what a session may do in the window, its tools, and what it must ask.
 - [cdb](cdb.md): the database behind the **local cdb** connection.
-- [The kit and the brain](kit-and-brain.md): what the Kit, Brain and Scratchpad tabs show, and why.
+- [The kit and the brain](kit-and-brain.md): what the Kit and Brain tabs show, and why.
 - [The `ui` module](modules/ui.md): how the window is built, for the reader who wants to change it.

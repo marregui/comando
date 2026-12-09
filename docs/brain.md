@@ -320,11 +320,10 @@ comando watches each session's context. A turn that ends at or above the thresho
 
 | Tab | Shows |
 |---|---|
-| **Brain** | the brain's folders and their git changes |
-| **Scratchpad** | the scratchpad and its git changes |
+| **Brain** | the brain's folders, then the scratchpad, and their git changes |
 
 Search covers the same folders, with no index to maintain. The open tasks live in the scratchpad's `INDEX.md`
-(**Needs you**, **Moved today**, then one card per task); the Scratchpad tab opens it.
+(**Needs you**, **Moved today**, then one card per task); its SCRATCHPAD row in the Brain tab opens it.
 The tabs only show and open files; [the workbench](workbench.md) describes them.
 
 ### It backs the brain up
@@ -372,5 +371,5 @@ A new brain is a skeleton: the indexes, the rules and nothing else. Use fills it
 - [The kit and the brain](kit-and-brain.md): the mind map of both, and how they meet.
 - [The kit](kit.md): the hooks, skills, agents and tools that write and guard a brain.
 - [Claude Code in comando](claude-code.md): sessions, the checkpoint and the tools a session calls.
-- [The workbench](workbench.md): the Brain and Scratchpad tabs in the window.
+- [The workbench](workbench.md): the Brain tab in the window.
 - [Architecture](architecture.md): where the brain sits among comando's processes and files.

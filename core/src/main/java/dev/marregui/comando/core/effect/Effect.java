@@ -148,7 +148,7 @@ public sealed interface Effect {
 
     /**
      * Reads these folders every few seconds, and no others; a folder with an entry in {@code open} (by name, its open
-     * subfolders' absolute paths) only as deep as the folder tabs (Kit, Brain, Scratchpad) show it, any other whole.
+     * subfolders' absolute paths) only as deep as the folder tabs (Kit, Brain) show it, any other whole.
      */
     record WatchFolders(List<FolderRoot> folders, Map<String, List<String>> open) implements Effect {
         public WatchFolders {

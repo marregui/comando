@@ -43,7 +43,7 @@ import dev.marregui.comando.ui.widget.capability.Capabilities;
 import dev.marregui.comando.ui.widget.capability.Copyable;
 
 /**
- * What the folder tabs' (Kit, Brain, Scratchpad) git repositories hold that their last commits do not, as IDEs show
+ * What the folder tabs' (Kit, Brain) git repositories hold that their last commits do not, as IDEs show
  * it before a commit: a row per repository with its branch and its count (one repository only, or one folder of it,
  * when the view says so), then up
  * to three groups, Changed, Untracked and Removed, each by folder (a chain of folders holding only one folder is one

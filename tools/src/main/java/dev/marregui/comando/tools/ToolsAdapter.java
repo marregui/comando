@@ -47,7 +47,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.view.ViewSpec;
 
 /**
- * The tools port: Gradle runs, the folders of the folder tabs (Kit, Brain, Scratchpad) and their git repositories, and
+ * The tools port: Gradle runs, the folders of the folder tabs (Kit, Brain) and their git repositories, and
  * moves to the Trash. Nothing blocks the caller. A run is a child process an errand waits for while a fork copies its
  * output into the run's console; it ends with {@link Intent.CommandFinished}. A folder read ends in {@link
  * Intent.FolderLoaded}, a move to the Trash in a notice and a read of the open folders. The poll reads the repositories

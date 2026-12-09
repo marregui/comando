@@ -144,7 +144,7 @@ public sealed interface ViewSpec {
         public static final String MORE = "…";
         /**
          * The detail of the {@link #MORE} entry that is all a folder holds when it was not read: the folder holding it is
-         * closed in the folder tabs (Kit, Brain, Scratchpad). It goes once that folder is open and read.
+         * closed in the folder tabs (Kit, Brain). It goes once that folder is open and read.
          */
         public static final String NOT_READ = "not read while the folder holding it is closed";
 

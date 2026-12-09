@@ -192,8 +192,8 @@ A `group` puts folders under one row, named by the group in capitals. A group of
 row. A group of two or more folders that share a parent folder is the parent's row, with only those folders inside.
 In the example, the group `Kit` makes the **KIT** row and the group `Brain` makes the **BRAIN** row.
 
-Each folder goes to one sidebar tab. The `scratchpad` icon sends it to **Scratchpad**, the group `Brain` sends it
-to **Brain**, and any other folder goes to **Kit**.
+Each folder goes to one sidebar tab. The group `Brain` and the `scratchpad` icon send it to **Brain**, the
+scratchpad last, under its own **SCRATCHPAD** row; any other folder goes to **Kit**.
 
 comando treats two kinds of fault differently.
 
@@ -213,7 +213,7 @@ as `comando-kit.json.bak-<time>`. It removes nothing when the file's faults diff
 
 ## What comando shows and does
 
-comando shows the folders the manifest lists in the sidebar's **Kit**, **Brain** and **Scratchpad** tabs. A manifest
+comando shows the folders the manifest lists in the sidebar's **Kit** and **Brain** tabs. A manifest
 with no `folders` adds none. With the group `Kit` on the kit's root, the kit shows as one unit: a **KIT** row in the
 **Kit** tab, with the kit's folders under it. The group `Brain` gives the brain a **BRAIN** row in the **Brain** tab
 the same way ([ADR 0118](adr/0118-brain-and-kit-are-rows-each-one-unit.md)).

@@ -31,7 +31,7 @@ import dev.marregui.comando.core.resource.FolderKind;
 /**
  * A kit's {@code comando-kit.json} read into a {@link KitRoot.Manifest}: schema version 1 ({@code "kit": 1}; a file
  * without the key is version 1), a name, the brain's folder when it names one (absolute, {@code ~/…} or relative to the
- * kit), the folders of the folder tabs (Kit, Brain, Scratchpad), each inside its {@code root} (the kit, or the brain),
+ * kit), the folders of the folder tabs (Kit, Brain), each inside its {@code root} (the kit, or the brain),
  * the requirements, credentials and jobs (record 133 gives the schema). A file that is no JSON, of a later version,
  * without a name, or with a folder outside its root, is refused whole, with the reason. A folder that breaks the rules
  * every folder of the folder tabs meets ({@link FolderKind}: its icon, index, listing file, a name used once) or names

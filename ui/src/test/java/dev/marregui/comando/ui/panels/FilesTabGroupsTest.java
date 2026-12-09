@@ -40,8 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a group's row has no icon and names its repository's commit, the kit's newer release after it (record 119)
 /// - reveal opens every row and folder on a file's way, waits for a folder's read, selects the file; says so when no
 ///   folder shows it
-/// - the Kit, Brain and Scratchpad tabs each hold their shelf's folders, share one watch, and say how closely they hold
-///   a file (record 152)
+/// - the Kit and Brain tabs each hold their shelf's folders, the scratchpad as the Brain tab's second group, share one
+///   watch, and say how closely they hold a file (records 152, 200)
 @ExtendWith(OnEdt.class)
 class FilesTabGroupsTest {
 
@@ -72,11 +72,13 @@ class FilesTabGroupsTest {
         return tab;
     }
 
-    /// The Kit tab holds KIT, the Brain tab BRAIN with KB and Memory, the Scratchpad tab the scratchpad as a row of its
-    /// own named SCRATCHPAD; the open folders of the tabs that show are watched as one union, a tab no longer shown
-    /// takes its share out; each tab holds a file as closely as its nearest folder, -1 for none.
+    /// Two shelves: the Kit tab holds KIT, the Brain tab two groups, BRAIN with KB and Memory, then the scratchpad as a
+    /// group of its own named SCRATCHPAD, though configured first and in the group Brain; the open folders of the tabs
+    /// that show are watched as one union, a tab no longer shown takes its share out; each tab holds a file as closely
+    /// as its nearest folder, -1 for none.
     @Test
-    void theThreeShelvesSplitTheFoldersAndShareOneWatch() {
+    void theTwoShelvesSplitTheFoldersAndShareOneWatch() {
+        assertThat(FilesShelf.values()).containsExactly(FilesShelf.KIT, FilesShelf.BRAIN);
         final FolderWatch watch = new FolderWatch(intents::add);
         final List<FilesTab> tabs = new ArrayList<>();
         for (final FilesShelf shelf : FilesShelf.values()) {
@@ -88,27 +90,60 @@ class FilesTabGroupsTest {
         }
         final JTree kit = tabs.get(0).tree().tree();
         final JTree brain = tabs.get(1).tree().tree();
-        final JTree pad = tabs.get(2).tree().tree();
         assertThat(rows(kit)).as("a group's row open from the start").containsExactly("KIT", FilesTab.READING);
-        assertThat(rows(brain)).as("the brain without its scratchpad").containsExactly("BRAIN", "KB", "Memory");
-        assertThat(rows(pad)).as("a row of its own, named as KIT and BRAIN are")
-                .containsExactly("SCRATCHPAD", FilesTab.READING);
+        assertThat(rows(brain)).as("BRAIN, then the scratchpad's own group, named as BRAIN is")
+                .containsExactly("BRAIN", "KB", "Memory", "SCRATCHPAD", FilesTab.READING);
+        assertThat(tabs.get(1).header((DefaultMutableTreeNode) brain.getPathForRow(row(brain, "SCRATCHPAD"))
+                .getLastPathComponent())).as("a hairline before SCRATCHPAD, as before any group's row").isEmpty();
 
         intents.clear();
         kit.collapseRow(0);
         brain.expandRow(row(brain, "Memory"));
         assertThat(intents).last().isEqualTo(new Intent.WatchFolders(List.of("Memory", "Scratchpad"),
                 Map.of("Memory", List.of(), "Scratchpad", List.of())));
-        tabs.get(1).attention(false);
+        tabs.get(0).attention(false);
         assertThat(intents).as("a tab that no longer shows takes its folders out").last()
-                .isEqualTo(new Intent.WatchFolders(List.of("Scratchpad"), Map.of("Scratchpad", List.of())));
+                .isEqualTo(new Intent.WatchFolders(List.of("Memory", "Scratchpad"),
+                        Map.of("Memory", List.of(), "Scratchpad", List.of())));
+        tabs.get(1).attention(false);
+        assertThat(intents).last().isEqualTo(new Intent.WatchFolders(List.of(), Map.of()));
 
         final Path note = Path.of("/b/SCRATCHPAD/2026-10-28/a.md");
-        assertThat(tabs.stream().map(t -> t.holds(note)).toList()).as("only the Scratchpad tab holds a scratchpad file")
-                .containsExactly(-1, -1, 2);
+        assertThat(tabs.stream().map(t -> t.holds(note)).toList()).as("the Brain tab holds a scratchpad file")
+                .containsExactly(-1, 2);
         assertThat(tabs.get(1).holds(Path.of("/b/MEMORY/MEMORY.md"))).isEqualTo(2);
         assertThat(tabs.get(0).holds(Path.of("/k/BRAIN/MEMORY/MEMORY.md"))).as("the kit leaves BRAIN out")
                 .isEqualTo(-1);
+    }
+
+    /// In the Brain tab the scratchpad keeps what it had as a tab of its own: a double click on its row shows its
+    /// repository's changes inside it, its row's menu shows them and gains the window's items, and its entries go to
+    /// the Trash.
+    @Test
+    void theScratchpadInTheBrainTabKeepsItsChangesAndItsTrash() {
+        final FilesTab tab = new FilesTab(intents::add, FilesShelf.BRAIN, new FolderWatch(intents::add).part(),
+                _ -> { }, _ -> { }, (_, _, _, _) -> 1);
+        tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(),
+                List.of(), List.of(SCRATCHPAD, KB, MEMORY, KIT)));
+        tab.showing();
+        tab.onFolderMenu((f, menu) -> {
+            extras.add(f.name());
+            menu.add(new JMenuItem("backup " + f.name()));
+        });
+        tab.tree().component().setSize(260, 400);
+        final JTree tree = tab.tree().tree();
+        tab.show(SCRATCHPAD, folder("Scratchpad", folder("2026-10-28", file("/b/SCRATCHPAD/2026-10-28/a.md"))));
+        final RepoStatus.FileChange change = new RepoStatus.FileChange("SCRATCHPAD/2026-10-28/a.md", "",
+                RepoStatus.Kind.MODIFIED);
+        tab.showRepos(List.of(new RepoStatus("/b", "main", List.of(change), false, "")));
+
+        assertThat(items(tab.menuFor(select(tree, "SCRATCHPAD"))))
+                .containsExactly("Show changes in SCRATCHPAD", "backup Scratchpad");
+        assertThat(items(tab.menuFor(select(tree, "2026-10-28")))).containsExactly("Move 2026-10-28 to the Trash…");
+        intents.clear();
+        doubleClick(tree, row(tree, "SCRATCHPAD"));
+        assertThat(intents).contains(new Intent.ShowView("", ViewSpec.Changes.TITLE,
+                new ViewSpec.Changes("/b", "SCRATCHPAD", "SCRATCHPAD"), Placement.SIDE));
     }
 
     private static ViewSpec.TreeNode file(final String path) {

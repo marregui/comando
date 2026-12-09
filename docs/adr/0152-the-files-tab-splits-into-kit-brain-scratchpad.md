@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-12 | accepted; built; the Logbook in its tab order superseded by [record 198](0198-the-logbook-tab-is-removed.md) | Miguel and Claude |
+| 2026-11-12 | accepted; built; the Logbook in its tab order superseded by [record 198](0198-the-logbook-tab-is-removed.md); the Scratchpad tab superseded by [record 200](0200-the-scratchpad-joins-the-brain-tab.md) | Miguel and Claude |
 
 ## 1. Context
 
@@ -34,6 +34,6 @@ status bar's reset times; Claude decided how the docs say it.
 
 The sidebar's tab row grows from five tabs to seven, and its remembered tab is read by name with `files` as `kit`. A
 folder of the brain that `folders.json` does not configure is no longer reachable from the sidebar; it is still on
-disk, and an entry for it in `folders.json` shows it. [Workbench §6](../workbench.md#6-the-kit-brain-and-scratchpad-tabs) and [Kit
+disk, and an entry for it in `folders.json` shows it. [Workbench §6](../workbench.md#6-the-kit-and-brain-tabs) and [Kit
 and brain §3.2](../kit.md#what-comando-shows-and-does) describe the tabs, the tutorial's sidebar
 table repeats them, and [Claude Code §3](../claude-code.md#3-mcp-tools) lists `ui_set_layout`'s `sidebar` names.

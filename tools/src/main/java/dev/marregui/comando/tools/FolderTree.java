@@ -21,7 +21,7 @@ import dev.marregui.comando.core.result.Formats;
 import dev.marregui.comando.core.view.ViewSpec;
 
 /**
- * A folder of the folder tabs (Kit, Brain, Scratchpad) as a tree, every level ordered the same way, names ignoring
+ * A folder of the folder tabs (Kit, Brain) as a tree, every level ordered the same way, names ignoring
  * case: folders not named after a date first, by name; then date-named folders ({@code yyyy-MM-dd}) oldest first; then
  * files by name. The folder's index file, when it sits at the top level, comes before everything else there. A file
  * links to itself; a folder has no link and its label has no trailing slash. Hidden entries, the folder's excluded

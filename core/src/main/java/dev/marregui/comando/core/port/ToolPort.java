@@ -8,8 +8,8 @@ import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.RepoStatus;
 
 /**
- * Development tools run outside the JVM or read from disk: Gradle builds, the folders of the folder tabs (Kit, Brain,
- * Scratchpad) and their git repositories. Calls return at once; output goes to the run's console and results come back
+ * Development tools run outside the JVM or read from disk: Gradle builds, the folders of the folder tabs (Kit, Brain)
+ * and their git repositories. Calls return at once; output goes to the run's console and results come back
  * as intents.
  */
 public interface ToolPort {

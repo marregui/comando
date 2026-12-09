@@ -37,7 +37,7 @@ public interface UiPort {
     /** Shows a folder's tree in the sidebar's tab that holds it; the folder as configured when it was read. */
     void showFolder(FolderRoot folder, ViewSpec.TreeNode tree);
 
-    /** Shows the watched git repositories' changes in the Changes view and the folder tabs (Kit, Brain, Scratchpad). */
+    /** Shows the watched git repositories' changes in the Changes view and the folder tabs (Kit, Brain). */
     void showRepos(List<RepoStatus> repos);
 
     /** Shows a changed file's two versions side by side, as {@code ask} says. */

@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * A folder the folder tabs (Kit, Brain, Scratchpad) show at their top level, configured like a connection: a name, the
+ * A folder the folder tabs (Kit, Brain) show at their top level, configured like a connection: a name, the
  * folder, the file its name opens (its index, such as {@code 00_START_HERE.md}), the names of entries left out besides
  * {@link #ALWAYS_EXCLUDED}, the icon of its row, whether its entries may go to the Trash and the file each of its
  * folders lists them in. The folders are configured in {@code folders.json}, each by its full path; the folder tabs

@@ -179,7 +179,7 @@ final class Menus {
     static List<String> folderTab(final int tab) {
         return switch (tab) {
             case SessionsSidebar.KIT -> List.of("files.settings", "files.jobs");
-            case SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD -> List.of("files.settings");
+            case SessionsSidebar.BRAIN -> List.of("files.settings");
             default -> List.of();
         };
     }

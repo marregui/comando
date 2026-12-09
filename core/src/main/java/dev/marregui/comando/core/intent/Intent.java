@@ -201,7 +201,7 @@ public sealed interface Intent {
     record RemoveConnection(String name) implements Intent {
     }
 
-    /** Adds a folder to the folder tabs (Kit, Brain, Scratchpad), as the kit does; refused when one has its name. */
+    /** Adds a folder to the folder tabs (Kit, Brain), as the kit does; refused when one has its name. */
     record AddFolder(FolderRoot spec) implements Intent {
     }
 

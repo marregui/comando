@@ -45,7 +45,7 @@ Start comando: the installed application, or `./gradlew :app:run` in a clone. Th
 
 | Part | What it is |
 |---|---|
-| **Sidebar**, left | tabs in one row: Sessions, Connections, Kit, Brain, Scratchpad |
+| **Sidebar**, left | tabs in one row: Sessions, Connections, Kit, Brain |
 | **Panel tabs**, top | each tab is a panel: one editor with its own text |
 | **Panel header** | the panel's connection: a database icon and a name; then **Run** and **Stop** |
 | **Editor** | where you write SQL and prompts, mixed in one text |

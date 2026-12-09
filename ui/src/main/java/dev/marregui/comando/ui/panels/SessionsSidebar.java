@@ -89,10 +89,10 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 
 /**
- * The left column, five tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
+ * The left column, four tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
  * the rest in its card and its menu; under them, the panels of comando's own that belong to no session:
- * {@link PanelsWithoutSession}), Connections, Kit, Brain and Scratchpad (the folders the user chose, as trees, each
- * tab the folders its {@link FilesShelf} holds: {@link FilesTab}; record 152).
+ * {@link PanelsWithoutSession}), Connections, Kit and Brain (the folders the user chose, as trees, each tab the
+ * folders its {@link FilesShelf} holds, the scratchpad in the Brain tab: {@link FilesTab}; records 152, 200).
  * No tab has a bar of buttons: a tab's menu adds (and, for sessions, imports and sorts), and a row's menu edits,
  * clones and removes, through the same {@link ResourceActions}.
  * Double-click on a session opens it in a panel ({@link Intent.OpenSession}); on a connection, binds it to the focused
@@ -255,7 +255,6 @@ public final class SessionsSidebar {
     public static final int CONNECTIONS = 1;
     public static final int KIT = 2;
     public static final int BRAIN = 3;
-    public static final int SCRATCHPAD = 4;
 
     private final ResourceActions<SessionState> sessionActions;
     private final ResourceActions<ConnectionState> connectionActions;
@@ -289,7 +288,7 @@ public final class SessionsSidebar {
     private BiConsumer<Integer, JPopupMenu> moreForTab = (tab, menu) -> {
     };
     private final Runnable toggle;
-    /** The Kit, Brain and Scratchpad tabs, in that order, from {@link #KIT}; the Kit's holds the kit's jobs. */
+    /** The Kit and Brain tabs, in that order, from {@link #KIT}; the Kit's holds the kit's jobs. */
     private final List<FilesTab> folderTabs;
     private final FilesTab files;
     private final JPanel rail;
@@ -503,7 +502,7 @@ public final class SessionsSidebar {
                 restOn(c == null || onIcon ? null : new Rest(true, c.name()));
             }
         });
-        // one watch for the three: the intent that reads the open folders names all of them (record 152)
+        // one watch for the two: the intent that reads the open folders names all of them (record 152)
         final FolderWatch watch = new FolderWatch(intents);
         final List<FilesTab> made = new ArrayList<>();
         for (final FilesShelf shelf : FilesShelf.values()) {
@@ -581,9 +580,7 @@ public final class SessionsSidebar {
         root.repaint();
     }
 
-    /**
-     * The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT}, {@link #BRAIN} or {@link #SCRATCHPAD}.
-     */
+    /** The tab in front: {@link #SESSIONS}, {@link #CONNECTIONS}, {@link #KIT} or {@link #BRAIN}. */
     public int selectedTab() {
         return tabs.selectedIndex();
     }
@@ -698,11 +695,9 @@ public final class SessionsSidebar {
         folderTabs.get(folderTab(selectedTab()) - KIT).filter().requestFocusInWindow();
     }
 
-    /**
-     * {@code tab} when it is a folder tab (Kit, Brain, Scratchpad), else the Kit tab: where a look at the files goes.
-     */
+    /** {@code tab} when it is a folder tab (Kit, Brain), else the Kit tab: where a look at the files goes. */
     public static int folderTab(final int tab) {
-        return tab >= KIT && tab <= SCRATCHPAD ? tab : KIT;
+        return tab == BRAIN ? BRAIN : KIT;
     }
 
     /** The width the hidden sidebar takes: the rail's. */

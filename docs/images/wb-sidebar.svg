@@ -11,9 +11,6 @@
 <rect x="85" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="98" y="128" fill="#9AA0A6">Co</text>
 <rect x="116" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="129" y="128" fill="#9AA0A6">Ki</text>
 <rect x="147" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="160" y="128" fill="#9AA0A6">Br</text>
-<rect x="178" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="191" y="128" fill="#9AA0A6">Sc</text>
-<rect x="209" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="222" y="128" fill="#9AA0A6">Lo</text>
-<rect x="240" y="112" width="26" height="22" rx="4" fill="none" stroke="#4A4A4A"/><text x="253" y="128" fill="#9AA0A6">In</text>
 </g>
 <line x1="40" y1="146" x2="370" y2="146" stroke="#3A3A3A"/>
 

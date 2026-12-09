@@ -40,7 +40,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
 /**
- * The folder tabs' (Kit, Brain, Scratchpad) folders as a list with the selected one's fields beside it: add (a
+ * The folder tabs' (Kit, Brain) folders as a list with the selected one's fields beside it: add (a
  * folder chosen first), remove, move up and down, and the fields of an entry of {@code folders.json}. A folder lies
  * inside one of the roots: Claude Code's folder ({@code ~/.claude}), and with a kit the kit's folder and the brain's,
  * which may lie anywhere (Miguel's decision of 2026-11-01); it is set only by choosing it. Each field is checked as it

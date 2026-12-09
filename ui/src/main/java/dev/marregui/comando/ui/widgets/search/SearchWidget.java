@@ -81,7 +81,7 @@ public final class SearchWidget implements Widget<ViewSpec.Search>, Copyable {
             "Search the stored conversations of Claude Code");
     private final JTextField field = new JTextField();
     private final JToggleButton files = toggle("files", "Files",
-            "Search the folders of the Kit, Brain and Scratchpad tabs");
+            "Search the folders of the Kit and Brain tabs");
     private final JLabel foot = Plain.only(new JLabel(" "));
     private final Timer gather = new Timer(GATHER_MILLIS, _ -> {
         build();

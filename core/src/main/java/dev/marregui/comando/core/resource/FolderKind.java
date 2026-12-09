@@ -12,7 +12,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Notice;
 
 /**
- * The folder tabs' folders (Kit, Brain, Scratchpad) as a resource kind: a name, a folder, an index file, what to leave
+ * The folder tabs' folders (Kit, Brain) as a resource kind: a name, a folder, an index file, what to leave
  * out, the row's icon, whether its entries may go to the Trash and the file that lists them. Its rules are the ones
  * every entry of {@code folders.json} meets as the store reads it.
  */

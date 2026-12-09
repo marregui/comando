@@ -21,7 +21,7 @@ organised is in [Architecture](architecture.md).
 | macOS | the login keychain, `:app:dmg` | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has a package, built by the release workflow, and no test run. |
 | IntelliJ IDEA's `idea` launcher | "Open in IntelliJ" | Optional. Without it a file opens in the system's default application. |
 | `mmdc` (Mermaid CLI) | diagrams in Markdown previews | Optional. Looked for on the `PATH`, under `~/.nvm`, in `/opt/homebrew/bin` and `/usr/local/bin`. Without it a Mermaid block is not drawn. |
-| folders of documents | the sidebar's Kit, Brain and Scratchpad tabs | Optional. At first the kit's folders when there is a kit, else Claude Code's folder, until you choose your own ([The kit](kit.md)). A configured folder that is missing says so in its row. |
+| folders of documents | the sidebar's Kit and Brain tabs | Optional. At first the kit's folders when there is a kit, else Claude Code's folder, until you choose your own ([The kit](kit.md)). A configured folder that is missing says so in its row. |
 | `gradle-serial` on the `PATH` | Run Gradle tasks (⌥⌘G), queued per checkout | Optional; comando ships none. Found on comando's `PATH`, a run goes through it. Else a run is the checkout's `./gradlew`. |
 
 ## 2. Gradle tasks
@@ -415,7 +415,7 @@ becomes a link. A page that is not the owner keeps only what its reader needs to
 | what you do with a database: connections, lanes, cancel, results, plots, the schema explorer | [Workbench](workbench.md) §3 |
 | the instance data root and lock | [Workbench](workbench.md) §4 |
 | the terminal and Gradle runs | [Workbench](workbench.md) §5 |
-| the Kit, Brain and Scratchpad tabs and git changes | [Workbench](workbench.md) §6 |
+| the Kit and Brain tabs and git changes | [Workbench](workbench.md) §6 |
 | what is kept on disk: the data root and each file in it | [Workbench](workbench.md) §7 |
 | the Claude and Codex session processes: arguments, MCP configuration, the stream, turns, stop; stored conversations and their search; what a session works on; subagents; models and effort | [Claude Code §1](claude-code.md#1-the-claude-bridge) |
 | the checkpoint | [Claude Code §2](claude-code.md#2-the-checkpoint) |

@@ -48,7 +48,7 @@ import dev.marregui.comando.ui.PanelTexts.Outside;
 
 /**
  * The store files: {@code connections.json}, {@code sessions.json}, {@code folders.json} (the folders of the folder
- * tabs: Kit, Brain, Scratchpad), {@code panels.json} (each panel's title, bindings and file name, and whether it is
+ * tabs: Kit, Brain), {@code panels.json} (each panel's title, bindings and file name, and whether it is
  * closed) and one Markdown file per panel under {@code panels/} with its text ({@link PanelFiles}). A panel of
  * comando's own is kept, closed or open, until it is removed or its file is deleted outside comando; its text stays in
  * memory while it is closed, so it reopens at once. Every write runs on the {@code store} strand from an immutable

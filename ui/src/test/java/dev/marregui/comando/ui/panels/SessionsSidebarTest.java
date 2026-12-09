@@ -72,9 +72,9 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [SessionsSidebar] and its rows ([SessionRow], [ConnectionRow]): six tabs: sessions, connections, the
-/// kit, the brain, the scratchpad and instances.
-/// - the column is six icon tabs in one row and hides to a rail whose buttons show it again
+/// [SessionsSidebar] and its rows ([SessionRow], [ConnectionRow]): four tabs: sessions, connections, the
+/// kit and the brain.
+/// - the column is four icon tabs in one row and hides to a rail whose buttons show it again
 /// - a folder tab shows one row per folder and opens a file with a double click
 /// - a session row's state icon connects, its name opens, its ⓘ shows the card, its menu holds the session's commands
 /// - several sessions are selected at once: a render keeps them, a right click inside them opens the group's menu, ⇧
@@ -107,17 +107,29 @@ class SessionsSidebarTest {
         UIManager.setLookAndFeel(previous);
     }
 
-    /// The Sessions, Connections, Kit, Brain and Scratchpad tabs sit in one row as icons named by
-    /// tooltip, packed under 280 px, with no Panels tab; the hide button is on every tab, hiding leaves a 16–40 px
-    /// rail whose buttons show the sidebar, at a given tab for the per-tab ones.
+    /// The Sessions, Connections, Kit and Brain tabs sit in one row as icons named by tooltip, packed under 280 px,
+    /// with no Panels tab and no Scratchpad tab (the scratchpad is in the Brain tab, record 200); the hide button is on
+    /// every tab, hiding leaves a 16–40 px rail whose buttons show the sidebar, at a given tab for the per-tab ones.
     @Test
-    void theColumnIsFiveTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
+    void theColumnIsFourTabsInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
         final AtomicInteger toggles = new AtomicInteger();
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
         }, NO_DIALOGS, toggles::incrementAndGet));
         final SessionsSidebar sidebar = s[0];
-        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain", "Scratchpad");
+        final List<String> order = List.of("Sessions", "Connections", "Kit", "Brain");
+        final List<String> headers = new ArrayList<>();
+        // every tab header, in the strip's order: the walk matches none, so it visits them all
+        SwingUtilities.invokeAndWait(() -> search(sidebar.component(), JToggleButton.class, b -> {
+            if ("tab".equals(b.getClientProperty("JButton.buttonType"))) {
+                headers.add(b.getAccessibleContext().getAccessibleName());
+            }
+            return false;
+        }));
+        assertThat(headers).as("the tab list").containsExactlyElementsOf(order);
+        assertThat(search(sidebar.component(), AbstractButton.class,
+                b -> "Show the sidebar at Scratchpad".equals(b.getAccessibleContext().getAccessibleName())))
+                .as("no Scratchpad button on the rail").isNull();
         final Map<String, Rectangle> at = new HashMap<>();
         final Map<String, String> text = new HashMap<>();
         SwingUtilities.invokeAndWait(() -> {
@@ -139,9 +151,7 @@ class SessionsSidebarTest {
         assertThat(header(sidebar, "Kit").getIcon()).as("the Kit tab's own mark, not the tree's folder")
                 .isSameAs(Icons.get("files-kit"));
         assertThat(header(sidebar, "Brain").getIcon()).as("the Brain tab's mark").isSameAs(Icons.get("files-brain"));
-        assertThat(header(sidebar, "Scratchpad").getIcon()).as("the Scratchpad tab's mark")
-                .isSameAs(Icons.get("files-scratchpad"));
-        assertThat(at.get("Scratchpad").x + at.get("Scratchpad").width).as("five icons in a narrow sidebar")
+        assertThat(at.get("Brain").x + at.get("Brain").width).as("four icons in a narrow sidebar")
                 .isLessThan(280);
         for (final String t : order) {
             final JToggleButton h = header(sidebar, t);
@@ -152,7 +162,7 @@ class SessionsSidebarTest {
         assertThat(search(sidebar.component(), JToggleButton.class, b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Panels tab: a session and its panel are one row (record 91)").isNull();
         for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
+                SessionsSidebar.BRAIN}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(sidebar.selectedTab()).isEqualTo(tab);
             assertThat(header(sidebar, order.get(tab)).isSelected()).as("tab " + tab + " is " + order.get(tab))
@@ -166,7 +176,7 @@ class SessionsSidebarTest {
         assertThat(sidebar.isShown()).isTrue();
         assertThat(shows(show, sidebar.component())).as("no rail beside the tabs").isFalse();
         for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-                SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
+                SessionsSidebar.BRAIN}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
             assertThat(shows(hide, sidebar.component())).as("the hide button on every tab").isTrue();
         }
@@ -1651,14 +1661,13 @@ class SessionsSidebarTest {
     @Test
     void aLookAtTheFilesKeepsTheFolderTabInFrontElseTheKit() {
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.BRAIN)).isEqualTo(SessionsSidebar.BRAIN);
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.SCRATCHPAD)).isEqualTo(SessionsSidebar.SCRATCHPAD);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.KIT)).isEqualTo(SessionsSidebar.KIT);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.SESSIONS)).isEqualTo(SessionsSidebar.KIT);
         assertThat(SessionsSidebar.folderTab(SessionsSidebar.CONNECTIONS)).isEqualTo(SessionsSidebar.KIT);
     }
 
     /// A file shown from elsewhere brings to the front the folder tab whose folder holds it most closely: a scratchpad
-    /// file the Scratchpad tab, a memory file the Brain tab, a file no tab holds the Kit tab (record 152).
+    /// file and a memory file the Brain tab, a file no tab holds the Kit tab (records 152, 200).
     @Test
     void aFileShownComesUpInTheTabWhoseFolderHoldsIt() throws Exception {
         final AppState state = AppState.initial(
@@ -1684,7 +1693,7 @@ class SessionsSidebarTest {
                 shown.put(file, sidebar.selectedTab());
             });
         }
-        assertThat(shown.values()).containsExactly(SessionsSidebar.SCRATCHPAD, SessionsSidebar.BRAIN,
+        assertThat(shown.values()).containsExactly(SessionsSidebar.BRAIN, SessionsSidebar.BRAIN,
                 SessionsSidebar.KIT, SessionsSidebar.KIT);
     }
 
@@ -1705,7 +1714,7 @@ class SessionsSidebarTest {
         final Map<Integer, List<String>> items = new HashMap<>();
         SwingUtilities.invokeAndWait(() -> {
             for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS,
-                SessionsSidebar.KIT, SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
+                SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
                 final List<String> texts = new ArrayList<>();
                 for (final Component c : sidebar.tabMenu(tab).getComponents()) {
                     texts.add(c instanceof JMenuItem m ? m.getText() : "—");
@@ -1716,7 +1725,7 @@ class SessionsSidebarTest {
         assertThat(items.get(SessionsSidebar.SESSIONS)).containsExactly("New session…", "Import stored conversations…",
                 "Sort: running first, then by name", "window command 0");
         assertThat(items.get(SessionsSidebar.CONNECTIONS)).containsExactly("New connection…", "window command 1");
-        for (final int tab : new int[] {SessionsSidebar.KIT, SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD}) {
+        for (final int tab : new int[] {SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
             assertThat(items.get(tab)).as("the configuration windows alone").containsExactly("window command " + tab);
         }
     }

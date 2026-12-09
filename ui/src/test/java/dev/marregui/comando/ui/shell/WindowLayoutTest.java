@@ -77,8 +77,7 @@ class WindowLayoutTest {
         prefs.putInt("sidebar.front", 3);
         prefs.putInt("sidebar.selected", 2);
         final Map<Integer, String> names = Map.of(SessionsSidebar.SESSIONS, "sessions",
-                SessionsSidebar.CONNECTIONS, "connections", SessionsSidebar.KIT, "kit", SessionsSidebar.BRAIN, "brain",
-                SessionsSidebar.SCRATCHPAD, "scratchpad");
+                SessionsSidebar.CONNECTIONS, "connections", SessionsSidebar.KIT, "kit", SessionsSidebar.BRAIN, "brain");
         names.forEach((tab, name) -> {
             assertThat(WindowLayout.tabName(tab)).isEqualTo(name);
             prefs.put("sidebar.shown", WindowLayout.tabName(tab));
@@ -87,6 +86,9 @@ class WindowLayoutTest {
         prefs.put("sidebar.shown", "files");
         assertThat(layout.sidebarTab()).as("the Files tab the folder tabs replaced reads as Kit, in its place")
                 .isEqualTo(SessionsSidebar.KIT);
+        prefs.put("sidebar.shown", "scratchpad");
+        assertThat(layout.sidebarTab()).as("the Scratchpad tab, whose folder the Brain tab shows now, reads as Brain")
+                .isEqualTo(SessionsSidebar.BRAIN);
         prefs.put("sidebar.shown", "logbook");
         assertThat(layout.sidebarTab()).as("the Logbook tab, removed since, reads as Sessions")
                 .isEqualTo(SessionsSidebar.SESSIONS);

@@ -72,10 +72,10 @@ import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
 /**
- * One of the sidebar's folder tabs (Kit, Brain, Scratchpad; {@link FilesShelf} says which holds which folder), all
- * three this component: the folders the tab takes of those the user configured ({@link FolderRoot}) as a navigator
- * of their folders and files. A folder in no group is a top-level row; a group is one top-level row, its name in
- * capitals (record 118): the folder itself for a group of one, such as KIT, else the folder holding the group's
+ * One of the sidebar's folder tabs (Kit, Brain; {@link FilesShelf} says which holds which folder), both this
+ * component: the folders the tab takes of those the user configured ({@link FolderRoot}) as a navigator of their
+ * folders and files. A folder in no group is a top-level row; a group is one top-level row, its name in capitals
+ * (record 118): the folder itself for a group of one, such as KIT or SCRATCHPAD, else the folder holding the group's
  * folders, such as BRAIN, with only them inside it (record 152). A group's row is open when it first appears in a
  * tab that has shown and each time the tab shows again: it titles its folders, so a row the user closes opens at the
  * next showing. A hairline parts one group's row from the next. A click selects, and on a folder opens or closes it;
@@ -140,8 +140,8 @@ final class FilesTab {
     private static final int MAX_FOUND_ROWS = 2_000;
 
     private final IntentSink intents;
-    /** Which configured folders the tab shows, each as the tab shows it; empty for one it leaves to another tab. */
-    private final Function<FolderRoot, Optional<FolderRoot>> shelf;
+    /** Which configured folders the tab shows, each as the tab shows it and in its order; not those of another tab. */
+    private final Function<List<FolderRoot>, List<FolderRoot>> shelf;
     /** Where the tab's open folders go to be read; the sidebar's tabs share one watch. */
     private final FolderWatch.Part watch;
     private final Consumer<Path> open;
@@ -239,13 +239,13 @@ final class FilesTab {
 
     /** Every folder, its watch its own, with the question asked before entries go to the Trash; tests answer it. */
     FilesTab(final IntentSink intents, final Consumer<Path> open, final Consumer<Path> editFile, final ResourceActions.Questions questions) {
-        this(intents, Optional::of, new FolderWatch(intents).part(), open, editFile, questions);
+        this(intents, Function.identity(), new FolderWatch(intents).part(), open, editFile, questions);
     }
 
     /** The folders {@code shelf} takes, read through {@code watch}. */
     FilesTab(
             final IntentSink intents,
-            final Function<FolderRoot, Optional<FolderRoot>> shelf,
+            final Function<List<FolderRoot>, List<FolderRoot>> shelf,
             final FolderWatch.Part watch,
             final Consumer<Path> open,
             final Consumer<Path> editFile,
@@ -432,7 +432,7 @@ final class FilesTab {
      * keeps its tree, and stays open when it was.
      */
     void render(final AppState s) {
-        final List<FolderRoot> now = s.folders().stream().map(shelf).flatMap(Optional::stream).toList();
+        final List<FolderRoot> now = shelf.apply(s.folders());
         if (built && now.equals(folders)) {
             return;
         }
@@ -596,7 +596,8 @@ final class FilesTab {
      * the folder's, or of a folder no longer configured, is ignored.
      */
     void show(final FolderRoot folder, final ViewSpec.TreeNode folderTree) {
-        if (shelf.apply(folder).filter(folders::contains).isEmpty()) {
+        final List<FolderRoot> taken = shelf.apply(List.of(folder));
+        if (taken.isEmpty() || !folders.contains(taken.getFirst())) {
             return;
         }
         final String name = folder.name();

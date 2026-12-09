@@ -15,8 +15,8 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.format.Labels;
 
 /**
- * The rows of the Search view, built afresh for each batch of hits: a row per folder of the folder tabs (Kit, Brain,
- * Scratchpad) searched, in the order its first hit came, its files by folder (a chain of folders holding only one
+ * The rows of the Search view, built afresh for each batch of hits: a row per folder of the folder tabs (Kit, Brain)
+ * searched, in the order its first hit came, its files by folder (a chain of folders holding only one
  * folder is one row, as in the Changes view), a row per line found under its file; last, the conversations, a row
  * per conversation and one per message found in it. Every row that opens a hit is linked to it in the targets.
  */

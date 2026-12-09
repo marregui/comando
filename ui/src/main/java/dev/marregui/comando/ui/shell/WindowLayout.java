@@ -58,9 +58,11 @@ final class WindowLayout {
 
     /** The sidebar's tabs, each kept by its {@link #tabName}. */
     private static final int[] TABS = {SessionsSidebar.SESSIONS, SessionsSidebar.CONNECTIONS, SessionsSidebar.KIT,
-        SessionsSidebar.BRAIN, SessionsSidebar.SCRATCHPAD};
+        SessionsSidebar.BRAIN};
     /** The name the one Files tab was kept by, before it became Kit, Brain and Scratchpad (record 152): Kit's place. */
     private static final String FILES_TAB = "files";
+    /** The name the Scratchpad tab was kept by, before the scratchpad joined the Brain tab (record 200). */
+    private static final String SCRATCHPAD_TAB = "scratchpad";
 
     private final Settings prefs;
     private final boolean offScreen;
@@ -126,8 +128,9 @@ final class WindowLayout {
 
     /**
      * The sidebar tab in front when the window closed, saved by its name as {@code sidebar.shown} (record 150); a name
-     * no tab has reads as Sessions, a removed tab's included, and {@code files}, the tab the Kit, Brain and Scratchpad
-     * tabs replaced, as Kit (record 152). Until it is, read from the older keys: {@code sidebar.selected}, an index in
+     * no tab has reads as Sessions, a removed tab's included, {@code files}, the tab the Kit, Brain and Scratchpad
+     * tabs replaced, as Kit (record 152), and {@code scratchpad}, the tab whose folder the Brain tab now shows, as
+     * Brain (record 200). Until it is, read from the older keys: {@code sidebar.selected}, an index in
      * an older order (Sessions, Connections, Files, Instances, and a fifth tab since removed, which reads as Sessions;
      * record 198), else {@code sidebar.front} (Sessions, Connections, Panels, Files), else {@code sidebar.tab}
      * (Sessions, Panels, Connections, Files). Panels reads as Sessions, which lists the panels without a session
@@ -138,6 +141,9 @@ final class WindowLayout {
         if (shown != null) {
             if (shown.equals(FILES_TAB)) {
                 return SessionsSidebar.KIT;
+            }
+            if (shown.equals(SCRATCHPAD_TAB)) {
+                return SessionsSidebar.BRAIN;
             }
             for (final int tab : TABS) {
                 if (tabName(tab).equals(shown)) {
@@ -175,7 +181,6 @@ final class WindowLayout {
             case SessionsSidebar.CONNECTIONS -> "connections";
             case SessionsSidebar.KIT -> "kit";
             case SessionsSidebar.BRAIN -> "brain";
-            case SessionsSidebar.SCRATCHPAD -> "scratchpad";
             default -> "sessions";
         };
     }

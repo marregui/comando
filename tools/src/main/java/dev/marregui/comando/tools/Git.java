@@ -42,7 +42,7 @@ final class Git implements AutoCloseable {
     private static final int BINARY_PROBE = 8_000;
 
     /**
-     * What one status read gives: the status, and the ignored entries the folder tabs (Kit, Brain, Scratchpad) leave
+     * What one status read gives: the status, and the ignored entries the folder tabs (Kit, Brain) leave
      * out.
      */
     record Read(RepoStatus status, Set<Path> ignored) {

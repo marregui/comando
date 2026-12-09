@@ -86,7 +86,7 @@ import dev.marregui.comando.ui.widgets.editor.CommandEditor;
 /**
  * One editor panel: a header with its connection and its controls, and the command editor; its session is shown in the
  * session bar under the lower panel (record 105). A panel's own text is SQL and prompts; a panel opened on a file, such
- * as a document from the folder tabs (Kit, Brain, Scratchpad), is coloured as the file's language, and a Markdown one
+ * as a document from the folder tabs (Kit, Brain), is coloured as the file's language, and a Markdown one
  * opens rendered. Such a panel switches between the editor and the rendered text with its header button, which names
  * the other view: Preview while editing, Edit while previewing. An HTML file opens rendered as a page, and switches to
  * its text the same way; a button opens it in the browser. Where no page can be rendered (no display, the renderer

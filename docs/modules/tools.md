@@ -65,7 +65,7 @@ remembered, so the run stops as soon as it starts.
 
 ## 3. Folder trees
 
-The folder tabs, Kit, Brain and Scratchpad, each show a folder on disk as a tree; [Kit and brain](../kit-and-brain.md)
+The folder tabs, Kit and Brain, each show a folder on disk as a tree; [Kit and brain](../kit-and-brain.md)
 says what those folders are. `FolderTree` builds each tree with a fixed order and fixed limits.
 
 | Rule | Value |

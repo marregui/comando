@@ -95,7 +95,7 @@ public final class App implements AutoCloseable {
 
     private final Deque<AutoCloseable> owned = new ArrayDeque<>();
     /**
-     * How often the open folders of the folder tabs (Kit, Brain, Scratchpad) are read for changes: often enough to
+     * How often the open folders of the folder tabs (Kit, Brain) are read for changes: often enough to
      * follow a session writing.
      */
     static final Duration FOLDERS_EVERY = Duration.ofSeconds(5);

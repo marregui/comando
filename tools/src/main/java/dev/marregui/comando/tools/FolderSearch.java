@@ -36,7 +36,7 @@ import dev.marregui.comando.core.model.SearchQuery;
 import dev.marregui.comando.core.port.SearchPort;
 
 /**
- * Looks in the folder tabs' folders (Kit, Brain, Scratchpad), with no index (record 139): every search walks them and
+ * Looks in the folder tabs' folders (Kit, Brain), with no index (record 139): every search walks them and
  * reads them. The walk leaves out what the tabs leave out, hidden entries and the folder's excluded names, and follows
  * no link to a folder, then hands the files whose name holds the text. The contents come next: each file is mapped and
  * its bytes scanned in place, and only the part of a line a hit shows is decoded. A file with a NUL in its first 8 kB
