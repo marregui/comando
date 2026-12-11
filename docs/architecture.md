@@ -39,8 +39,7 @@ cycles.
 |---|---|---|---|
 | `core` | the state, the intents, the reducer, the effects, the ports, the thread kit, JSON | the JDK | [core](modules/core.md) |
 | `testkit` | fakes for the ports, fixtures; used by tests only | `core` | [testkit](modules/testkit.md) |
-| `cdb` | comando's own database: columnar, partitioned by time, with SQL | the JDK | [cdb](modules/cdb.md) |
-| `db` | one lane per connection, results, schema reads | `core`, `cdb`, the PostgreSQL JDBC driver | [db](modules/db.md) |
+| `db` | one lane per connection, results, schema reads | `core`, cdb (the released `dev.marregui:cdb` jar, [marregui/cdb](https://github.com/marregui/cdb)), the PostgreSQL JDBC driver | [db](modules/db.md) |
 | `claude` | one `claude -p` process per session, its stream turned into transcript blocks | `core` | [claude](modules/claude.md) |
 | `mcp` | the MCP server: the tools Claude calls and approvals | `core` | [mcp](modules/mcp.md) |
 | `tools` | Gradle runs, folder reads, git | `core` | [tools](modules/tools.md) |
@@ -208,9 +207,9 @@ A few named threads sit [outside the budget](#outside-the-budget).
    (`Executors.newVirtualThreadPerTaskExecutor`). No other executor, thread pool or `java.util.Timer` is built
    outside it. Platform threads are started by `StateLoop`, `Watchdog` and `ClaudeProcess`, and by `Main` for
    quitting: its `exit` and `shutdown` threads.
-3. **`cdb` owns its threads.** `cdb` depends on the JDK alone, so it cannot take the
+3. **`cdb` owns its threads.** cdb, a library from its own repository, depends on the JDK alone, so it cannot take the
    thread kit. Its platform threads come from `Applier`, `QueryPool`, `LogForcer` and its launcher's shutdown hook.
-   Its server's admission starts virtual request threads. See [cdb](modules/cdb.md).
+   Its server's admission starts virtual request threads. See [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md).
 4. **Nothing runs on the shared fork-join pool.** No `parallelStream`, no `.parallel()` on a stream, no parallel
    `StreamSupport` stream, no `Arrays.parallel*`, no `ForkJoinPool` or `ForkJoinTask` call, and no
    `CompletableFuture.*Async` without an executor. Work spread over the cores goes to forks.
@@ -381,5 +380,5 @@ then the JVM exits. The order of every part and what closing it does: [app](modu
 - [core](modules/core.md): the state, the reducer and the thread kit in full.
 - [Development](development.md): build, test, and the rules for code.
 - [Claude Code in comando](claude-code.md): sessions, tools and approvals from the user's side.
-- [cdb](cdb.md): the database comando wrote for itself.
+- [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md): the database comando wrote for itself.
 - [The decision records](adr/README.md): why each choice is the way it is.

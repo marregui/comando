@@ -788,7 +788,7 @@ To remove the session, right-click `tutor` in the **Sessions** tab and choose **
 ## Where next
 
 - [The workbench](workbench.md): every part and gesture of the window.
-- [cdb's SQL](cdb-sql.md): every statement, type and function cdb takes, and what it refuses.
-- [cdb](cdb.md): how the database stores, logs and serves your rows.
+- [cdb's SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md): every statement, type and function cdb takes, and what it refuses.
+- [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md): how the database stores, logs and serves your rows.
 - [Claude Code in comando](claude-code.md): sessions, tools, approvals and what Claude may do without asking.
 - [The kit and the brain](kit-and-brain.md): how sessions get standing instructions and memory.

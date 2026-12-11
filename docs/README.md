@@ -17,7 +17,7 @@ to any page from the table.
 | You are | You want | Read, in this order |
 |---|---|---|
 | **A newcomer** | to use comando today | [INSTALL](../INSTALL.md) → [Tutorial](tutorial.md) → [Workbench](workbench.md) → [Claude Code in comando](claude-code.md) |
-| **A learner** | to understand how agents and databases work | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) → [cdb's SQL](cdb-sql.md) → [cdb](cdb.md) |
+| **A learner** | to understand how agents and databases work | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) → [cdb's SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md) → [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
 | **A developer** | to read or change the code | [Architecture](architecture.md) → [the module pages](#the-code) → [Development](development.md) → [the decision records](adr/README.md) |
 
 ## Every page
@@ -43,8 +43,8 @@ to any page from the table.
 
 | Page | What it explains |
 |---|---|
-| [cdb](cdb.md) | a database for time series: how it stores, writes and queries |
-| [cdb's SQL](cdb-sql.md) | the SQL cdb speaks |
+| [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) | a database for time series: how it stores, writes and queries |
+| [cdb's SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md) | the SQL cdb speaks |
 
 ### The code
 
@@ -54,7 +54,6 @@ to any page from the table.
 | [core](modules/core.md) | the state, the reducer, the ports, the thread kit |
 | [testkit](modules/testkit.md) | the fakes the tests share |
 | [db](modules/db.md) | connections, lanes, results |
-| [cdb](modules/cdb.md) | the database's code |
 | [claude](modules/claude.md) | the `claude -p` process and its stream |
 | [mcp](modules/mcp.md) | the MCP server and its tools |
 | [tools](modules/tools.md) | Gradle, folders, git |

@@ -219,7 +219,7 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 `MachineCdb` implements three interfaces for three callers: `ui`'s `ServerToggle` (the button), `core`'s
 `ServerSwitch` (an agent's tools) and `claude`'s `MetricsEndpoint` (the metrics log).
 
-The server itself: [the `cdb` module](cdb.md) and [the cdb guide](../cdb.md). Why one server for the machine:
+The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) and [the cdb guide](https://github.com/marregui/cdb/blob/main/docs/cdb.md). Why one server for the machine:
 [cdb is the machine server](../adr/0180-cdb-is-the-machine-server.md).
 
 ## 7. What `app` may depend on

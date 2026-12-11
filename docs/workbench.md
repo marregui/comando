@@ -560,7 +560,7 @@ or more ends with a desktop notification while the window is not active.
 
 ![A result as a grid and as a plot, with the keys that act on it](images/wb-results.svg)
 
-comando talks to PostgreSQL, QuestDB and its own [cdb](cdb.md) over the PostgreSQL wire protocol, through the
+comando talks to PostgreSQL, QuestDB and its own [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) over the PostgreSQL wire protocol, through the
 PostgreSQL JDBC driver. The grid and the plot are comando's own ([why](adr/0010-own-table-and-plot-on-java2d.md)).
 
 ### 3.1 Lanes
@@ -623,7 +623,7 @@ from the editor or from Claude reloads it. The schema feeds two things:
 
 ### 3.4 The machine's cdb
 
-[cdb](cdb.md) is comando's own time-series database, and this machine runs one server of it
+[cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) is comando's own time-series database, and this machine runs one server of it
 ([why](adr/0180-cdb-is-the-machine-server.md)). Every comando instance and every kit share it. The database button
 in the corner starts and stops it; so do Start and Stop the machine's cdb in the palette.
 
@@ -638,7 +638,7 @@ in the corner starts and stops it; so do Start and Stop the machine's cdb in the
 | Restarts | when it dies, or hangs if this comando started it, unless stopped here; one warning if it cannot |
 
 It keeps running when the comando that started it quits. A new data root comes with a connection named **local cdb**
-to it. Its SQL, its access secrets, backup and restore are in [cdb](cdb.md) and [cdb SQL](cdb-sql.md).
+to it. Its SQL, its access secrets, backup and restore are in [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) and [cdb SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md).
 
 ## 4. Running an instance
 
@@ -858,6 +858,6 @@ in git.
 
 - [Tutorial](tutorial.md): the same window as a guided first hour.
 - [Claude Code in comando](claude-code.md): what a session may do in the window, its tools, and what it must ask.
-- [cdb](cdb.md): the database behind the **local cdb** connection.
+- [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md): the database behind the **local cdb** connection.
 - [The kit and the brain](kit-and-brain.md): what the Kit and Brain tabs show, and why.
 - [The `ui` module](modules/ui.md): how the window is built, for the reader who wants to change it.
