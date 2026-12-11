@@ -5,9 +5,12 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Frame;
 import java.awt.Graphics2D;
-import java.awt.Window;
-import java.awt.event.WindowEvent;
-import java.awt.event.WindowListener;
+import java.awt.KeyboardFocusManager;
+import java.awt.Point;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
@@ -19,14 +22,15 @@ import java.util.function.Predicate;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLayeredPane;
+import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 import org.awaitility.Awaitility;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,6 +41,7 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.panels.ThemeChooser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -88,8 +93,7 @@ class ThemeFadeUiTest {
         }
     }
 
-    /// The chooser closed with Esc opens again at the swatch's next click, even at once: the deactivation its own close
-    /// brings, which X11 delivers after the dispose, is not the click elsewhere that the swatch's own click must not undo.
+    /// The chooser handles D, L and Esc from a card. After Esc, the swatch reopens it at once.
     @Test
     void aChooserClosedWithEscOpensAgainAtOnce() throws Exception {
         try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
@@ -101,23 +105,83 @@ class ThemeFadeUiTest {
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
                     -> loop.state().focused() != null && onEdt(() -> frame() != null));
             for (int round = 0; round < 2; round++) {
-                final JDialog chooser = onEdt(() -> {
-                    find(frame(), JButton.class, b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName())).doClick(0);
+                final JPanel chooser = onEdt(() -> {
+                    swatch().doClick(0);
                     return chooser();
                 });
                 assertThat(chooser).as("the chooser open, round " + round).isNotNull();
                 onEdt(() -> {
-                    chooser.getRootPane().getActionMap().get("close").actionPerformed(null);
-                    // the deactivation X11 delivers after the dispose, straight to the listeners: dispatched, the focus
-                    // manager drops it for a window not active, and macOS sends none to a window it never activated
-                    final WindowEvent deactivated = new WindowEvent(chooser, WindowEvent.WINDOW_DEACTIVATED);
-                    for (final WindowListener l : chooser.getWindowListeners()) {
-                        l.windowDeactivated(deactivated);
-                    }
+                    final JButton card = find(chooser, JButton.class,
+                            b -> NamedTheme.GRAPHITE_GOLD.label.equals(b.getAccessibleContext().getAccessibleName()));
+                    final JComponent toggle = find(chooser, JComponent.class,
+                            c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName()));
+                    key(card, KeyEvent.VK_L, 'l');
+                    assertThat(toggle.getAccessibleContext().getAccessibleDescription()).isEqualTo("Light");
+                    key(card, KeyEvent.VK_D, 'd');
+                    assertThat(toggle.getAccessibleContext().getAccessibleDescription()).isEqualTo("Dark");
+                    key(card, KeyEvent.VK_ESCAPE, (char) KeyEvent.VK_ESCAPE);
                     return null;
                 });
                 assertThat(onEdt(ThemeFadeUiTest::chooser)).as("closed by Esc").isNull();
             }
+        }
+    }
+
+    /// A press in the SQL editor during Light to Dark dismisses the chooser in the same event, reaches the editor,
+    /// and keeps Dark selected. The next click on the swatch opens it again.
+    @Test
+    void anEditorClickDismissesTheChooserDuringTheFade() throws Exception {
+        try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
+                home.resolve("projects"), false), "theme-dismiss", () -> {
+        })) {
+            app.start();
+            Awaitility.await("the editor laid out").atMost(WAIT).until(() -> onEdt(() ->
+                    find(frame(), RSyntaxTextArea.class, e -> e.isShowing() && e.getWidth() > 0) != null));
+            pick(NamedTheme.PAPER_OCHRE);
+            assertThat(onEdt(Theme::light)).isTrue();
+            onEdt(() -> {
+                final JFrame window = frame();
+                click(window, centreIn(swatch(), window));
+                final JPanel chooser = chooser();
+                assertThat(chooser).as("the chooser opens inside the workbench").isNotNull();
+                final JComponent toggle = find(chooser, JComponent.class,
+                        c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName()));
+                click(window, centreIn(toggle, window));
+                return null;
+            });
+            Awaitility.await("a click during the fade to dark").atMost(WAIT).until(() -> onEdt(() -> {
+                if (Theme.light() || !fading()) {
+                    return false;
+                }
+                final JFrame window = frame();
+                final JPanel chooser = chooser();
+                assertThat(chooser).as("the live chooser during the fade").isNotNull();
+                assertThat(SwingUtilities.getWindowAncestor(chooser)).isSameAs(window);
+                final RSyntaxTextArea editor = find(window, RSyntaxTextArea.class, Component::isShowing);
+                final AtomicReference<MouseEvent> press = new AtomicReference<>();
+                editor.addMouseListener(new MouseAdapter() {
+                    @Override
+                    public void mousePressed(final MouseEvent event) {
+                        press.set(event);
+                    }
+                });
+                click(window, SwingUtilities.convertPoint(editor, 10, 10, window));
+                assertThat(press.get()).as("the same press reaches the editor").isNotNull();
+                assertThat(chooser.isShowing()).as("the chooser dismisses immediately").isFalse();
+                assertThat(fading()).as("the workbench is still fading").isTrue();
+                assertThat(NamedTheme.chosen()).contains(NamedTheme.GRAPHITE_GOLD);
+                final Point at = centreIn(swatch(), window);
+                click(window, at);
+                assertThat(chooser()).as("the swatch reopens the chooser").isNotNull();
+                click(window, at);
+                assertThat(chooser()).as("the swatch closes the open chooser").isNull();
+                click(window, at);
+                final JButton close = find(chooser(), JButton.class,
+                        b -> "Close the theme chooser".equals(b.getAccessibleContext().getAccessibleName()));
+                click(window, centreIn(close, window));
+                assertThat(chooser()).as("the close button dismisses the chooser").isNull();
+                return true;
+            }));
         }
     }
 
@@ -367,71 +431,67 @@ class ThemeFadeUiTest {
      * with Esc, as the user does once done trying.
      */
     private static void pick(final NamedTheme theme) throws Exception {
-        onEdt(() -> {
-            final JButton swatch = find(frame(), JButton.class, b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName()));
-            assertThat(swatch).as("the swatch beside New panel").isNotNull();
-            swatch.doClick(0);
-            return null;
-        });
-        // the chooser shows one mode's themes: the switch to the theme's mode first, which slides, then turns the window
-        onEdt(() -> {
-            for (final Window w : frame().getOwnedWindows()) {
-                if (w.isShowing() && w instanceof JDialog d && "Theme".equals(d.getTitle())) {
-                    d.getRootPane().getActionMap().get(theme.ground.light ? "light" : "dark").actionPerformed(null);
-                }
-            }
-            return null;
-        });
+        flip(theme.ground.light);
         Awaitility.await("the switch at the theme's mode").atMost(WAIT).until(() -> onEdt(Theme::light) == theme.ground.light);
         Awaitility.await("the fade of the switch ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
         onEdt(() -> {
-            JButton card = null;
-            for (final Window w : frame().getOwnedWindows()) {
-                card = card != null ? card : find(w, JButton.class, b -> b.isShowing() && theme.label.equals(b.getAccessibleContext().getAccessibleName()));
-            }
+            final JPanel chooser = chooser();
+            final JButton card = find(chooser, JButton.class,
+                    b -> b.isShowing() && theme.label.equals(b.getAccessibleContext().getAccessibleName()));
             assertThat(card).as("the chooser's card for " + theme.label).isNotNull();
             final String shot = System.getProperty("comando.lightShot");
             if (shot != null) {
-                final Window chooser = SwingUtilities.getWindowAncestor(card);
                 chooser.validate();
-                final BufferedImage img = new BufferedImage(chooser.getWidth(), chooser.getHeight(), BufferedImage.TYPE_INT_RGB);
+                final BufferedImage img = new BufferedImage(chooser.getWidth(), chooser.getHeight(),
+                        BufferedImage.TYPE_INT_RGB);
                 final Graphics2D g = img.createGraphics();
                 chooser.paint(g);
                 g.dispose();
                 ImageIO.write(img, "png", Path.of(shot.replace(".png", "-chooser-" + theme.id + ".png")).toFile());
             }
-            // the cards are made again after a choice: the window first
-            final JDialog chooser = (JDialog) SwingUtilities.getWindowAncestor(card);
             card.doClick(0);
             assertThat(chooser.isShowing()).as("open after a choice, to try the next").isTrue();
-            chooser.getRootPane().getActionMap().get("close").actionPerformed(null);
+            chooser.getActionMap().get("close").actionPerformed(null);
             return null;
         });
     }
 
     /** The theme chooser showing, or null. EDT only. */
-    private static JDialog chooser() {
-        for (final Window w : frame().getOwnedWindows()) {
-            if (w.isShowing() && w instanceof JDialog d && "Theme".equals(d.getTitle())) {
-                return d;
-            }
-        }
-        return null;
+    private static JPanel chooser() {
+        return find(frame(), JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
+    }
+
+    private static JButton swatch() {
+        return find(frame(), JButton.class,
+                b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName()));
+    }
+
+    private static Point centreIn(final Component component, final JFrame window) {
+        return SwingUtilities.convertPoint(component, component.getWidth() / 2, component.getHeight() / 2, window);
+    }
+
+    /// Supplies the card as the focus target because the off-screen window never takes desktop focus.
+    private static void key(final Component card, final int code, final char character) {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(card,
+                new KeyEvent(card, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, code, character));
+    }
+
+    /// Dispatches through the frame so AWT picks the actual target instead of the test choosing it.
+    private static void click(final JFrame window, final Point at) {
+        final long timeMillis = System.currentTimeMillis();
+        window.dispatchEvent(new MouseEvent(window, MouseEvent.MOUSE_PRESSED, timeMillis, InputEvent.BUTTON1_DOWN_MASK,
+                at.x, at.y, 1, false, MouseEvent.BUTTON1));
+        window.dispatchEvent(new MouseEvent(window, MouseEvent.MOUSE_RELEASED, timeMillis, 0,
+                at.x, at.y, 1, false, MouseEvent.BUTTON1));
+        window.dispatchEvent(new MouseEvent(window, MouseEvent.MOUSE_CLICKED, timeMillis, 0,
+                at.x, at.y, 1, false, MouseEvent.BUTTON1));
     }
 
     /** Opens the theme chooser from the swatch and flips its switch to {@code light}, without waiting. */
     private static void flip(final boolean light) throws Exception {
         onEdt(() -> {
-            final JButton swatch = find(frame(), JButton.class, b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName()));
-            swatch.doClick(0);
-            return null;
-        });
-        onEdt(() -> {
-            for (final Window w : frame().getOwnedWindows()) {
-                if (w.isShowing() && w instanceof JDialog d && "Theme".equals(d.getTitle())) {
-                    d.getRootPane().getActionMap().get(light ? "light" : "dark").actionPerformed(null);
-                }
-            }
+            swatch().doClick(0);
+            chooser().getActionMap().get(light ? "light" : "dark").actionPerformed(null);
             return null;
         });
     }
@@ -439,11 +499,7 @@ class ThemeFadeUiTest {
     /** Closes the theme chooser with Esc, as the user does once done trying. */
     private static void closeChooser() throws Exception {
         onEdt(() -> {
-            for (final Window w : frame().getOwnedWindows()) {
-                if (w.isShowing() && w instanceof JDialog d && "Theme".equals(d.getTitle())) {
-                    d.getRootPane().getActionMap().get("close").actionPerformed(null);
-                }
-            }
+            chooser().getActionMap().get("close").actionPerformed(null);
             return null;
         });
     }

@@ -193,6 +193,11 @@ final class ThemeFade {
         }
 
         @Override
+        public boolean contains(final int x, final int y) {
+            return false;
+        }
+
+        @Override
         protected void paintComponent(final Graphics g0) {
             final Graphics2D g = (Graphics2D) g0.create();
             try {

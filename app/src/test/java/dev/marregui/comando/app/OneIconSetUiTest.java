@@ -17,10 +17,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.JButton;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
+import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
 import javax.swing.MenuElement;
@@ -169,13 +169,13 @@ class OneIconSetUiTest {
                     swatch.doClick(0);
                     return null;
                 });
-                final JDialog chooser = await(JDialog.class, d -> ThemeChooser.TITLE.equals(d.getTitle()));
+                final JPanel chooser = await(JPanel.class, p -> ThemeChooser.TITLE.equals(p.getName()));
                 assertThat(onEdt(() -> find(chooser, JLabel.class, l -> "Icons".equals(l.getText()))))
                         .as(mode + ": the chooser's row of icon sets").isNull();
-                assertThat(onEdt(() -> bright(chooser.getContentPane().getBackground())))
+                assertThat(onEdt(() -> bright(chooser.getBackground())))
                         .as(mode + ": the chooser's ground").isEqualTo(light);
                 onEdt(() -> {
-                    chooser.getRootPane().getActionMap().get("close").actionPerformed(null);
+                    chooser.getActionMap().get("close").actionPerformed(null);
                     return null;
                 });
                 Awaitility.await(mode + ": the chooser closed").atMost(WAIT)
