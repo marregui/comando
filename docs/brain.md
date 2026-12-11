@@ -125,9 +125,9 @@ Nothing in it is trusted until it is checked.
 
 | Part | Role |
 |---|---|
-| the day folder | one folder, today's; a kit hook renames it each day, so open tasks carry over |
-| topic folders | one per subject, with numbered documents (`NN-<what>.md`) and a `work/` folder for raw material |
-| `INDEX.md` | every open task with its **State**, its **Next** step and where to resume from |
+| topic folders | at the top, one per subject: numbered documents (`NN-<what>.md`) and `work/` for raw material |
+| `INDEX.md` | a view of the kit's cdb task index: each open task's **State**, **Next** and where to resume |
+| the collector | trashes a topic no task sits in after 3 quiet days; asks about tasks that stopped moving |
 | a `**Needs you:**` line | a decision that waits on you, written into its task |
 | agents' reports | stamped `generated` when they land, `verified` once a session has checked them |
 | `FRICTION.md` | one line for each thing that got in an agent's way; `/reflect` turns each into a change |

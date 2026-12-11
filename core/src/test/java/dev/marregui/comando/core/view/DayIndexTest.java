@@ -68,6 +68,23 @@ class DayIndexTest {
         assertThat(DayIndex.NONE.regenerates(index)).isFalse();
     }
 
+    /// With no day folder left (the undated layout), the scratchpad's own `INDEX.md` is the index, also through a link;
+    /// a topic's `INDEX.md` is not.
+    @Test
+    void withoutDayFoldersTheScratchpadsIndexRegenerates() throws IOException {
+        Files.delete(older);
+        Files.delete(older.getParent());
+        Files.delete(index);
+        Files.delete(index.getParent());
+        final Path top = Files.writeString(scratchpad.resolve("INDEX.md"), "old");
+        final DayIndex day = new DayIndex(kit, SHORT);
+        assertThat(day.written()).isEqualTo(top);
+        assertThat(day.regenerates(top)).isTrue();
+        final Path link = Files.createSymbolicLink(dir.resolve("pad"), scratchpad);
+        assertThat(day.regenerates(link.resolve("INDEX.md"))).isTrue();
+        assertThat(day.regenerates(scratchpad.resolve("topic/INDEX.md"))).isFalse();
+    }
+
     /// A root with a kit names its folder; one without a kit is [DayIndex#NONE].
     @Test
     void aRootWithoutAKitHasNoDayIndex() {

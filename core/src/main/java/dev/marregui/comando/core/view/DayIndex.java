@@ -14,11 +14,12 @@ import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.model.KitRoot;
 
 /**
- * The scratchpad's day index, {@code <kit>/BRAIN/SCRATCHPAD/<YYYY-MM-DD>/INDEX.md} of the newest day folder: a view of
- * the task index the kit keeps in cdb, generated when it is opened. Opening it first runs the kit's
- * {@code task-index snapshot}, with {@code CLAUDE_CONFIG_DIR} naming the kit, which rewrites that one file whole, then
- * shows the file; when the tool is missing, fails or runs past its time, the file opens as it is and the caller is told
- * why in one line. The index of an older day folder, which the tool does not write, opens as it is, with nothing told.
+ * The scratchpad's index, {@code <kit>/BRAIN/SCRATCHPAD/INDEX.md} (while dated folders remain, the newest one's
+ * {@code INDEX.md}): a view of the task index the kit keeps in cdb, generated when it is opened. Opening it first
+ * runs the kit's {@code task-index snapshot}, with {@code CLAUDE_CONFIG_DIR} naming the kit, which rewrites that one
+ * file whole, then shows the file; when the tool is missing, fails or runs past its time, the file opens as it is and
+ * the caller is told why in one line. The index of an older day folder, which the tool does not write, opens as it
+ * is, with nothing told.
  *
  * @param kit     the kit's folder, absolute and normalised; empty without a kit, when no file is a day index
  * @param timeout how long the tool may run
@@ -27,9 +28,9 @@ public record DayIndex(Path kit, Duration timeout) {
 
     /** The longest a regeneration holds the opening of the file back (Miguel, 2026-12-11). */
     public static final Duration TIMEOUT = Duration.ofSeconds(10);
-    /** The file every day folder's index is. */
+    /** The index file's name. */
     public static final String NAME = "INDEX.md";
-    /** No kit: no file is a day index. */
+    /** No kit: no file is the scratchpad's index. */
     public static final DayIndex NONE = new DayIndex(Path.of(""), TIMEOUT);
     /** The variable that names the kit to the tool, as to every Claude Code it serves. */
     private static final String KIT_ENV = "CLAUDE_CONFIG_DIR";
@@ -37,7 +38,7 @@ public record DayIndex(Path kit, Duration timeout) {
     private static final int MAX_OUT = 64 * 1024;
     private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
-    /** The day index of {@code root}'s kit; {@link #NONE} without a kit. */
+    /** The scratchpad index of {@code root}'s kit; {@link #NONE} without a kit. */
     public static DayIndex of(final KitRoot root) {
         return root.kit().isPresent() ? new DayIndex(root.dir(), TIMEOUT) : NONE;
     }
@@ -66,27 +67,29 @@ public record DayIndex(Path kit, Duration timeout) {
             return false;
         }
         final Path f = file.toAbsolutePath().normalize();
-        final Path day = f.getParent();
-        if (f.getFileName() == null || !f.getFileName().toString().equals(NAME) || day == null
-                || day.getFileName() == null || !DAY.matcher(day.getFileName().toString()).matches()) {
+        if (f.getFileName() == null || !f.getFileName().toString().equals(NAME) || f.getParent() == null) {
             return false;
         }
-        final Path folder = day.getParent();
-        final Optional<String> newest = newestDay();
-        if (folder == null || newest.isEmpty() || !newest.get().equals(day.getFileName().toString())) {
-            return false;
-        }
-        final Path scratchpad = scratchpad();
-        if (folder.equals(scratchpad)) {
+        final Path written = written();
+        if (f.equals(written)) {
             return true;
         }
-        // the scratchpad named through a link is still the scratchpad
+        // the file named through a link is still the file
         try {
-            return Files.isDirectory(folder) && Files.isDirectory(scratchpad)
-                    && folder.toRealPath().equals(scratchpad.toRealPath());
+            return Files.isRegularFile(f) && Files.isRegularFile(written)
+                    && f.toRealPath().equals(written.toRealPath());
         } catch (final IOException _) {
             return false;
         }
+    }
+
+    /**
+     * The one file the tool writes: the newest day folder's index while dated folders remain, else the index at the
+     * scratchpad's top (the undated layout, Miguel 2026-12-11).
+     */
+    public Path written() {
+        final Path scratchpad = scratchpad();
+        return newestDay().map(scratchpad::resolve).orElse(scratchpad).resolve(NAME);
     }
 
     /**
