@@ -1054,12 +1054,6 @@ final class FilesTab {
         return repoAt(n).map(r -> Plain.text(where + " · ") + repoTip(r)).orElse(where.isEmpty() ? null : Plain.text(where));
     }
 
-    /** Whether {@code n}, an entry of a folder as read, is a folder rather than a file, a placeholder or a note. */
-    private static boolean isFolderEntry(final ViewSpec.TreeNode n) {
-        return !n.link().startsWith(SourceLinks.SCHEME) && !n.label().equals(ViewSpec.TreeNode.MORE) && !n.label().startsWith("✗ ")
-                && (!n.children().isEmpty() || !n.detail().isEmpty());
-    }
-
     private ViewSpec.TreeNode jobsRow() {
         return new ViewSpec.TreeNode(JOBS, jobsDetail(jobs), JOBS_LINK, List.of());
     }

@@ -159,7 +159,7 @@ public final class ActionRegistry {
         final ButtonGroup group = new ButtonGroup();
         for (final MenuEntry e : spec.entries()) {
             switch (e) {
-                case MenuEntry.Separator s -> menu.addSeparator();
+                case MenuEntry.Separator _ -> menu.addSeparator();
                 case MenuEntry.Menu sub -> menu.add(build(sub, path + " ▸ " + sub.title(), placed, tips, menuTips));
                 case MenuEntry.Item i -> {
                     Command c = commands.get(i.id());

@@ -82,7 +82,7 @@ final class Paras {
                     }
                 }
             }
-            case Para.Rule r -> {
+            case Para.Rule _ -> {
                 // nothing to find
             }
         }

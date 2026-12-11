@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
@@ -195,7 +196,8 @@ public final class ResultsView {
 
     static String statusLine(final SqlRun r) {
         final StringBuilder sb = new StringBuilder();
-        sb.append(r.connection()).append(" · ").append(r.status().name().toLowerCase());
+        // the status is a constant's name, not text in the user's language: a Turkish default locale would dot no i
+        sb.append(r.connection()).append(" · ").append(r.status().name().toLowerCase(Locale.ROOT));
         if (r.status() == RunStatus.DONE && r.rowCount() == 0 && r.updateCount() >= 0) {
             // a statement without rows: the same words as the overlay, not "0 rows"
             final String done = doneText(r);

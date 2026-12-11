@@ -262,7 +262,6 @@ public final class SessionsSidebar {
     /** Adds the window's own commands to a tab's menu, before Hide the sidebar. */
     private BiConsumer<Integer, JPopupMenu> moreForTab = (tab, menu) -> {
     };
-    private final Runnable toggle;
     /** The Kit and Brain tabs, in that order, from {@link #KIT}; the Kit's holds the kit's jobs. */
     private final List<FilesTab> folderTabs;
     private final FilesTab files;
@@ -292,7 +291,6 @@ public final class SessionsSidebar {
     SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle, final ResourceActions.Questions questions) {
         this.intents = intents;
         this.dialogs = dialogs;
-        this.toggle = toggle;
         this.texts = texts;
         this.loosePanels = new PanelsWithoutSession(intents, texts, dialogs::newSession, questions);
         sessions.getAccessibleContext().setAccessibleName("Sessions");

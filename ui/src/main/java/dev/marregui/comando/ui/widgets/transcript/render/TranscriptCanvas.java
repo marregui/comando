@@ -171,7 +171,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
 
             @Override
             public void mouseReleased(final MouseEvent e) {
-                released(e);
+                released();
             }
 
             @Override
@@ -1468,7 +1468,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         scrollRectToVisible(new Rectangle(e.getX(), e.getY(), 1, 1));
     }
 
-    private void released(final MouseEvent e) {
+    private void released() {
         if (pressedLink != null && pressedClicks == 2 && anchorBox == focusBox && anchorChar == focusChar) {
             final String href = pressedLink;
             pressedLink = null;

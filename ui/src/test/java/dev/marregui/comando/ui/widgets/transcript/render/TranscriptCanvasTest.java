@@ -306,7 +306,7 @@ class TranscriptCanvasTest {
         assertThat(s.codeText).isNull();
         assertThat(s.findMatch).as("a match is data, no tint's").isEqualTo(Theme.FIND_MATCH);
         assertThat(Style.of(0).headings[0].getSize2D()).as("h1 at the shared scale")
-                .isEqualTo(s.body.getSize2D() * Theme.HEADING_SCALE[0]);
+                .isEqualTo(s.body.getSize2D() * Theme.headingScale()[0]);
     }
 
     /// The text that ends a turn is its report even with notes after it; a text followed by a tool call is not, nor is

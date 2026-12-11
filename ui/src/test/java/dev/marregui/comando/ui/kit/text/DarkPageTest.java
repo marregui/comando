@@ -25,7 +25,7 @@ class DarkPageTest {
     }
 
     /// `h2` is the tint's body and `th` its highlight, the body and quotes are the transcript text, code is the
-    /// palette's code colour, `h1`–`h3` are serif sized by [Theme#HEADING_SCALE], and a tint change recolours `h2`.
+    /// palette's code colour, `h1`–`h3` are serif sized by [Theme#headingScale()], and a tint change recolours `h2`.
     @Test
     void aPageReadsAsAnAnswerInTheTintChosen() {
         final StyleSheet dark = HtmlPane.styles();
@@ -40,7 +40,8 @@ class DarkPageTest {
         final int h2 = dark.getFont(dark.getRule("h2")).getSize();
         final int h3 = dark.getFont(dark.getRule("h3")).getSize();
         assertThat(List.of(h1, h2, h3)).as("the transcript's scale over the text's size " + body).containsExactly(
-                Math.round(body * Theme.HEADING_SCALE[0]), Math.round(body * Theme.HEADING_SCALE[1]), Math.round(body * Theme.HEADING_SCALE[2]));
+                Math.round(body * Theme.headingScale()[0]), Math.round(body * Theme.headingScale()[1]),
+                Math.round(body * Theme.headingScale()[2]));
         Theme.tint(Tint.TROPICAL_FOREST);
         assertThat(HtmlPane.styles().getForeground(HtmlPane.styles().getRule("h2"))).isEqualTo(Tint.TROPICAL_FOREST.body);
     }
