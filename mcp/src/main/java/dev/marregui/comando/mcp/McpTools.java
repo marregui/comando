@@ -67,6 +67,7 @@ import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.Clip;
+import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.FileView;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.Placement;
@@ -171,6 +172,11 @@ public final class McpTools {
      * built, read by the request threads that wait on cards, which keep nothing before then.
      */
     private volatile WaitLog waits = WaitLog.NONE;
+    /**
+     * The kit's day index, regenerated before it opens; written once by the application thread when it has resolved the
+     * kit root, read by the request threads that open files, which open every file as it is before then.
+     */
+    private volatile DayIndex dayIndex = DayIndex.NONE;
     /** The answer to every card of a session that ended while the card waited. */
     private static final ApprovalDecision.Deny SESSION_ENDED = new ApprovalDecision.Deny("The session ended before the user answered.");
     /** The answer to a card whose call Claude Code cancelled. */
@@ -237,6 +243,11 @@ public final class McpTools {
     /** Where each card's wait is kept once it closes (record 110); the application sets it once. */
     public void waits(final WaitLog waits) {
         this.waits = waits;
+    }
+
+    /** The kit's day index, regenerated before {@code ui_open_file} opens it; the application sets it once. */
+    public void dayIndex(final DayIndex dayIndex) {
+        this.dayIndex = dayIndex;
     }
 
     /** Runs tool {@code name} for {@code session}; never throws for bad input, which becomes an error outcome. */
@@ -653,14 +664,21 @@ public final class McpTools {
             return Outcome.ok("opened " + path + " (page, rendered in a panel; page_snapshot and page_read reach it)");
         }
         FileView file;
+        final StringBuilder asItIs = new StringBuilder();
         try {
-            file = FileView.read(path, line);
+            // the kit's newest day INDEX.md is a view of the task index, generated as it opens
+            file = dayIndex.open(path, line, why -> {
+                sink.dispatch(new Intent.Notify(Notice.Level.WARN, why, false));
+                asItIs.append("; ").append(why);
+            });
         } catch (final IOException e) {
-            return Outcome.fail("cannot open " + path + ": " + e.getMessage());
+            return Outcome.fail("cannot open " + path + ": " + e.getMessage() + asItIs);
         }
         sink.dispatch(new Intent.ShowView(session, file.title(), file.spec(), file.placement()));
-        return Outcome.ok(file.binary() ? "opened " + path + ": a binary file, so the view says so instead of showing it"
-                : "opened " + path + " (" + file.spec().type() + ")" + (line > 0 ? " at line " + line : ""));
+        final String opened = file.binary()
+                ? "opened " + path + ": a binary file, so the view says so instead of showing it"
+                : "opened " + path + " (" + file.spec().type() + ")" + (line > 0 ? " at line " + line : "");
+        return Outcome.ok(opened + asItIs);
     }
 
     /** The file's size in bytes; past the panel limit when it cannot be read, so the side pane reports why. */

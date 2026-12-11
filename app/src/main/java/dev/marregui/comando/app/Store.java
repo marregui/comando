@@ -983,6 +983,16 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return CompletableFuture.runAsync(this::checkFiles, writer);
     }
 
+    /** One check of the panels' files now, on the writer thread; a closed store has nothing to check. */
+    @Override
+    public CompletableFuture<Void> checkNow() {
+        try {
+            return checkFilesNow();
+        } catch (final RejectedExecutionException _) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
     /**
      * Reports each panel's file written outside comando since comando last wrote, read or took it. A panel with
      * unsaved edits is skipped: its save keeps the outside version aside, and writes a deleted file again. A file

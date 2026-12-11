@@ -17,9 +17,10 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [TextWidget]'s zoom and its way to a panel.
+/// [TextWidget]'s zoom, its way to a panel, and where it puts the reader.
 /// - zoom stays between 8 and 40 points and resets to the theme's mono size
 /// - "Open in a panel" opens the file shown at its line in comando's editor; with no opener it is not offered
+/// - a text opened, again or not, goes to its line; the file read again after it changed keeps the reader
 class TextWidgetTest {
 
     private static AbstractButton button(final Component c, final String name) {
@@ -95,5 +96,31 @@ class TextWidgetTest {
         assertThat(offered.get()).isTrue();
         assertThat(opened).containsExactly(file + ":2");
         assertThat(offeredWithout.get()).isFalse();
+    }
+
+    /// A file opened again at the same line goes to that line, wherever the reader moved; the same file read again
+    /// after it changed on disk keeps the caret where the reader left it.
+    @Test
+    void openedAgainGoesToTheLineAndReadAgainKeepsTheReader() throws Exception {
+        final String path = Path.of("/w/A.java").toAbsolutePath().toString();
+        final String text = "line\n".repeat(40);
+        final AtomicReference<Integer> lineStart = new AtomicReference<>();
+        final AtomicReference<Integer> reopened = new AtomicReference<>();
+        final AtomicReference<Integer> reread = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            final TextWidget w = new TextWidget(null);
+            final RSyntaxTextArea area = area(w.component());
+            w.render(new ViewSpec.Text(path, text, "java", 12, true));
+            lineStart.set(area.getCaretPosition());
+            area.setCaretPosition(150);
+            w.render(new ViewSpec.Text(path, text, "java", 12, true));
+            reopened.set(area.getCaretPosition());
+            area.setCaretPosition(150);
+            w.render(new ViewSpec.Text(path, text + "more\n", "java", 12, true, true));
+            reread.set(area.getCaretPosition());
+        });
+        assertThat(lineStart.get()).as("line 12's start").isEqualTo(55);
+        assertThat(reopened.get()).isEqualTo(55);
+        assertThat(reread.get()).isEqualTo(150);
     }
 }

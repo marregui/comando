@@ -37,12 +37,13 @@ class FileViewTest {
         final Path md = Files.writeString(Files.createDirectories(dir.resolve("docs")).resolve("PLAN.md"), "# plan");
         final FileView rendered = FileView.read(md, 0);
         assertThat(rendered.title()).isEqualTo("docs/PLAN.md");
-        assertThat(rendered.spec()).isEqualTo(new ViewSpec.Markdown("# plan"));
+        assertThat(rendered.spec()).isEqualTo(new ViewSpec.Markdown("# plan", md.toString()));
         assertThat(rendered.binary()).isFalse();
         assertThat(rendered.placement()).isEqualTo(Placement.SIDE);
-        assertThat(FileView.read(md, 3).spec()).isEqualTo(new ViewSpec.Text(md.toString(), "# plan", "md", 3));
+        assertThat(FileView.read(md, 3).spec()).isEqualTo(new ViewSpec.Text(md.toString(), "# plan", "md", 3, true));
         final Path java = Files.writeString(dir.resolve("A.java"), "class A {}");
-        assertThat(FileView.read(java, 1).spec()).isEqualTo(new ViewSpec.Text(java.toString(), "class A {}", "java", 1));
+        assertThat(FileView.read(java, 1).spec())
+                .isEqualTo(new ViewSpec.Text(java.toString(), "class A {}", "java", 1, true));
     }
 
     /// [FileView#read] identifies invalid UTF-8 bytes as a binary six-byte file and rejects missing, directory, and

@@ -1,6 +1,7 @@
 package dev.marregui.comando.ui.widgets.text;
 
 import java.awt.BorderLayout;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -71,9 +72,17 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
         }
     }
 
+    /**
+     * Shows the text scrolled to its line, also when the same file at the same line is opened again. The file shown
+     * read again after it changed on disk ({@link ViewSpec.Text#reread}) keeps the reader where it was.
+     */
     @Override
     public void render(final ViewSpec.Text view) {
         final Path p = path(view.path());
+        final Path before = file;
+        final boolean reread = view.reread() && before != null && before.equals(p) && line == view.line();
+        final Point at = scroll.getViewport().getViewPosition();
+        final int caret = area.getCaretPosition();
         file = p != null && p.isAbsolute() ? p : null;
         line = view.line();
         header.setVisible(file != null);
@@ -82,11 +91,19 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
         area.setText(view.text());
         area.removeAllLineHighlights();
         final int line = view.line();
+        if (reread) {
+            if (line > 0 && line <= area.getLineCount()) {
+                highlight(line);
+            }
+            area.setCaretPosition(Math.min(caret, area.getDocument().getLength()));
+            SwingUtilities.invokeLater(() -> scroll.getViewport().setViewPosition(at));
+            return;
+        }
         if (line > 0 && line <= area.getLineCount()) {
             try {
                 final int offset = area.getLineStartOffset(line - 1);
                 area.setCaretPosition(offset);
-                area.addLineHighlight(line - 1, Theme.withAlpha(Theme.tint().body, 60));
+                highlight(line);
                 SwingUtilities.invokeLater(() -> {
                     try {
                         final Rectangle r = area.modelToView2D(offset).getBounds();
@@ -140,6 +157,15 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
     @Override
     public void resetZoom() {
         area.setFont(Theme.mono());
+    }
+
+    /** Marks {@code line} (1-based, within the text) as the line the view was opened at. */
+    private void highlight(final int line) {
+        try {
+            area.addLineHighlight(line - 1, Theme.withAlpha(Theme.tint().body, 60));
+        } catch (final BadLocationException _) {
+            // the line was checked against the text just set; nothing to mark otherwise
+        }
     }
 
     /** Opens a file in comando's editor, in a panel, the caret at {@code line}; 0 for its start. */

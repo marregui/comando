@@ -49,6 +49,8 @@ final class PanelFiles {
     private final OpenedFiles openedFiles;
     /** Asks for a render of the state, coalesced. */
     private final Runnable render;
+    /** The kit's day index, regenerated before it shows. */
+    private final IndexFirst dayIndex;
     /** Files whose opening is under way, so a second click does not open them twice. */
     private final Set<Path> openingFiles = new HashSet<>();
     /** The panels whose close is being checked or asked about. */
@@ -64,7 +66,7 @@ final class PanelFiles {
     private final Set<Path> sideOnArrival = new HashSet<>();
 
     PanelFiles(final ComandoUi.Dependencies deps, final ShellParts parts, final FocusRouter focus, final LayoutKeeper layout, final WindowLayout windowLayout,
-            final OpenedFiles openedFiles, final Runnable render) {
+            final OpenedFiles openedFiles, final Runnable render, final IndexFirst dayIndex) {
         this.deps = deps;
         this.parts = parts;
         this.focus = focus;
@@ -72,6 +74,7 @@ final class PanelFiles {
         this.windowLayout = windowLayout;
         this.openedFiles = openedFiles;
         this.render = render;
+        this.dayIndex = dayIndex;
     }
 
     /**
@@ -89,6 +92,12 @@ final class PanelFiles {
         openedFiles.add(file);
         // what the file opens from, read now, at the request: closing it gives the keyboard back there (record 112)
         final FocusOrigins.Origin from = focus.originNow();
+        // the kit's day index is regenerated first: a panel then loads the new text once, never the old text first
+        dayIndex.open(file, () -> openRead(file, side, from));
+    }
+
+    /** {@link #openFile(Path, boolean)} once {@code file} is as it opens, {@code from} read at the request. */
+    private void openRead(final Path file, final boolean side, final FocusOrigins.Origin from) {
         final Optional<PanelState> open = panelOf(file);
         if (open.isPresent()) {
             focus.opened("panel:" + open.get().id().value(), from);
@@ -323,7 +332,8 @@ final class PanelFiles {
                     Edt.run(() -> openFile(p));
                     return;
                 }
-                final FileView file = FileView.read(p, line);
+                final FileView file = dayIndex.index().open(p, line,
+                        why -> deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, why, false)));
                 // a file opens on the user's click only: it shows even in a side pane the user hid earlier, and even
                 // when it replaces the same file's view in place
                 Edt.run(() -> {

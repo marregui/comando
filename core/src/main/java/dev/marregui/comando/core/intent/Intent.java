@@ -168,6 +168,13 @@ public sealed interface Intent {
     record RefreshView(String title, ViewSpec spec) implements Intent {
     }
 
+    /**
+     * Replaces view {@code id}'s content with its file read again, pinned or not, where it is: a file view whose file
+     * changed on disk. Nothing changes when the view is gone or no longer shows {@code before}.
+     */
+    record ReloadView(long id, ViewSpec before, ViewSpec after) implements Intent {
+    }
+
     /** Stops the panel's running SQL, or interrupts its session's turn when no SQL runs. */
     record CancelRun(PanelId panel) implements Intent {
     }

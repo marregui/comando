@@ -23,6 +23,8 @@ public final class MarkdownWidget implements Widget<ViewSpec.Markdown>, Copyable
     private final HtmlPane pane = new HtmlPane();
     private final JScrollPane scroll = new JScrollPane(pane);
     private String markdown = "";
+    /** The file the Markdown shown was read from; empty for none. */
+    private String file = "";
 
     public MarkdownWidget() {
         pane.setBorder(BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD));
@@ -38,15 +40,18 @@ public final class MarkdownWidget implements Widget<ViewSpec.Markdown>, Copyable
     /**
      * Shows the Markdown at its top. A render of the same document grown or edited in place (a view refreshed while it
      * is followed: the same first {@link #SAME_START} characters) keeps the reader where it was, or at the end when it
-     * was at the end; another document under the same view starts at its top.
+     * was at the end; so does the same file read again after it changed on disk. Another document under the same view
+     * starts at its top.
      */
     @Override
     public void render(final ViewSpec.Markdown view) {
-        final boolean first = !sameDocument(markdown, view.markdown());
+        final boolean sameFile = !view.file().isEmpty() && view.file().equals(file);
+        final boolean first = !sameFile && !sameDocument(markdown, view.markdown());
         final JScrollBar bar = scroll.getVerticalScrollBar();
         final boolean atEnd = bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - 4 && bar.getValue() > 0;
         final Point at = scroll.getViewport().getViewPosition();
         markdown = view.markdown();
+        file = view.file();
         pane.setMarkdown(markdown);
         if (first) {
             pane.setCaretPosition(0);

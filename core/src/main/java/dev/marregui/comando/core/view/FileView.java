@@ -17,7 +17,8 @@ import dev.marregui.comando.core.model.HomeDir;
  * A file shown as a view, read the one way every caller shows a file (the user's click on a link, Claude's
  * {@code ui_open_file}): titled with its parent folder, so two files with one name get two tabs; a Markdown file at no
  * particular line rendered, an MP4 video played at any size in the lower panel, any other text file as text coloured
- * by its extension at the line; a file that is not UTF-8 text said to be binary rather than shown.
+ * by its extension at the line; a file that is not UTF-8 text said to be binary rather than shown. A Markdown or text
+ * view names its file, which the window follows: the view is read again when the file changes on disk.
  *
  * @param path   the file, absolute
  * @param title  the view's title: {@code folder/name}
@@ -92,7 +93,8 @@ public record FileView(Path path, String title, ViewSpec spec, boolean binary) {
                     path.getFileName() + " is a binary file of " + bytes.length + " bytes; only text files are shown.", "", 0), true);
         }
         final ViewSpec spec = (ext.equals("md") || ext.equals("markdown")) && line <= 0
-                ? new ViewSpec.Markdown(text) : new ViewSpec.Text(path.toString(), text, ext, line);
+                ? new ViewSpec.Markdown(text, path.toString())
+                : new ViewSpec.Text(path.toString(), text, ext, line, true);
         return new FileView(path, title, spec, false);
     }
 

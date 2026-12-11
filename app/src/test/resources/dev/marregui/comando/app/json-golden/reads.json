@@ -392,12 +392,12 @@
   "mapper" : "fields",
   "type" : "Typed",
   "input" : "{\"view\":{\"@type\":\"dev.marregui.comando.core.view.ViewSpec$Markdown\",\"markdown\":\"m\"}}",
-  "outcome" : "ok Typed[view=Markdown[markdown=m], table=null, views=null, decisions=null, none=null, state=null]"
+  "outcome" : "ok Typed[view=Markdown[markdown=m, file=], table=null, views=null, decisions=null, none=null, state=null]"
 }, {
   "mapper" : "fields",
   "type" : "Typed",
   "input" : "{\"view\":{\"markdown\":\"m\",\"@type\":\"dev.marregui.comando.core.view.ViewSpec$Markdown\"}}",
-  "outcome" : "ok Typed[view=Markdown[markdown=m], table=null, views=null, decisions=null, none=null, state=null]"
+  "outcome" : "ok Typed[view=Markdown[markdown=m, file=], table=null, views=null, decisions=null, none=null, state=null]"
 }, {
   "mapper" : "fields",
   "type" : "Typed",
