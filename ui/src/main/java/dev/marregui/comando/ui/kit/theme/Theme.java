@@ -170,7 +170,12 @@ public final class Theme {
      * in the transcript and in rendered Markdown pages (records 96, 102). Levels 4 to 6 are the text's size, bold; the
      * third is told from them by the headings' serif.
      */
-    public static final float[] HEADING_SCALE = {TextSize.TITLE.pt / BASE_SIZE, TextSize.SUBTITLE.pt / BASE_SIZE, 1f};
+    private static final float[] HEADING_SCALE = {TextSize.TITLE.pt / BASE_SIZE, TextSize.SUBTITLE.pt / BASE_SIZE, 1f};
+
+    /** {@link #HEADING_SCALE}, a copy: a caller that changed it would resize every heading drawn after. */
+    public static float[] headingScale() {
+        return HEADING_SCALE.clone();
+    }
 
     private static Font mono = new Font(Font.MONOSPACED, Font.PLAIN, 13);
     /**

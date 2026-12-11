@@ -245,7 +245,7 @@ public final class HtmlPane extends JEditorPane {
     /**
      * The page's rules, over Swing's defaults. It reads as a turn's answer in the transcript: ivory text, headings in
      * the headings' serif and the chosen tint over a tinted rule, at the transcript's scale
-     * ({@link Theme#HEADING_SCALE}), tinted table heads on a band of the tint's shade, bold brighter, code in the
+     * ({@link Theme#headingScale()}), tinted table heads on a band of the tint's shade, bold brighter, code in the
      * content palette (record 101), quotes beside a tinted bar.
      */
     static StyleSheet styles() {
@@ -284,7 +284,7 @@ public final class HtmlPane extends JEditorPane {
         final String serif = Theme.serif().getFamily();
         final Tint tint = Theme.tint();
         final int size = UIManager.getFont("Label.font").getSize();
-        final float[] scale = Theme.HEADING_SCALE;
+        final float[] scale = Theme.headingScale();
         rules.add("body { font-family: sans-serif; font-size: " + size + "pt; color: " + fg + "; margin: 0; }");
         rules.add("p { margin-top: 2px; margin-bottom: 6px; }");
         rules.add("h1, h2, h3 { font-family: '" + serif + "'; font-weight: bold; color: " + Theme.hex(tint.body) + "; }");
@@ -797,7 +797,7 @@ public final class HtmlPane extends JEditorPane {
     static String diagramHtml(final String source, final MermaidDiagrams.Diagram d, final int maxWidth) {
         return switch (d) {
             case MermaidDiagrams.Diagram.Ready r -> "<p>" + img(r.png(), r.width(), r.height(), maxWidth, "diagram") + "</p>";
-            case MermaidDiagrams.Diagram.Pending p -> note("drawing the diagram…") + code(source);
+            case MermaidDiagrams.Diagram.Pending _ -> note("drawing the diagram…") + code(source);
             case MermaidDiagrams.Diagram.Unavailable u -> note(u.why()) + code(source);
         };
     }

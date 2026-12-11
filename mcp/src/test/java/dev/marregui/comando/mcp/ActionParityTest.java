@@ -31,7 +31,7 @@ class ActionParityTest {
     void everyKindOfIntentIsClassifiedOnce() {
         final List<String> unclassified = new ArrayList<>();
         final List<String> twice = new ArrayList<>();
-        for (final Class<?> c : Intent.class.getPermittedSubclasses()) {
+        for (final Class<?> c : kinds(Intent.class)) {
             @SuppressWarnings("unchecked")
             final Class<? extends Intent> kind = (Class<? extends Intent>) c;
             final int places = (Actions.offered(kind) ? 1 : 0) + (Actions.EVENTS.contains(kind) ? 1 : 0)
@@ -61,7 +61,7 @@ class ActionParityTest {
         }
         assertThat(sent).as("the scan found the window's intents").hasSizeGreaterThan(40);
         final List<String> missing = new ArrayList<>();
-        for (final Class<?> c : Intent.class.getPermittedSubclasses()) {
+        for (final Class<?> c : kinds(Intent.class)) {
             @SuppressWarnings("unchecked")
             final Class<? extends Intent> kind = (Class<? extends Intent>) c;
             if (sent.contains(c.getSimpleName()) && !Actions.offered(kind) && !Actions.WINDOW.containsKey(kind) && !Actions.NOT_YET.containsKey(kind)) {
@@ -69,5 +69,18 @@ class ActionParityTest {
             }
         }
         assertThat(missing).as("intents the window sends that no action offers").isEmpty();
+    }
+
+    /** Every kind of intent: the records under {@code type}, through its sealed sub-interfaces. */
+    private static List<Class<?>> kinds(final Class<?> type) {
+        final List<Class<?>> out = new ArrayList<>();
+        for (final Class<?> c : type.getPermittedSubclasses()) {
+            if (c.isInterface()) {
+                out.addAll(kinds(c));
+            } else {
+                out.add(c);
+            }
+        }
+        return out;
     }
 }

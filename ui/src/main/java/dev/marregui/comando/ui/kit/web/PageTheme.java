@@ -23,7 +23,7 @@ final class PageTheme {
         final String serif = Theme.serif().getFamily();
         final Tint tint = Theme.tint();
         final int size = UIManager.getFont("Label.font").getSize();
-        final float[] scale = Theme.HEADING_SCALE;
+        final float[] scale = Theme.headingScale();
         return String.join(" ",
                 "html, body { background-color: " + ground + "; color: " + fg + "; }",
                 "body { font-family: -apple-system, 'Helvetica Neue', sans-serif; font-size: " + size + "pt;"

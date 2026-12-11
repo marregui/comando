@@ -99,7 +99,17 @@ public final class Main {
         try {
             Files.createDirectories(home);
             final FileChannel channel = FileChannel.open(home.resolve("comando.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-            held = channel.tryLock();
+            try {
+                held = channel.tryLock();
+            } catch (final IOException | OverlappingFileLockException e) {
+                // the channel holds no lock to keep: closed here, as the null answer's is below
+                try {
+                    channel.close();
+                } catch (final IOException c) {
+                    e.addSuppressed(c);
+                }
+                throw e;
+            }
             if (held == null) {
                 channel.close();
                 return false;

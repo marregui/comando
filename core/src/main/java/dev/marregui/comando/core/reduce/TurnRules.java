@@ -164,7 +164,10 @@ final class TurnRules {
      * itself: no reflect interrupts or follows a running one (Miguel, 2026-11-30).
      */
     static boolean refused(final AppState s, final Intent i) {
-        return switch (i) {
+        if (!(i instanceof final Intent.FromAgent agent)) {
+            return false;
+        }
+        return switch (agent) {
             case Intent.PromptSession(final String session, final String text, _, _) ->
                     locked(s, session) && asksCheckpoint(s, session, text);
             case Intent.RunText r -> s.panel(r.panel() != null && s.panel(r.panel()).isPresent() ? r.panel()
@@ -181,28 +184,6 @@ final class TurnRules {
             case Intent.RemovePanel r -> s.panel(r.panel()).or(() -> s.closedPanel(r.panel()))
                     .filter(p -> !p.document()).map(p -> locked(s, p.session())).orElse(false);
             case Intent.ClearTranscript c -> locked(s, c.name());
-            case Intent.AddPanel _, Intent.PlacePanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.ClosePanel _,
-                    Intent.RenamePanel _, Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _,
-                    Intent.BindConnection _, Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _,
-                    Intent.RefreshView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
-                    Intent.SqlCompleted _, Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _,
-                    Intent.SaveConnection _, Intent.RemoveConnection _, Intent.AddFolder _, Intent.SaveFolders _,
-                    Intent.FoldersRead _, Intent.OpenConnection _, Intent.CloseConnection _,
-                    Intent.TestConnection _, Intent.ConnectionOpened _, Intent.ConnectionClosed _,
-                    Intent.ConnectionFailed _, Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _,
-                    Intent.ConnectionTested _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
-                    Intent.OrderSessions _, Intent.InterruptSession _, Intent.SessionStarted _, Intent.SessionRanAt _,
-                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
-                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
-                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
-                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
-                    Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
-                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
-                    Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
-                    Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
-                    Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
-                    Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> false;
         };
     }
 
@@ -229,40 +210,18 @@ final class TurnRules {
      * (Miguel, 2026-11-30).
      */
     static Optional<String> checkpointRefusal(final AppState s, final Intent i) {
-        final boolean refuses = refused(s, i);
-        return switch (i) {
-            case Intent.Checkpoint(final String name, final String from) ->
-                    refuses ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
+        if (!(i instanceof final Intent.FromAgent agent) || !refused(s, i)) {
+            return Optional.empty();
+        }
+        return switch (agent) {
+            case Intent.Checkpoint(final String name, final String from) -> Optional.of(checkpointRefusal(name, from));
             case Intent.SessionCommand(final String name, final String command, final String from) ->
-                    refuses && asksCheckpoint(s, name, command)
-                            ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
+                    asksCheckpoint(s, name, command) ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
             case Intent.PromptSession(final String session, _, final String from, _) ->
-                    refuses ? Optional.of(checkpointRefusal(session, from)) : Optional.empty();
+                    Optional.of(checkpointRefusal(session, from));
             case Intent.RunText _, Intent.StartFresh _, Intent.SaveSession _, Intent.SetSessionModel _,
                     Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
-                    Intent.ClearTranscript _,
-                    Intent.AddPanel _, Intent.PlacePanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.ClosePanel _,
-                    Intent.RenamePanel _, Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _,
-                    Intent.BindConnection _, Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _,
-                    Intent.RefreshView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
-                    Intent.SqlCompleted _, Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _,
-                    Intent.SaveConnection _, Intent.RemoveConnection _, Intent.AddFolder _, Intent.SaveFolders _,
-                    Intent.FoldersRead _, Intent.OpenConnection _, Intent.CloseConnection _,
-                    Intent.TestConnection _, Intent.ConnectionOpened _, Intent.ConnectionClosed _,
-                    Intent.ConnectionFailed _, Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _,
-                    Intent.ConnectionTested _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
-                    Intent.OrderSessions _, Intent.InterruptSession _, Intent.SessionStarted _, Intent.SessionRanAt _,
-                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
-                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
-                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
-                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
-                    Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
-                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
-                    Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
-                    Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
-                    Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
-                    Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
+                    Intent.ClearTranscript _ -> Optional.empty();
         };
     }
 
@@ -327,41 +286,7 @@ final class TurnRules {
 
     /** The agent an intent came from through an action tool; empty for the user's gestures and every other intent. */
     static String from(final Intent i) {
-        return switch (i) {
-            case Intent.RunText r -> r.from();
-            case Intent.Checkpoint c -> c.from();
-            case Intent.SessionCommand c -> c.from();
-            case Intent.StartFresh f -> f.from();
-            case Intent.SaveSession v -> v.from();
-            case Intent.SetSessionModel m -> m.from();
-            case Intent.SetSessionEffort e -> e.from();
-            case Intent.RemoveSession r -> r.from();
-            case Intent.RemovePanel r -> r.from();
-            case Intent.ClearTranscript c -> c.from();
-            case Intent.PromptSession p -> p.from();
-            case Intent.AddPanel _, Intent.PlacePanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.ClosePanel _,
-                    Intent.RenamePanel _, Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _,
-                    Intent.BindConnection _, Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _,
-                    Intent.RefreshView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
-                    Intent.SqlCompleted _, Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _,
-                    Intent.SaveConnection _, Intent.RemoveConnection _, Intent.AddFolder _, Intent.SaveFolders _,
-                    Intent.FoldersRead _, Intent.OpenConnection _, Intent.CloseConnection _,
-                    Intent.TestConnection _, Intent.ConnectionOpened _, Intent.ConnectionClosed _,
-                    Intent.ConnectionFailed _, Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _,
-                    Intent.ConnectionTested _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
-                    Intent.OrderSessions _, Intent.InterruptSession _, Intent.SessionStarted _, Intent.SessionRanAt _,
-                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
-                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
-                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionEta _, Intent.SessionContext _,
-                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
-                    Intent.ShowView _, Intent.CloseView _, Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _,
-                    Intent.SessionLayout _, Intent.SessionFocus _, Intent.EditPanel _,
-                    Intent.OpenFile _, Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _,
-                    Intent.CancelCommand _, Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _,
-                    Intent.ReposLoaded _, Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _,
-                    Intent.RollBack _, Intent.RemoveFiles _, Intent.Unstage _,
-                    Intent.PlanUsageRead _, Intent.Notify _, Intent.DismissNotice _ -> "";
-        };
+        return i instanceof final Intent.FromAgent agent ? agent.from() : "";
     }
 
     static boolean isCompact(final String command) {

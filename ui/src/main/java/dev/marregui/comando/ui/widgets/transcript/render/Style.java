@@ -20,7 +20,6 @@ public final class Style {
     /** Layout and painting use the same context: antialiased, fractional metrics. */
     static final FontRenderContext FRC = new FontRenderContext(null, true, true);
 
-    final int zoom;
     final Font body;
     final Font bold;
     final Font italic;
@@ -32,7 +31,6 @@ public final class Style {
     final float lineGap;
     final int paraGap;
     final int indent;
-    final int pad;
 
     final Color text;
     final Color muted;
@@ -67,8 +65,6 @@ public final class Style {
     /** The line under a first- or second-level heading. */
     final Color headingRule;
 
-    private final Font base;
-    private final Font monoBase;
     /**
      * This style with every text colour {@link #outside}; made with it, final so that the layout workers of an exact
      * layout, which read it concurrently, all see the one instance their layouts are keyed on.
@@ -80,11 +76,8 @@ public final class Style {
     }
 
     private Style(final Font base, final Font monoBase, final int zoom, final Color text, final Color muted, final boolean answer, final Tint tint) {
-        this.base = base;
-        this.monoBase = monoBase;
         this.text = text;
         this.muted = muted;
-        this.zoom = zoom;
         this.tint = tint;
         this.answer = answer;
         if (answer) {
@@ -118,7 +111,7 @@ public final class Style {
         small = base.deriveFont(Font.PLAIN, Math.max(8f, Theme.size(base.getSize2D(), Theme.TextSize.SMALL) + zoom));
         // the first three levels in the serif, set apart from the text as a title is; the smaller ones bold
         final Font serif = Theme.serif();
-        final float[] scale = Theme.HEADING_SCALE;
+        final float[] scale = Theme.headingScale();
         headings = new Font[]{
                 serif.deriveFont(Font.BOLD, size * scale[0]), serif.deriveFont(Font.BOLD, size * scale[1]), serif.deriveFont(Font.BOLD, size * scale[2]),
                 bold, bold, bold};
@@ -126,7 +119,6 @@ public final class Style {
         lineGap = Math.max(2f, m.getHeight() * 0.22f);
         paraGap = Math.round(m.getHeight() * 0.55f);
         indent = Math.round(m.getHeight() * 1.3f);
-        pad = Theme.PAD;
         outsideStyle = answer ? this : new Style(base, monoBase, zoom, outside, outside, true, tint);
     }
 

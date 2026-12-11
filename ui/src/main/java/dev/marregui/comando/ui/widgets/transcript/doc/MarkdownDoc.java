@@ -77,7 +77,7 @@ public final class MarkdownDoc {
             case FencedCodeBlock c -> out.add(new Para.Code(Fences.language(c.getInfo()), trimEnd(c.getLiteral()), depth));
             case IndentedCodeBlock c -> out.add(new Para.Code("", trimEnd(c.getLiteral()), depth));
             case HtmlBlock h -> out.add(new Para.Code("", trimEnd(h.getLiteral()), depth));
-            case ThematicBreak t -> out.add(new Para.Rule(depth));
+            case ThematicBreak _ -> out.add(new Para.Rule(depth));
             case BulletList l -> items(l, depth, false, 0, links, out);
             case OrderedList l -> items(l, depth, true, l.getMarkerStartNumber() == null ? 1 : l.getMarkerStartNumber(), links, out);
             case BlockQuote q -> {
@@ -155,8 +155,8 @@ public final class MarkdownDoc {
                 case StrongEmphasis e -> inline(e, style | Span.BOLD, href, links, out);
                 case Link l -> inline(l, style, l.getDestination() == null ? "" : l.getDestination(), links, out);
                 case Image i -> inline(i, style | Span.ITALIC, href, links, out);
-                case SoftLineBreak b -> out.add(new Span("\n", style, href));
-                case HardLineBreak b -> out.add(new Span("\n", style, href));
+                case SoftLineBreak _ -> out.add(new Span("\n", style, href));
+                case HardLineBreak _ -> out.add(new Span("\n", style, href));
                 case HtmlInline h -> out.add(new Span(h.getLiteral(), style, href));
                 default -> inline(n, isStrike(n) ? style | Span.STRIKE : style, href, links, out);
             }

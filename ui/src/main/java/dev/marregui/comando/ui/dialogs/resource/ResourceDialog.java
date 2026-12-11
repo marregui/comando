@@ -188,7 +188,6 @@ public final class ResourceDialog<S> {
     /** The secret fields typed into since the form was filled with a resource or last saved: {@link Save}'s {@code typed}. */
     private final Set<String> typed = new HashSet<>();
     private String advice = "";
-    private String lastDirectory = "";
     /** The notice subject whose newer notices the message shows, after Test, Connect or Start. */
     private String watched = "";
     private long watchedSince;
@@ -821,12 +820,6 @@ public final class ResourceDialog<S> {
             refill(filled);
             typed.clear();
             editing = config.kind().nameOf(spec);
-            for (final Attribute a : config.kind().attributes()) {
-                if (a.kind() == Attribute.Kind.DIRECTORY && !filled.getOrDefault(a.key(), "").isBlank()) {
-                    lastDirectory = filled.get(a.key());
-                    break;
-                }
-            }
             say(Theme.MUTED, "Saved " + editing);
             retitle();
             updateOpenClose();
@@ -1364,7 +1357,6 @@ public final class ResourceDialog<S> {
             final String text = field.getText();
             FileChoosers.directory(content, label, chooserStart(text)).ifPresent(dir -> {
                 final String path = dir.toAbsolutePath().toString();
-                lastDirectory = path;
                 field.setText(many && !text.isBlank() ? text + File.pathSeparator + path : path);
             });
         });

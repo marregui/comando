@@ -523,20 +523,23 @@ class ClaudeAdapterTest {
     /// A prompt comando delivered keeps its mark after comando restarts; the same text the user typed does not. The
     /// session gets `[from session x]` as a delivered prompt, its first, which begins its record; its stored
     /// conversation holds that text three times: a minute before the send, from before the record, stored 20 ms after
-    /// it, and typed a minute later. A new adapter loads it: the first reads its header as before records, the one
-    /// stored after the send is delivered, the typed one after the delivery's match is not.
+    /// it, and typed a minute later. The send's time is the one the record kept, not a clock read before the call: on a
+    /// loaded machine the adapter sends later than that, and a line "20 ms after" it would fall before the record. A
+    /// new adapter loads it: the first reads its header as before records, the one stored after the send is
+    /// delivered, the typed one after the delivery's match is not.
     @Test
     void aDeliveredPromptKeepsItsMarkAfterARestartAndATypedOneDoesNot() throws Exception {
         final String headed = "[from session x]\nwrite it";
         final ClaudeAdapter first = adapter("fake-claude.sh");
         first.start(SessionSpec.fresh("work", tmp.toString()));
         sink.await(Intent.SessionStarted.class, WAIT);
-        final long sentMillis = System.currentTimeMillis();
         first.send("work", headed, "panel one", "", true);
         sink.await(Intent.SessionTurnEnded.class, WAIT);
         first.stop("work");
         sink.await(Intent.SessionExited.class, WAIT);
         first.close();
+        final String delivery = Files.readAllLines(DeliveredPrompts.fileOf(tmp.resolve("delivered"), "work")).getLast();
+        final long sentMillis = Long.parseLong(delivery.substring(0, delivery.indexOf('\t')));
 
         final Path project = Files.createDirectories(tmp.resolve("projects/-w"));
         Files.writeString(project.resolve("abc.jsonl"), storedPrompt(headed, sentMillis - 60_000)

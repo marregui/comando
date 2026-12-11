@@ -33,6 +33,17 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 public sealed interface Intent {
 
+    /**
+     * An intent an agent may send through an action tool, which therefore says who sent it: the checkpoint lock
+     * refuses these, and tells a refusal to the agent named here (record 130). Every intent with a {@code from}
+     * component is one; {@code FromAgentTest} holds a new intent to it.
+     */
+    sealed interface FromAgent extends Intent {
+
+        /** The session or client that sent it through an action tool; empty for the user's own gesture. */
+        String from();
+    }
+
     // ---- panels
 
     /**
@@ -81,7 +92,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record RemovePanel(PanelId panel, String from) implements Intent {
+    record RemovePanel(PanelId panel, String from) implements FromAgent {
         public RemovePanel {
             from = from == null ? "" : from;
         }
@@ -138,7 +149,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
      *             the user stopped is started again only for the user or a creator of it (record 44)
      */
-    record RunText(PanelId panel, String text, Target target, String from) implements Intent {
+    record RunText(PanelId panel, String text, Target target, String from) implements FromAgent {
         public RunText {
             from = from == null ? "" : from;
         }
@@ -267,7 +278,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record SaveSession(String previousName, SessionSpec spec, String from) implements Intent {
+    record SaveSession(String previousName, SessionSpec spec, String from) implements FromAgent {
         public SaveSession {
             from = from == null ? "" : from;
         }
@@ -284,7 +295,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record RemoveSession(String name, String from) implements Intent {
+    record RemoveSession(String name, String from) implements FromAgent {
         public RemoveSession {
             from = from == null ? "" : from;
         }
@@ -314,7 +325,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record StartFresh(String name, String from) implements Intent {
+    record StartFresh(String name, String from) implements FromAgent {
         public StartFresh {
             from = from == null ? "" : from;
         }
@@ -333,7 +344,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
      *             the user stopped is started again only for the user or a creator of it (record 44)
      */
-    record Checkpoint(String name, String from) implements Intent {
+    record Checkpoint(String name, String from) implements FromAgent {
         public Checkpoint {
             from = from == null ? "" : from;
         }
@@ -350,7 +361,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
      *             the user stopped is started again only for the user or a creator of it (record 44)
      */
-    record SessionCommand(String name, String command, String from) implements Intent {
+    record SessionCommand(String name, String command, String from) implements FromAgent {
         public SessionCommand {
             from = from == null ? "" : from;
         }
@@ -377,7 +388,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record ClearTranscript(String name, String from) implements Intent {
+    record ClearTranscript(String name, String from) implements FromAgent {
         public ClearTranscript {
             from = from == null ? "" : from;
         }
@@ -394,7 +405,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record SetSessionModel(String name, String model, String from) implements Intent {
+    record SetSessionModel(String name, String model, String from) implements FromAgent {
         public SetSessionModel {
             from = from == null ? "" : from;
         }
@@ -411,7 +422,7 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture, so a
      *             refusal under the checkpoint lock is told to the agent it came from (record 130)
      */
-    record SetSessionEffort(String name, String effort, String from) implements Intent {
+    record SetSessionEffort(String name, String effort, String from) implements FromAgent {
         public SetSessionEffort {
             from = from == null ? "" : from;
         }
@@ -582,7 +593,8 @@ public sealed interface Intent {
      *             the user stopped is started again only for the user or a creator of it (record 44)
      * @param provider the particular running process the caller selected, when a prompt must not start a session
      */
-    record PromptSession(String session, String text, String from, Optional<ProviderRun> provider) implements Intent {
+    record PromptSession(String session, String text, String from, Optional<ProviderRun> provider)
+            implements FromAgent {
         public PromptSession(final String session, final String text, final String from) {
             this(session, text, from, Optional.empty());
         }

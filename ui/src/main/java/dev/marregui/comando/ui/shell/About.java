@@ -169,7 +169,7 @@ final class About {
             switch (c) {
                 case Text t -> out.append(t.getLiteral());
                 case Code code -> out.append(code.getLiteral());
-                case SoftLineBreak b -> out.append(' ');
+                case SoftLineBreak _ -> out.append(' ');
                 default -> collect(c, out);
             }
         }

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 
@@ -53,6 +54,20 @@ class PanelTextsTest {
         assertThat(ResultsView.runningText(run, 22_000)).isEqualTo("Running on local · 12 s");
         final SqlRun noted = run.completed(1, -1, false, 1, 0, 1).withNote("statement 2 of the block failed: boom", true);
         assertThat(ResultsView.statusLine(noted)).endsWith("statement 2 of the block failed: boom");
+    }
+
+    /// A failed run's status line reads "failed" under a Turkish default locale too, whose lower case of `I` is a
+    /// dotless `ı`.
+    @Test
+    void aFailedRunReadsFailedWhateverTheDefaultLocale() {
+        final Locale before = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            final SqlRun failed = SqlRun.queued(1, P, "local", "SELECT 1").started(1).failed("boom", 1);
+            assertThat(ResultsView.statusLine(failed)).startsWith("local · failed");
+        } finally {
+            Locale.setDefault(before);
+        }
     }
 
     /// [EditorPanel#errorPosition] reads the number after `Position:`, and returns 0 for text without one and for null.
