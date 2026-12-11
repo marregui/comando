@@ -15,9 +15,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
-import dev.marregui.comando.cdb.Cdb;
-import dev.marregui.comando.cdb.CdbCancel;
-import dev.marregui.comando.cdb.CdbResult;
+import dev.marregui.cdb.Cdb;
+import dev.marregui.cdb.CdbCancel;
+import dev.marregui.cdb.CdbResult;
+
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.loop.ExecutorStop;

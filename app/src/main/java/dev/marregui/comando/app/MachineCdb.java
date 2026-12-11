@@ -80,7 +80,7 @@ import dev.marregui.comando.ui.shell.ServerToggle;
 final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, AutoCloseable {
 
     /** cdb's server class, started by {@code start.sh} from the copied jar. */
-    static final String CDB_SERVE = "dev.marregui.comando.cdb.CdbServe";
+    static final String CDB_SERVE = "dev.marregui.cdb.CdbServe";
     /**
      * The registry's schema version this comando reads and writes; a later one's server is used, never managed. 2 since
      * the server is cdb (record 180), so a comando of version 1 never starts QuestDB on the old {@code root/}; 3 since
@@ -109,7 +109,7 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             nohup "%4$s/bin/java" -XX:+UseG1GC -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 \\
               -XX:G1PeriodicGCInterval=10000 -XX:+UseCompactObjectHeaders -Xms16m -Xmx1g \\
               -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 \\
-              -cp "%1$s/lib/%5$s" dev.marregui.comando.cdb.CdbServe "%1$s/cdb" %2$d --pg-port %3$d \\
+              -cp "%1$s/lib/%5$s" dev.marregui.cdb.CdbServe "%1$s/cdb" %2$d --pg-port %3$d \\
               --bind 127.0.0.1 --auth-dir "%1$s" >> "%1$s/stdout.log" 2>&1 < /dev/null &
             echo $!
             """;

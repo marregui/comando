@@ -12,14 +12,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import dev.marregui.cdb.CdbCancel;
+import dev.marregui.cdb.CdbException;
+import dev.marregui.cdb.CdbType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import dev.marregui.comando.cdb.CdbCancel;
-import dev.marregui.comando.cdb.CdbException;
-import dev.marregui.comando.cdb.CdbType;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.port.QueryPort;
