@@ -1,4 +1,6 @@
 [versions]
+# cdb, from its GitHub release (marregui/cdb)
+cdb = "1.0.0"
 checkstyle = "14.3.0"
 # the coverage report (`./gradlew test jacocoTestReport`); not part of `build`
 jacoco = "0.8.16"
@@ -27,6 +29,7 @@ testcontainers = "2.0.5"
 javafx = "25.0.4"
 
 [libraries]
+cdb = { module = "dev.marregui:cdb", version.ref = "cdb" }
 flatlaf = { module = "com.formdev:flatlaf", version.ref = "flatlaf" }
 jsvg = { module = "com.github.weisj:jsvg", version.ref = "jsvg" }
 rsyntaxtextarea = { module = "com.fifesoft:rsyntaxtextarea", version.ref = "rsyntaxtextarea" }

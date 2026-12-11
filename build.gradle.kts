@@ -22,6 +22,19 @@ subprojects {
 
     repositories {
         mavenCentral()
+        // cdb's jar is an asset of its GitHub release; nothing else comes from there
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://github.com/marregui/cdb/releases/download")
+                    patternLayout { artifact("v[revision]/[module]-[revision].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter {
+                includeModule("dev.marregui", "cdb")
+            }
+        }
         // JediTerm, the terminal emulator, is published only to JetBrains' repository; nothing else comes from it
         exclusiveContent {
             forRepository {

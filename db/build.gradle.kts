@@ -2,9 +2,10 @@
 dependencies {
     api(project(":core"))
     compileOnly(libs.annotations)
-    implementation(project(":cdb"))
+    implementation(libs.cdb)
     implementation(libs.postgresql)
     testImplementation(project(":testkit"))
+    testImplementation(libs.archunit)
     testImplementation(libs.awaitility)
     testImplementation(libs.questdb)
     testImplementation(libs.testcontainers.postgresql)

@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-14 | accepted; built, in shadow beside QuestDB; its storage amended by [record 161](0161-cdb-write-ahead-log.md) | Miguel and Claude |
+| 2026-11-14 | accepted; built, in shadow beside QuestDB; its storage amended by [record 161](0161-cdb-write-ahead-log.md); its "where" superseded by [record 202](0202-cdb-is-a-library-of-its-own.md) | Miguel and Claude |
 
 ## 1. Context
 

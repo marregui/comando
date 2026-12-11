@@ -1,7 +1,8 @@
 package dev.marregui.comando.db;
 
-import dev.marregui.comando.cdb.CdbResult;
-import dev.marregui.comando.cdb.CdbType;
+import dev.marregui.cdb.CdbResult;
+import dev.marregui.cdb.CdbType;
+
 import dev.marregui.comando.core.result.ColumnKind;
 import dev.marregui.comando.core.result.ResultView;
 
