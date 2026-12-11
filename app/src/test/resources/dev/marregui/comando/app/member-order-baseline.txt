@@ -16,7 +16,6 @@ app/src/test/java/dev/marregui/comando/app/CheckpointCompactUiTest.java
 app/src/test/java/dev/marregui/comando/app/CompareKeysUiTest.java
 app/src/test/java/dev/marregui/comando/app/ConsoleStyleUiTest.java
 app/src/test/java/dev/marregui/comando/app/DiffThemeUiTest.java
-app/src/test/java/dev/marregui/comando/app/FileReadRulesTest.java
 app/src/test/java/dev/marregui/comando/app/FocusBackUiTest.java
 app/src/test/java/dev/marregui/comando/app/FocusRouterUiTest.java
 app/src/test/java/dev/marregui/comando/app/JsonGoldenTest.java

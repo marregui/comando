@@ -24,7 +24,7 @@ engine fails safely on a newer store. Miguel, 2026-12-11: extract it into its ow
 ## 3. Consequences
 
 - A change to cdb that comando needs is a cdb release and a version bump here.
-- cdb's guide, SQL reference, module page and records 158–188 now also live in `marregui/cdb`; the copies here describe
-  the embedded database until they are trimmed to pointers.
-- `ThreadRulesTest` and `FileReadRulesTest` still name cdb's classes by their former package; they match nothing now
-  and go with the next change to those tests.
+- cdb's guide, SQL reference, module page and their pictures live only in `marregui/cdb`; this repository's docs link
+  there. Records 158–188 stay here as comando's decisions and are copied there.
+- `ThreadRulesTest` and `FileReadRulesTest` no longer exempt cdb's classes: comando's main classes no longer include
+  them.

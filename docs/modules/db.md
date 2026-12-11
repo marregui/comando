@@ -4,7 +4,7 @@
 
 **In one paragraph.** `db` is the adapter that runs your SQL. It opens connections, runs statements, cancels them,
 reads schemas, and keeps the answers in memory in a compact form. It talks to servers such as QuestDB and
-PostgreSQL through JDBC, and to comando's own database, [cdb](cdb.md), inside the same process. Every call returns
+PostgreSQL through JDBC, and to comando's own database, [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), inside the same process. Every call returns
 at once; the answer arrives later as an intent. This page is for anyone who wants to know what happens between
 pressing Run and seeing rows.
 
@@ -133,7 +133,7 @@ raises `rowCount`. Readers ask for `rowCount` and never look past it.
 
 ## 5. cdb, without a network
 
-`CdbAdapter` gives the same service for [cdb](cdb.md), which runs inside comando. There is no socket and no driver.
+`CdbAdapter` gives the same service for [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), which runs inside comando. There is no socket and no driver.
 Each connection name gets a strand, `cdb-<name>`, which calls the engine directly.
 
 | Topic | How `CdbAdapter` does it |
@@ -152,7 +152,7 @@ core's `ResultView`. Why comando has a database of its own is told in
 
 | Direction | Rule |
 |---|---|
-| `db` depends on | [core](core.md), [cdb](cdb.md), and the PostgreSQL JDBC driver |
+| `db` depends on | [core](core.md), [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), and the PostgreSQL JDBC driver |
 | Depends on `db` | [app](app.md), which builds it and plugs it into the ports |
 | Never | `ui`, `claude`, `mcp`, `tools`. They reach a database only through core's ports |
 
@@ -180,7 +180,7 @@ Each adapter test waits for intents on a `RecordingSink`; see [testkit](testkit.
 
 ## Where next
 
-- [cdb](cdb.md): the database on the other side of `CdbAdapter`.
+- [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md): the database on the other side of `CdbAdapter`.
 - [core](core.md): strands, errands and the ports this module implements.
 - [mcp](mcp.md): how Claude's tools reach `QueryPort`.
 - [The architecture](../architecture.md): the thread rules every adapter follows.

@@ -25,7 +25,7 @@ an agent a memory. Both are written for comando, and its documentation explains 
 | **One editor, two targets** | SQL and prompts in one Markdown file per panel; each block goes where it belongs | [Workbench](docs/workbench.md) |
 | **Claude Code, headless** | one `claude -p` process per session, with your own Claude Code setup | [Claude Code in comando](docs/claude-code.md) |
 | **Claude drives the window** | an MCP server inside the app; approvals are cards you answer | [Claude Code in comando](docs/claude-code.md) |
-| **Databases** | PostgreSQL and QuestDB over the PG wire protocol, and comando's own database, cdb | [cdb](docs/cdb.md) |
+| **Databases** | PostgreSQL and QuestDB over the PG wire protocol, and comando's own database, cdb | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
 | **A kit and a brain** | the tools, rules and memory an agent works with | [Kit and brain](docs/kit-and-brain.md) |
 | **Isolated instances** | several comandos on one machine, each with its own kit, brain and data | [Architecture](docs/architecture.md) |
 
@@ -68,7 +68,7 @@ Start at [docs/README.md](docs/README.md). It is a map with three reading paths.
 |---|---|
 | use comando | [Tutorial](docs/tutorial.md) |
 | learn how an agent gets tools and a memory | [Kit and brain](docs/kit-and-brain.md) |
-| learn how the database works inside | [cdb](docs/cdb.md) |
+| learn how the database works inside | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
 | read or change the code | [Architecture](docs/architecture.md) |
 
 ## Built with

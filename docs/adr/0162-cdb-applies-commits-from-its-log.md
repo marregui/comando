@@ -39,4 +39,4 @@ be.
   batches of one. A lag of a few hundred milliseconds lets the applier batch.
 - The store format is unchanged: a task-161 engine opens a store this engine wrote (it replays a longer log).
 - A crash or a reopen after one names the folders of a replayed batch by its last transaction, not each commit's.
-- Measurements in [cdb](../cdb.md) §4.
+- Measurements in [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) §4.

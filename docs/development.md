@@ -394,7 +394,6 @@ A picture's prefix names the page that owns it:
 | `tut-` | [Tutorial](tutorial.md) |
 | `cc-` | [Claude Code](claude-code.md) |
 | `kb-`, `kit-`, `brain-` | [Kit and brain](kit-and-brain.md), [The kit](kit.md), [The brain](brain.md) |
-| `cdb-`, `sql-` | [cdb](cdb.md), [cdb SQL](cdb-sql.md) |
 | `mod-<module>-` | the module's page in `modules/` |
 | `dev-` | this page |
 | none | shared: `comando.svg` (the icon, a copy of `app/src/main/icon/comando.svg`) and `glance.svg` in the [README](../README.md); `command-flow.svg`, `approval.svg` |
@@ -424,10 +423,10 @@ becomes a link. A page that is not the owner keeps only what its reader needs to
 | how kit, brain, sessions, agents and gates fit together | [Kit and brain](kit-and-brain.md) |
 | a kit's parts, the root and how comando finds it, the launch environment, the manifest, upgrades, scheduled jobs, a minimal kit | [The kit](kit.md) |
 | the brain: memory, the knowledge base, the scratchpad, recall, the reflect cycle, budgets, the learning loop, a new brain | [The brain](brain.md) |
-| cdb for its user: running it, its three doors, access, storage, durability, retention, backup, limits | [cdb](cdb.md) |
-| cdb's SQL: statements, grammar, types and functions | [cdb SQL](cdb-sql.md) |
+| cdb for its user: running it, its three doors, access, storage, durability, retention, backup, limits | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
+| cdb's SQL: statements, grammar, types and functions | [cdb SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md) |
 | the design as a whole: processes, modules, one command's path, state, intents and effects, ports, threads and the thread rules, sessions, instances, data on disk, ownership and exit | [Architecture](architecture.md) |
-| a module's classes, interface, own threads and tests | its page: [core](modules/core.md), [testkit](modules/testkit.md), [cdb](modules/cdb.md), [db](modules/db.md), [claude](modules/claude.md), [mcp](modules/mcp.md), [tools](modules/tools.md), [ui](modules/ui.md), [app](modules/app.md) |
+| a module's classes, interface, own threads and tests | its page: [core](modules/core.md), [testkit](modules/testkit.md), [db](modules/db.md), [claude](modules/claude.md), [mcp](modules/mcp.md), [tools](modules/tools.md), [ui](modules/ui.md), [app](modules/app.md) |
 | prerequisites, Gradle tasks, CI, configuration, code rules, quality gates, these rules, the pictures, adding a feature | [Development](development.md) |
 | why a thing is the way it is | [Decisions](adr/README.md) |
 
