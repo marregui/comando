@@ -130,6 +130,14 @@ public interface PanelTexts {
     record Outside(PanelId panel, String file, String text, BooleanSupplier take) {
     }
 
+    /**
+     * Looks at the panels' files for outside changes now, off the caller's thread; completes once each change was
+     * reported to {@link #onOutsideChange}, or taken by a closed panel.
+     */
+    default CompletableFuture<Void> checkNow() {
+        return CompletableFuture.completedFuture(null);
+    }
+
     /** Where outside changes to open panels' files are reported, from the store's thread. */
     default void onOutsideChange(final Consumer<Outside> listener) {
     }

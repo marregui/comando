@@ -191,6 +191,11 @@ final class ViewRules {
                 .findFirst().map(v -> s.withViews(replaceView(s.views(), v.replaced(i.spec())))).orElse(s));
     }
 
+    static Transition reloadView(final AppState s, final Intent.ReloadView i) {
+        return Transition.of(s.view(i.id()).filter(v -> v.spec().equals(i.before()))
+                .map(v -> s.withViews(replaceView(s.views(), v.replaced(i.after())))).orElse(s));
+    }
+
     static Transition pinView(final AppState s, final Intent.PinView i) {
         return Transition.of(s.view(i.id())
                 .map(v -> s.withViews(replaceView(s.views(), v.withPinned(i.pinned())))).orElse(s));

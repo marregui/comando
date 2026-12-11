@@ -193,7 +193,8 @@ public final class Reducer {
             case Intent.AddPanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.RemovePanel _, Intent.RenamePanel _,
                     Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _, Intent.BindConnection _,
                     Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _, Intent.RefreshView _,
-                    Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _, Intent.SqlCompleted _,
+                    Intent.ReloadView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
+                    Intent.SqlCompleted _,
                     Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _, Intent.RemoveConnection _,
                     Intent.AddFolder _, Intent.SaveFolders _, Intent.FoldersRead _,
                     Intent.OpenConnection _, Intent.CloseConnection _, Intent.TestConnection _,
@@ -323,6 +324,7 @@ public final class Reducer {
             case Intent.SessionLayout i -> ViewRules.sessionLayout(clock, s, i);
             case Intent.SessionFocus i -> ViewRules.sessionFocus(s, i);
             case Intent.RefreshView i -> ViewRules.refreshView(s, i);
+            case Intent.ReloadView i -> ViewRules.reloadView(s, i);
             case Intent.CloseView i -> ViewRules.closeView(s, i.id());
             case Intent.PinView i -> ViewRules.pinView(s, i);
             case Intent.SelectLowerTab i -> ViewRules.selectLowerTab(s, i);

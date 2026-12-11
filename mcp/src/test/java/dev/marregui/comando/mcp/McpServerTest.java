@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -53,6 +54,7 @@ import dev.marregui.comando.core.result.ResultStats;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.LowerTab;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.RunStatus;
 import dev.marregui.comando.core.state.SessionState;
@@ -61,6 +63,7 @@ import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -812,6 +815,35 @@ class McpServerTest {
         assertThat(sink.await(Intent.ShowView.class, WAIT).title()).isEqualTo("docs/README.md");
     }
 
+    /// `ui_open_file` on the kit's newest day `INDEX.md` shows what the kit's tool wrote, the tool told the kit by
+    /// `CLAUDE_CONFIG_DIR`; a tool that fails leaves the file as it is, shown, and why is told in a warning and in the
+    /// result.
+    @Test
+    void theKitsDayIndexOpensRegenerated(@TempDir final Path dir) throws Exception {
+        final Path kit = Files.createDirectories(dir.resolve("kit"));
+        final Path day = Files.createDirectories(kit.resolve("BRAIN/SCRATCHPAD/2026-12-11"));
+        final Path index = Files.writeString(day.resolve("INDEX.md"), "old");
+        final Path script = Files.createDirectories(kit.resolve("tools/task-index")).resolve("task-index");
+        Files.writeString(script, "#!/bin/sh\nprintf 'fresh %s' \"$CLAUDE_CONFIG_DIR\" > '" + index + "'\n");
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
+        tools.dayIndex(new DayIndex(kit, Duration.ofSeconds(10)));
+        final String open = "{\"path\":\"" + index + "\"}";
+        final ViewSpec fresh = new ViewSpec.Markdown("fresh " + kit, index.toString());
+
+        assertThat(text(tool("ui_open_file", open))).isEqualTo("opened " + index + " (markdown)");
+        assertThat(sink.await(Intent.ShowView.class, WAIT).spec()).isEqualTo(fresh);
+
+        sink.clear();
+        Files.writeString(script, "#!/bin/sh\necho 'cdb is locked' >&2\nexit 3\n");
+        final String why = "INDEX.md opened as it is: the view could not be regenerated: "
+                + "task-index snapshot exited with 3: cdb is locked";
+        assertThat(text(tool("ui_open_file", open))).isEqualTo("opened " + index + " (markdown); " + why);
+        assertThat(sink.await(Intent.ShowView.class, WAIT).spec()).isEqualTo(fresh);
+        final Intent.Notify told = sink.await(Intent.Notify.class, WAIT);
+        assertThat(told.level()).isEqualTo(Notice.Level.WARN);
+        assertThat(told.text()).isEqualTo(why);
+    }
+
     /// `ui_open_file` on an MP4 shows a video view in the lower panel, at a line too; a Markdown file stays in the side
     /// pane.
     @Test
@@ -885,7 +917,7 @@ class McpServerTest {
         // relative to the session's directory; Markdown at no line is rendered
         assertThat(text(tool("ui_open_file", "{\"path\":\"docs/README.md\"}"))).contains("opened " + docs.resolve("README.md"));
         final Intent.ShowView rendered = sink.await(Intent.ShowView.class, WAIT);
-        assertThat(rendered.spec()).isEqualTo(new ViewSpec.Markdown("# hi\n"));
+        assertThat(rendered.spec()).isEqualTo(new ViewSpec.Markdown("# hi\n", docs.resolve("README.md").toString()));
         assertThat(rendered.placement()).isEqualTo(Placement.SIDE);
         assertThat(rendered.session()).isEqualTo("work");
 

@@ -322,6 +322,13 @@ lower panel**, **Pin** and **Close**. A new view replaces an earlier one of the 
 view stays: Claude does not replace it. ⌘\ shows and hides the side pane. ⌘⇧C copies a view's content, and ⌘⇧S
 exports it. ⌘=, ⌘- and ⌘0 zoom the component that has the keyboard.
 
+A Markdown or Text view read from a file follows that file. Changed on disk, the file is read again once the change
+holds still, within a second, and the view shows it where it is, pinned or not, at the same scroll position; an atomic
+replace reloads it once. Each look compares the file with what the view shows, so a change made while a read was
+pending still shows at the next look. A file deleted, or one that reads as binary for a moment, leaves the view showing
+what it last read, and it is still followed. Opening the same file at a line again goes to that line; only a reload
+keeps the scroll position and the caret.
+
 **Transcript above the prompt** (palette, off by default) puts the lower area above the panels while a session's
 panel is in front. **Transcript below the prompt** puts it back.
 
@@ -710,6 +717,15 @@ without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening
 | A top row | shows its changes ([§6.1](#61-changes)) | Show changes in it; **Back up the brain** on BRAIN; **Back up the kit** and **Upgrade the kit…** on KIT |
 
 A text file of at most 2 MB opens in a panel. A larger one, to 4 MB, or a binary one shows in the side pane.
+
+**A day's index is generated.** The `INDEX.md` of the newest day folder under the kit's scratchpad
+(`BRAIN/SCRATCHPAD/<yyyy-MM-dd>/INDEX.md` under the kit root comando resolved) is a view of the task index the kit keeps
+in cdb. Opening it, by a double click, ⏎ or a session's `ui_open_file`, first runs the kit's `task-index snapshot`,
+for at most 10 s, with that kit root as `CLAUDE_CONFIG_DIR`, which writes the file afresh; then the file opens. A panel
+already open on it, or one reopened, takes the new text before it comes forward, so it never shows the old text first.
+When the tool is missing, fails or runs past its time, the file opens as it is and a notice says why. Any other
+`INDEX.md`, an older day's included, opens as it is, without the tool or a notice. Its panel or view then follows the
+file as any other does.
 
 **Git's marks** follow a name; the name keeps its colour, and only a file in conflict is red.
 

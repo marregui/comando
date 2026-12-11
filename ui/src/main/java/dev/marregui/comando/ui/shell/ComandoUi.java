@@ -66,6 +66,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.PanelTexts;
@@ -168,6 +169,11 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private volatile SearchPort search = SearchPort.NONE;
     /** Reads the tabs' topics; the build hands it to the workspace. */
     private volatile TopicPort topics = TopicPort.NONE;
+    /**
+     * The kit's day index, regenerated before a panel or the side pane shows it: written once through
+     * {@link #dayIndex} before the build, read on the EDT and by the errands that open files.
+     */
+    private volatile DayIndex dayIndex = DayIndex.NONE;
     /**
      * Where the checkpoint threshold goes, in percent of a session's context window (record 129); nowhere until
      * {@link #checkpointThreshold} sets it.
@@ -299,6 +305,11 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     /** How the tabs' cards read each panel's topic; set before {@link #start()}. None by default. */
     public void topics(final TopicPort port) {
         topics = port;
+    }
+
+    /** The kit's day index, regenerated before it shows; set before {@link #start()}. None by default. */
+    public void dayIndex(final DayIndex index) {
+        dayIndex = index;
     }
 
     /** The panels' Terminals for agents (record 148): any thread but the EDT; refused until the window is built. */
@@ -528,7 +539,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 searchHub, livePlots);
         layout = new LayoutKeeper(deps, windowLayout, parts, this::render);
         focus = new FocusRouter(deps, parts, layout);
-        files = new PanelFiles(deps, parts, focus, layout, windowLayout, openedFiles, render::request);
+        files = new PanelFiles(deps, parts, focus, layout, windowLayout, openedFiles, render::request,
+                new IndexFirst(() -> dayIndex, deps.intents(), deps.texts()));
         quitFlow = new QuitFlow(deps, parts, this::teardown);
         final JPanel south = new JPanel(new BorderLayout());
         south.add(findBar, BorderLayout.NORTH);

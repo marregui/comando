@@ -317,7 +317,10 @@ public final class Actions {
 
     /** Intents the window sends by itself, not on a gesture, with the reason. */
     public static final Map<Class<? extends Intent>, String> WINDOW = Map.of(
-            Intent.RefreshView.class, "a live plot redraws itself as its result grows; an agent shows a plot with ui_plot");
+            Intent.RefreshView.class,
+            "a live plot redraws itself as its result grows; an agent shows a plot with ui_plot",
+            Intent.ReloadView.class, "a file view reads its file again when it changes on disk; an agent opens a file"
+                    + " with ui_open_file");
 
     /**
      * User intents not offered to agents, each with the reason (record 121 §3): most take a git change or a folder

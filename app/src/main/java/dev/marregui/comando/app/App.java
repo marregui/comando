@@ -61,6 +61,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.db.CdbAdapter;
 import dev.marregui.comando.db.DbAdapter;
 import dev.marregui.comando.db.DbRouter;
@@ -126,6 +127,7 @@ public final class App implements AutoCloseable {
     private final KitRoot root;
     private final RootLaunch launch;
     private final RootSetup setup;
+    private final FileViewReloads reloads;
     /** Reads the kit's version at start and every {@link #KIT_EVERY}, and the queues every {@link #QUEUES_EVERY}. */
     private final ScheduledExecutorService kitCheck = Threads.timedStrand("kit-check");
     /** Where the queues' readings go: the sessions' metrics log. */
@@ -214,6 +216,8 @@ public final class App implements AutoCloseable {
                 mcpTools.readOnly(panel -> store.document(panel) && store.file(panel).map(PanelTexts::isLog).orElse(false));
                 // the user's grants to callers: who may run destructive actions (record 121)
                 mcpTools.agentsFile(config.home().resolve("agents.json"));
+                // the kit's day index, regenerated before a file view shows it: the kit this window resolved
+                mcpTools.dayIndex(DayIndex.of(root));
                 mcp = own(McpServer.start(mcpTools, 0, version));
             } catch (final IOException e) {
                 throw new UncheckedIOException("cannot start the MCP server", e);
@@ -255,10 +259,13 @@ public final class App implements AutoCloseable {
             ui.search(own(new Searcher(List.of(new FolderSearch(Searcher.SCANNERS, Searcher.MAX_HITS + 1),
                     new TranscriptSearch(root.projects())))));
             ui.checkpointThreshold(checkpointThreshold::set);
+            ui.dayIndex(DayIndex.of(root));
             // agents reach the panels' Terminals through the window, which refuses them until it is built (record 148)
             mcpTools.terminals(ui.terminals());
             // and the HTML pages the panels render, as the user sees them (record 190)
             mcpTools.pages(ui.pages());
+            // the file views follow their files: one changed on disk is read again (Miguel, 2026-12-11)
+            reloads = own(new FileViewReloads(loop, loop::state));
             engines = new EnginePort(claude, codex);
             effects.target = new EffectRouter(db, engines, mcp, ui, store, devTools);
             // the kit check uses KitGit and the window: its strand stops before them
@@ -293,6 +300,7 @@ public final class App implements AutoCloseable {
         tools.watchRepos(loop.state().folders(), false);
         // the folder tabs' open folders stay in sync whether a tab shows or not; closed ones are not read
         tools.pollFolders(FOLDERS_EVERY);
+        reloads.start();
         claude.watchPlanUsage(PLAN_USAGE_EVERY);
         final List<SessionSpec> withHistory = loop.state().sessions().stream().map(SessionState::spec)
                 .filter(s -> !s.claudeSessionId().isEmpty()).toList();

@@ -508,6 +508,30 @@ class PanelFilesTest {
         assertThat(Files.readString(dir().resolve("spec.md"))).isEqualTo("v3");
     }
 
+    /// A look at the panels' files asked for now has, once it completes, reported an open panel's outside change and
+    /// given a closed panel its file's new text: what the window runs after it finds both.
+    @Test
+    void aLookAskedForNowHasReportedTheChangesWhenItCompletes() throws Exception {
+        final PanelId open = new PanelId("o");
+        final PanelId shut = new PanelId("s");
+        final List<PanelTexts.Outside> outside = new CopyOnWriteArrayList<>();
+        try (final Store store = new Store(home)) {
+            store.onOutsideChange(outside::add);
+            store.load();
+            store.savePanels(List.of(new PanelState(open, "spec", "", "")),
+                    List.of(new PanelState(shut, "old", "", "")));
+            store.changed(open, "v1");
+            store.changed(shut, "closed v1");
+            store.saveNow().get(5, TimeUnit.SECONDS);
+
+            writeOutside(dir().resolve("spec.md"), "regenerated");
+            writeOutside(dir().resolve("old.md"), "closed, regenerated");
+            store.checkNow().get(5, TimeUnit.SECONDS);
+            assertThat(outside).extracting(PanelTexts.Outside::text).containsExactly("regenerated");
+            assertThat(store.load(shut)).isEqualTo("closed, regenerated");
+        }
+    }
+
     /// An outside edit meeting text typed since the report is not taken, and the next save keeps the outside version
     /// aside under an `(outside comando ...)` name.
     @Test

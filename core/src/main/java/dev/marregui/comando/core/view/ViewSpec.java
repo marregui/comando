@@ -93,9 +93,20 @@ public sealed interface ViewSpec {
         }
     }
 
-    record Markdown(String markdown) implements ViewSpec {
+    /**
+     * Markdown rendered.
+     *
+     * @param file the file the Markdown was read from, which the view follows as it changes on disk; empty for none
+     */
+    record Markdown(String markdown, String file) implements ViewSpec {
         public Markdown {
             Objects.requireNonNull(markdown, "markdown");
+            file = file == null ? "" : file;
+        }
+
+        /** Markdown of no file. */
+        public Markdown(final String markdown) {
+            this(markdown, "");
         }
 
         @Override
@@ -104,12 +115,29 @@ public sealed interface ViewSpec {
         }
     }
 
-    /** A text or file shown read-only, scrolled to {@code line} (1-based, 0 for none). */
-    record Text(String path, String text, String syntax, int line) implements ViewSpec {
+    /**
+     * A text or file shown read-only, scrolled to {@code line} (1-based, 0 for none).
+     *
+     * @param file   true when {@code text} is the file at {@code path} as read, which the view follows as it changes on
+     *               disk; false for a text that only names a path
+     * @param reread true when the file was read again because it changed on disk: the view keeps the reader where it
+     *               was, where a text opened anew, the same file at the same line again included, goes to its line
+     */
+    record Text(String path, String text, String syntax, int line, boolean file, boolean reread) implements ViewSpec {
         public Text {
             Objects.requireNonNull(path, "path");
             Objects.requireNonNull(text, "text");
             Objects.requireNonNull(syntax, "syntax");
+        }
+
+        /** A text opened anew: it goes to its line. */
+        public Text(final String path, final String text, final String syntax, final int line, final boolean file) {
+            this(path, text, syntax, line, file, false);
+        }
+
+        /** A text that only names its path: the view does not follow the file. */
+        public Text(final String path, final String text, final String syntax, final int line) {
+            this(path, text, syntax, line, false);
         }
 
         @Override
