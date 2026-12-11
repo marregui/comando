@@ -1,4 +1,6 @@
 build/
+# an IDE's Java build output (VS Code, Eclipse) beside Gradle's
+bin/
 logs/
 .idea/
 .gradle/
