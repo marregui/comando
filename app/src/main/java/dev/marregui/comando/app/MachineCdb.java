@@ -68,6 +68,14 @@ import dev.marregui.comando.ui.shell.ServerToggle;
  * <p>
  * Starts are serialised across processes by a POSIX lock on {@code start.lock}, which the kit takes too: two writers
  * that find none up start one server.
+ * <p>
+ * A watchdog keeps it available (Miguel, 2026-12-11: the scratchpad's index lives there): once an instance has seen the
+ * server live, a live check that finds it gone starts it again through the same start, unless this JVM stopped it on
+ * purpose, and one of its own that lives but does not answer three checks in a row is stopped and started again; a
+ * live server whose {@code wal_tables()} names a suspended table, which only a restart brings back, is restarted by its
+ * owner, once per table: still suspended after it, the table is told as a warning and left. One restart at a time,
+ * after a backoff that doubles per failure; the first failure is told as a warning, and the recovery after it. A stop
+ * on purpose holds until a start is asked for: {@link #ensureUp} starts nothing meanwhile.
  */
 final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, AutoCloseable {
 
@@ -106,10 +114,19 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             echo $!
             """;
 
+    /** The watchdog's wait after its first failed restart, doubled per failure since (Miguel, 2026-12-11). */
+    private static final Duration BACKOFF_FIRST = Duration.ofSeconds(1);
+    /** The watchdog's longest wait between two restarts (Miguel, 2026-12-11). */
+    private static final Duration BACKOFF_MAX = Duration.ofSeconds(60);
     /**
      * How long {@link #isRunning} trusts its last live check: each costs an HTTP request; the window asks every second.
      */
     private static final Duration CHECK_EVERY = Duration.ofSeconds(2);
+    /**
+     * Live checks in a row that this instance's server, alive, does not answer before the watchdog stops and starts it:
+     * 6 s, past a long GC pause (Miguel, 2026-12-11).
+     */
+    private static final int HUNG_AFTER = 3;
     /**
      * After SIGKILL, how long the process is given to be gone; kept from the gateway comando once ran, not
      * measured.
@@ -138,9 +155,19 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
     private static final Duration SCRIPT_WITHIN = Duration.ofSeconds(10);
     /** How long a stop waits for the server after SIGTERM before it kills it (record 146). */
     private static final Duration STOP_WAIT = Duration.ofSeconds(20);
+    /**
+     * The machine folders whose server an instance of this JVM stopped on purpose, each with the pid it stopped, until
+     * a start is asked for or a live check finds another server up: the watchdog restarts no server stopped so, and
+     * {@link #ensureUp} starts none; one the kit or another process stopped, the watchdog restarts. A check answered by
+     * the stopped pid while it shuts down keeps the mark.
+     */
+    private static final ConcurrentHashMap<Path, Long> STOPPED = new ConcurrentHashMap<>();
     private static final String TOKEN_QUERY = "SELECT token FROM cdb_server ORDER BY ts DESC LIMIT 1";
     /** How long a start waits for the new server's {@code /exec}, then refuses and leaves it (record 146). */
     private static final Duration UP_WITHIN = Duration.ofSeconds(60);
+    /** How often the watchdog asks a live server for suspended tables, at most (Miguel, 2026-12-11). */
+    private static final Duration WAL_EVERY = Duration.ofSeconds(60);
+    private static final String WAL_QUERY = "SELECT name, suspended FROM wal_tables()";
 
     /** A start or stop is under way; a toggle meanwhile does nothing but say so. */
     private final AtomicBoolean busy = new AtomicBoolean();
@@ -156,26 +183,72 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
     private final Ports ports;
     private final Path registry;
     private final Path root;
+    /** How often the watchdog asks a live server for suspended tables, at most: {@link #WAL_EVERY} but in tests. */
+    private final Duration walEvery;
+    /** The watchdog runs: on in comando, off where a test does not ask for it. */
+    private final boolean watchdog;
+    /**
+     * The process that last answered this instance's live check, its handle taken before the token was asked, null
+     * before one: the only process the watchdog stops for not answering, and only while that same process lives, never
+     * another that got its pid; written by every live check, on any errand, read by the live checks'.
+     */
+    private volatile ProcessHandle answered;
+    /**
+     * This instance has seen the server live once, or had it, so its watchdog restarts a server that goes; written by
+     * the live checks' errands and every start's, read by the live checks'.
+     */
+    private volatile boolean armed;
     /** Written by the live checks, on any thread; read by {@link #isRunning} on the EDT, which never waits for one. */
     private volatile long checkedAtNanos = System.nanoTime() - CHECK_EVERY.toNanos();
     /** What a start or stop under way does; written by its errand, read by the EDT's {@link #status}. */
     private volatile String doing = "";
     /**
+     * The watchdog's failed restarts since its last success: they set its backoff; written by the restart's errand and
+     * the live checks', one at a time under {@link #busy}, read by both.
+     */
+    private volatile int failures;
+    /**
      * The pid {@code start.sh} printed at this instance's last launch, 0 before one; written by a start's errand, read
      * by tests.
      */
     private volatile long launchedPid;
+    /** When the watchdog may next try a restart, by {@link System#nanoTime}; written and read as {@link #failures}. */
+    private volatile long nextRestartNanos = System.nanoTime();
+    /** The watchdog's restarts tried, failed or not; written by the restart's errand, read by tests. */
+    private volatile int restarts;
+    /**
+     * The table the watchdog last restarted the server for, empty once a check finds none suspended: it is not
+     * restarted for again; written by the restart's errand and the live checks', one at a time under {@link #busy}.
+     */
+    private volatile String resumedTable = "";
     /** The registry names a live server, as last checked; written by the live checks, read by the EDT. */
     private volatile boolean running;
     /** The live entry at the last check, or null: whose server the button stands for; written and read as above. */
     private volatile Entry seen;
+    /** {@link #resumedTable} is still suspended and told as a warning; written and read as that field. */
+    private volatile boolean stuckTold;
+    /**
+     * The live checks in a row that found this instance's server alive and not answering; written and read by the
+     * live checks' errands, one at a time.
+     */
+    private volatile int unanswered;
+    /** When the watchdog next asks for suspended tables, by {@link System#nanoTime}; written and read as above. */
+    private volatile long walDueNanos = System.nanoTime();
+    /**
+     * A failed restart has been told as a warning and no recovery since: later failures are only logged; written and
+     * read as {@link #failures}.
+     */
+    private volatile boolean warned;
 
-    /** The machine's cdb in {@code machineFolder} on the standard ports, for the instance on {@code dataRoot}. */
+    /**
+     * The machine's cdb in {@code machineFolder} on the standard ports, for the instance on {@code dataRoot}, its
+     * watchdog on.
+     */
     MachineCdb(final Path machineFolder, final Path dataRoot, final String instanceName, final IntentSink intents) {
-        this(machineFolder, dataRoot, instanceName, intents, Ports.DEFAULT);
+        this(machineFolder, dataRoot, instanceName, intents, Ports.DEFAULT, true, WAL_EVERY);
     }
 
-    /** As above, on {@code ports}; for tests, which never bind the standard ones. */
+    /** As above, on {@code ports}, the watchdog off; for tests, which never bind the standard ones. */
     MachineCdb(
             final Path machineFolder,
             final Path dataRoot,
@@ -183,6 +256,32 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             final IntentSink intents,
             final Ports ports
     ) {
+        this(machineFolder, dataRoot, instanceName, intents, ports, false, WAL_EVERY);
+    }
+
+    /** As above, the watchdog on, asking for suspended tables every {@code walEvery} at most; for tests. */
+    MachineCdb(
+            final Path machineFolder,
+            final Path dataRoot,
+            final String instanceName,
+            final IntentSink intents,
+            final Ports ports,
+            final Duration walEvery
+    ) {
+        this(machineFolder, dataRoot, instanceName, intents, ports, true, walEvery);
+    }
+
+    private MachineCdb(
+            final Path machineFolder,
+            final Path dataRoot,
+            final String instanceName,
+            final IntentSink intents,
+            final Ports ports,
+            final boolean watchdog,
+            final Duration walEvery
+    ) {
+        this.walEvery = walEvery;
+        this.watchdog = watchdog;
         this.folder = machineFolder.toAbsolutePath().normalize();
         this.owner = dataRoot.toAbsolutePath().normalize().toString();
         this.name = InstanceName.display(instanceName);
@@ -208,10 +307,21 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
      * instance as its owner; empty with the refusal logged. Blocks for the live checks ({@link #LIVE_WITHIN} each),
      * this JVM's hold of the folder and then {@code start.lock} ({@link #LOCK_WITHIN} each), the jar's copy when it is
      * missing, {@code start.sh} ({@link #SCRIPT_WITHIN}), the wait for the server ({@link #UP_WITHIN}) and its two
-     * statements ({@link #UP_WITHIN} each): minutes, never on the EDT.
+     * statements ({@link #UP_WITHIN} each): minutes, never on the EDT. While this JVM has the server stopped
+     * on purpose, it starts nothing: the live server's endpoint, else empty, logged.
      */
     @Override
     public Optional<URI> ensureUp() {
+        if (STOPPED.containsKey(folder)) {
+            final Entry live = liveEntry();
+            if (live != null) {
+                unmarkIfAnother(live);
+                return Optional.of(uri(live));
+            }
+            LOG.log(System.Logger.Level.INFO, "the machine's cdb was stopped on purpose; not starting it [folder="
+                    + folder + ']');
+            return Optional.empty();
+        }
         final Outcome o = up();
         if (o.entry() == null) {
             LOG.log(System.Logger.Level.WARNING, "cannot have the machine's cdb [folder=" + folder + ", why="
@@ -224,14 +334,14 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
     /**
      * Whether the registry names a live server, whichever writer started it. Returns at once: the window asks every
      * second, and a check older than {@link #CHECK_EVERY} is redone on a virtual thread, so the answer may be late by
-     * that much.
+     * that much. The watchdog acts on that check, on its thread.
      */
     @Override
     public boolean isRunning() {
         if (System.nanoTime() - checkedAtNanos >= CHECK_EVERY.toNanos() && checking.compareAndSet(false, true)) {
             final Thread t = errands.start("machine-cdb-check", () -> {
                 try {
-                    liveEntry();
+                    watch(liveEntry());
                 } finally {
                     checking.set(false);
                 }
@@ -360,6 +470,12 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
         return launchedPid;
     }
 
+    /** The watchdog's restarts tried so far, failed or not. */
+    @TestOnly
+    int restarts() {
+        return restarts;
+    }
+
     /**
      * {@link #SCRIPT} for {@code folder}; refused when a path holds a character the double-quoted shell words would
      * read ({@code "}, {@code $}, {@code `}, {@code \}).
@@ -409,6 +525,12 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
         } catch (final IOException _) {
             return false;
         }
+    }
+
+    /** The watchdog's wait after {@code failures} failed restarts: {@link #BACKOFF_FIRST} doubled, at most the cap. */
+    private static Duration backoff(final int failures) {
+        final Duration wait = BACKOFF_FIRST.multipliedBy(1L << Math.min(Math.max(failures - 1, 0), 16));
+        return wait.compareTo(BACKOFF_MAX) > 0 ? BACKOFF_MAX : wait;
     }
 
     /**
@@ -599,6 +721,8 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             if (h.isEmpty()) {
                 doing = "starting";
                 intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Starting cdb…", false));
+                // a start asked for ends a stop on purpose
+                STOPPED.remove(folder);
                 final Outcome o = up();
                 if (o.entry() != null) {
                     intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up: " + where(o.entry()), false));
@@ -612,6 +736,8 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
                         "Cannot stop cdb: " + refusal(e), null));
             } else {
                 doing = "stopping";
+                // a stop asked for: the watchdog of any instance in this JVM leaves it down
+                STOPPED.put(folder, e.pid());
                 stopLocked(e, h.get());
             }
         } finally {
@@ -637,6 +763,10 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
      * handle is taken before the token is asked, so it is the process that answered.
      */
     private Optional<ProcessHandle> live(final Entry e) {
+        if (e.pid() <= 0) {
+            // a signal to pid 0 or below reaches a process group, never a server
+            return Optional.empty();
+        }
         final Optional<ProcessHandle> h = ProcessHandle.of(e.pid()).filter(ProcessHandle::isAlive);
         if (h.isEmpty()) {
             return h;
@@ -649,7 +779,11 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
     /** The registry's live entry, checked now, else null; the cache {@link #isRunning} reads is set from it. */
     private Entry liveEntry() {
         final Entry e = readQuietly();
-        final Entry live = e != null && live(e).isPresent() ? e : null;
+        final Optional<ProcessHandle> h = e == null ? Optional.empty() : live(e);
+        final Entry live = h.isPresent() ? e : null;
+        if (h.isPresent()) {
+            answered = h.get();
+        }
         seen = live;
         running = live != null;
         checkedAtNanos = System.nanoTime();
@@ -800,8 +934,12 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             return Outcome.refused(refusal(e) + "; its server is not live, and only a later comando or kit starts it");
         }
         if (answers(ports.http())) {
-            return Outcome.refused("port " + ports.http()
-                    + " is held by a process that is not this machine's comando cdb");
+            // the registry's own server, alive on this port but not answering its token, is no stranger
+            return Outcome.refused(e != null && e.pid() > 0 && e.ports().http() == ports.http()
+                    && ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false)
+                    ? "port " + ports.http() + " is held by cdb [pid=" + e.pid() + "], which server.json names and"
+                            + " which does not answer its token"
+                    : "port " + ports.http() + " is held by a process that is not this machine's comando cdb");
         }
         final Prepared prepared = prepare();
         final long pid = launch(prepared.script());
@@ -914,10 +1052,19 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
         Outcome run() throws IOException, InterruptedException;
     }
 
+    /** This folder's stop on purpose ended when {@code live} is another server than the one it stopped. */
+    private void unmarkIfAnother(final Entry live) {
+        final Long stopped = STOPPED.get(folder);
+        if (stopped != null && stopped != live.pid()) {
+            STOPPED.remove(folder, stopped);
+        }
+    }
+
     /** Record 146's start; the outcome refreshes the cache {@link #isRunning} reads. */
     private Outcome up() {
         final Entry first = liveEntry();
         if (first != null) {
+            armed = true;
             return Outcome.of(first);
         }
         final Outcome o;
@@ -931,11 +1078,206 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             return Outcome.refused("its start was interrupted");
         }
         if (o.entry() != null) {
+            armed = true;
             seen = o.entry();
             running = true;
             checkedAtNanos = System.nanoTime();
         }
         return o;
+    }
+
+    /**
+     * The watchdog's restart on an errand of its own, under {@link #busy}; nothing when a start or stop is under way.
+     * With {@code stale}, this instance's server is stopped first: the live one whose table {@code table} is suspended,
+     * or, with no table, {@code hung}, the process that answered before and lives but does not answer now; without,
+     * the gone server is started.
+     */
+    private void restart(final Entry stale, final ProcessHandle hung, final String table) {
+        if (!busy.compareAndSet(false, true)) {
+            return;
+        }
+        final String told = stale == null ? "cdb was down and is up again: "
+                : table.isEmpty() ? "cdb did not answer and is up again: "
+                : "cdb restarted to resume table " + table + ": ";
+        final Thread t = errands.start("machine-cdb-restart", () -> {
+            try {
+                doing = "restarting";
+                restarted(stale == null ? up() : stopThenUp(stale, hung), table, told);
+            } finally {
+                doing = "";
+                busy.set(false);
+            }
+        });
+        if (t == null) {
+            busy.set(false);
+        }
+    }
+
+    /**
+     * The watchdog's bookkeeping after a restart: a success resets the backoff and is told, as a recovery when a
+     * failure was told before it; a failure doubles the backoff and is told only when it is the first since a success.
+     * A success is told as {@code told} and the server's endpoint, and a table restarted for is not restarted for
+     * again. A restart cut off by comando's close is neither.
+     */
+    private void restarted(final Outcome o, final String table, final String told) {
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+        restarts++;
+        final long now = System.nanoTime();
+        if (o.entry() != null) {
+            failures = 0;
+            nextRestartNanos = now;
+            walDueNanos = now + walEvery.toNanos();
+            warned = false;
+            if (!table.isEmpty()) {
+                resumedTable = table;
+            }
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO, told + where(o.entry()), false));
+            return;
+        }
+        failures++;
+        final Duration wait = backoff(failures);
+        nextRestartNanos = now + wait.toNanos();
+        walDueNanos = nextRestartNanos;
+        if (!warned) {
+            warned = true;
+            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
+                    "cdb is down and does not restart: " + o.refusal() + "; comando keeps trying", null));
+        } else {
+            LOG.log(System.Logger.Level.WARNING, "cdb did not restart; trying again [failures=" + failures
+                    + ", waitSeconds=" + wait.toSeconds() + ", why=" + o.refusal() + ']');
+        }
+    }
+
+    /**
+     * {@code e}'s server stopped under {@code start.lock}, then started again: a suspended table's only cure, and a
+     * hung server's. A live one is stopped when it answers its token; a hung one, {@code hung} not null, only while
+     * that handle's process lives: the process the watchdog saw answer, never another on its pid since. Under the
+     * lock, a registry that names another process meanwhile stops nothing.
+     */
+    private Outcome stopThenUp(final Entry e, final ProcessHandle hung) {
+        final Optional<ProcessHandle> h = hung != null ? Optional.of(hung).filter(ProcessHandle::isAlive) : live(e);
+        if (h.isPresent()) {
+            final Outcome stopped;
+            try {
+                stopped = underLock(() -> {
+                    final Entry now = read();
+                    return now == null || now.pid() != e.pid() ? Outcome.of(e) : stop(e, h.get());
+                });
+            } catch (final IOException ex) {
+                LOG.log(System.Logger.Level.WARNING, "cannot stop the machine's cdb to restart it [pid=" + e.pid()
+                        + ']', ex);
+                return Outcome.refused("cannot stop it: " + ex.getMessage());
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt();
+                return Outcome.refused("its restart was interrupted");
+            }
+            if (stopped.entry() == null) {
+                return stopped;
+            }
+        }
+        return up();
+    }
+
+    /** The first table {@code e}'s server lists as suspended in {@code wal_tables()}, else empty; null unanswered. */
+    private String suspended(final Entry e) {
+        final JsonNode answer = exec(e.ports().http(), WAL_QUERY, LIVE_WITHIN, secret());
+        if (answer == null) {
+            return null;
+        }
+        final JsonNode rows = answer.path("dataset");
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.path(i).path(1).asBoolean(false)) {
+                return rows.path(i).path(0).asString("?");
+            }
+        }
+        return "";
+    }
+
+    /**
+     * The watchdog's step after a live check, on that check's errand; nothing while a start, stop or restart is under
+     * way. A server seen live once that is gone, and not stopped on purpose in this JVM, is started again after the
+     * backoff, and this instance's, alive but unanswered {@link #HUNG_AFTER} checks in a row, is stopped and started; a
+     * live one is asked for suspended tables at most every {@link #walEvery}.
+     */
+    private void watch(final Entry live) {
+        if (!watchdog || busy.get()) {
+            return;
+        }
+        final long now = System.nanoTime();
+        if (live != null) {
+            armed = true;
+            unanswered = 0;
+            unmarkIfAnother(live);
+            if (warned) {
+                // started by someone else while the restarts failed
+                failures = 0;
+                warned = false;
+                intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up again: " + where(live), false));
+            }
+            if (now - walDueNanos >= 0) {
+                walDueNanos = now + walEvery.toNanos();
+                watchTables(live);
+            }
+            return;
+        }
+        if (!armed || STOPPED.containsKey(folder) || now - nextRestartNanos < 0) {
+            return;
+        }
+        final Entry e = readQuietly();
+        if (e != null && e.version() > REGISTRY_VERSION) {
+            return;
+        }
+        final ProcessHandle last = answered;
+        if (e != null && e.pid() > 0 && last != null && last.pid() == e.pid() && mine(e)) {
+            // the handle's own liveness, not the pid's: a process that got the pid since is never signalled
+            if (last.isAlive()) {
+                unanswered++;
+                if (unanswered >= HUNG_AFTER) {
+                    LOG.log(System.Logger.Level.WARNING, "cdb is alive and does not answer; restarting it [pid="
+                            + e.pid() + ", checks=" + unanswered + ']');
+                    unanswered = 0;
+                    restart(e, last, "");
+                }
+                return;
+            }
+            if (ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false)) {
+                LOG.log(System.Logger.Level.WARNING, "cdb's pid now names another process; not stopping it [pid="
+                        + e.pid() + ']');
+            }
+        }
+        unanswered = 0;
+        LOG.log(System.Logger.Level.WARNING, "cdb is not live; restarting it [folder=" + folder + ", failures="
+                + failures + ']');
+        restart(null, null, "");
+    }
+
+    /**
+     * The watchdog's look at {@code live}'s suspended tables: this instance's server is restarted for a table once;
+     * still suspended after that, the table is told once as a warning and left until a check finds none suspended.
+     * Another instance's server is only logged: its owner alone stops it.
+     */
+    private void watchTables(final Entry live) {
+        final String table = suspended(live);
+        if (table == null) {
+            return;
+        }
+        if (table.isEmpty()) {
+            resumedTable = "";
+            stuckTold = false;
+        } else if (!mine(live)) {
+            LOG.log(System.Logger.Level.WARNING, "cdb has a suspended table its owner must restart for [table="
+                    + table + ", owner=" + live.owner() + ']');
+        } else if (!table.equals(resumedTable)) {
+            LOG.log(System.Logger.Level.WARNING, "cdb has a suspended table; restarting it [table=" + table
+                    + ", pid=" + live.pid() + ']');
+            restart(live, null, table);
+        } else if (!stuckTold) {
+            stuckTold = true;
+            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "cdb table " + table
+                    + " is still suspended after a restart; see " + stdout(), null));
+        }
     }
 
     /**

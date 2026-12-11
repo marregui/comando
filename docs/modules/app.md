@@ -209,6 +209,11 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 | Registry | `server.json`, in its folder |
 | Who stops it | Only the instance that started it |
 | When comando quits | The server keeps running |
+| When it dies | The watchdog on the live check starts it again, unless this JVM stopped it; backoff 1 s to 60 s |
+| When it hangs | Its owner stops and starts it after 3 live checks its alive process does not answer |
+| A suspended table | Seen in `wal_tables()` at most once a minute; the owner restarts the server once per table |
+| Still suspended | One warning after that restart; no other restart until no table is suspended |
+| Stopped on purpose | Held until a start in this JVM; `ensureUp` gives a live server's endpoint, else starts nothing |
 | With `-Dcomando.metrics=false` | A private one under the data root, `machine-cdb/` |
 
 `MachineCdb` implements three interfaces for three callers: `ui`'s `ServerToggle` (the button), `core`'s

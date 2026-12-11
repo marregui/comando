@@ -628,6 +628,7 @@ in the corner starts and stops it; so do Start and Stop the machine's cdb in the
 | Starts | at the button, or when an instance or a kit first writes a metric |
 | Stops | only from the comando that started it; the tooltip elsewhere says who that is |
 | Holds | every instance's metrics and the kit's measurements |
+| Restarts | when it dies, or hangs if this comando started it, unless stopped here; one warning if it cannot |
 
 It keeps running when the comando that started it quits. A new data root comes with a connection named **local cdb**
 to it. Its SQL, its access secrets, backup and restore are in [cdb](cdb.md) and [cdb SQL](cdb-sql.md).
