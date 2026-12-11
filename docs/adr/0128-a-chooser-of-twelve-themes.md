@@ -76,3 +76,10 @@ The swatch icons of the palette's theme commands stay `GroundIcon`, each naming 
 (the switch starts at the mode chosen, L slides it and turns the window to the twin, D back) and `ThemeFadeUiTest` (the
 switch's fade ends on the window as it then paints).
 
+2026-12-11. The chooser lives inside the workbench, anchored to the swatch and bounded by the workbench. Its cards
+scroll when space is tight. A separate native Theme window was observed staying on screen after Swing had lost
+track of it. The workbench's glass pane holds the live chooser above the theme fade, whose pictures only cover the
+layered pane. An outside press dismisses the chooser and reaches the component under the pointer. Esc, the close
+button and the swatch also dismiss it, keeping the theme selected. `ThemeFadeUiTest` checks that an editor press
+during the Light to Dark fade reaches the editor, closes the chooser immediately and keeps Dark selected.
+

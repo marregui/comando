@@ -42,7 +42,6 @@ import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -107,6 +106,7 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.panels.ThemeChooser;
 import dev.marregui.comando.ui.shell.ComandoUi;
 import dev.marregui.comando.ui.shell.ServerToggle;
 import dev.marregui.comando.ui.shell.Setup;
@@ -692,6 +692,10 @@ class UiKeysTest {
         assertThat(onEdt(card::isShowing)).as("off the card, it closes").isFalse();
     }
 
+    private static Optional<JPanel> themeChooser(final JFrame frame) {
+        return find(frame, JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
+    }
+
     /// The theme swatch sits left of New panel with Graphite gold ticked by default; choosing Midnight blue sets the
     /// ground and Electric blue tint, keeps them in `settings.json`, repaints the report, sidebar, editor and panels at
     /// once with the editor's zoom kept, and the next window opens with it.
@@ -733,13 +737,12 @@ class UiKeysTest {
             // the chooser opens under the swatch, right-aligned with it, on the dark themes, the mode of the theme chosen;
             // the toggle turns the window to the twin of the theme chosen and each card into its twin in the same place
             // (record 128)
-            final JDialog chooser = await("the theme chooser", () -> Stream.of(w.frame().getOwnedWindows())
-                    .filter(win -> win.isShowing() && win instanceof JDialog d && "Theme".equals(d.getTitle()))
-                    .map(win -> (JDialog) win).findFirst().orElse(null), WAIT_MILLIS);
+            final JPanel chooser = await("the theme chooser", () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
             assertThat(onEdt(() -> {
                 final Point s = swatch.getLocationOnScreen();
-                final Rectangle at = chooser.getBounds();
-                return List.of(at.x + at.width - (s.x + swatch.getWidth()), at.y - (s.y + swatch.getHeight()));
+                final Point at = chooser.getLocationOnScreen();
+                return List.of(at.x + chooser.getWidth() - (s.x + swatch.getWidth()),
+                        at.y - (s.y + swatch.getHeight()));
             })).as("under the swatch, its right edge on the swatch's").containsExactly(0, Theme.SPACE_XS);
             final List<JButton> cards = onEdt(() -> all(chooser, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
             final List<NamedTheme> darkOnes = NamedTheme.builtIn().stream().filter(t -> !t.ground.light).toList();
@@ -753,7 +756,7 @@ class UiKeysTest {
                     .isEqualTo("Dark");
             // L, as a click on the switch: the knob slides, then the window turns to the twin
             onEdt(() -> {
-                chooser.getRootPane().getActionMap().get("light").actionPerformed(null);
+                chooser.getActionMap().get("light").actionPerformed(null);
                 return null;
             });
             assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription())).isEqualTo("Light");
@@ -771,7 +774,7 @@ class UiKeysTest {
                             && b.getToolTipText().contains("; the theme chosen")).map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the twin marked").containsExactly(NamedTheme.PAPER_OCHRE.label);
             onEdt(() -> {
-                chooser.getRootPane().getActionMap().get("dark").actionPerformed(null);
+                chooser.getActionMap().get("dark").actionPerformed(null);
                 return null;
             });
             await("back to graphite and gold", () -> Theme.groundChosen() == Ground.GRAPHITE ? Boolean.TRUE : null, WAIT_MILLIS);
@@ -812,7 +815,7 @@ class UiKeysTest {
                             && b.getToolTipText().contains("; the theme chosen")).map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the theme just chosen marked").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
             onEdt(() -> {
-                chooser.getRootPane().getActionMap().get("close").actionPerformed(null);
+                chooser.getActionMap().get("close").actionPerformed(null);
                 return null;
             });
             assertThat(onEdt(chooser::isShowing)).as("Esc closes it, the last choice kept").isFalse();
@@ -838,25 +841,23 @@ class UiKeysTest {
             assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.COMMENT_DOCUMENTATION).font.getSize2D()))
                     .as("its scheme at the zoomed size").isEqualTo(zoomed.getSize2D());
 
-            // the chooser again: it marks the theme chosen, in a new window
+            // the chooser again: it marks the theme chosen
             onEdt(() -> {
                 swatch.doClick();
                 return null;
             });
-            final List<JButton> again = await("the theme chooser again", () -> Stream.of(w.frame().getOwnedWindows())
-                    .filter(win -> win.isShowing() && win instanceof JDialog d && "Theme".equals(d.getTitle()))
-                    .findFirst().map(win -> all(win, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card"))
-                            .toList()).filter(l -> !l.isEmpty() && SwingUtilities.getWindowAncestor(l.getFirst()) != chooser).orElse(null), WAIT_MILLIS);
+            final JPanel reopened = await("the theme chooser again",
+                    () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
+            final List<JButton> again = onEdt(() -> all(reopened, JButton.class).stream()
+                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
             assertThat(onEdt(() -> again.stream().filter(b -> b.getToolTipText().contains("; the theme chosen"))
                     .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the chooser marks the theme chosen").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
             final JButton slate = again.stream().filter(b -> NamedTheme.SLATE_SILVER.label.equals(b.getAccessibleContext().getAccessibleName()))
                     .findFirst().orElseThrow();
             onEdt(() -> {
-                // the cards are made again after a choice: the window first
-                final java.awt.Window again2 = SwingUtilities.getWindowAncestor(slate);
                 slate.doClick();
-                again2.dispose();
+                reopened.getActionMap().get("close").actionPerformed(null);
                 return null;
             });
             assertThat(NamedTheme.chosen()).contains(NamedTheme.SLATE_SILVER);

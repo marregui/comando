@@ -1,5 +1,6 @@
 package dev.marregui.comando.ui.panels;
 
+import java.awt.AWTEvent;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -9,18 +10,19 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.GraphicsDevice;
-import java.awt.GraphicsEnvironment;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.event.AWTEventListener;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
-import java.awt.event.WindowAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
@@ -34,9 +36,10 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JPanel;
+import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
+import javax.swing.JToolTip;
 import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
@@ -71,32 +74,40 @@ public final class ThemeChooser {
     static final int COLUMNS = 3;
     static final int ROWS_SHOWN = 4;
 
-    private final JDialog dialog;
+    private final Component anchor;
+    private final JRootPane root;
+    private final Component previousGlass;
+    private Component previousFocus;
+    private final JPanel content = new JPanel(new BorderLayout(0, Theme.GAP));
+    private final Glass glass;
+    private final AWTEventListener dismiss = this::dismiss;
     private final JPanel grid = new JPanel(new GridLayout(0, COLUMNS, Theme.SPACE_M, Theme.SPACE_M));
     private final ModeSwitch mode;
     private final Consumer<NamedTheme> chosen;
     private final List<Card> cards = new ArrayList<>();
-    /** When a chooser last closed by losing the focus. */
-    private static long closedNanos = Long.MIN_VALUE / 2;
-    /** How soon after closing that way a click on the swatch is the click that closed it. */
-    private static final long CLICK_NANOS = 300_000_000L;
     /** The mode whose cards the grid shows. */
     private boolean shownLight;
-    /** Closed by Esc, its close button or {@link #close}: the deactivation that follows is not a click elsewhere. */
-    private boolean closing;
+    private boolean closed;
 
-    private ThemeChooser(final Window owner, final Consumer<NamedTheme> chosen) {
+    private ThemeChooser(final Component anchor, final JRootPane root, final Consumer<NamedTheme> chosen) {
+        this.anchor = anchor;
+        this.root = root;
         this.chosen = chosen;
-        dialog = new JDialog(owner, TITLE);
-        dialog.setUndecorated(true);
-        dialog.setModal(false);
+        previousGlass = root.getGlassPane();
+        final Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        previousFocus = focus != null && SwingUtilities.isDescendingFrom(focus, root) ? focus : null;
         final boolean lightNow = Theme.light();
         mode = new ModeSwitch(lightNow);
         mode.onChange(this::flip);
         final JPanel toggle = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
         toggle.add(mode);
         // the close button at the top right, as a card's; the theme last chosen stays
-        final JButton close = new JButton(Icons.get("close"));
+        final JButton close = new JButton(Icons.get("close")) {
+            @Override
+            public Point getToolTipLocation(final MouseEvent event) {
+                return tipLocation(this, event);
+            }
+        };
         close.putClientProperty("JButton.buttonType", "toolBarButton");
         close.setFocusable(false);
         close.setToolTipText("Close (Esc); the theme last chosen stays");
@@ -115,24 +126,14 @@ public final class ThemeChooser {
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.getVerticalScrollBar().setUnitIncrement(PREVIEW_H / 4);
-        final JPanel content = new JPanel(new BorderLayout(0, Theme.GAP));
+        content.setName(TITLE);
+        content.getAccessibleContext().setAccessibleName(TITLE);
+        content.setFocusCycleRoot(true);
         content.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Theme.CARD_BORDER),
                 BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD)));
         content.add(top, BorderLayout.NORTH);
         content.add(scroll, BorderLayout.CENTER);
-        dialog.setContentPane(content);
-        keys(dialog.getRootPane());
-        dialog.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowDeactivated(final WindowEvent e) {
-                // a click elsewhere: the swatch's own click, which deactivates it first, must not open it again; a close of
-                // its own deactivates it too, after the dispose on X11, and must leave the swatch's next click alone
-                if (!closing) {
-                    closedNanos = System.nanoTime();
-                }
-                dialog.dispose();
-            }
-        });
+        keys(content);
         show(lightNow);
         // as wide as three cards, as tall as four rows of them and the toggle; the grid scrolls past that
         final Dimension card = cards.isEmpty() ? new Dimension(PREVIEW_W, PREVIEW_H) : cards.getFirst().getPreferredSize();
@@ -140,39 +141,83 @@ public final class ThemeChooser {
         final int rows = Math.min(ROWS_SHOWN, Math.max(1, (slots(List.of(NamedTheme.values()), false).size() + COLUMNS - 1) / COLUMNS));
         scroll.getViewport().setPreferredSize(new Dimension(COLUMNS * card.width + (COLUMNS - 1) * Theme.SPACE_M + in.left + in.right,
                 rows * card.height + (rows - 1) * Theme.SPACE_M + in.top + in.bottom));
-        dialog.pack();
+        glass = new Glass(anchor, content);
     }
 
     /**
      * Opens the chooser under {@code anchor}, right-aligned with it; {@code chosen} hears each theme picked, at once,
-     * while the chooser stays open (record 128). It offers no icon set: comando ships one (record 156).
+     * while the chooser stays open (record 128). Returns empty when the anchor is hidden or the workbench glass pane
+     * is already in use.
      */
-    public static ThemeChooser show(final Component anchor, final Consumer<NamedTheme> chosen) {
-        final ThemeChooser c = new ThemeChooser(SwingUtilities.getWindowAncestor(anchor), chosen);
-        final Point at = anchor.getLocationOnScreen();
-        final Rectangle anchorOnScreen = new Rectangle(at, anchor.getSize());
-        c.dialog.setLocation(place(anchorOnScreen, c.dialog.getSize(), screenOf(at)));
-        c.dialog.setVisible(true);
-        return c;
-    }
-
-    JDialog dialog() {
-        return dialog;
+    public static Optional<ThemeChooser> show(final Component anchor, final Consumer<NamedTheme> chosen) {
+        final JRootPane root = SwingUtilities.getRootPane(anchor);
+        if (root == null || !anchor.isShowing() || root.getGlassPane().isVisible()) {
+            return Optional.empty();
+        }
+        final ThemeChooser c = new ThemeChooser(anchor, root, chosen);
+        c.install();
+        return Optional.of(c);
     }
 
     boolean open() {
-        return dialog.isShowing();
+        return !closed && glass.isShowing();
     }
 
     /** Closes the chooser; the theme last chosen in it stays. */
     void close() {
-        closing = true;
-        dialog.dispose();
+        if (closed) {
+            return;
+        }
+        closed = true;
+        Toolkit.getDefaultToolkit().removeAWTEventListener(dismiss);
+        if (root.getGlassPane() == glass) {
+            final Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            // Return focus before hiding its owner. A focusable target can take it on the same outside press.
+            if (previousFocus != null && (focus == null || SwingUtilities.isDescendingFrom(focus, content))) {
+                previousFocus.requestFocusInWindow();
+            }
+            glass.setVisible(false);
+            root.setGlassPane(previousGlass);
+            root.repaint();
+        }
+        previousFocus = null;
+        mode.finish();
     }
 
-    /** Whether a chooser closed by losing the focus just now: the swatch's click that took the focus. */
-    static boolean justClosed() {
-        return System.nanoTime() - closedNanos < CLICK_NANOS;
+    private void install() {
+        // The fade photographs the layered pane. The glass keeps the live chooser above both pictures.
+        root.setGlassPane(glass);
+        glass.setVisible(true);
+        root.validate();
+        focusCard(-1);
+        glass.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !glass.isShowing()) {
+                // setGlassPane may still be swapping in the quit cover. Finish after the hierarchy change.
+                SwingUtilities.invokeLater(this::close);
+            }
+        });
+        Toolkit.getDefaultToolkit().addAWTEventListener(dismiss,
+                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK);
+    }
+
+    private void dismiss(final AWTEvent event) {
+        if (!open()) {
+            return;
+        }
+        final Window owner = SwingUtilities.getWindowAncestor(root);
+        if (event instanceof WindowEvent window && window.getID() == WindowEvent.WINDOW_LOST_FOCUS
+                && window.getWindow() == owner) {
+            close();
+        } else if (event instanceof MouseEvent mouse && mouse.getID() == MouseEvent.MOUSE_PRESSED) {
+            final Component from = mouse.getComponent();
+            if (from != owner && SwingUtilities.getWindowAncestor(from) != owner) {
+                close();
+            } else if (!glass.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), glass))
+                    && !anchor.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), anchor))) {
+                // The swatch handles its own click. Leave every outside press to its original target.
+                close();
+            }
+        }
     }
 
     /**
@@ -192,18 +237,6 @@ public final class ThemeChooser {
             }
         }
         return new Point(x, y);
-    }
-
-    /** The usable bounds of the screen {@code p} is on, less the menu bar and the Dock; empty when it is on none. */
-    private static Optional<Rectangle> screenOf(final Point p) {
-        for (final GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
-            final Rectangle b = d.getDefaultConfiguration().getBounds();
-            if (b.contains(p)) {
-                final Insets in = Toolkit.getDefaultToolkit().getScreenInsets(d.getDefaultConfiguration());
-                return Optional.of(new Rectangle(b.x + in.left, b.y + in.top, b.width - in.left - in.right, b.height - in.top - in.bottom));
-            }
-        }
-        return Optional.empty();
     }
 
     /**
@@ -244,7 +277,9 @@ public final class ThemeChooser {
             return;
         }
         flipped(List.of(NamedTheme.values()), NamedTheme.chosen(), onLight).ifPresent(chosen);
-        show(onLight);
+        if (open()) {
+            show(onLight);
+        }
     }
 
     /**
@@ -279,6 +314,10 @@ public final class ThemeChooser {
         }
         grid.revalidate();
         grid.repaint();
+        focusCard(slot);
+    }
+
+    private void focusCard(final int slot) {
         final Card focus = slot >= 0 && slot < cards.size() ? cards.get(slot)
                 : cards.stream().filter(c -> c.chosen).findFirst().orElse(cards.isEmpty() ? null : cards.getFirst());
         if (focus != null) {
@@ -299,7 +338,7 @@ public final class ThemeChooser {
     }
 
     private static void bind(final JComponent pane, final int key, final String name, final Runnable r) {
-        pane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(key, 0), name);
+        pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, 0), name);
         pane.getActionMap().put(name, new AbstractAction() {
             @Override
             public void actionPerformed(final ActionEvent e) {
@@ -329,6 +368,72 @@ public final class ThemeChooser {
                 .orElseGet(() -> Plain.text(head));
     }
 
+    /** Swing puts tooltips on the layered pane. Position them beside the chooser to keep them visible. */
+    static Point tipLocation(final JComponent source, final MouseEvent event) {
+        if (!(SwingUtilities.getAncestorOfClass(Glass.class, source) instanceof Glass overlay)) {
+            return null;
+        }
+        final JToolTip tip = source.createToolTip();
+        tip.setTipText(source.getToolTipText(event));
+        final Dimension size = tip.getPreferredSize();
+        final Rectangle panel = overlay.content.getBounds();
+        final Point at = event == null ? new Point() : event.getPoint();
+        final Point pointer = SwingUtilities.convertPoint(source, at, overlay);
+        final int gap = Theme.SPACE_XS;
+        final int left = panel.x - size.width - gap;
+        final int right = panel.x + panel.width + gap;
+        final int above = panel.y - size.height - gap;
+        final int below = panel.y + panel.height + gap;
+        final int x = Math.clamp(pointer.x, 0, Math.max(0, overlay.getWidth() - size.width));
+        final int y = Math.clamp(pointer.y, 0, Math.max(0, overlay.getHeight() - size.height));
+        if (left >= 0) {
+            return SwingUtilities.convertPoint(overlay, left, y, source);
+        }
+        if (right + size.width <= overlay.getWidth()) {
+            return SwingUtilities.convertPoint(overlay, right, y, source);
+        }
+        if (above >= 0 && below + size.height > overlay.getHeight()) {
+            return SwingUtilities.convertPoint(overlay, x, above, source);
+        }
+        return SwingUtilities.convertPoint(overlay, x, below, source);
+    }
+
+    private static final class Glass extends JPanel {
+
+        private final Component anchor;
+        private final JPanel content;
+
+        private Glass(final Component anchor, final JPanel content) {
+            super(null);
+            this.anchor = anchor;
+            this.content = content;
+            setOpaque(false);
+            add(content);
+            // Even the blank parts of the chooser must intercept presses meant for it.
+            enableEvents(AWTEvent.MOUSE_EVENT_MASK);
+        }
+
+        @Override
+        public boolean contains(final int x, final int y) {
+            return content.getBounds().contains(x, y);
+        }
+
+        @Override
+        public void doLayout() {
+            if (anchor.getParent() == null) {
+                return;
+            }
+            final Rectangle swatch = SwingUtilities.convertRectangle(anchor.getParent(), anchor.getBounds(), this);
+            final Dimension size = content.getPreferredSize();
+            final int below = getHeight() - swatch.y - swatch.height - Theme.SPACE_XS;
+            final int above = swatch.y - Theme.SPACE_XS;
+            size.width = Math.min(size.width, getWidth());
+            size.height = Math.min(size.height, Math.max(0, Math.max(below, above)));
+            final Point location = place(swatch, size, Optional.of(new Rectangle(getSize())));
+            content.setBounds(location.x, location.y, size.width, size.height);
+        }
+    }
+
     /** One theme's card: its preview over its name, a ring in its tint when it is the theme chosen. */
     static final class Card extends JButton {
 
@@ -349,6 +454,11 @@ public final class ThemeChooser {
                     + (chosen ? "; the theme chosen" : "; click to choose it"), theme));
             final FontMetrics m = getFontMetrics(getFont());
             setPreferredSize(new Dimension(PREVIEW_W + 2 * RING, PREVIEW_H + 2 * RING + Theme.SPACE_XS + m.getHeight()));
+        }
+
+        @Override
+        public Point getToolTipLocation(final MouseEvent event) {
+            return tipLocation(this, event);
         }
 
         @Override

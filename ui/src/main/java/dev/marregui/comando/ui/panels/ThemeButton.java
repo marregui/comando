@@ -29,11 +29,11 @@ public final class ThemeButton extends JButton {
         // registers (setToolTipText registers only when the text before was null)
         setToolTipText("Theme");
         addActionListener(e -> {
-            // the swatch opens the chooser and, open, closes it; the click that closed it by taking its focus opens nothing
             if (open != null && open.open()) {
                 open.close();
-            } else if (!ThemeChooser.justClosed()) {
-                open = ThemeChooser.show(this, chosen);
+                open = null;
+            } else {
+                open = ThemeChooser.show(this, chosen).orElse(null);
             }
         });
     }

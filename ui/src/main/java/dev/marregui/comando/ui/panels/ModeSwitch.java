@@ -6,6 +6,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -79,6 +80,11 @@ final class ModeSwitch extends JComponent {
         return accessibleContext;
     }
 
+    @Override
+    public Point getToolTipLocation(final MouseEvent event) {
+        return ThemeChooser.tipLocation(this, event);
+    }
+
     /** {@code changed} hears the mode each time the knob reaches one it was sent to. */
     void onChange(final Consumer<Boolean> changed) {
         this.changed = changed;
@@ -100,19 +106,27 @@ final class ModeSwitch extends JComponent {
         }
         final float from = at;
         final long start = System.nanoTime();
-        slide = new Timer(STEP_MILLIS, e -> {
+        slide = new Timer(STEP_MILLIS, _ -> {
             final float t = Math.min(1f, (System.nanoTime() - start) / 1_000_000f / SLIDE_MILLIS);
             // eased: quick away, gentle on arrival
             final float eased = 1f - (1f - t) * (1f - t);
             at = from + ((toLight ? 1f : 0f) - from) * eased;
             repaint();
             if (t >= 1f) {
-                ((Timer) e.getSource()).stop();
-                slide = null;
-                changed.accept(toLight);
+                finish();
             }
         });
         slide.start();
+    }
+
+    /** Keeps the requested mode if the chooser is dismissed mid-slide. */
+    void finish() {
+        if (slide != null) {
+            slide.stop();
+            slide = null;
+            at = light ? 1f : 0f;
+            changed.accept(light);
+        }
     }
 
     private void describe() {

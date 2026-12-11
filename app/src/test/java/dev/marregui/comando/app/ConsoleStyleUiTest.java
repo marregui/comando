@@ -8,7 +8,6 @@ import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -29,9 +28,9 @@ import java.util.prefs.Preferences;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLayeredPane;
+import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.JScrollBar;
 import javax.swing.JSplitPane;
@@ -62,6 +61,7 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.panels.ThemeChooser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -288,19 +288,19 @@ class ConsoleStyleUiTest {
             return null;
         });
         onEdt(() -> {
-            chooser().getRootPane().getActionMap().get(theme.ground.light ? "light" : "dark").actionPerformed(null);
+            chooser().getActionMap().get(theme.ground.light ? "light" : "dark").actionPerformed(null);
             return null;
         });
         Awaitility.await("the switch at the theme's mode").atMost(WAIT)
                 .until(() -> onEdt(Theme::light) == theme.ground.light);
         Awaitility.await("the fade of the switch ends").atMost(WAIT).until(() -> !onEdt(ConsoleStyleUiTest::fading));
         onEdt(() -> {
-            final JDialog chooser = chooser();
+            final JPanel chooser = chooser();
             final JButton card = find(chooser, JButton.class,
                     b -> b.isShowing() && theme.label.equals(b.getAccessibleContext().getAccessibleName()));
             assertThat(card).as("the chooser's card for " + theme.label).isNotNull();
             card.doClick(0);
-            chooser.getRootPane().getActionMap().get("close").actionPerformed(null);
+            chooser.getActionMap().get("close").actionPerformed(null);
             return null;
         });
         Awaitility.await(theme.label + " chosen").atMost(WAIT).until(()
@@ -590,13 +590,8 @@ class ConsoleStyleUiTest {
     }
 
     /// The theme chooser showing, or null. EDT only.
-    private static JDialog chooser() {
-        for (final Window w : frame().getOwnedWindows()) {
-            if (w.isShowing() && w instanceof JDialog d && "Theme".equals(d.getTitle())) {
-                return d;
-            }
-        }
-        return null;
+    private static JPanel chooser() {
+        return find(frame(), JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
     }
 
     private static JFrame frame() {
