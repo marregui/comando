@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.imageio.ImageIO;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -25,6 +26,7 @@ import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
@@ -43,6 +45,7 @@ import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.desktop.Platform;
+import dev.marregui.comando.ui.kit.icon.Icons;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -59,6 +62,31 @@ class SessionCardUiTest {
 
     @TempDir
     Path home;
+
+    /// Both session icons identify the configured engine and refresh when the model is edited in either direction.
+    @Test
+    void sessionIconsFollowModelEditsInTheSidebarAndWorkspace() throws Exception {
+        try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
+                home.resolve("projects"), false), "session-icons", () -> {
+        })) {
+            app.start();
+            final StateLoop loop = app.loop();
+            Awaitility.await("the window").atMost(WAIT)
+                    .until(() -> loop.state().focused() != null && front("Sessions"));
+            final SessionSpec work = SessionSpec.fresh("work", home.toString());
+            final SessionSpec codex = SessionSpec.fresh("codex work", home.toString()).withModel("astra");
+            loop.dispatch(new Intent.SaveSession("", work));
+            loop.dispatch(new Intent.SaveSession("", codex));
+            awaitSessionIcon("work", "claude-off");
+            awaitSessionIcon("codex work", "codex-off");
+
+            loop.dispatch(new Intent.SaveSession("work", work.withModel("gpt-6.2-sol")));
+            awaitSessionIcon("work", "codex-off");
+
+            loop.dispatch(new Intent.SaveSession("work", work.withModel("opus")));
+            awaitSessionIcon("work", "claude-off");
+        }
+    }
 
     /// A click on a session's ⓘ shows its panel's card with its summary, its top at the row's and over the list's last
     /// pixels with no name under it; the name has no tooltip; the card follows onto another name and closes once left.
@@ -323,6 +351,29 @@ class SessionCardUiTest {
     /** The sidebar's sessions list, once the window shows it. */
     private static JList<?> sessions() throws Exception {
         return onEdt(() -> first(JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()) && l.isShowing()));
+    }
+
+    private static void awaitSessionIcon(final String name, final String iconName) {
+        final Icon icon = Icons.get(iconName);
+        Awaitility.await(name + " shows " + iconName).atMost(WAIT).until(() -> onEdt(() -> {
+            final JList<?> list = first(JList.class,
+                    l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()) && l.isShowing());
+            if (list == null) {
+                return false;
+            }
+            final int row = rowOf(list, name);
+            final JTabbedPane tabs = first(JTabbedPane.class, t -> "workspace".equals(t.getName()));
+            final int tab = tabs == null ? -1 : tabs.indexOfTab(name);
+            return row >= 0 && tab >= 0 && rowIcon(list, row) == icon && tabs.getIconAt(tab) == icon;
+        }));
+    }
+
+    private static <T> Icon rowIcon(final JList<T> list, final int row) {
+        final Component cell = list.getCellRenderer()
+                .getListCellRendererComponent(list, list.getModel().getElementAt(row), row, false, false);
+        final List<JButton> buttons = new ArrayList<>();
+        collect(cell, JButton.class, b -> "Stopped; click to start it".equals(b.getToolTipText()), buttons);
+        return buttons.isEmpty() ? null : buttons.getFirst().getIcon();
     }
 
     /** The card, while it shows. */

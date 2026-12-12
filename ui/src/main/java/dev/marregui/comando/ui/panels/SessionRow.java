@@ -20,8 +20,8 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 
 /**
  * One session in the sidebar's list, one line (record 90): its state icon, which a click connects or disconnects
- * (Claude's orange while it runs, grey while stopped, faint while it starts or stops, red when it failed, one glyph at
- * one size; it spins while the session works and shows the hourglass while it waits on background work); its name,
+ * (its engine's colour while running, grey while stopped, faint while starting or stopping, red when failed;
+ * it spins while the session works and shows the hourglass while it waits on background work); its name,
  * dimmed while its own panel is not open, with an amber ↑ when it runs an older Claude Code than another running
  * session, the context in purple once its checkpoint is due, and the approvals waiting. Everything else a session does
  * is in its menu. Its folder, branch, context and the rest are on the card its ⓘ shows (record 87). The list paints it
@@ -69,7 +69,7 @@ final class SessionRow extends IconRow {
         setBackground(background);
         title(title(s, open, focused, approvals, older(s, newestCli)), foreground);
         // its state is its icon: working spins, waiting on background work shows the hourglass
-        power.setIcon(s.isBusy() ? working : s.isWaiting() ? Icons.get("hourglass") : Icons.get(SessionIcons.of(s.status())));
+        power.setIcon(s.isBusy() ? working : s.isWaiting() ? Icons.get("hourglass") : Icons.get(SessionIcons.of(s)));
         power.setToolTipText(powerTip(s));
         return this;
     }
