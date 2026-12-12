@@ -101,6 +101,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             List.of("index-watch"), List.of("task-open"));
     /** Codex's limit on one guard run; the value the probe of 2026-11-27 ran kill-guard with. */
     private static final int HOOK_TIMEOUT_SECONDS = 5; // the kit's settings.json gives its guards 5 s
+    /**
+     * The tokens of hook context Codex shows whole before it keeps only the head and tail: the memory index (2,664
+     * tokens on 2026-12-12) lost its middle at Codex 0.173.0's default of about 2,500 and arrived whole at 8000.
+     */
+    private static final int MEMORY_INDEX_CONTEXT_TOKENS = 8000;
     /** How long a history read waits for each answer before it gives up; a choice, ample for a slow disk. */
     private static final long HISTORY_WAIT_SECONDS = 30;
     /** The origin a stored thread's prompts are shown with. */
@@ -524,12 +529,27 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private static void addHookGroup(
             final ArrayNode groups, final String matcher, final List<String> commands, final int timeoutSeconds
     ) {
+        addHookGroup(groups, matcher, commands, timeoutSeconds, 0);
+    }
+
+    /** As above; a positive {@code contextTokens} raises the tokens of context Codex shows whole from each hook. */
+    private static void addHookGroup(
+            final ArrayNode groups,
+            final String matcher,
+            final List<String> commands,
+            final int timeoutSeconds,
+            final int contextTokens
+    ) {
         if (commands.isEmpty()) {
             return;
         }
         final ArrayNode hooks = groups.addObject().put("matcher", matcher).putArray("hooks");
         for (final String command : commands) {
-            hooks.addObject().put("type", "command").put("command", command).put("timeout", timeoutSeconds);
+            final ObjectNode hook = hooks.addObject().put("type", "command").put("command", command)
+                    .put("timeout", timeoutSeconds);
+            if (contextTokens > 0) {
+                hook.put("additionalContextLimit", contextTokens);
+            }
         }
     }
 
@@ -817,6 +837,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 List.of(List.of("brain-events", "post"), List.of("index-watch"), List.of("task-open")), false), 10);
         final ArrayNode start = hooks.putArray("SessionStart");
         addHookGroup(start, "^compact$", guardCommands(List.of(List.of("standard-gate", "reset")), true), 15);
+        // Claude Code loads the memory index itself; a Codex thread gets it from this hook at every start
+        addHookGroup(start, "", guardCommands(List.of(List.of("memory-index")), false), 10,
+                MEMORY_INDEX_CONTEXT_TOKENS);
         final ArrayNode stop = hooks.putArray("Stop");
         final Path kit = settings.kitRoot();
         final boolean bridgedStop = kit != null && Files.isRegularFile(kit.resolve("bin/kit-exec"));
