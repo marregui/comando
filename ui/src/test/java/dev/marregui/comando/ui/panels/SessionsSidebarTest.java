@@ -1235,11 +1235,22 @@ class SessionsSidebarTest {
         assertThat(height[0]).isEqualTo(height[1]);
         assertThat(height[0]).as("one line").isLessThan(2 * height[2] + 2);
         assertThat(icons).containsExactly(Icons.get("claude"), Icons.get("claude-off"));
-        assertThat(SessionIcons.of(Status.OPENING)).isEqualTo("claude-starting");
-        assertThat(SessionIcons.of(Status.FAILED)).isEqualTo("claude-failed");
+        assertThat(SessionIcons.of(running.withStatus(Status.OPENING, ""))).isEqualTo("claude-starting");
+        assertThat(SessionIcons.of(running.withStatus(Status.FAILED, ""))).isEqualTo("claude-failed");
         assertThat(SessionRow.powerTip(running)).isEqualTo("Running; click to stop the session");
         assertThat(SessionRow.powerTip(running.withTurns(1, started).withActivity("Bash", started)))
                 .isEqualTo("Working: Bash; running; click to stop the session");
+    }
+
+    /// Codex keeps its glyph across the same connection states as Claude.
+    @Test
+    void codexHasAnIconForEveryConnectionState() {
+        final SessionState codex = SessionState.closed(SessionSpec.fresh("work", "/w").withModel("sol"));
+        assertThat(SessionIcons.of(codex)).isEqualTo("codex-off");
+        assertThat(SessionIcons.of(codex.withStatus(Status.OPENING, ""))).isEqualTo("codex-starting");
+        assertThat(SessionIcons.of(codex.withStatus(Status.OPEN, ""))).isEqualTo("codex");
+        assertThat(SessionIcons.of(codex.withStatus(Status.CLOSING, ""))).isEqualTo("codex-starting");
+        assertThat(SessionIcons.of(codex.withStatus(Status.FAILED, ""))).isEqualTo("codex-failed");
     }
 
     /// A production connection shows a "prod" mark, in the accent colour when focused; the icon follows the state,

@@ -1395,7 +1395,8 @@ public final class Workspace {
             strip.setTitleAt(at, title);
         }
         // at rest, a session's tab shows whether its session is connected, as its row in the sidebar does (record 89)
-        final Icon icon = status == TabStatus.IDLE ? s.session(p.session()).map(x -> Icons.get(SessionIcons.of(x.status()))).orElse(icon(status))
+        final Icon icon = status == TabStatus.IDLE
+                ? s.session(p.session()).map(x -> Icons.get(SessionIcons.of(x))).orElse(icon(status))
                 : icon(status);
         if (strip.getIconAt(at) != icon) {
             strip.setIconAt(at, icon);

@@ -308,8 +308,7 @@ public final class SessionBar {
         // the session runs its checkpoint: every control but the plug, which stops it, waits until it ends (record 130)
         final boolean free = !ss.isCheckpointing();
         session.setEnabled(free);
-        // the state as the session's row and its tab show it: orange running, grey stopped, faint starting, red failed
-        session.setIcon(Icons.get(SessionIcons.of(ss.status())));
+        session.setIcon(Icons.get(SessionIcons.of(ss)));
         session.setText(chipText(ss));
         session.setToolTipText(stateText(ss) + " · " + Labels.shortPath(ss.spec().workDir()) + (ss.error().isEmpty() ? "" : " · " + ss.error()));
         toggle.setVisible(true);

@@ -1,23 +1,23 @@
 package dev.marregui.comando.ui.panels;
 
-import dev.marregui.comando.core.model.Status;
+import dev.marregui.comando.core.model.Engine;
+import dev.marregui.comando.core.state.SessionState;
 
 /**
- * The icon that says whether a session is connected, wherever a session shows (its row in the sidebar, its panel's tab
- * at rest): Claude's orange while it runs, grey while stopped, faint while it starts or stops, red when it failed; one
- * glyph, Claude's, filled at one size in every state (record 90).
+ * A session's engine glyph and connection state, shared by its sidebar row, panel tab at rest and session bar.
  */
 final class SessionIcons {
 
     private SessionIcons() {
     }
 
-    static String of(final Status status) {
-        return switch (status) {
-            case OPEN -> "claude";
-            case OPENING, CLOSING -> "claude-starting";
-            case FAILED -> "claude-failed";
-            case CLOSED -> "claude-off";
+    static String of(final SessionState session) {
+        final boolean codex = Engine.of(session.spec().model()) == Engine.CODEX;
+        return switch (session.status()) {
+            case OPEN -> codex ? "codex" : "claude";
+            case OPENING, CLOSING -> codex ? "codex-starting" : "claude-starting";
+            case FAILED -> codex ? "codex-failed" : "claude-failed";
+            case CLOSED -> codex ? "codex-off" : "claude-off";
         };
     }
 }
