@@ -233,6 +233,32 @@ class CodexAdapterTest {
         assertThat(hooks.path("PostToolUse").get(0).path("matcher").asString()).isEqualTo("^apply_patch$");
     }
 
+    /// A kit with the memory-index hook gives every thread start the memory index: a `SessionStart` group for every
+    /// source, whose context limit lets the whole index through instead of its head and tail.
+    @Test
+    void theMemoryIndexHookStartsEveryThread() throws IOException {
+        guard(kit, "memory-index");
+        start("", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        sink.await(Intent.SessionInit.class, WAIT);
+        final JsonNode cfg = received("thread/start").getFirst().path("config");
+        final List<JsonNode> groups = new ArrayList<>();
+        for (final JsonNode group : cfg.path("hooks").path("SessionStart").values()) {
+            if (group.path("hooks").get(0).path("command").asString().contains("memory-index.py")) {
+                groups.add(group);
+            }
+        }
+        assertThat(groups).hasSize(1);
+        assertThat(groups.getFirst().path("matcher").asString()).isEmpty();
+        final JsonNode hook = groups.getFirst().path("hooks").get(0);
+        assertThat(hook.path("command").asString())
+                .endsWith("'" + kit.resolve("hooks/memory-index/memory-index.py") + "'");
+        assertThat(hook.path("timeout").asInt()).isEqualTo(10);
+        assertThat(hook.path("additionalContextLimit").asInt()).isEqualTo(8000);
+        assertThat(cfg.path("bypass_hook_trust").asBoolean()).isTrue();
+    }
+
     /// A kit without `skills/` sends no skills request, and a guard whose script is missing is left out of the hooks.
     @Test
     void aKitWithoutSkillsOrAGuardLeavesThemOut() throws IOException {
