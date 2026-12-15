@@ -101,47 +101,11 @@ public final class ResourceDialog<S> {
      */
     static final int LIST_WIDTH = 220;
 
-    /**
-     * What differs between connections and sessions. {@code test}, {@code open} (with {@code close}) and
-     * {@code assign} are null for a kind without them, and the dialog then has no such button.
-     */
-    public record Config<S>(
-            ResourceKind<S> kind,
-            Function<AppState, List<S>> specs,
-            Function<AppState, Map<String, Status>> statuses,
-            Save<S> save,
-            Function<S, Intent> test,
-            Function<String, Intent> open,
-            Function<String, Intent> close,
-            BiFunction<AppState, String, Intent> assign) {
-    }
-
-    /**
-     * The intent that saves the form: {@code editing} is the name the form was opened on, empty for a new resource;
-     * {@code typed} holds the keys of the secret fields the user typed into since the form was filled or last saved.
-     * A secret field is filled with the stored value, so its text alone cannot tell a password given again from one
-     * carried along: a connection pointed at another target keeps its password only when it was typed (record 20).
-     */
-    @FunctionalInterface
-    public interface Save<S> {
-        Intent apply(String editing, S spec, Set<String> typed);
-    }
-
-    /**
-     * The list left of the form, for a kind managed in the dialog alone: its rows, the resources' names, painted by
-     * {@code renderer}; Add, Clone and Remove under it. Remove asks first in the dialog, then dispatches
-     * {@code remove} of the name; {@code closeVerb} names what ends a use first ("Disconnect").
-     */
-    public record Listing(
-            ListCellRenderer<? super String> renderer,
-            Function<String, Intent> remove,
-            String closeVerb) {
-    }
-
     private static final System.Logger LOG = System.getLogger(ResourceDialog.class.getName());
 
     /** The ⓘ after a label whose attribute says more; the sidebar's rows use the same mark. */
     private static final Icon INFO = Icons.get("info", 12);
+
     /** The explanation behind a label's ⓘ: the sidebar's card, in its explaining form. */
     private final TabCard explainer = new TabCard();
 
@@ -151,8 +115,6 @@ public final class ResourceDialog<S> {
     private final String noun;
     private final boolean session;
     private final JPanel content = new JPanel(new BorderLayout());
-    /** The resources' names as of the last render: a saved name must be free, a new one is made free. */
-    private List<String> names = List.of();
     private final Map<String, JComponent> fields = new LinkedHashMap<>();
     /** The resources left of the form, null for a kind listed elsewhere. */
     private final Listing listing;
@@ -160,12 +122,8 @@ public final class ResourceDialog<S> {
     private final JList<String> list = new JList<>(listModel);
     private final JButton cloneButton;
     private final JButton removeButton;
-    /** The list is being set to the form: its selection changes are not the user's. */
-    private boolean syncing;
     /** Under the context line: what the session's working folder's own settings add, empty when nothing. */
     private final JLabel project = Plain.only(new JLabel());
-    /** Counts the reads of the project's settings; only the newest is shown. */
-    private long projectReads;
     private final JLabel message = Plain.only(new JLabel());
     private final JButton openClose = new JButton();
     private final JButton save;
@@ -175,6 +133,18 @@ public final class ResourceDialog<S> {
     private final JLabel confirmText = Plain.only(new JLabel());
     private final JButton confirmYes = new JButton();
     private final JButton confirmNo = new JButton();
+    /**
+     * The secret fields typed into since the form was filled with a resource or last saved: {@link Save}'s
+     * {@code typed}.
+     */
+    private final Set<String> typed = new HashSet<>();
+
+    /** The resources' names as of the last render: a saved name must be free, a new one is made free. */
+    private List<String> names = List.of();
+    /** The list is being set to the form: its selection changes are not the user's. */
+    private boolean syncing;
+    /** Counts the reads of the project's settings; only the newest is shown. */
+    private long projectReads;
     private Runnable onConfirm;
     private JDialog dialog;
     private JRootPane root;
@@ -185,8 +155,6 @@ public final class ResourceDialog<S> {
     /** The values the form was last filled with: what the user has not changed since is refreshed from the state. */
     private Map<String, String> filled = Map.of();
     private boolean filling;
-    /** The secret fields typed into since the form was filled with a resource or last saved: {@link Save}'s {@code typed}. */
-    private final Set<String> typed = new HashSet<>();
     private String advice = "";
     /** The notice subject whose newer notices the message shows, after Test, Connect or Start. */
     private String watched = "";
@@ -388,6 +356,206 @@ public final class ResourceDialog<S> {
         });
     }
 
+    public boolean isVisible() {
+        return dialog != null && dialog.isVisible();
+    }
+
+    /**
+     * Takes the state's resources. The form keeps what the user changed; every other field takes the stored value,
+     * so a value the application changed meanwhile (a session's conversation id after a start) is not written back
+     * stale by the next Save.
+     */
+    public void render(final AppState s) {
+        state = s;
+        final List<String> before = names;
+        names = config.specs().apply(s).stream().map(config.kind()::nameOf).toList();
+        conversationField().ifPresent(c -> c.held(heldElsewhere(s)));
+        refreshUntouchedFields();
+        updateOpenClose();
+        showOutcome(s);
+        syncList();
+        if (!editing.isEmpty() && before.contains(editing) && !names.contains(editing)) {
+            // removed or renamed by someone else (an agent's tool, another window): a Save of it would be refused
+            vanished = editing;
+            offerAsNew();
+        }
+    }
+
+    /** The stored conversations the session form offers, read from {@code catalogue} each time the dialog opens. */
+    public void conversations(final Supplier<List<StoredConversation>> catalogue) {
+        conversations = catalogue;
+    }
+
+    /**
+     * Fills the form for {@code select}, or for a new resource when it is empty or names none. Unsaved changes to
+     * another resource are kept until the user discards them; unsaved changes to {@code select} itself stay.
+     */
+    void prepare(final AppState s, final String select) {
+        render(s);
+        if (select.isEmpty() || !names.contains(select)) {
+            prepareNew(s);
+        } else if (select.equals(editing) && isDirty()) {
+            hideConfirm(); // a pending switch elsewhere is dropped: the form stays on select
+        } else {
+            replacingForm(() -> edit(select));
+        }
+    }
+
+    /** The window's title: what the form edits. */
+    String title() {
+        final String capital = Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
+        return editing.isEmpty() ? "New " + noun : capital + " " + editing;
+    }
+
+    void prepareNew(final AppState s) {
+        render(s);
+        replacingForm(this::add);
+    }
+
+    void prepareClone(final AppState s, final String of) {
+        render(s);
+        if (names.contains(of)) {
+            replacingForm(() -> cloneOf(of));
+        } else {
+            prepare(s, "");
+        }
+    }
+
+    /** Default button, Esc and ⌘⏎ on the root pane the content is shown in. */
+    void install(final JRootPane rootPane) {
+        root = rootPane;
+        rootPane.setDefaultButton(save);
+        rootPane.registerKeyboardAction(e -> escape(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
+        if (config.assign() != null) {
+            rootPane.registerKeyboardAction(e -> {
+                hideConfirm();
+                assign();
+            }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, Platform.menuShortcutMask()),
+                    JComponent.WHEN_IN_FOCUSED_WINDOW);
+        }
+    }
+
+    JComponent content() {
+        return content;
+    }
+
+    /** The form after the stored values changed: a field the user left as filled takes the stored value. */
+    static Map<String, String> merge(
+            final Map<String, String> form,
+            final Map<String, String> filled,
+            final Map<String, String> stored) {
+        final Map<String, String> merged = new HashMap<>(form);
+        for (final Map.Entry<String, String> e : stored.entrySet()) {
+            if (Objects.equals(form.get(e.getKey()), filled.get(e.getKey()))) {
+                merged.put(e.getKey(), e.getValue());
+            }
+        }
+        return merged;
+    }
+
+    /** The latest notice about {@code subject} at or after {@code sinceMillis}, or null. */
+    static Notice outcome(final List<Notice> notices, final String subject, final long sinceMillis) {
+        for (int i = notices.size() - 1; i >= 0; i--) {
+            final Notice n = notices.get(i);
+            if (n.atMillis() < sinceMillis) {
+                return null;
+            }
+            if (n.subject().equals(subject)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    /** The line under the context line; for tests. */
+    String projectShown() {
+        return project.getText();
+    }
+
+    /** Esc: an open question gets its safe answer; else the dialog closes, asking first about unsaved changes. */
+    void escape() {
+        if (confirmRow.isVisible()) {
+            hideConfirm();
+            return;
+        }
+        if (isDirty()) {
+            confirm(discardQuestion(), "Discard", "Keep editing", () -> {
+                refill(filled);
+                say(Theme.MUTED, "");
+                hide();
+            });
+            return;
+        }
+        hide();
+    }
+
+    /** The window's close button: an open question gets its safe answer, then the dialog closes as with Esc. */
+    void close() {
+        hideConfirm();
+        escape();
+    }
+
+    /** Whether the form differs from what it was last filled with or saved as. */
+    boolean isDirty() {
+        return !filled.isEmpty() && !read().equals(filled);
+    }
+
+    /** Offers {@code stored} at once; for tests, which fill the form without opening the dialog. */
+    void offer(final List<StoredConversation> stored) {
+        conversationField().ifPresent(c -> c.stored(stored));
+    }
+
+    /** The card behind the labels' ⓘ; for tests. */
+    TabCard explainer() {
+        return explainer;
+    }
+
+    /** Shows {@code a}'s explanation under {@code label}, or closes it when it is the one shown. */
+    void explain(final JLabel label, final Attribute a) {
+        if (a.key().equals(explainer.shown())) {
+            explainer.hide();
+        } else {
+            explainer.explain(a.key(), label, new Rectangle(0, 0, label.getWidth(), label.getHeight()), a.label(),
+                    a.about());
+        }
+    }
+
+    /** Where the folder chooser opens: the field's first folder, else the home folder. */
+    static Path chooserStart(final String text) {
+        for (final String part : text.split(Pattern.quote(File.pathSeparator))) {
+            if (!part.isBlank()) {
+                try {
+                    return Path.of(part.strip());
+                } catch (final InvalidPathException e) {
+                    break;
+                }
+            }
+        }
+        return Path.of(System.getProperty("user.home"));
+    }
+
+    /** Selects {@code v}; a stored value outside the list is added, so a fixed list never changes it silently. */
+    private static void select(final JComboBox<?> c, final String v) {
+        if (!c.isEditable() && c.getModel() instanceof DefaultComboBoxModel<?> m && m.getIndexOf(v) < 0) {
+            @SuppressWarnings("unchecked")
+            final DefaultComboBoxModel<String> strings = (DefaultComboBoxModel<String>) m;
+            strings.addElement(v);
+        }
+        c.setSelectedItem(v);
+    }
+
+    /**
+     * What the empty value of {@code a} stands for, in its place: the list's empty row, and the field of an open choice
+     * while nothing is typed. Set again at each fill, as the default may have changed since (the CLI's model, read
+     * from a session's start).
+     */
+    private static void showEmpty(final JComboBox<?> c, final Attribute a) {
+        c.putClientProperty(EmptyAs.KEY, a.whenEmpty());
+        c.putClientProperty("JTextField.placeholderText", a.whenEmpty().isEmpty() ? null : a.whenEmpty());
+        c.repaint();
+    }
+
     private void open(final Runnable prepare) {
         if (dialog == null) {
             dialog = new JDialog(owner, title());
@@ -413,25 +581,6 @@ public final class ResourceDialog<S> {
         }
         dialog.setVisible(true);
         dialog.toFront();
-    }
-
-    public boolean isVisible() {
-        return dialog != null && dialog.isVisible();
-    }
-
-    /**
-     * Fills the form for {@code select}, or for a new resource when it is empty or names none. Unsaved changes to
-     * another resource are kept until the user discards them; unsaved changes to {@code select} itself stay.
-     */
-    void prepare(final AppState s, final String select) {
-        render(s);
-        if (select.isEmpty() || !names.contains(select)) {
-            prepareNew(s);
-        } else if (select.equals(editing) && isDirty()) {
-            hideConfirm(); // a pending switch elsewhere is dropped: the form stays on select
-        } else {
-            replacingForm(() -> edit(select));
-        }
     }
 
     /** The window's title, and the list's selection, follow what the form edits. */
@@ -526,64 +675,6 @@ public final class ResourceDialog<S> {
         });
     }
 
-    /** The window's title: what the form edits. */
-    String title() {
-        final String capital = Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
-        return editing.isEmpty() ? "New " + noun : capital + " " + editing;
-    }
-
-    void prepareNew(final AppState s) {
-        render(s);
-        replacingForm(this::add);
-    }
-
-    void prepareClone(final AppState s, final String of) {
-        render(s);
-        if (names.contains(of)) {
-            replacingForm(() -> cloneOf(of));
-        } else {
-            prepare(s, "");
-        }
-    }
-
-    /** Default button, Esc and ⌘⏎ on the root pane the content is shown in. */
-    void install(final JRootPane rootPane) {
-        root = rootPane;
-        rootPane.setDefaultButton(save);
-        rootPane.registerKeyboardAction(e -> escape(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        if (config.assign() != null) {
-            rootPane.registerKeyboardAction(e -> {
-                hideConfirm();
-                assign();
-            }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, Platform.menuShortcutMask()), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        }
-    }
-
-    JComponent content() {
-        return content;
-    }
-
-    /**
-     * Takes the state's resources. The form keeps what the user changed; every other field takes the stored value,
-     * so a value the application changed meanwhile (a session's conversation id after a start) is not written back
-     * stale by the next Save.
-     */
-    public void render(final AppState s) {
-        state = s;
-        final List<String> before = names;
-        names = config.specs().apply(s).stream().map(config.kind()::nameOf).toList();
-        conversationField().ifPresent(c -> c.held(heldElsewhere(s)));
-        refreshUntouchedFields();
-        updateOpenClose();
-        showOutcome(s);
-        syncList();
-        if (!editing.isEmpty() && before.contains(editing) && !names.contains(editing)) {
-            // removed or renamed by someone else (an agent's tool, another window): a Save of it would be refused
-            vanished = editing;
-            offerAsNew();
-        }
-    }
-
     /** Asks whether to save the form, whose stored resource is gone, as a new one; a Save meanwhile is refused. */
     private void offerAsNew() {
         confirm(editing + " was removed or renamed elsewhere; save the form as a new " + noun + "?", "Save as new",
@@ -641,31 +732,6 @@ public final class ResourceDialog<S> {
                 return;
             }
         }
-    }
-
-    /** The form after the stored values changed: a field the user left as filled takes the stored value. */
-    static Map<String, String> merge(final Map<String, String> form, final Map<String, String> filled, final Map<String, String> stored) {
-        final Map<String, String> merged = new HashMap<>(form);
-        for (final Map.Entry<String, String> e : stored.entrySet()) {
-            if (Objects.equals(form.get(e.getKey()), filled.get(e.getKey()))) {
-                merged.put(e.getKey(), e.getValue());
-            }
-        }
-        return merged;
-    }
-
-    /** The latest notice about {@code subject} at or after {@code sinceMillis}, or null. */
-    static Notice outcome(final List<Notice> notices, final String subject, final long sinceMillis) {
-        for (int i = notices.size() - 1; i >= 0; i--) {
-            final Notice n = notices.get(i);
-            if (n.atMillis() < sinceMillis) {
-                return null;
-            }
-            if (n.subject().equals(subject)) {
-                return n;
-            }
-        }
-        return null;
     }
 
     private void showOutcome(final AppState s) {
@@ -784,11 +850,6 @@ public final class ResourceDialog<S> {
         });
     }
 
-    /** The line under the context line; for tests. */
-    String projectShown() {
-        return project.getText();
-    }
-
     /** Saves the form; false, with the reason in the message, when it is invalid or refused. */
     private boolean save() {
         try {
@@ -903,29 +964,6 @@ public final class ResourceDialog<S> {
                 : (saved ? "Saved and assigned " : "Assigned ") + editing + " to panel " + state.focusedPanel().title());
     }
 
-    /** Esc: an open question gets its safe answer; else the dialog closes, asking first about unsaved changes. */
-    void escape() {
-        if (confirmRow.isVisible()) {
-            hideConfirm();
-            return;
-        }
-        if (isDirty()) {
-            confirm(discardQuestion(), "Discard", "Keep editing", () -> {
-                refill(filled);
-                say(Theme.MUTED, "");
-                hide();
-            });
-            return;
-        }
-        hide();
-    }
-
-    /** The window's close button: an open question gets its safe answer, then the dialog closes as with Esc. */
-    void close() {
-        hideConfirm();
-        escape();
-    }
-
     /**
      * Runs {@code replace}, which fills the form with something else, at once when the form has no unsaved
      * changes; else asks first. Discard runs it; Keep editing (or Esc, or any other button) cancels it.
@@ -948,11 +986,6 @@ public final class ResourceDialog<S> {
         if (dialog != null) {
             dialog.setVisible(false);
         }
-    }
-
-    /** Whether the form differs from what it was last filled with or saved as. */
-    boolean isDirty() {
-        return !filled.isEmpty() && !read().equals(filled);
     }
 
     private void confirm(final String question, final String yes, final String no, final Runnable action) {
@@ -989,16 +1022,6 @@ public final class ResourceDialog<S> {
         openClose.setText(open ? (session ? "Stop" : "Disconnect") : (session ? "Start" : "Connect"));
         openClose.setIcon(Icons.get(open ? (session ? "stop" : "unplug") : (session ? "play" : "plug")));
         openClose.setToolTipText(open ? null : "Save if changed, then " + (session ? "start the session" : "connect"));
-    }
-
-    /** The stored conversations the session form offers, read from {@code catalogue} each time the dialog opens. */
-    public void conversations(final Supplier<List<StoredConversation>> catalogue) {
-        conversations = catalogue;
-    }
-
-    /** Offers {@code stored} at once; for tests, which fill the form without opening the dialog. */
-    void offer(final List<StoredConversation> stored) {
-        conversationField().ifPresent(c -> c.stored(stored));
     }
 
     private void readConversations() {
@@ -1136,16 +1159,6 @@ public final class ResourceDialog<S> {
         }
     }
 
-    /** Selects {@code v}; a stored value outside the list is added, so a fixed list never changes it silently. */
-    private static void select(final JComboBox<?> c, final String v) {
-        if (!c.isEditable() && c.getModel() instanceof DefaultComboBoxModel<?> m && m.getIndexOf(v) < 0) {
-            @SuppressWarnings("unchecked")
-            final DefaultComboBoxModel<String> strings = (DefaultComboBoxModel<String>) m;
-            strings.addElement(v);
-        }
-        c.setSelectedItem(v);
-    }
-
     /** The form's values, over those it was filled with: a value the form does not show (a session's budget) is kept. */
     private Map<String, String> read() {
         final Map<String, String> m = new LinkedHashMap<>(filled);
@@ -1257,55 +1270,6 @@ public final class ResourceDialog<S> {
         });
     }
 
-    /** The card behind the labels' ⓘ; for tests. */
-    TabCard explainer() {
-        return explainer;
-    }
-
-    /** Shows {@code a}'s explanation under {@code label}, or closes it when it is the one shown. */
-    void explain(final JLabel label, final Attribute a) {
-        if (a.key().equals(explainer.shown())) {
-            explainer.hide();
-        } else {
-            explainer.explain(a.key(), label, new Rectangle(0, 0, label.getWidth(), label.getHeight()), a.label(), a.about());
-        }
-    }
-
-    /**
-     * What the empty value of {@code a} stands for, in its place: the list's empty row, and the field of an open choice
-     * while nothing is typed. Set again at each fill, as the default may have changed since (the CLI's model, read
-     * from a session's start).
-     */
-    private static void showEmpty(final JComboBox<?> c, final Attribute a) {
-        c.putClientProperty(EmptyAs.KEY, a.whenEmpty());
-        c.putClientProperty("JTextField.placeholderText", a.whenEmpty().isEmpty() ? null : a.whenEmpty());
-        c.repaint();
-    }
-
-    /** A choice's renderer that draws the empty value as what it stands for, muted, instead of a blank row. */
-    private static final class EmptyAs implements ListCellRenderer<Object> {
-        static final String KEY = "comando.whenEmpty";
-        private final JComboBox<?> owner;
-        private final ListCellRenderer<Object> base;
-
-        @SuppressWarnings("unchecked")
-        EmptyAs(final JComboBox<?> owner) {
-            this.owner = owner;
-            this.base = (ListCellRenderer<Object>) owner.getRenderer();
-        }
-
-        @Override
-        public Component getListCellRendererComponent(final JList<?> list, final Object value, final int index, final boolean selected, final boolean focus) {
-            final String empty = owner.getClientProperty(KEY) instanceof String t ? t : "";
-            final boolean stands = (value == null || value.toString().isEmpty()) && !empty.isEmpty();
-            final Component c = base.getListCellRendererComponent(list, stands ? empty : value, index, selected, focus);
-            if (stands && !selected) {
-                c.setForeground(Theme.MUTED);
-            }
-            return c;
-        }
-    }
-
     /**
      * A label, with the ⓘ after it when the attribute says more, the field and, under it, the hint in a muted line;
      * returns the next free row.
@@ -1364,20 +1328,6 @@ public final class ResourceDialog<S> {
         return p;
     }
 
-    /** Where the folder chooser opens: the field's first folder, else the home folder. */
-    static Path chooserStart(final String text) {
-        for (final String part : text.split(Pattern.quote(File.pathSeparator))) {
-            if (!part.isBlank()) {
-                try {
-                    return Path.of(part.strip());
-                } catch (final InvalidPathException e) {
-                    break;
-                }
-            }
-        }
-        return Path.of(System.getProperty("user.home"));
-    }
-
     private JButton button(final String text, final String icon, final String tip, final Runnable r) {
         final JButton b = new JButton(text, Icons.get(icon));
         if (tip != null) {
@@ -1388,6 +1338,72 @@ public final class ResourceDialog<S> {
             r.run();
         });
         return b;
+    }
+
+    /**
+     * What differs between connections and sessions. {@code test}, {@code open} (with {@code close}) and
+     * {@code assign} are null for a kind without them, and the dialog then has no such button.
+     */
+    public record Config<S>(
+            ResourceKind<S> kind,
+            Function<AppState, List<S>> specs,
+            Function<AppState, Map<String, Status>> statuses,
+            Save<S> save,
+            Function<S, Intent> test,
+            Function<String, Intent> open,
+            Function<String, Intent> close,
+            BiFunction<AppState, String, Intent> assign) {
+    }
+
+    /**
+     * The intent that saves the form: {@code editing} is the name the form was opened on, empty for a new resource;
+     * {@code typed} holds the keys of the secret fields the user typed into since the form was filled or last saved.
+     * A secret field is filled with the stored value, so its text alone cannot tell a password given again from one
+     * carried along: a connection pointed at another target keeps its password only when it was typed (record 20).
+     */
+    @FunctionalInterface
+    public interface Save<S> {
+        Intent apply(String editing, S spec, Set<String> typed);
+    }
+
+    /**
+     * The list left of the form, for a kind managed in the dialog alone: its rows, the resources' names, painted by
+     * {@code renderer}; Add, Clone and Remove under it. Remove asks first in the dialog, then dispatches
+     * {@code remove} of the name; {@code closeVerb} names what ends a use first ("Disconnect").
+     */
+    public record Listing(
+            ListCellRenderer<? super String> renderer,
+            Function<String, Intent> remove,
+            String closeVerb) {
+    }
+
+    /** A choice's renderer that draws the empty value as what it stands for, muted, instead of a blank row. */
+    private static final class EmptyAs implements ListCellRenderer<Object> {
+        static final String KEY = "comando.whenEmpty";
+        private final JComboBox<?> owner;
+        private final ListCellRenderer<Object> base;
+
+        @SuppressWarnings("unchecked")
+        EmptyAs(final JComboBox<?> owner) {
+            this.owner = owner;
+            this.base = (ListCellRenderer<Object>) owner.getRenderer();
+        }
+
+        @Override
+        public Component getListCellRendererComponent(
+                final JList<?> list,
+                final Object value,
+                final int index,
+                final boolean selected,
+                final boolean focus) {
+            final String empty = owner.getClientProperty(KEY) instanceof String t ? t : "";
+            final boolean stands = (value == null || value.toString().isEmpty()) && !empty.isEmpty();
+            final Component c = base.getListCellRendererComponent(list, stands ? empty : value, index, selected, focus);
+            if (stands && !selected) {
+                c.setForeground(Theme.MUTED);
+            }
+            return c;
+        }
     }
 
     /** A form panel that takes the scroll pane's width, so its fields stretch and only its height scrolls. */

@@ -44,6 +44,7 @@ public final class ResultsView {
     private final JPanel center = new JPanel(cards);
     private final TreeView plan = new TreeView();
     private final JToggleButton planToggle = new JToggleButton("Plan as tree", Icons.get("tree"));
+
     private long shownRequest = -1;
     private ResultView shownResult;
     private long planOf = -1;
@@ -76,12 +77,6 @@ public final class ResultsView {
                 return !overlay.errorText().isEmpty() || shownResult != null && shownResult.rowCount() > 0;
             }
         });
-    }
-
-    /** The error when the run on show failed, else the grid's copy text. */
-    String copyText() {
-        final String error = overlay.errorText();
-        return error.isEmpty() ? grid.copyText() : error;
     }
 
     public JComponent component() {
@@ -158,6 +153,12 @@ public final class ResultsView {
         }
     }
 
+    /** The error when the run on show failed, else the grid's copy text. */
+    String copyText() {
+        final String error = overlay.errorText();
+        return error.isEmpty() ? grid.copyText() : error;
+    }
+
     static String runningText(final SqlRun run, final long nowMillis) {
         return "Running on " + run.connection() + (run.startedMillis() > 0 ? " · " + Labels.elapsed(nowMillis - run.startedMillis()) : "");
     }
@@ -168,30 +169,6 @@ public final class ResultsView {
             return Labels.count(run.updateCount()) + (run.updateCount() == 1 ? " row changed" : " rows changed");
         }
         return "Done.";
-    }
-
-    /** A finished EXPLAIN with one column shows as a plan tree by default; anything else as rows. */
-    private void showPlan(final SqlRun run, final ResultView r) {
-        final boolean isPlan = run != null && r != null && run.status() == RunStatus.DONE && r.columnCount() == 1 && PlanTree.isExplain(run.sql());
-        planToggle.setVisible(isPlan);
-        if (!isPlan) {
-            planOf = -1;
-            cards.show(center, "rows");
-            return;
-        }
-        if (planOf != run.requestId()) {
-            planOf = run.requestId();
-            final List<String> lines = new ArrayList<>(r.rowCount());
-            final StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < r.rowCount(); i++) {
-                sb.setLength(0);
-                r.format(i, 0, sb);
-                lines.add(sb.toString());
-            }
-            plan.setRoot(PlanTree.parse(lines), 99);
-            planToggle.setSelected(true);
-            cards.show(center, "plan");
-        }
     }
 
     static String statusLine(final SqlRun r) {
@@ -222,5 +199,30 @@ public final class ResultsView {
             sb.append(" · ").append(r.note());
         }
         return sb.toString();
+    }
+
+    /** A finished EXPLAIN with one column shows as a plan tree by default; anything else as rows. */
+    private void showPlan(final SqlRun run, final ResultView r) {
+        final boolean isPlan = run != null && r != null && run.status() == RunStatus.DONE && r.columnCount() == 1
+                && PlanTree.isExplain(run.sql());
+        planToggle.setVisible(isPlan);
+        if (!isPlan) {
+            planOf = -1;
+            cards.show(center, "rows");
+            return;
+        }
+        if (planOf != run.requestId()) {
+            planOf = run.requestId();
+            final List<String> lines = new ArrayList<>(r.rowCount());
+            final StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < r.rowCount(); i++) {
+                sb.setLength(0);
+                r.format(i, 0, sb);
+                lines.add(sb.toString());
+            }
+            plan.setRoot(PlanTree.parse(lines), 99);
+            planToggle.setSelected(true);
+            cards.show(center, "plan");
+        }
     }
 }

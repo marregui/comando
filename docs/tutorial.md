@@ -711,9 +711,9 @@ backup into a new data root. The second serves that copy on two other ports:
 JAVA=/the/java/that/start.sh/names
 JAR=/the/jar/that/start.sh/names
 
-"$JAVA" -cp "$JAR" dev.marregui.comando.cdb.CdbServe --restore ~/comando-tutorial/backup ~/comando-tutorial/restored
+"$JAVA" -cp "$JAR" dev.marregui.cdb.CdbServe --restore ~/comando-tutorial/backup ~/comando-tutorial/restored
 
-"$JAVA" -cp "$JAR" dev.marregui.comando.cdb.CdbServe ~/comando-tutorial/restored 9100 --pg-port 8813 --bind 127.0.0.1
+"$JAVA" -cp "$JAR" dev.marregui.cdb.CdbServe ~/comando-tutorial/restored 9100 --pg-port 8813 --bind 127.0.0.1
 ```
 
 *You should see*, after a few log lines, a line starting `cdb restored` that names the tables, and then

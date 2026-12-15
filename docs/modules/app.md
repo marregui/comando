@@ -290,7 +290,7 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
 | `MachineCdbTest` | The machine cdb server and its registry |
 
-Four rule tests read the classes of every module, because only `app` sees every module:
+Six rule tests read the classes or the sources of every module, because only `app` sees every module:
 
 | Test | The rule it holds |
 |---|---|
@@ -298,6 +298,8 @@ Four rule tests read the classes of every module, because only `app` sees every 
 | `ColourRulesTest` | Colours are made and named only in `ui.kit.theme` |
 | `LibraryRulesTest` | Libraries that comando replaced with its own code stay out |
 | `FileReadRulesTest` | A file is read through `core.files.Mapped` |
+| `LoggingRulesTest` | Log messages are shaped `[key=value]` (G-5.3, G-6.5), but for the calls in `logging-baseline.txt` |
+| `MemberOrderRulesTest` | Members keep G-10.1's bands, but for the files in `member-order-baseline.txt` |
 
 All tests run with `comando.metrics=false`, so no test writes to your machine's cdb.
 
