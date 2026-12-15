@@ -794,13 +794,102 @@ class MachineCdbTest {
         } finally {
             db.close();
             endStand(stand);
-            next.destroyForcibly();
+            // waited for, so its pid is not seen alive by the stop below
+            next.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
             fake.stop(0);
             try {
                 stopThroughOwner(machine, ports);
             } finally {
                 endLaunched(machine, db);
             }
+        }
+    }
+
+    /// A stop asked of this instance's server whose process lives but was never seen answering its token signals
+    /// nothing, as the pid may name another process, and says so as a warning.
+    @Test
+    void aStopOfAProcessNeverSeenAnsweringLeavesItAndHolds(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final Process mute = new ProcessBuilder("sleep", "600").start();
+        final RecordingSink sink = new RecordingSink();
+        final MachineCdb.Ports ports = freePorts();
+        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY)) {
+            fakeRegistry(machine, mute.pid(), dir.resolve("data"), ports.http());
+            assertThat(db.want(false)).startsWith("stopping cdb");
+            final Intent.Notify told = sink.await(Intent.Notify.class, n -> n.text().startsWith("Cannot stop cdb"),
+                    STOP_WITHIN);
+            assertThat(told.level()).isEqualTo(Notice.Level.WARN);
+            assertThat(told.text()).startsWith("Cannot stop cdb: the process the registry names does not answer")
+                    .contains("[pid=" + mute.pid() + ", registry=");
+            assertThat(mute.isAlive()).as("the process never seen answering").isTrue();
+        } finally {
+            mute.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+        }
+    }
+
+    /// A stop asked of this instance's server that answered a live check and has stopped answering stops that
+    /// process, through the handle of the check it answered, and tells that cdb is down; the stop holds against the
+    /// watchdog, armed by that check, which restarts nothing.
+    @Test
+    void aStopOfAServerThatStoppedAnsweringStopsIt(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final AtomicBoolean answering = new AtomicBoolean(true);
+        final HttpServer fake = fakeCdb(answering, "[]", new AtomicInteger());
+        final Process hung = new ProcessBuilder("sleep", "600").start();
+        final RecordingSink sink = new RecordingSink();
+        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, freePorts(), WAL_EVERY)) {
+            fakeRegistry(machine, hung.pid(), dir.resolve("data"), fake.getAddress().getPort());
+            checkUntil(db, "the live check it answers", Duration.ofSeconds(10), db::isRunning);
+            answering.set(false);
+            assertThat(db.want(false)).startsWith("stopping cdb");
+            sink.await(Intent.Notify.class, n -> n.text().equals("cdb is down"), STOP_WITHIN);
+            assertThat(hung.waitFor(10, TimeUnit.SECONDS)).as("the process that stopped answering ended").isTrue();
+            nothingRestarts(db);
+        } finally {
+            hung.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            fake.stop(0);
+        }
+    }
+
+    /// A stop asked of this instance's server that answered a live check and has since died tells that cdb is not
+    /// running and holds against the watchdog, armed by that check, which restarts nothing.
+    @Test
+    void aStopOfAServerThatDiedHolds(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[]", new AtomicInteger());
+        final Process gone = new ProcessBuilder("sleep", "600").start();
+        final RecordingSink sink = new RecordingSink();
+        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, freePorts(), WAL_EVERY)) {
+            fakeRegistry(machine, gone.pid(), dir.resolve("data"), fake.getAddress().getPort());
+            checkUntil(db, "the live check it answers", Duration.ofSeconds(10), db::isRunning);
+            assertThat(gone.destroyForcibly().waitFor(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(db.want(false)).isEqualTo("cdb is not running");
+            nothingRestarts(db);
+        } finally {
+            gone.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            fake.stop(0);
+        }
+    }
+
+    /// A start asked while the window's cached state says down, of a server that answers, tells that cdb is up
+    /// already, where, as the start's answer promised a notice.
+    @Test
+    void aStartOfAServerAlreadyUpIsTold(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[]", new AtomicInteger());
+        final int port = fake.getAddress().getPort();
+        final Process server = new ProcessBuilder("sleep", "600").start();
+        final RecordingSink sink = new RecordingSink();
+        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, freePorts())) {
+            fakeRegistry(machine, server.pid(), dir.resolve("data"), port);
+            assertThat(db.want(true)).startsWith("starting cdb");
+            final Intent.Notify told = sink.await(Intent.Notify.class, n -> n.text().startsWith("cdb is up"),
+                    STOP_WITHIN);
+            assertThat(told.text()).startsWith("cdb is up already: PG wire on 127.0.0.1:" + port);
+            assertThat(server.isAlive()).isTrue();
+        } finally {
+            server.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            fake.stop(0);
         }
     }
 
@@ -855,6 +944,16 @@ class MachineCdbTest {
             throw new IllegalStateException("the other start did not come", e);
         }
         return db.ensureUp();
+    }
+
+    /// Calls `db.isRunning()` every 100 ms for 4 s, so the watchdog looks well past its first backoff, and fails if it
+    /// tried a restart.
+    private static void nothingRestarts(final MachineCdb db) {
+        Awaitility.await("nothing restarts it").during(Duration.ofSeconds(4)).atMost(Duration.ofSeconds(6))
+                .pollInterval(Duration.ofMillis(100)).until(() -> {
+                    db.isRunning();
+                    return db.restarts() == 0;
+                });
     }
 
     /// Calls `db.isRunning()` every 100 ms, as the window does every second, so its live checks and watchdog run, until
@@ -1066,7 +1165,9 @@ class MachineCdbTest {
         try (final MachineCdb owner = new MachineCdb(machine, ownerRoot, "", sink, ports)) {
             if (owner.want(false).startsWith("stopping")) {
                 sink.await(Intent.Notify.class,
-                        n -> n.text().equals("cdb is down") || n.text().contains("not stopped"), STOP_WITHIN);
+                        n -> n.text().equals("cdb is down") || n.text().contains("not stopped")
+                                || n.text().equals("cdb is not running") || n.text().startsWith("Cannot stop cdb"),
+                        STOP_WITHIN);
             }
         }
     }
