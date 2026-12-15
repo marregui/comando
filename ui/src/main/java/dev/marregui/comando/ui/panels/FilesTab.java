@@ -136,6 +136,7 @@ final class FilesTab {
     static final String EMPTY = "empty";
     /** The entry the filter shows when nothing matches. */
     static final String NO_MATCH = "nothing matches";
+
     /** Rows of the filter's tree expanded at most, so a filter of one letter stays quick. */
     private static final int MAX_FOUND_ROWS = 2_000;
 
@@ -154,17 +155,24 @@ final class FilesTab {
     private final CardLayout cards = new CardLayout();
     private final JPanel center = new JPanel(cards);
     private final JPanel body = new JPanel(new BorderLayout());
-    /** Says a word beside a row, asking nothing: a balloon; tests record it. */
-    interface Tell {
-        Tell BALLOON = Balloon::show;
-
-        void tell(JComponent owner, Point at, String text);
-    }
-
-    private Tell tell = Tell.BALLOON;
-
     /** The git repositories of the open folders, as last read: their files' and folders' colours. */
     private final RepoChanges changes = new RepoChanges();
+    /** The latest tree read of each folder, by name. */
+    private final Map<String, ViewSpec.TreeNode> read = new HashMap<>();
+    /** The folders whose latest tree was read only as deep as it showed: a closed subfolder's entries are not in it. */
+    private final Set<String> partlyRead = new HashSet<>();
+    /** Folders whose newest day was opened, the first time their row was open with their tree read; never again. */
+    private final Set<String> dayOpened = new HashSet<>();
+    /**
+     * The group rows (KIT, BRAIN, SCRATCHPAD) opened since the tab last showed, by folder name: a group's row is a
+     * title over its folders, so it opens when it first appears and each time the tab shows again; one the user
+     * closes stays closed until then.
+     */
+    private final Set<String> groupsOpened = new HashSet<>();
+    /** Folders read for the filter and not yet arrived: each is asked for once, not at every keystroke. */
+    private final Set<String> requested = new HashSet<>();
+
+    private Tell tell = Tell.BALLOON;
     /** The files the user opened: a new file opened once is marked no more. */
     private OpenedFiles opened = OpenedFiles.inMemory();
     private Runnable stopHearingOpened = () -> { };
@@ -184,22 +192,8 @@ final class FilesTab {
     private String kitRelease = "";
     /** The folders' index file names, lower case, as each cell's icon asks: made when the folders change. */
     private Set<String> indexNames = Set.of();
-    /** The latest tree read of each folder, by name. */
-    private final Map<String, ViewSpec.TreeNode> read = new HashMap<>();
-    /** The folders whose latest tree was read only as deep as it showed: a closed subfolder's entries are not in it. */
-    private final Set<String> partlyRead = new HashSet<>();
-    /** Folders whose newest day was opened, the first time their row was open with their tree read; never again. */
-    private final Set<String> dayOpened = new HashSet<>();
-    /**
-     * The group rows (KIT, BRAIN, SCRATCHPAD) opened since the tab last showed, by folder name: a group's row is a
-     * title over its folders, so it opens when it first appears and each time the tab shows again; one the user
-     * closes stays closed until then.
-     */
-    private final Set<String> groupsOpened = new HashSet<>();
     /** Whether the tab has shown: until then no group's row opens, so a tab never shown reads none of its folders. */
     private boolean shown;
-    /** Folders read for the filter and not yet arrived: each is asked for once, not at every keystroke. */
-    private final Set<String> requested = new HashSet<>();
     /** The folders the filter's tree shows, so a read that adds one opens it there without resetting the others. */
     private Set<String> foundRows = Set.of();
     /** The open folders as last sent in {@link Intent.WatchFolders}; the adapter starts watching none. */
@@ -375,11 +369,6 @@ final class FilesTab {
         openGroups();
     }
 
-    /** Follows whether the tab shows in an active comando window; see {@link #attended}. */
-    private void attend() {
-        attention(body.isShowing() && KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow() != null);
-    }
-
     /** Watches the open folders while {@code now}, none otherwise; see {@link #attended}. */
     void attention(final boolean now) {
         if (now != attended) {
@@ -418,12 +407,6 @@ final class FilesTab {
     int holds(final Path file) {
         return holder(file.toAbsolutePath().normalize())
                 .map(f -> Path.of(f.path()).normalize().getNameCount()).orElse(-1);
-    }
-
-    /** The folder of the tab holding {@code file} (absolute, normalized) most closely: Memory rather than Kit. */
-    private Optional<FolderRoot> holder(final Path file) {
-        return folders.stream().filter(f -> f.contains(file) && !excluded(f, file))
-                .max(Comparator.comparingInt(f -> Path.of(f.path()).normalize().getNameCount()));
     }
 
     /**
@@ -501,96 +484,6 @@ final class FilesTab {
         revealNext();
     }
 
-    /** The next step of {@link #reveal}: as far down as the trees read allow; done once the file is selected. */
-    private void revealNext() {
-        if (revealing == null) {
-            return;
-        }
-        final Path file = revealing;
-        final Optional<FolderRoot> holder = holder(file);
-        TreePath at = holder.map(f -> folderRow(f.name())).orElse(null);
-        if (at == null) {
-            revealed();
-            tell.tell(tree.tree(), new Point(8, 8),
-                    "Not in a folder the sidebar shows: " + Labels.shortPath(file.toString()));
-            return;
-        }
-        final FolderRoot f = holder.get();
-        for (int i = 1; i < at.getPathCount(); i++) {
-            tree.tree().expandPath(new TreePath(Arrays.copyOf(at.getPath(), i + 1)));
-        }
-        final Path rel = Path.of(f.path()).toAbsolutePath().normalize().relativize(file);
-        for (int i = 0; i < rel.getNameCount(); i++) {
-            final String name = rel.getName(i).toString();
-            final DefaultMutableTreeNode node = (DefaultMutableTreeNode) at.getLastPathComponent();
-            DefaultMutableTreeNode next = null;
-            for (int c = 0; c < node.getChildCount() && next == null; c++) {
-                final DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(c);
-                if (child.getUserObject() instanceof ViewSpec.TreeNode n && n.label().equals(name) && !isGroupRow(n) && rowFolder(child).isEmpty()) {
-                    next = child;
-                }
-            }
-            if (next == null) {
-                if (!read.containsKey(f.name()) || notRead(node)) {
-                    return; // its tree, or this folder's part of it, is on its way: show() goes on
-                }
-                revealed();
-                tell.tell(tree.tree(), below(tree, at), "The tab does not show " + rel + " (left out, or not read)");
-                return;
-            }
-            at = at.pathByAddingChild(next);
-            if (i < rel.getNameCount() - 1) {
-                tree.tree().expandPath(at);
-            }
-        }
-        revealed();
-        tree.tree().setSelectionPath(at);
-        tree.tree().scrollPathToVisible(at);
-        tree.tree().requestFocusInWindow();
-    }
-
-    /** Ends a {@link #reveal}: a tab not {@link #attended} watches nothing again. */
-    private void revealed() {
-        revealing = null;
-        if (!attended) {
-            watchOpen(false);
-        }
-    }
-
-    /** Whether {@code node} is a subfolder whose entries were not read, as the folder holding it was closed. */
-    private static boolean notRead(final DefaultMutableTreeNode node) {
-        return node.getChildCount() == 1 && ((DefaultMutableTreeNode) node.getChildAt(0)).getUserObject() instanceof ViewSpec.TreeNode n
-                && n.label().equals(ViewSpec.TreeNode.MORE) && n.detail().equals(ViewSpec.TreeNode.NOT_READ);
-    }
-
-    /** Whether {@code f} leaves {@code file} out: a name on its way that the folder excludes. */
-    private static boolean excluded(final FolderRoot f, final Path file) {
-        final Path rel = Path.of(f.path()).toAbsolutePath().normalize().relativize(file);
-        for (final Path part : rel) {
-            if (f.excludes(part.toString())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Moves what is known of folder {@code from} to its new name {@code to}. */
-    private void rename(final String from, final String to) {
-        final ViewSpec.TreeNode t = read.remove(from);
-        if (t != null) {
-            read.put(to, t);
-        }
-        if (partlyRead.remove(from)) {
-            partlyRead.add(to);
-        }
-        if (dayOpened.remove(from)) {
-            dayOpened.add(to);
-        }
-        if (requested.remove(from)) {
-            requested.add(to);
-        }
-    }
-
     /**
      * A folder as read; a later read keeps the tree as the user left it. A tree read with settings that are no longer
      * the folder's, or of a folder no longer configured, is ignored.
@@ -651,37 +544,6 @@ final class FilesTab {
         remark();
     }
 
-    /** Works out which folders lead down to a new file or a changed one, then repaints. */
-    private void remark() {
-        final Set<Path> towards = new HashSet<>();
-        final Set<Path> towardsTracked = new HashSet<>();
-        for (final RepoStatus r : changes.repos()) {
-            final Path root = Path.of(r.root()).toAbsolutePath().normalize();
-            for (final RepoStatus.FileChange c : r.changes()) {
-                final Path file = root.resolve(c.path()).normalize();
-                final boolean fresh = c.kind() == RepoStatus.Kind.UNTRACKED;
-                if (fresh && opened.contains(file)) {
-                    continue;
-                }
-                addFolders(file, root, fresh ? towards : towardsTracked);
-            }
-        }
-        towardsNew = towards;
-        towardsChanged = towardsTracked;
-        // a mark that appears or goes changes a row's width, which a repaint alone would not take
-        tree.rowsChanged();
-        found.rowsChanged();
-    }
-
-    /** Adds the folders from {@code file}'s up to {@code root} to {@code into}, stopping at one already there. */
-    private static void addFolders(final Path file, final Path root, final Set<Path> into) {
-        for (Path p = file.getParent(); p != null && p.startsWith(root); p = p.getParent()) {
-            if (!into.add(p)) {
-                return;
-            }
-        }
-    }
-
     RepoChanges changes() {
         return changes;
     }
@@ -738,12 +600,507 @@ final class FilesTab {
         return changes.repos().isEmpty() ? Optional.empty() : folderPath(n).flatMap(changes::repoAt);
     }
 
+    /** What a repository's top folder says on hover: its branch, and what it holds that its last commit does not. */
+    static String repoTip(final RepoStatus r) {
+        return changesTip(r, r.changes(), "");
+    }
+
+    static boolean isGroupRow(final ViewSpec.TreeNode n) {
+        return n.link().startsWith(GROUP_LINK);
+    }
+
+    /**
+     * The icon of a folder's top-level row, as configured; empty for any other node. A row is known by its name and
+     * its detail, which no entry inside a folder has (theirs count entries), so a subfolder named as a folder keeps the
+     * folder icon.
+     */
+    Optional<String> rowIcon(final ViewSpec.TreeNode n) {
+        if (isJobs(n)) {
+            return Optional.of(JOBS_ICON);
+        }
+        return rowFolder(n).map(FilesTab::rowIconName);
+    }
+
+    /**
+     * The icon called {@code name}: a folder's along the tint's ramp, from the sidebar's family (record 98); a file's
+     * as its kind's colours have it.
+     */
+    static Icon icon(final String name) {
+        return Icons.folder(name);
+    }
+
+    /**
+     * The separator above a top-level row (record 118): the hairline alone, an empty header, where a row of another
+     * group than the row above it begins; null for the first row, any other row and every node inside one.
+     */
+    String header(final DefaultMutableTreeNode n) {
+        if (!isTop(n) || !(n.getUserObject() instanceof ViewSpec.TreeNode node)
+                || !(n.getParent() instanceof DefaultMutableTreeNode root)) {
+            return null;
+        }
+        final int i = root.getIndex(n);
+        if (i <= 0 || !(((DefaultMutableTreeNode) root.getChildAt(i - 1)).getUserObject()
+                instanceof ViewSpec.TreeNode prev)) {
+            return null;
+        }
+        return groupOf(node).equals(groupOf(prev)) ? null : "";
+    }
+
+    /** {@code folder} for the plain icon, else {@code folder-<icon>}. */
+    static String rowIconName(final FolderRoot f) {
+        return f.icon().equals(FolderRoot.FOLDER) ? "folder" : "folder-" + f.icon();
+    }
+
+    /**
+     * The context menu of {@code n}, selected in the tree in front: a file's opens it rendered or as its text and, when
+     * it changed, compares it with {@code HEAD}; a folder row's opens its index file; a top-level row's shows the
+     * changes inside it and gains the window's items for it, the backup (record 118); any other node has none. In a
+     * deletable folder, a file's or a subfolder's menu also moves the selection to the Trash.
+     */
+    JPopupMenu menuFor(final ViewSpec.TreeNode n) {
+        final JPopupMenu menu = new JPopupMenu();
+        final TreePath at = shown().tree().getSelectionPath();
+        if (isJobs(n)) {
+            menu.add(IconMenus.item(CONFIGURE_JOBS, "kit", configureJobs));
+            final JMenuItem apply = IconMenus.item(APPLY_JOBS, "refresh", applyJobs);
+            apply.setEnabled(jobs.pending() && jobs.running().isEmpty());
+            menu.add(apply);
+        } else if (n.link().startsWith(SourceLinks.SCHEME)) {
+            final Path file = Path.of(SourceLinks.path(n.link()));
+            menu.add(IconMenus.item("Open in a panel", "text", () -> open.accept(file)));
+            menu.add(IconMenus.item("Edit in a panel", "edit", () -> editFile.accept(file)));
+            addCompare(menu, file);
+            addTrash(menu);
+        } else if (entry(n)) {
+            addTrash(menu);
+        } else if (selectedFolder() != null && at != null && rowFolder(n).equals(Optional.of(selectedFolder()))) {
+            final FolderRoot f = selectedFolder();
+            // asked for by name: a missing index says so in the status bar, as any file that cannot be opened
+            f.indexFile().ifPresent(index ->
+                    menu.add(IconMenus.item("Open " + f.index(), "index", () -> open.accept(index))));
+            if (isTop(at.getPath())) {
+                addChanges(menu, at);
+                folderMenu.accept(f, menu);
+            }
+        }
+        return menu;
+    }
+
+    /**
+     * The kit's jobs as read: their row shows, follows the kit's folders, and says what runs next, what failed and what
+     * waits; {@link KitJobs#NONE} takes it away.
+     */
+    void showJobs(final KitJobs now) {
+        if (now.equals(jobs)) {
+            return;
+        }
+        final boolean rows = now.read() != jobs.read() || !jobsDetail(now).equals(jobsDetail(jobs));
+        jobs = now;
+        if (rows) {
+            rebuild();
+        }
+        tree.rowsChanged();
+    }
+
+    KitJobs jobs() {
+        return jobs;
+    }
+
+    /** What the jobs' row and its menu do: open the jobs' editing window; apply what the scheduler has not taken. */
+    void onJobs(final Runnable configure, final Runnable apply) {
+        configureJobs = configure;
+        applyJobs = apply;
+    }
+
+    static boolean isJobs(final ViewSpec.TreeNode n) {
+        return JOBS_LINK.equals(n.link());
+    }
+
+    /** The jobs' row's detail: how many, then what runs now, or how many are paused and what runs next; or unread. */
+    static String jobsDetail(final KitJobs j) {
+        if (!j.error().isEmpty()) {
+            return "cannot be read";
+        }
+        if (j.jobs().isEmpty()) {
+            return "none";
+        }
+        final String count = j.jobs().size() == 1 ? "1 job" : j.jobs().size() + " jobs";
+        if (!j.running().isEmpty()) {
+            return count + " · running " + String.join(", ", j.running());
+        }
+        final String paused = j.paused().isEmpty() ? "" : " · " + j.paused().size() + " paused";
+        return j.nextUp().map(e -> count + paused + " · next " + day(e.next())).orElse(count + paused);
+    }
+
+    /** One line on the jobs' row, most pressing first: unreadable, running, failed, pending, then what runs next. */
+    static String jobsTip(final KitJobs j) {
+        String tip;
+        if (!j.error().isEmpty()) {
+            tip = "Kit jobs cannot be read: " + j.error();
+        } else if (!j.running().isEmpty()) {
+            tip = "Running now: " + String.join(", ", j.running());
+        } else if (!j.failed().isEmpty()) {
+            tip = "Last run failed: " + String.join(", ", j.failed()) + "; double-click to see the jobs";
+        } else if (j.pending()) {
+            tip = "The scheduler lags the manifest; right-click to apply pending changes";
+        } else if (j.jobs().isEmpty()) {
+            tip = "No scheduled jobs in comando-kit.json; double-click to add one";
+        } else {
+            tip = j.nextUp()
+                    .map(e -> "Next: " + e.job().name() + " " + day(e.next()) + "; double-click to configure the jobs")
+                    .orElse("Double-click to configure the kit's scheduled jobs");
+        }
+        return Plain.text(Clip.keepStart(tip, 80));
+    }
+
+    /** {@code 2026-11-02T07:30+01:00} as {@code Mon 07:30}; as given when it is no such time. */
+    static String day(final String iso) {
+        try {
+            final OffsetDateTime t = OffsetDateTime.parse(iso);
+            final String d = t.getDayOfWeek().name();
+            return d.charAt(0) + d.substring(1, 3).toLowerCase(Locale.ROOT)
+                    + String.format(Locale.ROOT, " %02d:%02d", t.getHour(), t.getMinute());
+        } catch (final DateTimeParseException e) {
+            return iso;
+        }
+    }
+
+    /** What a top-level row's menu gains from the window, after its own items. */
+    void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
+        folderMenu = extra;
+    }
+
+    /**
+     * The selection as entries of one deletable folder, with their full paths; empty when anything selected is not
+     * such an entry, so the Trash item acts on the whole selection or is not offered.
+     */
+    Optional<Map.Entry<FolderRoot, List<Path>>> trashable() {
+        final TreePath[] selected = shown().tree().getSelectionPaths();
+        if (selected == null || selected.length == 0) {
+            return Optional.empty();
+        }
+        FolderRoot folder = null;
+        final List<Path> paths = new ArrayList<>(selected.length);
+        for (final TreePath p : selected) {
+            final Optional<FolderRoot> f = folderOf(p);
+            if (f.isEmpty() || !f.get().deletable() || folder != null && !folder.equals(f.get())
+                    || !(((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject()
+                            instanceof ViewSpec.TreeNode n)
+                    || p.getPathCount() <= ROW + 1 || isFolderRow(p) || n.label().equals(ViewSpec.TreeNode.MORE)
+                    || n.label().startsWith("✗ ")
+                    || !(n.link().startsWith(SourceLinks.SCHEME) || !n.children().isEmpty() || !n.detail().isEmpty())) {
+                return Optional.empty();
+            }
+            folder = f.get();
+            paths.add(pathOf(folder, p, folderIndex(p.getPath()), n));
+        }
+        return Optional.of(Map.entry(folder, List.copyOf(paths)));
+    }
+
+    /** Whether {@code t} holds a subfolder whose entries were not read, as it was closed at the read. */
+    static boolean partial(final ViewSpec.TreeNode t) {
+        if (t.label().equals(ViewSpec.TreeNode.MORE) && t.detail().equals(ViewSpec.TreeNode.NOT_READ)) {
+            return true;
+        }
+        for (final ViewSpec.TreeNode c : t.children()) {
+            if (partial(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code nodes} cut to the name matches of {@code q} and the folders above them; a match keeps its entries. */
+    static List<ViewSpec.TreeNode> matches(final List<ViewSpec.TreeNode> nodes, final String q) {
+        final List<ViewSpec.TreeNode> out = new ArrayList<>();
+        for (final ViewSpec.TreeNode n : nodes) {
+            if (matches(n.label(), q)) {
+                out.add(n);
+            } else if (!n.children().isEmpty()) {
+                final List<ViewSpec.TreeNode> kids = matches(n.children(), q);
+                if (!kids.isEmpty()) {
+                    out.add(new ViewSpec.TreeNode(n.label(), n.detail(), n.link(), kids));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The icon of a node: folders (work folders apart), then files by name and extension; a folder's index file has
+     * the index icon. Empty for an entry that is neither, such as {@link #READING}: the look's own leaf icon then.
+     */
+    static String iconName(final ViewSpec.TreeNode n, final Set<String> indexNames) {
+        final String name = n.label().toLowerCase(Locale.ROOT);
+        if (!n.link().startsWith(SourceLinks.SCHEME)) {
+            if (n.children().isEmpty() && n.detail().isEmpty() || n.label().equals(ViewSpec.TreeNode.MORE)) {
+                return "";
+            }
+            return name.equals("work") ? "folder-work" : "folder";
+        }
+        if (indexNames.contains(name)) {
+            return "index";
+        }
+        final String ext = name.lastIndexOf('.') < 0 ? "" : name.substring(name.lastIndexOf('.') + 1);
+        if (name.contains("plan") && ext.equals("md")) {
+            return "plan";
+        }
+        if (name.startsWith("read-")) {
+            return "read";
+        }
+        return switch (ext) {
+            case "md", "markdown" -> "markdown";
+            case "java", "kt", "kts", "py", "js", "ts", "go", "clj", "rs", "c", "h", "cpp", "scala", "groovy" -> "code";
+            case "json", "jsonl", "yaml", "yml", "toml", "xml", "properties", "conf" -> "json";
+            case "sh", "zsh", "bash" -> "terminal";
+            case "sql" -> "database";
+            case "csv", "tsv", "parquet" -> "table";
+            case "png", "jpg", "jpeg", "gif", "svg", "webp" -> "image";
+            case "patch", "diff" -> "diff";
+            case "txt", "log", "out" -> "text";
+            default -> "file";
+        };
+    }
+
+    /** Whether {@code node} is a subfolder whose entries were not read, as the folder holding it was closed. */
+    private static boolean notRead(final DefaultMutableTreeNode node) {
+        return node.getChildCount() == 1
+                && ((DefaultMutableTreeNode) node.getChildAt(0)).getUserObject() instanceof ViewSpec.TreeNode n
+                && n.label().equals(ViewSpec.TreeNode.MORE) && n.detail().equals(ViewSpec.TreeNode.NOT_READ);
+    }
+
+    /** Whether {@code f} leaves {@code file} out: a name on its way that the folder excludes. */
+    private static boolean excluded(final FolderRoot f, final Path file) {
+        final Path rel = Path.of(f.path()).toAbsolutePath().normalize().relativize(file);
+        for (final Path part : rel) {
+            if (f.excludes(part.toString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Adds the folders from {@code file}'s up to {@code root} to {@code into}, stopping at one already there. */
+    private static void addFolders(final Path file, final Path root, final Set<Path> into) {
+        for (Path p = file.getParent(); p != null && p.startsWith(root); p = p.getParent()) {
+            if (!into.add(p)) {
+                return;
+            }
+        }
+    }
+
+    /** {@code folder}'s path inside {@code repo}, relative to its top folder; empty for the top folder itself. */
+    private static String inside(final RepoStatus repo, final Path folder) {
+        return Path.of(repo.root()).toAbsolutePath().normalize().relativize(folder).toString().replace('\\', '/');
+    }
+
+    private static boolean isTop(final DefaultMutableTreeNode n) {
+        return isTop(n.getPath());
+    }
+
+    /** A folder node's name in a title: its row's name, then the subfolders leading to it. */
+    private static String title(final TreePath p) {
+        final Object[] path = p.getPath();
+        final StringBuilder out = new StringBuilder();
+        for (int i = ROW; i < path.length; i++) {
+            if (((DefaultMutableTreeNode) path[i]).getUserObject() instanceof ViewSpec.TreeNode c) {
+                out.append(out.isEmpty() ? "" : "/").append(c.label());
+            }
+        }
+        return out.toString();
+    }
+
+    /** Whether {@code path} ends at a top-level row. */
+    private static boolean isTop(final Object[] path) {
+        return path.length == ROW + 1;
+    }
+
+    /** {@code r}'s branch and {@code changes} by kind; {@code where} follows the count, " here" for a folder. */
+    private static String changesTip(
+            final RepoStatus r,
+            final List<RepoStatus.FileChange> changes,
+            final String where) {
+        if (!r.error().isEmpty()) {
+            return Plain.text(Clip.keepStart("Git: cannot be read: " + r.error(), 80));
+        }
+        final String on = r.branch().isEmpty() || r.branch().equals("(detached)")
+                ? "Detached HEAD" : "On " + r.branch();
+        if (changes.isEmpty()) {
+            return Plain.text(on + " · nothing to commit" + where);
+        }
+        final Map<RepoStatus.Kind, Integer> kinds = new EnumMap<>(RepoStatus.Kind.class);
+        changes.forEach(c -> kinds.merge(c.kind(), 1, Integer::sum));
+        final List<String> parts = new ArrayList<>();
+        kinds.forEach((k, n) -> parts.add(n + " " + RepoChanges.describe(k)));
+        final int n = changes.size();
+        return Plain.text(Clip.keepStart(on + " · " + n + (r.truncated() ? "+" : "") + " uncommitted" + where + ": "
+                + String.join(", ", parts), 80));
+    }
+
+    private static Point below(final TreeView t, final TreePath row) {
+        final Rectangle r = t.tree().getPathBounds(row);
+        return r == null ? new Point(0, 0) : new Point(r.x + 16, r.y + r.height);
+    }
+
+    private static Set<String> indexNames(final List<FolderRoot> folders) {
+        final Set<String> names = new HashSet<>();
+        for (final FolderRoot f : folders) {
+            if (!f.index().isEmpty()) {
+                names.add(Path.of(f.index()).getFileName().toString().toLowerCase(Locale.ROOT));
+            }
+        }
+        return names;
+    }
+
+    private static boolean isGroupRow(final DefaultMutableTreeNode n) {
+        return n.getUserObject() instanceof ViewSpec.TreeNode node && isGroupRow(node);
+    }
+
+    /** A folder's row's detail: its path. */
+    private static String rowDetail(final FolderRoot f) {
+        return Labels.shortPath(f.path());
+    }
+
+    private static ViewSpec.TreeNode placeholder(final String label) {
+        return new ViewSpec.TreeNode(label, "", List.of());
+    }
+
+    private static boolean isJobs(final DefaultMutableTreeNode n) {
+        return n.getUserObject() instanceof ViewSpec.TreeNode node && isJobs(node);
+    }
+
+    /** A file's path from its link; a subfolder's from its folder, whose row is at {@code at}, and names under it. */
+    private static Path pathOf(final FolderRoot folder, final TreePath p, final int at, final ViewSpec.TreeNode n) {
+        if (n.link().startsWith(SourceLinks.SCHEME)) {
+            return Path.of(SourceLinks.path(n.link()));
+        }
+        Path out = Path.of(folder.path());
+        for (int i = at + 1; i < p.getPathCount(); i++) {
+            if (((DefaultMutableTreeNode) p.getPathComponent(i)).getUserObject() instanceof ViewSpec.TreeNode c) {
+                out = out.resolve(c.label());
+            }
+        }
+        return out;
+    }
+
+    private static boolean matches(final String label, final String q) {
+        return label.toLowerCase(Locale.ROOT).contains(q);
+    }
+
+    /** Follows whether the tab shows in an active comando window; see {@link #attended}. */
+    private void attend() {
+        attention(body.isShowing() && KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow() != null);
+    }
+
+    /** The folder of the tab holding {@code file} (absolute, normalized) most closely: Memory rather than Kit. */
+    private Optional<FolderRoot> holder(final Path file) {
+        return folders.stream().filter(f -> f.contains(file) && !excluded(f, file))
+                .max(Comparator.comparingInt(f -> Path.of(f.path()).normalize().getNameCount()));
+    }
+
+    /** The next step of {@link #reveal}: as far down as the trees read allow; done once the file is selected. */
+    private void revealNext() {
+        if (revealing == null) {
+            return;
+        }
+        final Path file = revealing;
+        final Optional<FolderRoot> holder = holder(file);
+        TreePath at = holder.map(f -> folderRow(f.name())).orElse(null);
+        if (at == null) {
+            revealed();
+            tell.tell(tree.tree(), new Point(8, 8),
+                    "Not in a folder the sidebar shows: " + Labels.shortPath(file.toString()));
+            return;
+        }
+        final FolderRoot f = holder.get();
+        for (int i = 1; i < at.getPathCount(); i++) {
+            tree.tree().expandPath(new TreePath(Arrays.copyOf(at.getPath(), i + 1)));
+        }
+        final Path rel = Path.of(f.path()).toAbsolutePath().normalize().relativize(file);
+        for (int i = 0; i < rel.getNameCount(); i++) {
+            final String name = rel.getName(i).toString();
+            final DefaultMutableTreeNode node = (DefaultMutableTreeNode) at.getLastPathComponent();
+            DefaultMutableTreeNode next = null;
+            for (int c = 0; c < node.getChildCount() && next == null; c++) {
+                final DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(c);
+                if (child.getUserObject() instanceof ViewSpec.TreeNode n && n.label().equals(name) && !isGroupRow(n)
+                        && rowFolder(child).isEmpty()) {
+                    next = child;
+                }
+            }
+            if (next == null) {
+                if (!read.containsKey(f.name()) || notRead(node)) {
+                    return; // its tree, or this folder's part of it, is on its way: show() goes on
+                }
+                revealed();
+                tell.tell(tree.tree(), below(tree, at), "The tab does not show " + rel + " (left out, or not read)");
+                return;
+            }
+            at = at.pathByAddingChild(next);
+            if (i < rel.getNameCount() - 1) {
+                tree.tree().expandPath(at);
+            }
+        }
+        revealed();
+        tree.tree().setSelectionPath(at);
+        tree.tree().scrollPathToVisible(at);
+        tree.tree().requestFocusInWindow();
+    }
+
+    /** Ends a {@link #reveal}: a tab not {@link #attended} watches nothing again. */
+    private void revealed() {
+        revealing = null;
+        if (!attended) {
+            watchOpen(false);
+        }
+    }
+
+    /** Moves what is known of folder {@code from} to its new name {@code to}. */
+    private void rename(final String from, final String to) {
+        final ViewSpec.TreeNode t = read.remove(from);
+        if (t != null) {
+            read.put(to, t);
+        }
+        if (partlyRead.remove(from)) {
+            partlyRead.add(to);
+        }
+        if (dayOpened.remove(from)) {
+            dayOpened.add(to);
+        }
+        if (requested.remove(from)) {
+            requested.add(to);
+        }
+    }
+
+    /** Works out which folders lead down to a new file or a changed one, then repaints. */
+    private void remark() {
+        final Set<Path> towards = new HashSet<>();
+        final Set<Path> towardsTracked = new HashSet<>();
+        for (final RepoStatus r : changes.repos()) {
+            final Path root = Path.of(r.root()).toAbsolutePath().normalize();
+            for (final RepoStatus.FileChange c : r.changes()) {
+                final Path file = root.resolve(c.path()).normalize();
+                final boolean fresh = c.kind() == RepoStatus.Kind.UNTRACKED;
+                if (fresh && opened.contains(file)) {
+                    continue;
+                }
+                addFolders(file, root, fresh ? towards : towardsTracked);
+            }
+        }
+        towardsNew = towards;
+        towardsChanged = towardsTracked;
+        // a mark that appears or goes changes a row's width, which a repaint alone would not take
+        tree.rowsChanged();
+        found.rowsChanged();
+    }
+
     /**
      * The path of a folder node: a folder row's configured path, a subfolder's from the nearest folder row above it and
      * the names leading to it; empty for a file, a placeholder or a note.
      */
     private Optional<Path> folderPath(final DefaultMutableTreeNode n) {
-        if (!(n.getUserObject() instanceof ViewSpec.TreeNode node) || node.link().startsWith(SourceLinks.SCHEME) || isJobs(node)) {
+        if (!(n.getUserObject() instanceof ViewSpec.TreeNode node) || node.link().startsWith(SourceLinks.SCHEME)
+                || isJobs(node)) {
             return Optional.empty();
         }
         final TreeNode[] path = n.getPath();
@@ -767,7 +1124,8 @@ final class FilesTab {
      */
     private void openChanges(final TreeView t, final TreePath row) {
         final String title = title(row);
-        final Optional<Path> folder = folderPath((DefaultMutableTreeNode) row.getLastPathComponent()).map(p -> p.toAbsolutePath().normalize());
+        final Optional<Path> folder = folderPath((DefaultMutableTreeNode) row.getLastPathComponent())
+                .map(p -> p.toAbsolutePath().normalize());
         final Optional<RepoStatus> repo = folder.flatMap(changes::repoOf);
         if (repo.isEmpty()) {
             tell.tell(t.tree(), below(t, row), "No changes to see in " + title + ": no git repository holds it");
@@ -778,19 +1136,11 @@ final class FilesTab {
         if (!r.error().isEmpty()) {
             tell.tell(t.tree(), below(t, row), title + " cannot be read: " + r.error());
         } else if (RepoChanges.changesIn(r, inside).isEmpty()) {
-            tell.tell(t.tree(), below(t, row), "No changes to see in " + title + (inside.isEmpty() ? ": its working tree matches HEAD" : ": it matches HEAD"));
+            tell.tell(t.tree(), below(t, row), "No changes to see in " + title
+                    + (inside.isEmpty() ? ": its working tree matches HEAD" : ": it matches HEAD"));
         } else {
             showChanges(r, inside, title);
         }
-    }
-
-    /** {@code folder}'s path inside {@code repo}, relative to its top folder; empty for the top folder itself. */
-    private static String inside(final RepoStatus repo, final Path folder) {
-        return Path.of(repo.root()).toAbsolutePath().normalize().relativize(folder).toString().replace('\\', '/');
-    }
-
-    private static boolean isTop(final DefaultMutableTreeNode n) {
-        return isTop(n.getPath());
     }
 
     /** Whether {@code n} is a folder's row: a top-level one or a group's folder inside its row. */
@@ -804,8 +1154,8 @@ final class FilesTab {
 
     /** The folder whose row {@code o}, a tree node, is; empty for any other node. */
     private Optional<FolderRoot> rowFolder(final Object o) {
-        return o instanceof DefaultMutableTreeNode n && n.getUserObject() instanceof ViewSpec.TreeNode node && !isJobs(node)
-                && n.getLevel() >= ROW && n.getLevel() <= ROW + 1 ? rowFolder(node) : Optional.empty();
+        return o instanceof DefaultMutableTreeNode n && n.getUserObject() instanceof ViewSpec.TreeNode node
+                && !isJobs(node) && n.getLevel() >= ROW && n.getLevel() <= ROW + 1 ? rowFolder(node) : Optional.empty();
     }
 
     /**
@@ -875,60 +1225,6 @@ final class FilesTab {
      */
     private void showChanges(final RepoStatus repo, final String folder, final String name) {
         intents.dispatch(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(repo.root(), folder, name), Placement.SIDE));
-    }
-
-    /** A folder node's name in a title: its row's name, then the subfolders leading to it. */
-    private static String title(final TreePath p) {
-        final Object[] path = p.getPath();
-        final StringBuilder out = new StringBuilder();
-        for (int i = ROW; i < path.length; i++) {
-            if (((DefaultMutableTreeNode) path[i]).getUserObject() instanceof ViewSpec.TreeNode c) {
-                out.append(out.isEmpty() ? "" : "/").append(c.label());
-            }
-        }
-        return out.toString();
-    }
-
-    /** Whether {@code path} ends at a top-level row. */
-    private static boolean isTop(final Object[] path) {
-        return path.length == ROW + 1;
-    }
-
-    /** What a repository's top folder says on hover: its branch, and what it holds that its last commit does not. */
-    static String repoTip(final RepoStatus r) {
-        return changesTip(r, r.changes(), "");
-    }
-
-    /** {@code r}'s branch and {@code changes} by kind; {@code where} follows the count, " here" for a folder. */
-    private static String changesTip(final RepoStatus r, final List<RepoStatus.FileChange> changes, final String where) {
-        if (!r.error().isEmpty()) {
-            return Plain.text(Clip.keepStart("Git: cannot be read: " + r.error(), 80));
-        }
-        final String on = r.branch().isEmpty() || r.branch().equals("(detached)") ? "Detached HEAD" : "On " + r.branch();
-        if (changes.isEmpty()) {
-            return Plain.text(on + " · nothing to commit" + where);
-        }
-        final Map<RepoStatus.Kind, Integer> kinds = new EnumMap<>(RepoStatus.Kind.class);
-        changes.forEach(c -> kinds.merge(c.kind(), 1, Integer::sum));
-        final List<String> parts = new ArrayList<>();
-        kinds.forEach((k, n) -> parts.add(n + " " + RepoChanges.describe(k)));
-        final int n = changes.size();
-        return Plain.text(Clip.keepStart(on + " · " + n + (r.truncated() ? "+" : "") + " uncommitted" + where + ": " + String.join(", ", parts), 80));
-    }
-
-    private static Point below(final TreeView t, final TreePath row) {
-        final Rectangle r = t.tree().getPathBounds(row);
-        return r == null ? new Point(0, 0) : new Point(r.x + 16, r.y + r.height);
-    }
-
-    private static Set<String> indexNames(final List<FolderRoot> folders) {
-        final Set<String> names = new HashSet<>();
-        for (final FolderRoot f : folders) {
-            if (!f.index().isEmpty()) {
-                names.add(Path.of(f.index()).getFileName().toString().toLowerCase(Locale.ROOT));
-            }
-        }
-        return names;
     }
 
     private void rebuild() {
@@ -1040,76 +1336,20 @@ final class FilesTab {
         return head.isEmpty() ? newer : newer.isEmpty() ? head : head + " · " + newer;
     }
 
-    static boolean isGroupRow(final ViewSpec.TreeNode n) {
-        return n.link().startsWith(GROUP_LINK);
-    }
-
-    private static boolean isGroupRow(final DefaultMutableTreeNode n) {
-        return n.getUserObject() instanceof ViewSpec.TreeNode node && isGroupRow(node);
-    }
-
     /** A group's row's tooltip: where it is, then its repository's branch and changes. */
     private String groupTip(final DefaultMutableTreeNode n) {
         final String where = rowFolder(n).map(f -> Labels.shortPath(f.path())).orElse("");
-        return repoAt(n).map(r -> Plain.text(where + " · ") + repoTip(r)).orElse(where.isEmpty() ? null : Plain.text(where));
+        return repoAt(n).map(r -> Plain.text(where + " · ") + repoTip(r))
+                .orElse(where.isEmpty() ? null : Plain.text(where));
     }
 
     private ViewSpec.TreeNode jobsRow() {
         return new ViewSpec.TreeNode(JOBS, jobsDetail(jobs), JOBS_LINK, List.of());
     }
 
-    /** A folder's row's detail: its path. */
-    private static String rowDetail(final FolderRoot f) {
-        return Labels.shortPath(f.path());
-    }
-
-    /**
-     * The icon of a folder's top-level row, as configured; empty for any other node. A row is known by its name and
-     * its detail, which no entry inside a folder has (theirs count entries), so a subfolder named as a folder keeps the
-     * folder icon.
-     */
-    Optional<String> rowIcon(final ViewSpec.TreeNode n) {
-        if (isJobs(n)) {
-            return Optional.of(JOBS_ICON);
-        }
-        return rowFolder(n).map(FilesTab::rowIconName);
-    }
-
-    /**
-     * The icon called {@code name}: a folder's along the tint's ramp, from the sidebar's family (record 98); a file's
-     * as its kind's colours have it.
-     */
-    static Icon icon(final String name) {
-        return Icons.folder(name);
-    }
-
-    /**
-     * The separator above a top-level row (record 118): the hairline alone, an empty header, where a row of another
-     * group than the row above it begins; null for the first row, any other row and every node inside one.
-     */
-    String header(final DefaultMutableTreeNode n) {
-        if (!isTop(n) || !(n.getUserObject() instanceof ViewSpec.TreeNode node) || !(n.getParent() instanceof DefaultMutableTreeNode root)) {
-            return null;
-        }
-        final int i = root.getIndex(n);
-        if (i <= 0 || !(((DefaultMutableTreeNode) root.getChildAt(i - 1)).getUserObject() instanceof ViewSpec.TreeNode prev)) {
-            return null;
-        }
-        return groupOf(node).equals(groupOf(prev)) ? null : "";
-    }
-
     /** The group a top-level row is: its folder's, the kit's for a jobs' row of its own; empty for none. */
     private String groupOf(final ViewSpec.TreeNode row) {
         return isJobs(row) ? JOBS_GROUP : rowFolder(row).map(FolderRoot::group).orElse("");
-    }
-
-    /** {@code folder} for the plain icon, else {@code folder-<icon>}. */
-    static String rowIconName(final FolderRoot f) {
-        return f.icon().equals(FolderRoot.FOLDER) ? "folder" : "folder-" + f.icon();
-    }
-
-    private static ViewSpec.TreeNode placeholder(final String label) {
-        return new ViewSpec.TreeNode(label, "", List.of());
     }
 
     /**
@@ -1242,126 +1482,6 @@ final class FilesTab {
         }
     }
 
-    /**
-     * The context menu of {@code n}, selected in the tree in front: a file's opens it rendered or as its text and, when
-     * it changed, compares it with {@code HEAD}; a folder row's opens its index file; a top-level row's shows the
-     * changes inside it and gains the window's items for it, the backup (record 118); any other node has none. In a
-     * deletable folder, a file's or a subfolder's menu also moves the selection to the Trash.
-     */
-    JPopupMenu menuFor(final ViewSpec.TreeNode n) {
-        final JPopupMenu menu = new JPopupMenu();
-        final TreePath at = shown().tree().getSelectionPath();
-        if (isJobs(n)) {
-            menu.add(IconMenus.item(CONFIGURE_JOBS, "kit", configureJobs));
-            final JMenuItem apply = IconMenus.item(APPLY_JOBS, "refresh", applyJobs);
-            apply.setEnabled(jobs.pending() && jobs.running().isEmpty());
-            menu.add(apply);
-        } else if (n.link().startsWith(SourceLinks.SCHEME)) {
-            final Path file = Path.of(SourceLinks.path(n.link()));
-            menu.add(IconMenus.item("Open in a panel", "text", () -> open.accept(file)));
-            menu.add(IconMenus.item("Edit in a panel", "edit", () -> editFile.accept(file)));
-            addCompare(menu, file);
-            addTrash(menu);
-        } else if (entry(n)) {
-            addTrash(menu);
-        } else if (selectedFolder() != null && at != null && rowFolder(n).equals(Optional.of(selectedFolder()))) {
-            final FolderRoot f = selectedFolder();
-            // asked for by name: a missing index says so in the status bar, as any file that cannot be opened
-            f.indexFile().ifPresent(index -> menu.add(IconMenus.item("Open " + f.index(), "index", () -> open.accept(index))));
-            if (isTop(at.getPath())) {
-                addChanges(menu, at);
-                folderMenu.accept(f, menu);
-            }
-        }
-        return menu;
-    }
-
-    /**
-     * The kit's jobs as read: their row shows, follows the kit's folders, and says what runs next, what failed and what
-     * waits; {@link KitJobs#NONE} takes it away.
-     */
-    void showJobs(final KitJobs now) {
-        if (now.equals(jobs)) {
-            return;
-        }
-        final boolean rows = now.read() != jobs.read() || !jobsDetail(now).equals(jobsDetail(jobs));
-        jobs = now;
-        if (rows) {
-            rebuild();
-        }
-        tree.rowsChanged();
-    }
-
-    KitJobs jobs() {
-        return jobs;
-    }
-
-    /** What the jobs' row and its menu do: open the jobs' editing window; apply what the scheduler has not taken. */
-    void onJobs(final Runnable configure, final Runnable apply) {
-        configureJobs = configure;
-        applyJobs = apply;
-    }
-
-    static boolean isJobs(final ViewSpec.TreeNode n) {
-        return JOBS_LINK.equals(n.link());
-    }
-
-    private static boolean isJobs(final DefaultMutableTreeNode n) {
-        return n.getUserObject() instanceof ViewSpec.TreeNode node && isJobs(node);
-    }
-
-    /** The jobs' row's detail: how many, then what runs now, or how many are paused and what runs next; or unread. */
-    static String jobsDetail(final KitJobs j) {
-        if (!j.error().isEmpty()) {
-            return "cannot be read";
-        }
-        if (j.jobs().isEmpty()) {
-            return "none";
-        }
-        final String count = j.jobs().size() == 1 ? "1 job" : j.jobs().size() + " jobs";
-        if (!j.running().isEmpty()) {
-            return count + " · running " + String.join(", ", j.running());
-        }
-        final String paused = j.paused().isEmpty() ? "" : " · " + j.paused().size() + " paused";
-        return j.nextUp().map(e -> count + paused + " · next " + day(e.next())).orElse(count + paused);
-    }
-
-    /** One line on the jobs' row, most pressing first: unreadable, running, failed, pending, then what runs next. */
-    static String jobsTip(final KitJobs j) {
-        String tip;
-        if (!j.error().isEmpty()) {
-            tip = "Kit jobs cannot be read: " + j.error();
-        } else if (!j.running().isEmpty()) {
-            tip = "Running now: " + String.join(", ", j.running());
-        } else if (!j.failed().isEmpty()) {
-            tip = "Last run failed: " + String.join(", ", j.failed()) + "; double-click to see the jobs";
-        } else if (j.pending()) {
-            tip = "The scheduler lags the manifest; right-click to apply pending changes";
-        } else if (j.jobs().isEmpty()) {
-            tip = "No scheduled jobs in comando-kit.json; double-click to add one";
-        } else {
-            tip = j.nextUp().map(e -> "Next: " + e.job().name() + " " + day(e.next()) + "; double-click to configure the jobs")
-                    .orElse("Double-click to configure the kit's scheduled jobs");
-        }
-        return Plain.text(Clip.keepStart(tip, 80));
-    }
-
-    /** {@code 2026-11-02T07:30+01:00} as {@code Mon 07:30}; as given when it is no such time. */
-    static String day(final String iso) {
-        try {
-            final OffsetDateTime t = OffsetDateTime.parse(iso);
-            final String d = t.getDayOfWeek().name();
-            return d.charAt(0) + d.substring(1, 3).toLowerCase(Locale.ROOT) + String.format(Locale.ROOT, " %02d:%02d", t.getHour(), t.getMinute());
-        } catch (final DateTimeParseException e) {
-            return iso;
-        }
-    }
-
-    /** What a top-level row's menu gains from the window, after its own items. */
-    void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
-        folderMenu = extra;
-    }
-
     /** Shows the changes inside the folder at {@code at}, of the repository holding it; says so when there are none. */
     private void addChanges(final JPopupMenu menu, final TreePath at) {
         if (at == null) {
@@ -1396,45 +1516,6 @@ final class FilesTab {
         final TreePath p = shown().tree().getSelectionPath();
         return p != null && p.getPathCount() > ROW + 1 && !isFolderRow(p) && !isJobs(n) && !n.label().equals(ViewSpec.TreeNode.MORE) && !n.label().startsWith("✗ ")
                 && (n.link().startsWith(SourceLinks.SCHEME) || !n.children().isEmpty() || !n.detail().isEmpty());
-    }
-
-    /**
-     * The selection as entries of one deletable folder, with their full paths; empty when anything selected is not
-     * such an entry, so the Trash item acts on the whole selection or is not offered.
-     */
-    Optional<Map.Entry<FolderRoot, List<Path>>> trashable() {
-        final TreePath[] selected = shown().tree().getSelectionPaths();
-        if (selected == null || selected.length == 0) {
-            return Optional.empty();
-        }
-        FolderRoot folder = null;
-        final List<Path> paths = new ArrayList<>(selected.length);
-        for (final TreePath p : selected) {
-            final Optional<FolderRoot> f = folderOf(p);
-            if (f.isEmpty() || !f.get().deletable() || folder != null && !folder.equals(f.get())
-                    || !(((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n)
-                    || p.getPathCount() <= ROW + 1 || isFolderRow(p) || n.label().equals(ViewSpec.TreeNode.MORE) || n.label().startsWith("✗ ")
-                    || !(n.link().startsWith(SourceLinks.SCHEME) || !n.children().isEmpty() || !n.detail().isEmpty())) {
-                return Optional.empty();
-            }
-            folder = f.get();
-            paths.add(pathOf(folder, p, folderIndex(p.getPath()), n));
-        }
-        return Optional.of(Map.entry(folder, List.copyOf(paths)));
-    }
-
-    /** A file's path from its link; a subfolder's from its folder, whose row is at {@code at}, and names under it. */
-    private static Path pathOf(final FolderRoot folder, final TreePath p, final int at, final ViewSpec.TreeNode n) {
-        if (n.link().startsWith(SourceLinks.SCHEME)) {
-            return Path.of(SourceLinks.path(n.link()));
-        }
-        Path out = Path.of(folder.path());
-        for (int i = at + 1; i < p.getPathCount(); i++) {
-            if (((DefaultMutableTreeNode) p.getPathComponent(i)).getUserObject() instanceof ViewSpec.TreeNode c) {
-                out = out.resolve(c.label());
-            }
-        }
-        return out;
     }
 
     private void addTrash(final JPopupMenu menu) {
@@ -1501,19 +1582,6 @@ final class FilesTab {
         return row != null && tree.tree().isExpanded(row);
     }
 
-    /** Whether {@code t} holds a subfolder whose entries were not read, as it was closed at the read. */
-    static boolean partial(final ViewSpec.TreeNode t) {
-        if (t.label().equals(ViewSpec.TreeNode.MORE) && t.detail().equals(ViewSpec.TreeNode.NOT_READ)) {
-            return true;
-        }
-        for (final ViewSpec.TreeNode c : t.children()) {
-            if (partial(c)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
      * Shows the matches. On new text ({@code reset}) the tree is built afresh with the folders leading to every match
      * open; on a read while the text stands, the tree keeps what the user opened, closed and selected, and only a
@@ -1546,59 +1614,10 @@ final class FilesTab {
         }
     }
 
-    /** {@code nodes} cut to the name matches of {@code q} and the folders above them; a match keeps its entries. */
-    static List<ViewSpec.TreeNode> matches(final List<ViewSpec.TreeNode> nodes, final String q) {
-        final List<ViewSpec.TreeNode> out = new ArrayList<>();
-        for (final ViewSpec.TreeNode n : nodes) {
-            if (matches(n.label(), q)) {
-                out.add(n);
-            } else if (!n.children().isEmpty()) {
-                final List<ViewSpec.TreeNode> kids = matches(n.children(), q);
-                if (!kids.isEmpty()) {
-                    out.add(new ViewSpec.TreeNode(n.label(), n.detail(), n.link(), kids));
-                }
-            }
-        }
-        return out;
-    }
+    /** Says a word beside a row, asking nothing: a balloon; tests record it. */
+    interface Tell {
+        Tell BALLOON = Balloon::show;
 
-    private static boolean matches(final String label, final String q) {
-        return label.toLowerCase(Locale.ROOT).contains(q);
-    }
-
-    /**
-     * The icon of a node: folders (work folders apart), then files by name and extension; a folder's index file has
-     * the index icon. Empty for an entry that is neither, such as {@link #READING}: the look's own leaf icon then.
-     */
-    static String iconName(final ViewSpec.TreeNode n, final Set<String> indexNames) {
-        final String name = n.label().toLowerCase(Locale.ROOT);
-        if (!n.link().startsWith(SourceLinks.SCHEME)) {
-            if (n.children().isEmpty() && n.detail().isEmpty() || n.label().equals(ViewSpec.TreeNode.MORE)) {
-                return "";
-            }
-            return name.equals("work") ? "folder-work" : "folder";
-        }
-        if (indexNames.contains(name)) {
-            return "index";
-        }
-        final String ext = name.lastIndexOf('.') < 0 ? "" : name.substring(name.lastIndexOf('.') + 1);
-        if (name.contains("plan") && ext.equals("md")) {
-            return "plan";
-        }
-        if (name.startsWith("read-")) {
-            return "read";
-        }
-        return switch (ext) {
-            case "md", "markdown" -> "markdown";
-            case "java", "kt", "kts", "py", "js", "ts", "go", "clj", "rs", "c", "h", "cpp", "scala", "groovy" -> "code";
-            case "json", "jsonl", "yaml", "yml", "toml", "xml", "properties", "conf" -> "json";
-            case "sh", "zsh", "bash" -> "terminal";
-            case "sql" -> "database";
-            case "csv", "tsv", "parquet" -> "table";
-            case "png", "jpg", "jpeg", "gif", "svg", "webp" -> "image";
-            case "patch", "diff" -> "diff";
-            case "txt", "log", "out" -> "text";
-            default -> "file";
-        };
+        void tell(JComponent owner, Point at, String text);
     }
 }

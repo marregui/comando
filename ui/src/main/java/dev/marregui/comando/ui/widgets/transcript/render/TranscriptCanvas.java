@@ -51,6 +51,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
 
     /** The scheme of a sub-agent card's header link to its stored conversation: {@code subagent:<toolUseId>}. */
     public static final String SUBAGENT_SCHEME = "subagent:";
+
     /** How long a sub-agent launched into the background counts as working before the session lists it. */
     static final long LAUNCH_GRACE_MILLIS = 10_000;
 
@@ -73,6 +74,11 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      */
     private static final int BAND_MIN = 1600;
     private static final int BAND_VIEWS = 2;
+    /**
+     * How long a slice of layout may hold the event thread: 8 ms, the slice the idle pass ({@link #refine}) uses.
+     * Unmeasured as a bound of its own; the gate's frames ({@code TranscriptGate}, 16 ms p99) are what it must keep.
+     */
+    private static final long SLICE_NANOS = 8_000_000L;
 
     private final List<Item> items = new ArrayList<>();
     /**
@@ -81,20 +87,27 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      * up to 766 MB an hour, a quarter of comando's allocation, growing with the transcript).
      */
     private final List<Item> byIndex = new ArrayList<>();
-    /** How many indexes hold an item. */
-    private int held;
     /** The card, hook group or turn's steps each nested item sits in. */
     private final Map<Item, Item> parentOf = new IdentityHashMap<>();
     /** The turns' steps held open by a call that still works: each closes when its last one ends. */
     private final List<Items.StepsItem> heldOpen = new ArrayList<>();
     /** Repaints running cards' elapsed time once a second while one runs and the canvas is on screen. */
     private final ShownTimer ticker = new ShownTimer(this, 1000, this::tick);
-    private LongSupplier clock = System::currentTimeMillis;
     /** The cards by id, what they run, and the approvals that hold them up. */
     private final AgentTracker agents =
             new AgentTracker(this::nowMillis, parentOf::get, this::runningChanged, this::repaint);
     private final Consumer<String> links;
     private final Consumer<String> clipboard;
+    private final Timer refiner = new Timer(1, e -> refine());
+
+    // selection and find work on the boxes in reading order, rebuilt lazily
+    private final List<Placed> placed = new ArrayList<>();
+    /** Find: its matches, the current one, and the items it opened. */
+    private final Finder finder = new Finder(new FindHost());
+
+    /** How many indexes hold an item. */
+    private int held;
+    private LongSupplier clock = System::currentTimeMillis;
     private int[] tops = new int[0];
     /** Heights used for positions: exact, or estimated while {@link #estimated}. */
     private int[] heights = new int[0];
@@ -104,12 +117,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      * pass puts the view back at the end, as long as the view is still there (a scroll away gives the end up).
      */
     private int endKeptAt = -1;
-    /**
-     * How long a slice of layout may hold the event thread: 8 ms, the slice the idle pass ({@link #refine}) uses.
-     * Unmeasured as a bound of its own; the gate's frames ({@code TranscriptGate}, 16 ms p99) are what it must keep.
-     */
-    private static final long SLICE_NANOS = 8_000_000L;
-    private final Timer refiner = new Timer(1, e -> refine());
     private int total;
     /** Counts changes of blocks, folds and style: a find's matches counted before the last one are counted again. */
     private long version;
@@ -119,9 +126,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     /** Whether {@link #style} is to be made again for the zoom and tint before it is read. */
     private boolean styleStale = true;
     private int zoom;
-
-    // selection and find work on the boxes in reading order, rebuilt lazily
-    private final List<Placed> placed = new ArrayList<>();
     /** Whether {@link #placed} holds the boxes as laid out now; when not, it is placed again before it is read. */
     private boolean placedNow;
     /** Where each top-level item's boxes start in {@link #placed}; the last entry, one past the items, is its size. */
@@ -130,6 +134,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     private int painting = -1;
     /** One past the box {@link #indexOf} last found: boxes are painted in the order they were placed. */
     private int nextBox;
+    // the selection: its two ends, each a box, its place in placed and a character
     private TextBox anchorBox;
     /** Where {@link #anchorBox} is in {@link #placed}, -1 when nothing is selected or until it is placed again. */
     private int anchorIndex = -1;
@@ -146,8 +151,12 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     private String pressedLink;
     /** The clicks of the press on {@link #pressedLink}: a double click follows a link, as everywhere in comando. */
     private int pressedClicks;
-    /** Find: its matches, the current one, and the items it opened. */
-    private final Finder finder = new Finder(new FindHost());
+    /** Stops hearing the tint chosen; set while the canvas is in a window. */
+    private Runnable stopHearingTint;
+    /**
+     * Where the view was when the window last slid; it slides again once the view has moved half a window from there.
+     */
+    private int slidAt = Integer.MIN_VALUE;
 
     public TranscriptCanvas(final Consumer<String> links) {
         this(links, TranscriptCanvas::copyText);
@@ -290,6 +299,569 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         changed();
     }
 
+    /** The writer replaced the block at {@code index}. */
+    public void update(final int index, final Block b) {
+        final Item item = itemOf(index);
+        if (item == null || item.block == b) {
+            return;
+        }
+        item.update(b);
+        invalidateAncestors(parentOf.get(item));
+        if (item instanceof Items.ToolItem card) {
+            agents.updated(card);
+        }
+        structureChanged = true;
+        changed();
+    }
+
+    /**
+     * The session's open background tasks, from Claude Code's task list: a card whose result launched one of its
+     * {@code local_agent} tasks reads as running in the background until the task leaves the list.
+     */
+    public void setBackgroundTasks(final List<BackgroundTask> tasks) {
+        agents.setBackgroundTasks(tasks);
+    }
+
+    /** Runs when the running sub-agents change without a block change: a launch's grace ending, a task list. */
+    public void onAgentsChanged(final Runnable listener) {
+        agents.onAgentsChanged(listener);
+    }
+
+    /** The running top-level sub-agent cards, in the order they started. */
+    public List<RunningAgent> runningAgents() {
+        return agents.runningAgents();
+    }
+
+    public boolean isCardOpen(final String toolUseId) {
+        final Items.ToolItem card = agents.card(toolUseId);
+        return card != null && card.isOpen();
+    }
+
+    /**
+     * Opens the card {@code toolUseId} and the cards around it, and scrolls its top-level item to the top of the view,
+     * or the step it sits in when that item is a turn's steps; false when there is no such card.
+     */
+    public boolean reveal(final String toolUseId) {
+        final Items.ToolItem card = agents.card(toolUseId);
+        if (card == null) {
+            return false;
+        }
+        for (Item i = card; i != null; i = parentOf.get(i)) {
+            if (i.fold() != null && !i.fold().isOpen()) {
+                i.toggle();
+                invalidateAncestors(parentOf.get(i));
+            }
+        }
+        Item top = card;
+        Item step = card;
+        while (parentOf.get(top) != null) {
+            step = top;
+            top = parentOf.get(top);
+        }
+        final int index = items.indexOf(top);
+        if (index < 0) {
+            return false;
+        }
+        structureChanged = true;
+        changed();
+        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
+        int y = tops[index];
+        if (top instanceof Items.StepsItem fold) {
+            layOut(index);
+            y = tops[index] + fold.topOf(step);
+        }
+        if (getParent() instanceof JViewport v) {
+            v.setViewSize(new Dimension(Math.max(getWidth(), 1), total));
+        }
+        final Rectangle visible = getVisibleRect();
+        scrollRectToVisible(new Rectangle(0, y, 1, Math.max(1, visible.height)));
+        repaint();
+        return true;
+    }
+
+    public Block blockAt(final int index) {
+        final Item item = itemOf(index);
+        return item == null ? null : item.block;
+    }
+
+    public int itemCount() {
+        return held;
+    }
+
+    /**
+     * The approval cards that hold up this session's tool calls. A card whose {@code toolUseId} names a running
+     * call marks that call; one without an id marks the last running call of its tool, by plain name or as an
+     * MCP tool ({@code mcp__server__name}).
+     */
+    public void setWaiting(final List<Approval> approvals) {
+        agents.setWaiting(approvals);
+    }
+
+    /**
+     * The status a card shows beside its title ({@code running · 12 s}, the wait for an approval); empty when done or
+     * unknown.
+     */
+    public String cardStatus(final String toolUseId) {
+        final Items.ToolItem card = agents.card(toolUseId);
+        return card == null ? "" : card.statusText(nowMillis());
+    }
+
+    /** Whether some card runs, so the elapsed-time repaint has work while the canvas is on screen. */
+    public boolean hasRunningCards() {
+        return agents.hasRunning();
+    }
+
+    @Override
+    public long nowMillis() {
+        return clock.getAsLong();
+    }
+
+    public void setZoom(final int steps) {
+        zoom = steps;
+        styleStale = true;
+        structureChanged = true;
+        clearSelection();
+        changed();
+    }
+
+    public int zoom() {
+        return zoom;
+    }
+
+    /**
+     * Another tint was chosen: every item is laid out and painted again in it now, as after a zoom change; the
+     * selection goes, as its boxes are made again. Runs on its own while the canvas is in a window.
+     */
+    public void restyle() {
+        setZoom(zoom);
+    }
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        stopHearingTint = Theme.onTint(this::restyle);
+    }
+
+    @Override
+    public void removeNotify() {
+        if (stopHearingTint != null) {
+            stopHearingTint.run();
+            stopHearingTint = null;
+        }
+        super.removeNotify();
+    }
+
+    /**
+     * Lays out at width {@code w}. Changed items and items near the viewport are laid out now; items far from it get
+     * an estimated height and the idle pass lays them out later, keeping the view where it was: after a width or style
+     * change, and for blocks never laid out (a session's history when the view is rebuilt). Cost per call is bounded
+     * by what is visible, not by the session length.
+     */
+    public void ensureLayout(final int w) {
+        layout(w, false);
+    }
+
+    /**
+     * Lays out every item exactly at width {@code w}; for measurements and tests, as nothing in the window needs it.
+     */
+    public void layoutFully(final int w) {
+        layout(w, true);
+    }
+
+    /** Runs the idle pass over the window around the view at once; for measurements and tests. */
+    public void refineAll() {
+        if (laidWidth < 0) {
+            return;
+        }
+        while (refine()) {
+            // the next slice
+        }
+    }
+
+    public boolean isEstimated() {
+        return estimated;
+    }
+
+    /** Over a prompt's or a turn end's time, the whole time: its date, seconds and zone. */
+    @Override
+    public String getToolTipText(final MouseEvent e) {
+        final int i = firstAt(e.getY());
+        return i < items.size() && e.getY() >= tops[i] && items.get(i).laidOut()
+                ? items.get(i).hoverAt(e.getX() - PAD_X, e.getY() - tops[i]) : null;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        final int w = viewportWidth();
+        if (w <= 0) {
+            return new Dimension(400, 100);
+        }
+        ensureLayout(w);
+        return new Dimension(w, total);
+    }
+
+    /** Asked while painting, of a box of the item being painted; outside a paint {@link #NONE}, unless all selected. */
+    @Override
+    public int[] selection(final TextBox box) {
+        return selection(painting, box);
+    }
+
+    @Override
+    public List<int[]> finds(final TextBox box) {
+        return finder.finds(box);
+    }
+
+    @Override
+    public int currentFind(final TextBox box) {
+        return finder.currentFind(box);
+    }
+
+    @Override
+    public Component component() {
+        return this;
+    }
+
+    public void clearSelection() {
+        allSelected = false;
+        anchorBox = focusBox = null;
+        anchorIndex = focusIndex = -1;
+        anchorChar = focusChar = 0;
+    }
+
+    /** Selects every box of the conversation, laying out none; the view and its layout stay as they are. */
+    public void selectAll() {
+        if (items.isEmpty()) {
+            return;
+        }
+        anchorBox = focusBox = null;
+        anchorIndex = focusIndex = -1;
+        allSelected = true;
+        repaint();
+    }
+
+    /**
+     * The selected text; boxes are joined by newlines. Empty when nothing is selected. After select-all, the text of
+     * every box as the blocks give it ({@link Item#findTexts}), so copying all lays out nothing.
+     */
+    public String selectionText() {
+        if (allSelected) {
+            // each item's text read from its block, on every core: what lies far from the view needs no layout
+            final String[] parts = new String[items.size()];
+            Forks.each("transcript-copy", parts.length, i -> {
+                final List<String> texts = new ArrayList<>();
+                items.get(i).findTexts(texts);
+                final StringBuilder sb = new StringBuilder();
+                for (int k = 0, n = texts.size(); k < n; k++) {
+                    if (!texts.get(k).isEmpty()) {
+                        appendLine(sb, texts.get(k));
+                    }
+                }
+                parts[i] = sb.toString();
+            });
+            final StringBuilder sb = new StringBuilder();
+            for (final String part : parts) {
+                if (!part.isEmpty()) {
+                    appendLine(sb, part);
+                }
+            }
+            return sb.toString();
+        }
+        if (anchorBox == null) {
+            return "";
+        }
+        if (tops.length != items.size()) {
+            ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth()); // blocks appended since the last layout
+        }
+        ensurePlaced();
+        final int a = anchorIndex;
+        final int f = focusIndex;
+        if (a < 0 || f < 0) {
+            return "";
+        }
+        // the items between the selection's ends are selected whole: a laid-out one gives its boxes, one that is not
+        // (scrolled past, or let go far from the view) its text as the blocks give it
+        final int from = topIndex(placed.get(Math.min(a, f)).item());
+        final int to = topIndex(placed.get(Math.max(a, f)).item());
+        if (from < 0 || to < 0) {
+            return "";
+        }
+        final StringBuilder sb = new StringBuilder();
+        final List<Placed> boxes = new ArrayList<>();
+        final List<String> texts = new ArrayList<>();
+        for (int i = from; i <= to; i++) {
+            copy(i, items.get(i), sb, boxes, texts);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Finds {@code text}, opening the closed items that hold it; returns the number of matches. A new text first
+     * closes what the previous one opened.
+     */
+    public int find(final String text, final boolean forward) {
+        return finder.find(text, forward);
+    }
+
+    /**
+     * The next find of a new text starts where the current match begins, so typing on keeps the match under the
+     * reader's eye rather than going back to the first in the transcript.
+     */
+    public void rewindFind() {
+        finder.rewind();
+    }
+
+    /**
+     * Ends the find: the items it opened close again, except those the user toggled since and the item holding the
+     * current match, with the cards around it.
+     */
+    public void clearFind() {
+        finder.clear();
+    }
+
+    /**
+     * All blocks as Markdown, in order: prompts quoted, text as written, a tool call as its summary line with its
+     * input and result fenced, notes in italics, each turn's duration as an italic footer; thinking stays out.
+     */
+    public String markdown() {
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 0, n = items.size(); i < n; i++) {
+            final String m = items.get(i).markdown();
+            if (!m.isEmpty()) {
+                sb.append(m).append("\n\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    public int contentHeight() {
+        return total;
+    }
+
+    /**
+     * The top of the nearest top-level user prompt above {@code y} ({@code forward} false) or below it, by the
+     * positions as laid out now; -1 when there is none that way.
+     */
+    public int promptTop(final int y, final boolean forward) {
+        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
+        int found = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i) instanceof Items.PromptItem) {
+                if (forward && tops[i] > y) {
+                    return tops[i];
+                }
+                if (!forward && tops[i] < y) {
+                    found = tops[i];
+                }
+            }
+        }
+        return found;
+    }
+
+    /** The top of the last turn's report as laid out now, -1 when that turn ended with none. */
+    public int reportTop() {
+        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
+        boolean ended = false;
+        for (int i = items.size() - 1; i >= 0; i--) {
+            final Item item = items.get(i);
+            if (item instanceof Items.TextItem text && text.isReport()) {
+                return tops[i];
+            }
+            if (ended && (item instanceof Items.TurnItem || item instanceof Items.PromptItem)) {
+                return -1; // the turn before: its report is not what the last turn came to
+            }
+            ended |= item instanceof Items.TurnItem;
+        }
+        return -1;
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+        return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(final Rectangle visible, final int orientation, final int direction) {
+        return 24;
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(final Rectangle visible, final int orientation, final int direction) {
+        return Math.max(visible.height - 48, 24);
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+        return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+        return false;
+    }
+
+    @Override
+    protected void paintComponent(final Graphics g0) {
+        // in a viewport the canvas sits at minus the view's y, and g0 was translated by it before this paint began
+        final int paintedAt = getY();
+        ensureLayout(getWidth());
+        final Graphics2D g = (Graphics2D) g0.create();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            // the whole canvas when no clip is set
+            final Rectangle clip = g.getClipBounds(new Rectangle(0, 0, getWidth(), getHeight()));
+            layoutVisible(clip);
+            final int moved = getY() - paintedAt;
+            if (moved != 0) {
+                // a layout moved the view to keep the step in view in place, and g still draws where the view was:
+                // the frame draws where the view is now, as the repaint the move asked for will
+                g.translate(0, moved);
+                clip.translate(0, -moved);
+            }
+            ensurePlaced();
+            for (int i = firstAt(clip.y); i < items.size(); i++) {
+                final int top = tops[i];
+                if (top > clip.y + clip.height) {
+                    break;
+                }
+                final Item item = items.get(i);
+                if (!item.laidOut()) {
+                    continue; // estimated past the visible pass; the idle pass lays it out and repaints
+                }
+                painting = i;
+                item.paint(g, PAD_X, top, clip, this);
+            }
+        } finally {
+            painting = -1;
+            g.dispose();
+        }
+        if (laidWidth >= 0) {
+            slide(getVisibleRect());
+        }
+    }
+
+    /** The tool calls nested in the card {@code toolUseId}, at any depth; -1 when there is no such card. For tests. */
+    int toolCount(final String toolUseId) {
+        final Items.ToolItem card = agents.card(toolUseId);
+        return card == null ? -1 : card.toolCount();
+    }
+
+    /** The latest tool call nested in the card {@code toolUseId}, as its status shows it. For tests. */
+    String lastTool(final String toolUseId) {
+        final Items.ToolItem card = agents.card(toolUseId);
+        return card == null ? "" : card.lastTool();
+    }
+
+    /**
+     * The top of the top-level item holding the card {@code toolUseId}; -1 when there is none or it has no position.
+     * For tests.
+     */
+    int topOf(final String toolUseId) {
+        Item item = agents.card(toolUseId);
+        if (item == null) {
+            return -1;
+        }
+        while (parentOf.get(item) != null) {
+            item = parentOf.get(item);
+        }
+        final int index = items.indexOf(item);
+        return index < 0 || index >= tops.length ? -1 : tops[index];
+    }
+
+    /**
+     * The link at {@code (x, y)}, in a card's header or in its text, as a double click there follows; null when none;
+     * for tests.
+     */
+    String linkAt(final int x, final int y) {
+        final int i = firstAt(y);
+        if (i < items.size() && y >= tops[i] && items.get(i).laidOut()) {
+            final String header = items.get(i).headerLinkAt(x - PAD_X, y - tops[i]);
+            if (header != null) {
+                return header;
+            }
+        }
+        final int k = boxAt(x, y, false);
+        if (k < 0) {
+            return null;
+        }
+        final Placed p = placed.get(k);
+        return !p.contains(x, y) ? null : p.box().linkAt(x - p.x(), y - p.y());
+    }
+
+    /** The item of the block at {@code index}; for tests. */
+    Item itemAt(final int index) {
+        return itemOf(index);
+    }
+
+    /** The top-level items in order; for tests. */
+    List<Item> topLevel() {
+        return Collections.unmodifiableList(items);
+    }
+
+    /** For tests: whether the elapsed-time repaint runs. */
+    boolean ticking() {
+        return ticker.running();
+    }
+
+    /** For tests: the clock running cards are timed by. */
+    void clock(final LongSupplier millis) {
+        clock = millis;
+    }
+
+    /** Whether the idle pass is scheduled to run; for tests. */
+    boolean refining() {
+        return refiner.isRunning();
+    }
+
+    /** The find's matches as {@code [top-level item, box within it, offset]}, in reading order; for tests. */
+    List<int[]> findMatches() {
+        return finder.matches();
+    }
+
+    /** The top of the current match in the canvas, -1 when there is none; for tests. */
+    int currentMatchY() {
+        return finder.currentMatchY();
+    }
+
+    /** The top of the top-level item {@code item} as laid out now, -1 when it is not one; for tests. */
+    int topOf(final Item item) {
+        final int i = items.indexOf(item);
+        return i < 0 || i >= tops.length ? -1 : tops[i];
+    }
+
+    /**
+     * Lays out {@code item} at {@code width}, a row of steps only down to {@code to} below its top, by {@code
+     * deadlineNanos}.
+     */
+    private static int layOutTo(
+            final Item item,
+            final int width,
+            final Style s,
+            final int to,
+            final long deadlineNanos
+    ) {
+        return item instanceof Items.StepsItem fold
+                ? fold.layoutTo(width, s, to, deadlineNanos)
+                : item.layout(width, s);
+    }
+
+    /** How far around the view the window reaches, in pixels. */
+    private static int band(final Rectangle vis) {
+        return Math.max(BAND_MIN, BAND_VIEWS * vis.height);
+    }
+
+    private static void copyText(final String text) {
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+    }
+
+    private static void appendLine(final StringBuilder sb, final String text) {
+        if (!sb.isEmpty()) {
+            sb.append('\n');
+        }
+        sb.append(text);
+    }
+
     /**
      * The turn just ended: its last text, when nothing but notes, hooks or thinking came after it, is its report and
      * takes the report's frame. A turn that ended on a tool call or a prompt has none. Returns the report's place, -1
@@ -302,7 +874,8 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
                 text.report(true);
                 return i;
             }
-            if (!(item instanceof Items.NoteItem || item instanceof Items.HookGroupItem || item instanceof Items.ThinkingItem)) {
+            if (!(item instanceof Items.NoteItem || item instanceof Items.HookGroupItem
+                    || item instanceof Items.ThinkingItem)) {
                 return -1;
             }
         }
@@ -454,130 +1027,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         return false;
     }
 
-    /** The writer replaced the block at {@code index}. */
-    public void update(final int index, final Block b) {
-        final Item item = itemOf(index);
-        if (item == null || item.block == b) {
-            return;
-        }
-        item.update(b);
-        invalidateAncestors(parentOf.get(item));
-        if (item instanceof Items.ToolItem card) {
-            agents.updated(card);
-        }
-        structureChanged = true;
-        changed();
-    }
-
-    /**
-     * The session's open background tasks, from Claude Code's task list: a card whose result launched one of its
-     * {@code local_agent} tasks reads as running in the background until the task leaves the list.
-     */
-    public void setBackgroundTasks(final List<BackgroundTask> tasks) {
-        agents.setBackgroundTasks(tasks);
-    }
-
-    /** Runs when the running sub-agents change without a block change: a launch's grace ending, a task list. */
-    public void onAgentsChanged(final Runnable listener) {
-        agents.onAgentsChanged(listener);
-    }
-
-    /**
-     * A running top-level sub-agent: its card's tool-use id, its description, when the canvas first saw it running, and
-     * the id of its background task when it was launched into the background (else empty).
-     */
-    public record RunningAgent(String toolUseId, String description, long startedMillis, String agentId) {
-    }
-
-    /** The running top-level sub-agent cards, in the order they started. */
-    public List<RunningAgent> runningAgents() {
-        return agents.runningAgents();
-    }
-
-    /** The tool calls nested in the card {@code toolUseId}, at any depth; -1 when there is no such card. For tests. */
-    int toolCount(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
-        return card == null ? -1 : card.toolCount();
-    }
-
-    /** The latest tool call nested in the card {@code toolUseId}, as its status shows it. For tests. */
-    String lastTool(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
-        return card == null ? "" : card.lastTool();
-    }
-
-    public boolean isCardOpen(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
-        return card != null && card.isOpen();
-    }
-
-    /**
-     * The top of the top-level item holding the card {@code toolUseId}; -1 when there is none or it has no position.
-     * For tests.
-     */
-    int topOf(final String toolUseId) {
-        Item item = agents.card(toolUseId);
-        if (item == null) {
-            return -1;
-        }
-        while (parentOf.get(item) != null) {
-            item = parentOf.get(item);
-        }
-        final int index = items.indexOf(item);
-        return index < 0 || index >= tops.length ? -1 : tops[index];
-    }
-
-    /**
-     * Opens the card {@code toolUseId} and the cards around it, and scrolls its top-level item to the top of the view,
-     * or the step it sits in when that item is a turn's steps; false when there is no such card.
-     */
-    public boolean reveal(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
-        if (card == null) {
-            return false;
-        }
-        for (Item i = card; i != null; i = parentOf.get(i)) {
-            if (i.fold() != null && !i.fold().isOpen()) {
-                i.toggle();
-                invalidateAncestors(parentOf.get(i));
-            }
-        }
-        Item top = card;
-        Item step = card;
-        while (parentOf.get(top) != null) {
-            step = top;
-            top = parentOf.get(top);
-        }
-        final int index = items.indexOf(top);
-        if (index < 0) {
-            return false;
-        }
-        structureChanged = true;
-        changed();
-        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
-        int y = tops[index];
-        if (top instanceof Items.StepsItem fold) {
-            layOut(index);
-            y = tops[index] + fold.topOf(step);
-        }
-        if (getParent() instanceof JViewport v) {
-            v.setViewSize(new Dimension(Math.max(getWidth(), 1), total));
-        }
-        final Rectangle visible = getVisibleRect();
-        scrollRectToVisible(new Rectangle(0, y, 1, Math.max(1, visible.height)));
-        repaint();
-        return true;
-    }
-
-    public Block blockAt(final int index) {
-        final Item item = itemOf(index);
-        return item == null ? null : item.block;
-    }
-
-    public int itemCount() {
-        return held;
-    }
-
     private Item itemOf(final int index) {
         return index >= 0 && index < byIndex.size() ? byIndex.get(index) : null;
     }
@@ -592,74 +1041,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         } else if (byIndex.set(index, item) == null) {
             held++;
         }
-    }
-
-    /**
-     * The link at {@code (x, y)}, in a card's header or in its text, as a double click there follows; null when none;
-     * for tests.
-     */
-    String linkAt(final int x, final int y) {
-        final int i = firstAt(y);
-        if (i < items.size() && y >= tops[i] && items.get(i).laidOut()) {
-            final String header = items.get(i).headerLinkAt(x - PAD_X, y - tops[i]);
-            if (header != null) {
-                return header;
-            }
-        }
-        final int k = boxAt(x, y, false);
-        if (k < 0) {
-            return null;
-        }
-        final Placed p = placed.get(k);
-        return !p.contains(x, y) ? null : p.box().linkAt(x - p.x(), y - p.y());
-    }
-
-    /** The item of the block at {@code index}; for tests. */
-    Item itemAt(final int index) {
-        return itemOf(index);
-    }
-
-    /** The top-level items in order; for tests. */
-    List<Item> topLevel() {
-        return Collections.unmodifiableList(items);
-    }
-
-    /** For tests: whether the elapsed-time repaint runs. */
-    boolean ticking() {
-        return ticker.running();
-    }
-
-    /**
-     * The approval cards that hold up this session's tool calls. A card whose {@code toolUseId} names a running
-     * call marks that call; one without an id marks the last running call of its tool, by plain name or as an
-     * MCP tool ({@code mcp__server__name}).
-     */
-    public void setWaiting(final List<Approval> approvals) {
-        agents.setWaiting(approvals);
-    }
-
-    /**
-     * The status a card shows beside its title ({@code running · 12 s}, the wait for an approval); empty when done or
-     * unknown.
-     */
-    public String cardStatus(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
-        return card == null ? "" : card.statusText(nowMillis());
-    }
-
-    /** Whether some card runs, so the elapsed-time repaint has work while the canvas is on screen. */
-    public boolean hasRunningCards() {
-        return agents.hasRunning();
-    }
-
-    /** For tests: the clock running cards are timed by. */
-    void clock(final LongSupplier millis) {
-        clock = millis;
-    }
-
-    @Override
-    public long nowMillis() {
-        return clock.getAsLong();
     }
 
     private void updateTicker() {
@@ -725,65 +1106,12 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         focusIndex = -1;
     }
 
-    public void setZoom(final int steps) {
-        zoom = steps;
-        styleStale = true;
-        structureChanged = true;
-        clearSelection();
-        changed();
-    }
-
-    public int zoom() {
-        return zoom;
-    }
-
     private Style style() {
         if (styleStale) {
             style = Style.of(zoom);
             styleStale = false;
         }
         return style;
-    }
-
-    /**
-     * Another tint was chosen: every item is laid out and painted again in it now, as after a zoom change; the
-     * selection goes, as its boxes are made again. Runs on its own while the canvas is in a window.
-     */
-    public void restyle() {
-        setZoom(zoom);
-    }
-
-    /** Stops hearing the tint chosen; set while the canvas is in a window. */
-    private Runnable stopHearingTint;
-
-    @Override
-    public void addNotify() {
-        super.addNotify();
-        stopHearingTint = Theme.onTint(this::restyle);
-    }
-
-    @Override
-    public void removeNotify() {
-        if (stopHearingTint != null) {
-            stopHearingTint.run();
-            stopHearingTint = null;
-        }
-        super.removeNotify();
-    }
-
-    /**
-     * Lays out at width {@code w}. Changed items and items near the viewport are laid out now; items far from it get
-     * an estimated height and the idle pass lays them out later, keeping the view where it was: after a width or style
-     * change, and for blocks never laid out (a session's history when the view is rebuilt). Cost per call is bounded
-     * by what is visible, not by the session length.
-     */
-    public void ensureLayout(final int w) {
-        layout(w, false);
-    }
-
-    /** Lays out every item exactly at width {@code w}; for measurements and tests, as nothing in the window needs it. */
-    public void layoutFully(final int w) {
-        layout(w, true);
     }
 
     private void layout(final int w, final boolean exact) {
@@ -841,31 +1169,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             refiner.start();
         }
         keep(anchor);
-    }
-
-    /**
-     * Lays out {@code item} at {@code width}, a row of steps only down to {@code to} below its top, by {@code
-     * deadlineNanos}.
-     */
-    private static int layOutTo(
-            final Item item,
-            final int width,
-            final Style s,
-            final int to,
-            final long deadlineNanos
-    ) {
-        return item instanceof Items.StepsItem fold
-                ? fold.layoutTo(width, s, to, deadlineNanos)
-                : item.layout(width, s);
-    }
-
-    /**
-     * The block at the top of the view and its top, taken before a layout changes heights; {@link #NO_ANCHOR} when the
-     * view shows the end, which follows new blocks, or nothing is shown yet. In an open row, also the step at the top
-     * of the view and its top within the row, -1 when the view shows the row's heading: the steps above it may hold
-     * estimates that a later slice makes exact.
-     */
-    private record Anchor(Item item, int index, int top, int step, int stepTop, int viewY) {
     }
 
     private Anchor anchor() {
@@ -1069,11 +1372,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         return left;
     }
 
-    /** How far around the view the window reaches, in pixels. */
-    private static int band(final Rectangle vis) {
-        return Math.max(BAND_MIN, BAND_VIEWS * vis.height);
-    }
-
     /**
      * Lets the items farther than twice the window from the view drop their layout, keeping their heights; not the items
      * the selection starts or ends in. A find's matches name items and boxes by position, so they hold no layout.
@@ -1107,23 +1405,12 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         return false;
     }
 
-    /** Where the view was when the window last slid; it slides again once the view has moved half a window from there. */
-    private int slidAt = Integer.MIN_VALUE;
-
     /** After a paint: a view that moved far enough has the idle pass lay out the window around it and let go of the rest. */
     private void slide(final Rectangle vis) {
         if (Math.abs((long) vis.y - slidAt) >= band(vis) / 2) {
             slidAt = vis.y;
             refiner.start();
         }
-    }
-
-    /**
-     * What the view shows: the end, or the item at its top and how far into it, and in an open row the step at its top
-     * and that step's top within the row ({@link Anchor}). Taken before a layout changes heights, so {@link #restore}
-     * can show the same content after it.
-     */
-    private record View(boolean atEnd, int item, int offset, int step, int stepTop, int height) {
     }
 
     private View view() {
@@ -1155,88 +1442,9 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         repaint();
     }
 
-    /** Runs the idle pass over the window around the view at once; for measurements and tests. */
-    public void refineAll() {
-        if (laidWidth < 0) {
-            return;
-        }
-        while (refine()) {
-            // the next slice
-        }
-    }
-
-    /** Whether the idle pass is scheduled to run; for tests. */
-    boolean refining() {
-        return refiner.isRunning();
-    }
-
-    public boolean isEstimated() {
-        return estimated;
-    }
-
     private int viewportWidth() {
         final Component p = getParent();
         return p instanceof JViewport v ? v.getWidth() : getWidth();
-    }
-
-    /** Over a prompt's or a turn end's time, the whole time: its date, seconds and zone. */
-    @Override
-    public String getToolTipText(final MouseEvent e) {
-        final int i = firstAt(e.getY());
-        return i < items.size() && e.getY() >= tops[i] && items.get(i).laidOut()
-                ? items.get(i).hoverAt(e.getX() - PAD_X, e.getY() - tops[i]) : null;
-    }
-
-    @Override
-    public Dimension getPreferredSize() {
-        final int w = viewportWidth();
-        if (w <= 0) {
-            return new Dimension(400, 100);
-        }
-        ensureLayout(w);
-        return new Dimension(w, total);
-    }
-
-    @Override
-    protected void paintComponent(final Graphics g0) {
-        // in a viewport the canvas sits at minus the view's y, and g0 was translated by it before this paint began
-        final int paintedAt = getY();
-        ensureLayout(getWidth());
-        final Graphics2D g = (Graphics2D) g0.create();
-        try {
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            // the whole canvas when no clip is set
-            final Rectangle clip = g.getClipBounds(new Rectangle(0, 0, getWidth(), getHeight()));
-            layoutVisible(clip);
-            final int moved = getY() - paintedAt;
-            if (moved != 0) {
-                // a layout moved the view to keep the step in view in place, and g still draws where the view was:
-                // the frame draws where the view is now, as the repaint the move asked for will
-                g.translate(0, moved);
-                clip.translate(0, -moved);
-            }
-            ensurePlaced();
-            for (int i = firstAt(clip.y); i < items.size(); i++) {
-                final int top = tops[i];
-                if (top > clip.y + clip.height) {
-                    break;
-                }
-                final Item item = items.get(i);
-                if (!item.laidOut()) {
-                    continue; // estimated past the visible pass; the idle pass lays it out and repaints
-                }
-                painting = i;
-                item.paint(g, PAD_X, top, clip, this);
-            }
-        } finally {
-            painting = -1;
-            g.dispose();
-        }
-        if (laidWidth >= 0) {
-            slide(getVisibleRect());
-        }
     }
 
     /**
@@ -1260,12 +1468,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             }
         }
         return found;
-    }
-
-    /** Asked while painting, of a box of the item being painted; outside a paint {@link #NONE}, unless all selected. */
-    @Override
-    public int[] selection(final TextBox box) {
-        return selection(painting, box);
     }
 
     /**
@@ -1317,21 +1519,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             }
         }
         return -1;
-    }
-
-    @Override
-    public List<int[]> finds(final TextBox box) {
-        return finder.finds(box);
-    }
-
-    @Override
-    public int currentFind(final TextBox box) {
-        return finder.currentFind(box);
-    }
-
-    @Override
-    public Component component() {
-        return this;
     }
 
     private void ensurePlaced() {
@@ -1476,10 +1663,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
     }
 
-    private static void copyText(final String text) {
-        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
-    }
-
     private Items.NoteItem diagnosticsAt(final int index, final MouseEvent e) {
         return items.get(index) instanceof Items.NoteItem note
                 && note.copyDiagnosticsAt(e.getX() - PAD_X, e.getY() - tops[index]) ? note : null;
@@ -1523,79 +1706,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         focusChar = e;
     }
 
-    public void clearSelection() {
-        allSelected = false;
-        anchorBox = focusBox = null;
-        anchorIndex = focusIndex = -1;
-        anchorChar = focusChar = 0;
-    }
-
-    /** Selects every box of the conversation, laying out none; the view and its layout stay as they are. */
-    public void selectAll() {
-        if (items.isEmpty()) {
-            return;
-        }
-        anchorBox = focusBox = null;
-        anchorIndex = focusIndex = -1;
-        allSelected = true;
-        repaint();
-    }
-
-    /**
-     * The selected text; boxes are joined by newlines. Empty when nothing is selected. After select-all, the text of
-     * every box as the blocks give it ({@link Item#findTexts}), so copying all lays out nothing.
-     */
-    public String selectionText() {
-        if (allSelected) {
-            // each item's text read from its block, on every core: what lies far from the view needs no layout
-            final String[] parts = new String[items.size()];
-            Forks.each("transcript-copy", parts.length, i -> {
-                final List<String> texts = new ArrayList<>();
-                items.get(i).findTexts(texts);
-                final StringBuilder sb = new StringBuilder();
-                for (int k = 0, n = texts.size(); k < n; k++) {
-                    if (!texts.get(k).isEmpty()) {
-                        appendLine(sb, texts.get(k));
-                    }
-                }
-                parts[i] = sb.toString();
-            });
-            final StringBuilder sb = new StringBuilder();
-            for (final String part : parts) {
-                if (!part.isEmpty()) {
-                    appendLine(sb, part);
-                }
-            }
-            return sb.toString();
-        }
-        if (anchorBox == null) {
-            return "";
-        }
-        if (tops.length != items.size()) {
-            ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth()); // blocks appended since the last layout
-        }
-        ensurePlaced();
-        final int a = anchorIndex;
-        final int f = focusIndex;
-        if (a < 0 || f < 0) {
-            return "";
-        }
-        // the items between the selection's ends are selected whole: a laid-out one gives its boxes, one that is not
-        // (scrolled past, or let go far from the view) its text as the blocks give it
-        final int from = topIndex(placed.get(Math.min(a, f)).item());
-        final int to = topIndex(placed.get(Math.max(a, f)).item());
-        if (from < 0 || to < 0) {
-            return "";
-        }
-        final StringBuilder sb = new StringBuilder();
-        final List<Placed> boxes = new ArrayList<>();
-        final List<String> texts = new ArrayList<>();
-        for (int i = from; i <= to; i++) {
-            copy(i, items.get(i), sb, boxes, texts);
-        }
-        return sb.toString();
-    }
-
     /**
      * Adds what the selection takes of {@code item}: a laid-out item its boxes, one that is not its text as the blocks
      * give it; an open row step by step, as its steps below the view may not be laid out yet. {@code top} is the
@@ -1634,13 +1744,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
     }
 
-    private static void appendLine(final StringBuilder sb, final String text) {
-        if (!sb.isEmpty()) {
-            sb.append('\n');
-        }
-        sb.append(text);
-    }
-
     /** The index of the top-level item {@code item} sits in, at any depth. */
     private int topIndex(final Item item) {
         Item top = item;
@@ -1648,40 +1751,6 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             top = parentOf.get(top);
         }
         return items.indexOf(top);
-    }
-
-    /**
-     * Finds {@code text}, opening the closed items that hold it; returns the number of matches. A new text first
-     * closes what the previous one opened.
-     */
-    public int find(final String text, final boolean forward) {
-        return finder.find(text, forward);
-    }
-
-    /**
-     * The next find of a new text starts where the current match begins, so typing on keeps the match under the
-     * reader's eye rather than going back to the first in the transcript.
-     */
-    public void rewindFind() {
-        finder.rewind();
-    }
-
-    /** The find's matches as {@code [top-level item, box within it, offset]}, in reading order; for tests. */
-    List<int[]> findMatches() {
-        return finder.matches();
-    }
-
-    /** The top of the current match in the canvas, -1 when there is none; for tests. */
-    int currentMatchY() {
-        return finder.currentMatchY();
-    }
-
-    /**
-     * Ends the find: the items it opened close again, except those the user toggled since and the item holding the
-     * current match, with the cards around it.
-     */
-    public void clearFind() {
-        finder.clear();
     }
 
     /** Lays out the top-level item at {@code index} alone if it is not; the block at the view's top stays in place. */
@@ -1696,6 +1765,30 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             keep(anchor);
             revalidate();
         }
+    }
+
+    /**
+     * A running top-level sub-agent: its card's tool-use id, its description, when the canvas first saw it running, and
+     * the id of its background task when it was launched into the background (else empty).
+     */
+    public record RunningAgent(String toolUseId, String description, long startedMillis, String agentId) {
+    }
+
+    /**
+     * The block at the top of the view and its top, taken before a layout changes heights; {@link #NO_ANCHOR} when the
+     * view shows the end, which follows new blocks, or nothing is shown yet. In an open row, also the step at the top
+     * of the view and its top within the row, -1 when the view shows the row's heading: the steps above it may hold
+     * estimates that a later slice makes exact.
+     */
+    private record Anchor(Item item, int index, int top, int step, int stepTop, int viewY) {
+    }
+
+    /**
+     * What the view shows: the end, or the item at its top and how far into it, and in an open row the step at its top
+     * and that step's top within the row ({@link Anchor}). Taken before a layout changes heights, so {@link #restore}
+     * can show the same content after it.
+     */
+    private record View(boolean atEnd, int item, int offset, int step, int stepTop, int height) {
     }
 
     /** What a find needs from the canvas. */
@@ -1752,92 +1845,5 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         public void repaint() {
             TranscriptCanvas.this.repaint();
         }
-    }
-
-    /**
-     * All blocks as Markdown, in order: prompts quoted, text as written, a tool call as its summary line with its
-     * input and result fenced, notes in italics, each turn's duration as an italic footer; thinking stays out.
-     */
-    public String markdown() {
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 0, n = items.size(); i < n; i++) {
-            final String m = items.get(i).markdown();
-            if (!m.isEmpty()) {
-                sb.append(m).append("\n\n");
-            }
-        }
-        return sb.toString();
-    }
-
-    public int contentHeight() {
-        return total;
-    }
-
-    /**
-     * The top of the nearest top-level user prompt above {@code y} ({@code forward} false) or below it, by the positions
-     * as laid out now; -1 when there is none that way.
-     */
-    public int promptTop(final int y, final boolean forward) {
-        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
-        int found = -1;
-        for (int i = 0; i < items.size(); i++) {
-            if (items.get(i) instanceof Items.PromptItem) {
-                if (forward && tops[i] > y) {
-                    return tops[i];
-                }
-                if (!forward && tops[i] < y) {
-                    found = tops[i];
-                }
-            }
-        }
-        return found;
-    }
-
-    /** The top of the last turn's report as laid out now, -1 when that turn ended with none. */
-    public int reportTop() {
-        ensureLayout(getWidth() > 0 ? getWidth() : viewportWidth());
-        boolean ended = false;
-        for (int i = items.size() - 1; i >= 0; i--) {
-            final Item item = items.get(i);
-            if (item instanceof Items.TextItem text && text.isReport()) {
-                return tops[i];
-            }
-            if (ended && (item instanceof Items.TurnItem || item instanceof Items.PromptItem)) {
-                return -1; // the turn before: its report is not what the last turn came to
-            }
-            ended |= item instanceof Items.TurnItem;
-        }
-        return -1;
-    }
-
-    /** The top of the top-level item {@code item} as laid out now, -1 when it is not one; for tests. */
-    int topOf(final Item item) {
-        final int i = items.indexOf(item);
-        return i < 0 || i >= tops.length ? -1 : tops[i];
-    }
-
-    @Override
-    public Dimension getPreferredScrollableViewportSize() {
-        return getPreferredSize();
-    }
-
-    @Override
-    public int getScrollableUnitIncrement(final Rectangle visible, final int orientation, final int direction) {
-        return 24;
-    }
-
-    @Override
-    public int getScrollableBlockIncrement(final Rectangle visible, final int orientation, final int direction) {
-        return Math.max(visible.height - 48, 24);
-    }
-
-    @Override
-    public boolean getScrollableTracksViewportWidth() {
-        return true;
-    }
-
-    @Override
-    public boolean getScrollableTracksViewportHeight() {
-        return false;
     }
 }

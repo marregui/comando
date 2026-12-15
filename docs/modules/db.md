@@ -175,6 +175,7 @@ Run them with `./gradlew :db:test`. They use real databases, not mocks of JDBC.
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
 | `CdbAdapterTest`, `CdbAdapterIntegrationTest` | cdb in a temporary folder | Types, failures, sharing a folder, no strand left behind |
 | `CdbRoutingTest` | Both adapters behind `DbRouter` | Each connection reaches its own adapter, and so does its cancel |
+| `CdbFacadeRulesTest` | The classes of every comando module | Only the `Cdb*` classes of `db` depend on cdb, and only on its facade package `dev.marregui.cdb` |
 
 Each adapter test waits for intents on a `RecordingSink`; see [testkit](testkit.md).
 

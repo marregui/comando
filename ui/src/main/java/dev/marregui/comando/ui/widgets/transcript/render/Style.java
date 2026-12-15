@@ -136,17 +136,6 @@ public final class Style {
         return Math.round(Zoomable.clampSize(base + zoom) - base);
     }
 
-    private static Font baseFont() {
-        Font base = UIManager.getFont("defaultFont");
-        if (base == null) {
-            base = UIManager.getFont("Label.font");
-        }
-        if (base == null) {
-            base = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
-        }
-        return base;
-    }
-
     /**
      * The same style with its text and muted text in {@link #outside}, and an {@link #answer}'s tint: Claude's answers,
      * quotes included.
@@ -166,6 +155,17 @@ public final class Style {
 
     float height(final Font f) {
         return f.getLineMetrics("Xg", FRC).getHeight() + lineGap;
+    }
+
+    private static Font baseFont() {
+        Font base = UIManager.getFont("defaultFont");
+        if (base == null) {
+            base = UIManager.getFont("Label.font");
+        }
+        if (base == null) {
+            base = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+        }
+        return base;
     }
 
     private static Color color(final String key, final Color fallback) {

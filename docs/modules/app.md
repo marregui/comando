@@ -214,6 +214,7 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 | A suspended table | Seen in `wal_tables()` at most once a minute; the owner restarts the server once per table |
 | Still suspended | One warning after that restart; no other restart until no table is suspended |
 | Stopped on purpose | Held until a start in this JVM; `ensureUp` gives a live server's endpoint, else starts nothing |
+| A stop of a server that does not answer | Stopped through the process that last answered a live check in this JVM; a process never seen answering is left running, with a warning, as its pid may be another's; the stop is held either way |
 | With `-Dcomando.metrics=false` | A private one under the data root, `machine-cdb/` |
 
 `MachineCdb` implements three interfaces for three callers: `ui`'s `ServerToggle` (the button), `core`'s
@@ -290,7 +291,7 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
 | `MachineCdbTest` | The machine cdb server and its registry |
 
-Four rule tests read the classes of every module, because only `app` sees every module:
+Six rule tests read the classes or the sources of every module, because only `app` sees every module:
 
 | Test | The rule it holds |
 |---|---|
@@ -298,6 +299,8 @@ Four rule tests read the classes of every module, because only `app` sees every 
 | `ColourRulesTest` | Colours are made and named only in `ui.kit.theme` |
 | `LibraryRulesTest` | Libraries that comando replaced with its own code stay out |
 | `FileReadRulesTest` | A file is read through `core.files.Mapped` |
+| `LoggingRulesTest` | Log messages are shaped `[key=value]` (G-5.3, G-6.5), but for the calls in `logging-baseline.txt` |
+| `MemberOrderRulesTest` | Members keep G-10.1's bands, but for the files in `member-order-baseline.txt` |
 
 All tests run with `comando.metrics=false`, so no test writes to your machine's cdb.
 

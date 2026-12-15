@@ -5,11 +5,9 @@ app/src/main/java/dev/marregui/comando/app/AppConfig.java
 app/src/main/java/dev/marregui/comando/app/IntentLog.java
 app/src/main/java/dev/marregui/comando/app/JsonFile.java
 app/src/main/java/dev/marregui/comando/app/MachineCdb.java
-app/src/main/java/dev/marregui/comando/app/Main.java
 app/src/main/java/dev/marregui/comando/app/PanelFiles.java
 app/src/main/java/dev/marregui/comando/app/Searcher.java
 app/src/main/java/dev/marregui/comando/app/Secrets.java
-app/src/main/java/dev/marregui/comando/app/Store.java
 app/src/test/java/dev/marregui/comando/app/AdrIndexTest.java
 app/src/test/java/dev/marregui/comando/app/AttentionUiTest.java
 app/src/test/java/dev/marregui/comando/app/CheckpointCompactUiTest.java
@@ -125,7 +123,6 @@ core/src/main/java/dev/marregui/comando/core/reduce/QueryRules.java
 core/src/main/java/dev/marregui/comando/core/reduce/Reducer.java
 core/src/main/java/dev/marregui/comando/core/reduce/SessionRules.java
 core/src/main/java/dev/marregui/comando/core/reduce/Shared.java
-core/src/main/java/dev/marregui/comando/core/reduce/TurnRules.java
 core/src/main/java/dev/marregui/comando/core/reduce/ViewRules.java
 core/src/main/java/dev/marregui/comando/core/resource/Attribute.java
 core/src/main/java/dev/marregui/comando/core/resource/ResourceKind.java
@@ -200,7 +197,6 @@ ui/src/main/java/dev/marregui/comando/ui/dialogs/folders/FoldersEditor.java
 ui/src/main/java/dev/marregui/comando/ui/dialogs/jobs/JobsDialog.java
 ui/src/main/java/dev/marregui/comando/ui/dialogs/jobs/JobsEditor.java
 ui/src/main/java/dev/marregui/comando/ui/dialogs/resource/ConversationField.java
-ui/src/main/java/dev/marregui/comando/ui/dialogs/resource/ResourceDialog.java
 ui/src/main/java/dev/marregui/comando/ui/dialogs/sessions/ImportSessionsDialog.java
 ui/src/main/java/dev/marregui/comando/ui/kit/action/ActionRegistry.java
 ui/src/main/java/dev/marregui/comando/ui/kit/action/Command.java
@@ -241,7 +237,6 @@ ui/src/main/java/dev/marregui/comando/ui/kit/theme/Ground.java
 ui/src/main/java/dev/marregui/comando/ui/kit/theme/NamedTheme.java
 ui/src/main/java/dev/marregui/comando/ui/kit/theme/OnGround.java
 ui/src/main/java/dev/marregui/comando/ui/kit/theme/SidebarLook.java
-ui/src/main/java/dev/marregui/comando/ui/kit/theme/Theme.java
 ui/src/main/java/dev/marregui/comando/ui/kit/theme/ThemeFiles.java
 ui/src/main/java/dev/marregui/comando/ui/kit/theme/Tint.java
 ui/src/main/java/dev/marregui/comando/ui/kit/tree/TreeView.java
@@ -251,17 +246,14 @@ ui/src/main/java/dev/marregui/comando/ui/kit/web/WebPageView.java
 ui/src/main/java/dev/marregui/comando/ui/panels/CardFacts.java
 ui/src/main/java/dev/marregui/comando/ui/panels/Delegation.java
 ui/src/main/java/dev/marregui/comando/ui/panels/EditorPanel.java
-ui/src/main/java/dev/marregui/comando/ui/panels/FilesTab.java
 ui/src/main/java/dev/marregui/comando/ui/panels/IconRow.java
 ui/src/main/java/dev/marregui/comando/ui/panels/LowerPanel.java
 ui/src/main/java/dev/marregui/comando/ui/panels/ModeSwitch.java
 ui/src/main/java/dev/marregui/comando/ui/panels/Navigator.java
 ui/src/main/java/dev/marregui/comando/ui/panels/PanelsWithoutSession.java
 ui/src/main/java/dev/marregui/comando/ui/panels/PlanTree.java
-ui/src/main/java/dev/marregui/comando/ui/panels/ResultsView.java
 ui/src/main/java/dev/marregui/comando/ui/panels/SessionBar.java
 ui/src/main/java/dev/marregui/comando/ui/panels/SessionRow.java
-ui/src/main/java/dev/marregui/comando/ui/panels/SessionsSidebar.java
 ui/src/main/java/dev/marregui/comando/ui/panels/StatusBar.java
 ui/src/main/java/dev/marregui/comando/ui/panels/TabCard.java
 ui/src/main/java/dev/marregui/comando/ui/panels/TabStatus.java
@@ -321,10 +313,8 @@ ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/Item.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/Items.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/Paras.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/Rich.java
-ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/Style.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/TextBox.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/ToolCallItem.java
-ui/src/main/java/dev/marregui/comando/ui/widgets/transcript/render/TranscriptCanvas.java
 ui/src/main/java/dev/marregui/comando/ui/widgets/tree/TreeWidget.java
 ui/src/test/java/dev/marregui/comando/ui/dialogs/FormRowsTest.java
 ui/src/test/java/dev/marregui/comando/ui/dialogs/folders/FoldersEditorTest.java

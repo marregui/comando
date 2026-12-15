@@ -58,7 +58,6 @@ import dev.marregui.comando.ui.PanelTexts.Outside;
  */
 final class Store implements PersistencePort, PanelTexts, AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(Store.class.getName());
     static final long PANEL_DELAY_MILLIS = 800;
     /** How often open panels' files are checked for changes made outside comando. */
     static final long POLL_MILLIS = 1_000;
@@ -66,30 +65,16 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     static final long RETRY_MILLIS = 5_000;
 
     /**
-     * A panel as stored: its title, bindings and the name of its file; {@code closed} is true for a closed panel of
-     * comando's own, absent for an open one. {@code content} is written only when the panel's file could not be, and
-     * read from a {@code panels.json} written before panels had files; it moves into the file at the next save.
-     * {@code side} is true for a panel in the right-hand partition, absent for one of the main tabs, so a file without
-     * it reads as before (records 133, 141). Null components are left out of the file ({@link JsonFile#BINDER}).
+     * {@code kit-folders}' format and version (record 133): a kit root a line, the roots whose folders the folder tabs
+     * gained once; and, since version 2, a line {@code folder<TAB>name<TAB>path} for each folder of the kit comando ran
+     * on last, where the kit put it. A file of version 1 has roots only.
      */
-    record StoredPanel(
-            String id,
-            String title,
-            String connection,
-            String session,
-            String file,
-            String content,
-            Boolean closed,
-            Boolean side
-    ) {
-    }
+    static final String KIT_FOLDERS = "kit-folders";
+    static final int KIT_FOLDERS_VERSION = 2;
 
-    /** What the store held at start: the open panels, in tab order, and the closed ones. */
-    record Loaded(List<PanelState> panels, List<ConnectionSpec> connections, List<SessionSpec> sessions, List<PanelState> closed) {
-        Loaded(final List<PanelState> panels, final List<ConnectionSpec> connections, final List<SessionSpec> sessions) {
-            this(panels, connections, sessions, List.of());
-        }
-    }
+    private static final System.Logger LOG = System.getLogger(Store.class.getName());
+    /** The key in {@link #failing} for {@code panels.json} itself; panel ids are UUIDs. */
+    private static final String PANELS_JSON = "panels.json";
 
     private final JsonFile<List<ConnectionSpec>> connections;
     private final JsonFile<List<SessionSpec>> sessions;
@@ -106,18 +91,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     private final ConcurrentHashMap<String, String> texts = new ConcurrentHashMap<>();
     /** The files of a later version the user was told of, so each is told once. */
     private final Set<Path> toldRefused = ConcurrentHashMap.newKeySet();
-
-    /**
-     * The writer, a timed strand. A delayed write still waiting at shutdown is dropped, not run: {@link #close} writes
-     * everything at once, and a retry run later would write into the folder after the store closed. Its thread is
-     * virtual, so a daemon: what is queued is written because {@link #close} waits for it, at a quit and in the
-     * shutdown hook alike, not because the thread keeps the JVM alive.
-     */
-    private static ScheduledExecutorService writer() {
-        final ScheduledThreadPoolExecutor e = (ScheduledThreadPoolExecutor) Threads.timedStrand("store");
-        e.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-        return e;
-    }
     /** Panels whose text changed since their file was written. */
     private final Set<String> dirty = ConcurrentHashMap.newKeySet();
     /**
@@ -126,8 +99,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     private final ConcurrentHashMap<String, Long> edits = new ConcurrentHashMap<>();
     /** Panels whose last file write failed; the user is told once per run of failures. Writer thread only. */
     private final Set<String> failing = new HashSet<>();
-    /** The key in {@link #failing} for {@code panels.json} itself; panel ids are UUIDs. */
-    private static final String PANELS_JSON = "panels.json";
     /**
      * Closed panels whose last write failed, with their text: kept in {@code panels.json} and tried again at every
      * save, so a panel that never lands comes back at the next start. Writer thread only.
@@ -143,6 +114,22 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     private final PanelFiles files;
     /** Notices raised before {@link #onNotice} is called, at the start, kept until a listener takes them. */
     private final List<String> early = new ArrayList<>();
+    private final AtomicBoolean panelsPending = new AtomicBoolean();
+    private final Secrets secrets;
+    /**
+     * The names whose item under the bare name, the account comando used before an account named its target, was
+     * deleted in this run; the store-secrets thread's own.
+     */
+    private final Set<String> bareDeleted = new HashSet<>();
+    /**
+     * The connections whose stored password the secret store could not give at start, each as it was read: the target
+     * (host, port, database, user) that password was given for. A save keeps such an item only while the connection
+     * still names that target; pointed elsewhere, the item is deleted. Whether that delete succeeds or not, the old
+     * target's password never follows the connection to the new one at a later start: an item's account names the
+     * target it was given for, and a connection reads only its own target's (record 20).
+     */
+    private final Map<String, ConnectionSpec> unreadSecrets = new ConcurrentHashMap<>();
+
     /** Whether {@link #onNotice} was called; guarded by {@link #early}. */
     private boolean listening;
     private volatile Consumer<String> notices = this::keep;
@@ -159,29 +146,14 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     private volatile Stamp foldersSeen;
     /** Whether the last {@link #loadFolders} found no folders file and returned the default list. */
     private volatile boolean foldersDefaulted;
-    private final AtomicBoolean panelsPending = new AtomicBoolean();
     private volatile List<PanelState> panelMeta = List.of();
     private volatile List<PanelState> closedMeta = List.of();
     private volatile boolean closed;
-    private final Secrets secrets;
     /**
      * Each connection's account in the secret store ({@link #account}), by its name, as of the load and then of the last
      * save; written at the load, before any save, and then by the store-secrets thread only.
      */
     private Map<String, String> secretAccounts = new HashMap<>();
-    /**
-     * The names whose item under the bare name, the account comando used before an account named its target, was
-     * deleted in this run; the store-secrets thread's own.
-     */
-    private final Set<String> bareDeleted = new HashSet<>();
-    /**
-     * The connections whose stored password the secret store could not give at start, each as it was read: the target
-     * (host, port, database, user) that password was given for. A save keeps such an item only while the connection
-     * still names that target; pointed elsewhere, the item is deleted. Whether that delete succeeds or not, the old
-     * target's password never follows the connection to the new one at a later start: an item's account names the
-     * target it was given for, and a connection reads only its own target's (record 20).
-     */
-    private final Map<String, ConnectionSpec> unreadSecrets = new ConcurrentHashMap<>();
 
     Store(final Path home) {
         this(home, Secrets.NONE);
@@ -202,6 +174,272 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         files = new PanelFiles(home.resolve("panels"), text -> notices.accept(text));
     }
 
+    @Override
+    public void saveConnections(final List<ConnectionSpec> specs) {
+        final List<ConnectionSpec> copy = List.copyOf(specs);
+        if (closed) {
+            return;
+        }
+        try {
+            // a connections.json of a later version is kept as it is, and so are the secret store's items it names
+            // (record 133): nothing is moved, written or deleted there while it is
+            secretsWriter.execute(() -> write(connections,
+                    secrets.available() && connections.refused().isEmpty() ? toSecretStore(copy) : copy));
+        } catch (final RejectedExecutionException e) {
+            LOG.log(System.Logger.Level.WARNING, "store closed, connections write dropped");
+        }
+    }
+
+    @Override
+    public void saveSessions(final List<SessionSpec> specs) {
+        submit(() -> write(sessions, List.copyOf(specs)));
+    }
+
+    @Override
+    public void saveFolders(final List<FolderRoot> specs) {
+        submit(() -> {
+            write(folders, List.copyOf(specs));
+            foldersSeen = Stamp.of(folders.path());
+            createIndexes(specs, indexRoots(KitRoot.current()))
+                    .forEach(f -> LOG.log(System.Logger.Level.INFO, "created the index [file=" + f + ']'));
+        });
+    }
+
+    @Override
+    public void savePanels(final List<PanelState> panels, final List<PanelState> closed) {
+        panelMeta = List.copyOf(panels);
+        closedMeta = List.copyOf(closed);
+        schedulePanels();
+    }
+
+    @Override
+    public String load(final PanelId panel) {
+        return texts.getOrDefault(panel.value(), "");
+    }
+
+    @Override
+    public void changed(final PanelId panel, final String text) {
+        texts.put(panel.value(), text);
+        edits.merge(panel.value(), 1L, Long::sum);
+        dirty.add(panel.value());
+        schedulePanels();
+    }
+
+    /**
+     * The panel closed. A panel of comando's own keeps its text here and its file; the save that follows writes what
+     * changed. A document's last text reaches its file, and comando lets go of it. The reducer forgets a panel before
+     * it drops it from the list, so its title is known.
+     */
+    @Override
+    public void forget(final PanelId panel) {
+        final String id = panel.value();
+        if (!files.document(id)) {
+            schedulePanels();
+            return;
+        }
+        final List<PanelState> meta = panelMeta;
+        final PanelState was = meta.stream().filter(p -> p.id().value().equals(id)).findFirst()
+                .orElse(new PanelState(panel, "panel", "", ""));
+        final List<String> open = meta.stream().map(p -> p.id().value()).toList();
+        submit(() -> {
+            final String text = texts.getOrDefault(id, "");
+            try {
+                if (dirty.remove(id) && (files.file(id).isPresent() || !text.isBlank())) {
+                    try {
+                        files.name(id, was.title(), reserved(open));
+                        files.write(id, text);
+                    } catch (final IOException | RuntimeException e) {
+                        // naming (a rename's move, the folder's listing) or writing failed: the text waits in
+                        // panels.json under the stored name, a document's absolute path, so it comes back on its own
+                        // file, never in panels/
+                        final String name = files.storedName(id).orElse(null);
+                        unsaved.put(id, new StoredPanel(id, was.title(), was.connection(), was.session(), name,
+                                text, null, side(was)));
+                        LOG.log(System.Logger.Level.ERROR,
+                                "cannot save the closed panel's file [panel=" + was.title() + ']', e);
+                        notices.accept("Cannot write " + (name == null ? "the file" : name)
+                                + " for the closed panel " + was.title() + ": "
+                                + reason(e) + "; comando keeps trying, and the panel comes back at the next start"
+                                + " if it still cannot");
+                        return;
+                    }
+                }
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "cannot save the closed panel's file [panel=" + id + ']', e);
+            } finally {
+                failing.remove(id);
+                opening.remove(id);
+                texts.remove(id);
+            }
+        });
+        schedulePanels();
+    }
+
+    /** The panel was removed: its own file is deleted, a document's stays; its text and stamps are dropped. */
+    @Override
+    public void delete(final PanelId panel) {
+        final String id = panel.value();
+        removed.add(id);
+        submit(() -> {
+            dirty.remove(id);
+            edits.remove(id);
+            failing.remove(id);
+            opening.remove(id);
+            unsaved.remove(id);
+            texts.remove(id);
+            try {
+                files.remove(id);
+            } catch (final IOException | RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "cannot delete the removed panel's file [panel=" + id + ']', e);
+                notices.accept("Cannot delete the removed panel's file: " + reason(e));
+            }
+        });
+        schedulePanels();
+    }
+
+    @Override
+    public Optional<Path> file(final PanelId panel) {
+        return files.file(panel.value());
+    }
+
+    @Override
+    public boolean document(final PanelId panel) {
+        return files.document(panel.value());
+    }
+
+    @Override
+    public Optional<Path> folder() {
+        return Optional.of(files.dir());
+    }
+
+    @Override
+    public void onOutsideChange(final Consumer<Outside> listener) {
+        outsideChanges = listener;
+    }
+
+    @Override
+    public void onDeleted(final Consumer<Deleted> listener) {
+        deletions = listener;
+    }
+
+    /** One check of the panels' files now, on the writer thread; a closed store has nothing to check. */
+    @Override
+    public CompletableFuture<Void> checkNow() {
+        try {
+            return checkFilesNow();
+        } catch (final RejectedExecutionException _) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    /**
+     * Binds a new panel to a file of the folder on the writer thread: the read stays off the EDT, and comes after a
+     * closing panel's last write to the same file, which is queued before it.
+     */
+    @Override
+    public CompletableFuture<Opened> open(final PanelId panel, final Path file) {
+        final CompletableFuture<Opened> done = new CompletableFuture<>();
+        try {
+            writer.execute(() -> {
+                try {
+                    final String name = file.getFileName().toString();
+                    final Set<String> live = new HashSet<>(opening);
+                    panelMeta.forEach(p -> live.add(p.id().value()));
+                    closedMeta.forEach(p -> live.add(p.id().value()));
+                    // checked and bound on the writer thread, so two opens of one file cannot both bind it
+                    for (final String other : live) {
+                        if (files.file(other).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
+                            done.complete(Opened.alreadyOpen(name));
+                            return;
+                        }
+                    }
+                    final String id = panel.value();
+                    final PanelFiles.Result r = files.bind(id, file);
+                    if (r.error().isEmpty()) {
+                        opening.add(id);
+                        texts.put(id, r.text());
+                        // a closed panel's text that never reached this file is newer than the file: the panel takes it
+                        final String stored = files.storedName(id).orElse("");
+                        unsaved.values().stream().filter(u -> stored.equalsIgnoreCase(u.file()))
+                                .findFirst().ifPresent(u -> {
+                            texts.put(id, u.content());
+                            dirty.add(id);
+                            unsaved.remove(u.id());
+                            schedulePanels();
+                        });
+                    }
+                    done.complete(Opened.refused(r.error()));
+                } catch (final RuntimeException e) {
+                    done.complete(Opened.refused(reason(e)));
+                }
+            });
+        } catch (final RejectedExecutionException e) {
+            done.complete(Opened.refused("comando is closing"));
+        }
+        return done;
+    }
+
+    /**
+     * Writes a file the diff window edited, on the writer thread, so it never races a panel's write of the same file.
+     */
+    @Override
+    public CompletableFuture<String> write(final Path file, final String text) {
+        final CompletableFuture<String> done = new CompletableFuture<>();
+        try {
+            writer.execute(() -> {
+                try {
+                    PanelFiles.replace(file.toAbsolutePath().normalize(), text);
+                    done.complete(null);
+                } catch (final IOException | RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "cannot write [file=" + file + ']', e);
+                    done.complete(reason(e));
+                }
+            });
+        } catch (final RejectedExecutionException e) {
+            done.complete("comando is closing");
+        }
+        return done;
+    }
+
+    @Override
+    public CompletableFuture<String> saveNow() {
+        final CompletableFuture<String> done = new CompletableFuture<>();
+        if (closed) {
+            done.complete("comando is closing");
+            return done;
+        }
+        try {
+            writer.execute(() -> {
+                try {
+                    persistPanels();
+                    done.complete(null);
+                } catch (final IOException | RuntimeException e) {
+                    LOG.log(System.Logger.Level.ERROR, "cannot save the panels", e);
+                    done.complete(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                }
+            });
+        } catch (final RejectedExecutionException e) {
+            done.complete("comando is closing");
+        }
+        return done;
+    }
+
+    /** Writes the panels now and stops the writer after the queued writes. Idempotent. */
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        writer.execute(this::writePanels);
+        // no connection save is taken from here on; the one queued drains below
+        secretsWriter.shutdown();
+        ExecutorStop.drain("store", Duration.ofSeconds(5), Map.of("store", writer));
+        // one keychain call's bound plus a margin: a connection saved just before quitting still lands
+        ExecutorStop.drain("store", Duration.ofSeconds(Secrets.Keychain.TIMEOUT_SECONDS + 1),
+                Map.of("store-secrets", secretsWriter));
+    }
+
     /**
      * Where the store reports what the user should know, such as a panel file changed outside comando. What the start
      * found before there was anyone to tell (a panel whose file was deleted while comando was closed) is told now.
@@ -215,17 +453,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
             early.clear();
         }
         told.forEach(notices);
-    }
-
-    /** The first listener: keeps a notice until {@link #onNotice}, or hands it on when a reader saw it late. */
-    private void keep(final String text) {
-        synchronized (early) {
-            if (!listening) {
-                early.add(text);
-                return;
-            }
-        }
-        notices.accept(text);
     }
 
     /**
@@ -260,7 +487,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         // are blanked for this run only, and panels.json is kept as it is so a later comando finds them (record 133)
         for (final JsonFile<?> later : List.of(connections, sessions)) {
             if (!later.refused().isEmpty()) {
-                panels.refuse(PANELS_JSON + " is kept as it is and not written while comando runs: its panels name what "
+                panels.refuse(
+                        PANELS_JSON + " is kept as it is and not written while comando runs: its panels name what "
                         + later.path().getFileName() + " holds, which is of a later version");
             }
         }
@@ -289,14 +517,17 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         tellRefused(panels);
         final List<String> adopted = adoptLooseFiles(stored, shut);
         if (!adopted.isEmpty()) {
-            LOG.log(System.Logger.Level.INFO, "files in panels/ without a panel, listed as closed panels [files=" + adopted + ']');
+            LOG.log(System.Logger.Level.INFO,
+                    "files in panels/ without a panel, listed as closed panels [files=" + adopted + ']');
             notices.accept(String.join(", ", adopted) + (adopted.size() == 1 ? " has" : " have")
                     + " no panel; listed as closed under the sessions, without a session");
         }
         if (!gone.isEmpty()) {
-            LOG.log(System.Logger.Level.INFO, "files deleted while comando was closed, their panels dropped [files=" + gone + ']');
+            LOG.log(System.Logger.Level.INFO,
+                    "files deleted while comando was closed, their panels dropped [files=" + gone + ']');
             notices.accept(String.join(", ", gone) + (gone.size() == 1 ? " was" : " were")
-                    + " deleted while comando was closed; " + (gone.size() == 1 ? "its panel is" : "their panels are") + " gone");
+                    + " deleted while comando was closed; " + (gone.size() == 1 ? "its panel is" : "their panels are")
+                    + " gone");
         }
         final int openCount = p.size();
         List<PanelState> all = new ArrayList<>(p);
@@ -308,7 +539,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         p = new ArrayList<>(all.subList(0, openCount));
         shut = new ArrayList<>(all.subList(openCount, all.size()));
         if (!unbound.isEmpty()) {
-            LOG.log(System.Logger.Level.INFO, "sessions bound to several panels keep their first [sessions=" + unbound + ']');
+            LOG.log(System.Logger.Level.INFO,
+                    "sessions bound to several panels keep their first [sessions=" + unbound + ']');
             notices.accept("A session has one panel now: " + String.join("; ", unbound));
             schedulePanels();
         }
@@ -317,7 +549,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
             p.set(0, p.getFirst().withSide(false));
         }
         if (p.isEmpty()) {
-            final PanelState first = new PanelState(PanelId.random(), "scratch", c.isEmpty() ? "" : c.getFirst().name(), "");
+            final PanelState first =
+                    new PanelState(PanelId.random(), "scratch", c.isEmpty() ? "" : c.getFirst().name(), "");
             texts.put(first.id().value(), Welcome.TEXT);
             dirty.add(first.id().value());
             p = List.of(first);
@@ -328,6 +561,274 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         schedulePanels();
         pollFiles();
         return new Loaded(p, c, s, shut);
+    }
+
+    /**
+     * A session keeps its first panel, in panel order; a later panel bound to it keeps its text and loses the binding,
+     * told in {@code unbound} as "work stays in one; two is detached".
+     */
+    static List<PanelState> oneBindingPerSession(final List<PanelState> panels, final List<String> unbound) {
+        final Map<String, String> first = new HashMap<>();
+        final Map<String, List<String>> detached = new LinkedHashMap<>();
+        final List<PanelState> out = new ArrayList<>(panels.size());
+        for (final PanelState p : panels) {
+            if (p.session().isEmpty() || first.putIfAbsent(p.session(), p.title()) == null) {
+                out.add(p);
+            } else {
+                detached.computeIfAbsent(p.session(), k -> new ArrayList<>()).add(p.title());
+                out.add(p.withSession(""));
+            }
+        }
+        detached.forEach((session, titles) -> unbound.add(session + " stays in " + first.get(session) + "; "
+                + String.join(", ", titles) + (titles.size() == 1 ? " is" : " are") + " detached"));
+        return out;
+    }
+
+    static Loaded defaults() {
+        final ConnectionSpec local = ConnectionSpec.questDbDefaults("local cdb");
+        final PanelState scratch = new PanelState(PanelId.random(), "scratch", local.name(), "");
+        return new Loaded(List.of(scratch), List.of(local), List.of());
+    }
+
+    /**
+     * The account in the secret store of {@code spec}'s password: the connection's name and the target the password was
+     * given for, {@code name user@host:port/database}, each part URL-encoded so no two connections share one. A
+     * connection pointed elsewhere has another account, so the item of its old target, should deleting it fail (a
+     * locked keychain), is never read for the new one (record 20).
+     */
+    static String account(final ConnectionSpec spec) {
+        return encoded(spec.name()) + ' ' + encoded(spec.user()) + '@' + encoded(spec.host()) + ':' + spec.port() + '/'
+                + encoded(spec.database());
+    }
+
+    /**
+     * The folder tabs' folders; without a readable {@code folders.json}, the default: Claude Code's folder {@code
+     * claudeDir} (an unreadable file is moved aside). A list the user emptied stays empty: no folder is a choice.
+     */
+    List<FolderRoot> loadFolders(final Path claudeDir) {
+        final List<FolderRoot> read = folders.read();
+        tellRefused(folders);
+        foldersSeen = Stamp.of(folders.path());
+        foldersDefaulted = read == null;
+        if (read == null) {
+            return FolderRoot.defaults(claudeDir);
+        }
+        return valid(read);
+    }
+
+    /**
+     * The folders at a start on a kit's root. At the first start on a root, when {@code loaded} shows none of the kit's
+     * folders, the kit's go first and are saved; the user's own entries stay. Once per root, so a folder the user takes
+     * out stays out; the folders' window puts them back. With no folders file the default list is not the user's: the
+     * kit's folders replace it, since its one folder is the kit's own root and would otherwise count as the kit already
+     * shown. At every start, a kit folder that still shows where the kit put it last follows the kit and the brain to
+     * where they put it now ({@link #follow}): a brain moved by {@code COMANDO_BRAIN} or the manifest, or another kit,
+     * takes its folders with it (record 80).
+     */
+    List<FolderRoot> withKitFolders(final List<FolderRoot> loaded, final KitRoot root) {
+        final List<FolderRoot> kit = root.folders();
+        final String key = root.dir().toString();
+        final VersionedLines.Read done = kitRootsDone();
+        // a file of a later comando is kept as it is: the kit's folders are not added again behind its back
+        if (!done.refused().isEmpty()) {
+            if (toldRefused.add(kitFolders)) {
+                notices.accept(done.refused());
+            }
+            return loaded;
+        }
+        if (kit.isEmpty()) {
+            return loaded;
+        }
+        final KitPlaces before = KitPlaces.of(done.lines());
+        // with no folders file the user never chose a list: the kit's folders apply even on a root recorded before, so
+        // a home whose root was recorded while the default list hid them gets them
+        final boolean first = foldersDefaulted || !before.roots().contains(key);
+        final List<FolderRoot> placed = first ? KitFolders.atStart(foldersDefaulted ? List.of() : loaded, kit) : loaded;
+        final List<FolderRoot> merged = follow(placed, before.paths(), kit);
+        final KitPlaces now = before.with(key, kit);
+        if (!now.equals(before)) {
+            try {
+                Files.createDirectories(kitFolders.getParent());
+                AtomicFiles.writeString(kitFolders, VersionedLines.text(KIT_FOLDERS, KIT_FOLDERS_VERSION, now.lines()));
+            } catch (final IOException e) {
+                // added again at the next start: the user's list is still kept
+                LOG.log(System.Logger.Level.WARNING, "cannot write [file=" + kitFolders + ']', e);
+            }
+        }
+        if (!placed.equals(loaded)) {
+            LOG.log(System.Logger.Level.INFO, "the folder tabs gain the kit's folders [root=" + key + ", folders="
+                    + KitFolders.missing(loaded, kit).stream().map(FolderRoot::name).toList() + ']');
+        }
+        if (!merged.equals(placed)) {
+            LOG.log(System.Logger.Level.INFO, "the kit's folders follow the kit and the brain [root=" + key
+                    + ", folders=" + merged.stream().filter(f -> !placed.contains(f)).map(FolderRoot::name).toList()
+                    + ']');
+        }
+        if (!merged.equals(loaded)) {
+            saveFolders(merged);
+        }
+        return merged;
+    }
+
+    /**
+     * {@code have} with each folder that shows where the kit put its folder of that name last ({@code last}, by name)
+     * moved to where the kit puts it now; a folder the user pointed elsewhere, or that the kit no longer has, stays as
+     * it is.
+     */
+    static List<FolderRoot> follow(
+            final List<FolderRoot> have,
+            final Map<String, String> last,
+            final List<FolderRoot> kit) {
+        final Map<String, String> now = new HashMap<>();
+        kit.forEach(k -> now.put(k.name(), k.path()));
+        final List<FolderRoot> out = new ArrayList<>(have.size());
+        for (final FolderRoot f : have) {
+            final String was = last.get(f.name());
+            final String to = now.get(f.name());
+            final boolean moves = was != null && to != null && !samePath(was, to) && samePath(f.path(), was);
+            out.add(moves
+                    ? new FolderRoot(f.name(), to, f.index(), f.excludes(), f.icon(), f.deletable(), f.listedIn(),
+                            f.group())
+                    : f);
+        }
+        return List.copyOf(out);
+    }
+
+    /**
+     * Where saving the folders creates a missing index file: the kit's folder and its brain, which may lie anywhere
+     * (record 80); nowhere without a kit, so a user's own Claude Code folder never gains a {@code CLAUDE.md} that every
+     * session of theirs would then load.
+     */
+    static List<Path> indexRoots(final KitRoot root) {
+        if (root.kit().isEmpty()) {
+            return List.of();
+        }
+        final List<Path> roots = new ArrayList<>(List.of(root.dir()));
+        root.brain().ifPresent(roots::add);
+        return List.copyOf(roots);
+    }
+
+    /** As {@link #createIndexes(List, List)} for the folders inside {@code claudeDir} alone. */
+    static List<Path> createIndexes(final List<FolderRoot> specs, final Path claudeDir) {
+        return createIndexes(specs, List.of(claudeDir));
+    }
+
+    /**
+     * Creates the index file each folder inside one of {@code roots} (the kit's folder, the brain) names but does not
+     * have, when the file's own folder exists: a title and how the file is kept, which {@code /reflect} then fills.
+     * Folders elsewhere and files that exist are left as they are; a file that cannot be written is logged. Answers the
+     * files created.
+     */
+    static List<Path> createIndexes(final List<FolderRoot> specs, final List<Path> roots) {
+        final List<Path> inside = roots.stream().map(r -> r.toAbsolutePath().normalize()).toList();
+        final List<Path> created = new ArrayList<>();
+        for (final FolderRoot f : specs) {
+            final Path dir = Path.of(f.path()).toAbsolutePath().normalize();
+            final Optional<Path> index = f.indexFile().map(i -> i.toAbsolutePath().normalize());
+            if (inside.stream().noneMatch(dir::startsWith) || index.isEmpty() || !index.get().startsWith(dir)
+                    || Files.exists(index.get()) || !Files.isDirectory(index.get().getParent())) {
+                continue;
+            }
+            try {
+                Files.writeString(index.get(), "# " + f.name() + "\n\nThe index of `" + HomeDir.shorten(dir.toString())
+                        + "`: one line per entry, `- [name](path) — what it holds`. `/reflect` keeps it current.\n",
+                        StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+                created.add(index.get());
+            } catch (final IOException | RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot create the index [file=" + index.get() + ']', e);
+            }
+        }
+        return created;
+    }
+
+    /**
+     * Where the folders go when the user changed {@code folders.json}: once a second at most, from the writer thread.
+     */
+    void onFoldersChanged(final Consumer<List<FolderRoot>> listener) {
+        foldersChanged = listener;
+    }
+
+    /** Runs one check of the open panels' files now, on the writer thread; for tests. */
+    CompletableFuture<Void> checkFilesNow() {
+        return CompletableFuture.runAsync(this::checkFiles, writer);
+    }
+
+    /** The writer thread ran its last task and ended; for tests. */
+    boolean writerTerminated() {
+        return writer.isTerminated();
+    }
+
+    /**
+     * The writer, a timed strand. A delayed write still waiting at shutdown is dropped, not run: {@link #close} writes
+     * everything at once, and a retry run later would write into the folder after the store closed. Its thread is
+     * virtual, so a daemon: what is queued is written because {@link #close} waits for it, at a quit and in the
+     * shutdown hook alike, not because the thread keeps the JVM alive.
+     */
+    private static ScheduledExecutorService writer() {
+        final ScheduledThreadPoolExecutor e = (ScheduledThreadPoolExecutor) Threads.timedStrand("store");
+        e.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return e;
+    }
+
+    private static boolean sameFile(final Path a, final Path b) {
+        try {
+            return Files.exists(a) && Files.isSameFile(a, b);
+        } catch (final IOException e) {
+            return false;
+        }
+    }
+
+    /** Drops bindings to names the files no longer have. */
+    private static List<PanelState> validBindings(
+            final List<PanelState> panels,
+            final List<ConnectionSpec> c,
+            final List<SessionSpec> s) {
+        final List<String> cn = c.stream().map(ConnectionSpec::name).toList();
+        final List<String> sn = s.stream().map(SessionSpec::name).toList();
+        final List<PanelState> out = new ArrayList<>(panels.size());
+        for (final PanelState p : panels) {
+            out.add(p.withConnection(cn.contains(p.connection()) ? p.connection() : "")
+                    .withSession(sn.contains(p.session()) ? p.session() : ""));
+        }
+        return out;
+    }
+
+    private static String encoded(final String part) {
+        return URLEncoder.encode(part, StandardCharsets.UTF_8);
+    }
+
+    private static boolean samePath(final String a, final String b) {
+        return Path.of(HomeDir.expand(a)).toAbsolutePath().normalize()
+                .equals(Path.of(HomeDir.expand(b)).toAbsolutePath().normalize());
+    }
+
+    /** {@code side} as stored: true for a panel in the right-hand partition, absent for one of the main tabs. */
+    private static Boolean side(final PanelState p) {
+        return p.side() ? Boolean.TRUE : null;
+    }
+
+    /** An exception's message, else its type's name. */
+    private static String reason(final Exception e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
+    private static <T> List<T> orEmpty(final List<T> list) {
+        return list == null ? List.of() : list;
+    }
+
+    private static String nz(final String s, final String fallback) {
+        return s == null ? fallback : s;
+    }
+
+    /** The first listener: keeps a notice until {@link #onNotice}, or hands it on when a reader saw it late. */
+    private void keep(final String text) {
+        synchronized (early) {
+            if (!listening) {
+                early.add(text);
+                return;
+            }
+        }
+        notices.accept(text);
     }
 
     /**
@@ -384,21 +885,14 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     shut.add(new PanelState(id, title, "", ""));
                     adopted.add(name);
                 } catch (final IOException | RuntimeException e) {
-                    LOG.log(System.Logger.Level.WARNING, "cannot read a file of panels/, left alone [file=" + f + ']', e);
+                    LOG.log(System.Logger.Level.WARNING,
+                            "cannot read a file of panels/, left alone [file=" + f + ']', e);
                 }
             }
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot list panels/", e);
         }
         return adopted;
-    }
-
-    private static boolean sameFile(final Path a, final Path b) {
-        try {
-            return Files.exists(a) && Files.isSameFile(a, b);
-        } catch (final IOException e) {
-            return false;
-        }
     }
 
     /**
@@ -412,60 +906,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         }
         final Path f = Path.of(sp.file());
         return (f.isAbsolute() || isClosed) && !Files.exists(f.isAbsolute() ? f : files.dir().resolve(f));
-    }
-
-    /** Drops bindings to names the files no longer have. */
-    private static List<PanelState> validBindings(final List<PanelState> panels, final List<ConnectionSpec> c, final List<SessionSpec> s) {
-        final List<String> cn = c.stream().map(ConnectionSpec::name).toList();
-        final List<String> sn = s.stream().map(SessionSpec::name).toList();
-        final List<PanelState> out = new ArrayList<>(panels.size());
-        for (final PanelState p : panels) {
-            out.add(p.withConnection(cn.contains(p.connection()) ? p.connection() : "")
-                    .withSession(sn.contains(p.session()) ? p.session() : ""));
-        }
-        return out;
-    }
-
-    /**
-     * A session keeps its first panel, in panel order; a later panel bound to it keeps its text and loses the binding,
-     * told in {@code unbound} as "work stays in one; two is detached".
-     */
-    static List<PanelState> oneBindingPerSession(final List<PanelState> panels, final List<String> unbound) {
-        final Map<String, String> first = new HashMap<>();
-        final Map<String, List<String>> detached = new LinkedHashMap<>();
-        final List<PanelState> out = new ArrayList<>(panels.size());
-        for (final PanelState p : panels) {
-            if (p.session().isEmpty() || first.putIfAbsent(p.session(), p.title()) == null) {
-                out.add(p);
-            } else {
-                detached.computeIfAbsent(p.session(), k -> new ArrayList<>()).add(p.title());
-                out.add(p.withSession(""));
-            }
-        }
-        detached.forEach((session, titles) -> unbound.add(session + " stays in " + first.get(session) + "; "
-                + String.join(", ", titles) + (titles.size() == 1 ? " is" : " are") + " detached"));
-        return out;
-    }
-
-    static Loaded defaults() {
-        final ConnectionSpec local = ConnectionSpec.questDbDefaults("local cdb");
-        final PanelState scratch = new PanelState(PanelId.random(), "scratch", local.name(), "");
-        return new Loaded(List.of(scratch), List.of(local), List.of());
-    }
-
-    @Override
-    public void saveConnections(final List<ConnectionSpec> specs) {
-        final List<ConnectionSpec> copy = List.copyOf(specs);
-        if (closed) {
-            return;
-        }
-        try {
-            // a connections.json of a later version is kept as it is, and so are the secret store's items it names
-            // (record 133): nothing is moved, written or deleted there while it is
-            secretsWriter.execute(() -> write(connections, secrets.available() && connections.refused().isEmpty() ? toSecretStore(copy) : copy));
-        } catch (final RejectedExecutionException e) {
-            LOG.log(System.Logger.Level.WARNING, "store closed, connections write dropped");
-        }
     }
 
     /**
@@ -531,116 +971,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return out;
     }
 
-    /**
-     * The account in the secret store of {@code spec}'s password: the connection's name and the target the password was
-     * given for, {@code name user@host:port/database}, each part URL-encoded so no two connections share one. A
-     * connection pointed elsewhere has another account, so the item of its old target, should deleting it fail (a locked
-     * keychain), is never read for the new one (record 20).
-     */
-    static String account(final ConnectionSpec spec) {
-        return encoded(spec.name()) + ' ' + encoded(spec.user()) + '@' + encoded(spec.host()) + ':' + spec.port() + '/'
-                + encoded(spec.database());
-    }
-
-    private static String encoded(final String part) {
-        return URLEncoder.encode(part, StandardCharsets.UTF_8);
-    }
-
-    @Override
-    public void saveSessions(final List<SessionSpec> specs) {
-        submit(() -> write(sessions, List.copyOf(specs)));
-    }
-
-    /**
-     * The folder tabs' folders; without a readable {@code folders.json}, the default: Claude Code's folder {@code
-     * claudeDir} (an unreadable file is moved aside). A list the user emptied stays empty: no folder is a choice.
-     */
-    List<FolderRoot> loadFolders(final Path claudeDir) {
-        final List<FolderRoot> read = folders.read();
-        tellRefused(folders);
-        foldersSeen = Stamp.of(folders.path());
-        foldersDefaulted = read == null;
-        if (read == null) {
-            return FolderRoot.defaults(claudeDir);
-        }
-        return valid(read);
-    }
-
-    /**
-     * The folders at a start on a kit's root. At the first start on a root, when {@code loaded} shows none of the kit's
-     * folders, the kit's go first and are saved; the user's own entries stay. Once per root, so a folder the user takes
-     * out stays out; the folders' window puts them back. With no folders file the default list is not the user's: the
-     * kit's folders replace it, since its one folder is the kit's own root and would otherwise count as the kit already
-     * shown. At every start, a kit folder that still shows where the kit put it last follows the kit and the brain to
-     * where they put it now ({@link #follow}): a brain moved by {@code COMANDO_BRAIN} or the manifest, or another kit,
-     * takes its folders with it (record 80).
-     */
-    List<FolderRoot> withKitFolders(final List<FolderRoot> loaded, final KitRoot root) {
-        final List<FolderRoot> kit = root.folders();
-        final String key = root.dir().toString();
-        final VersionedLines.Read done = kitRootsDone();
-        // a file of a later comando is kept as it is: the kit's folders are not added again behind its back
-        if (!done.refused().isEmpty()) {
-            if (toldRefused.add(kitFolders)) {
-                notices.accept(done.refused());
-            }
-            return loaded;
-        }
-        if (kit.isEmpty()) {
-            return loaded;
-        }
-        final KitPlaces before = KitPlaces.of(done.lines());
-        // with no folders file the user never chose a list: the kit's folders apply even on a root recorded before, so
-        // a home whose root was recorded while the default list hid them gets them
-        final boolean first = foldersDefaulted || !before.roots().contains(key);
-        final List<FolderRoot> placed = first ? KitFolders.atStart(foldersDefaulted ? List.of() : loaded, kit) : loaded;
-        final List<FolderRoot> merged = follow(placed, before.paths(), kit);
-        final KitPlaces now = before.with(key, kit);
-        if (!now.equals(before)) {
-            try {
-                Files.createDirectories(kitFolders.getParent());
-                AtomicFiles.writeString(kitFolders, VersionedLines.text(KIT_FOLDERS, KIT_FOLDERS_VERSION, now.lines()));
-            } catch (final IOException e) {
-                // added again at the next start: the user's list is still kept
-                LOG.log(System.Logger.Level.WARNING, "cannot write [file=" + kitFolders + ']', e);
-            }
-        }
-        if (!placed.equals(loaded)) {
-            LOG.log(System.Logger.Level.INFO, "the folder tabs gain the kit's folders [root=" + key + ", folders="
-                    + KitFolders.missing(loaded, kit).stream().map(FolderRoot::name).toList() + ']');
-        }
-        if (!merged.equals(placed)) {
-            LOG.log(System.Logger.Level.INFO, "the kit's folders follow the kit and the brain [root=" + key + ", folders="
-                    + merged.stream().filter(f -> !placed.contains(f)).map(FolderRoot::name).toList() + ']');
-        }
-        if (!merged.equals(loaded)) {
-            saveFolders(merged);
-        }
-        return merged;
-    }
-
-    /**
-     * {@code have} with each folder that shows where the kit put its folder of that name last ({@code last}, by name)
-     * moved to where the kit puts it now; a folder the user pointed elsewhere, or that the kit no longer has, stays as
-     * it is.
-     */
-    static List<FolderRoot> follow(final List<FolderRoot> have, final Map<String, String> last, final List<FolderRoot> kit) {
-        final Map<String, String> now = new HashMap<>();
-        kit.forEach(k -> now.put(k.name(), k.path()));
-        final List<FolderRoot> out = new ArrayList<>(have.size());
-        for (final FolderRoot f : have) {
-            final String was = last.get(f.name());
-            final String to = now.get(f.name());
-            final boolean moves = was != null && to != null && !samePath(was, to) && samePath(f.path(), was);
-            out.add(moves ? new FolderRoot(f.name(), to, f.index(), f.excludes(), f.icon(), f.deletable(), f.listedIn(), f.group()) : f);
-        }
-        return List.copyOf(out);
-    }
-
-    private static boolean samePath(final String a, final String b) {
-        return Path.of(HomeDir.expand(a)).toAbsolutePath().normalize().equals(Path.of(HomeDir.expand(b)).toAbsolutePath().normalize());
-    }
-
     /** {@code kit-folders}: the kit roots whose folders were added once, and where the kit put each folder last. */
     private VersionedLines.Read kitRootsDone() {
         try {
@@ -648,75 +978,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot read [file=" + kitFolders + ']', e);
             return new VersionedLines.Read(List.of(), "");
-        }
-    }
-
-    /**
-     * {@code kit-folders}' format and version (record 133): a kit root a line, the roots whose folders the folder tabs
-     * gained once; and, since version 2, a line {@code folder<TAB>name<TAB>path} for each folder of the kit comando ran
-     * on last, where the kit put it. A file of version 1 has roots only.
-     */
-    static final String KIT_FOLDERS = "kit-folders";
-    static final int KIT_FOLDERS_VERSION = 2;
-
-    /**
-     * What {@code kit-folders} holds: the roots whose folders were added once, in order, and the path of each folder of
-     * the kit comando ran on last, by name.
-     */
-    record KitPlaces(List<String> roots, Map<String, String> paths) {
-
-        /** The start of a line that records a folder's place. */
-        static final String FOLDER = "folder\t";
-
-        KitPlaces {
-            roots = List.copyOf(roots);
-            paths = Collections.unmodifiableMap(new LinkedHashMap<>(paths));
-        }
-
-        /** The places as {@code kit-folders}' lines give them. */
-        static KitPlaces of(final List<String> lines) {
-            final List<String> roots = new ArrayList<>();
-            final Map<String, String> paths = new LinkedHashMap<>();
-            for (final String l : lines) {
-                if (!l.startsWith(FOLDER)) {
-                    roots.add(l);
-                    continue;
-                }
-                final String[] parts = l.substring(FOLDER.length()).split("\t", 2);
-                if (parts.length == 2) {
-                    paths.put(parts[0], parts[1]);
-                }
-            }
-            return new KitPlaces(roots, paths);
-        }
-
-        /**
-         * These places with {@code root} recorded and the folders' places replaced by {@code kit}'s; a folder whose name
-         * or path holds a tab or a line break is not recorded, and so never follows.
-         */
-        KitPlaces with(final String root, final List<FolderRoot> kit) {
-            final List<String> r = new ArrayList<>(roots);
-            if (!r.contains(root)) {
-                r.add(root);
-            }
-            final Map<String, String> p = new LinkedHashMap<>();
-            for (final FolderRoot k : kit) {
-                if (recordable(k.name()) && recordable(k.path())) {
-                    p.put(k.name(), k.path());
-                }
-            }
-            return new KitPlaces(r, p);
-        }
-
-        private static boolean recordable(final String text) {
-            return text.indexOf('\t') < 0 && text.indexOf('\n') < 0 && text.indexOf('\r') < 0 && text.strip().equals(text);
-        }
-
-        /** The lines of {@code kit-folders}: the roots, then the folders' places. */
-        List<String> lines() {
-            final List<String> out = new ArrayList<>(roots);
-            paths.forEach((name, path) -> out.add(FOLDER + name + '\t' + path));
-            return out;
         }
     }
 
@@ -746,15 +1007,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return List.copyOf(valid);
     }
 
-    @Override
-    public void saveFolders(final List<FolderRoot> specs) {
-        submit(() -> {
-            write(folders, List.copyOf(specs));
-            foldersSeen = Stamp.of(folders.path());
-            createIndexes(specs, indexRoots(KitRoot.current())).forEach(f -> LOG.log(System.Logger.Level.INFO, "created the index [file=" + f + ']'));
-        });
-    }
-
     /**
      * Tells the user of each file kept as it is because a later comando wrote it (record 133), once, as it is read at
      * the start.
@@ -766,60 +1018,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 notices.accept(f.refused());
             }
         }
-    }
-
-    /**
-     * Where saving the folders creates a missing index file: the kit's folder and its brain, which may lie anywhere
-     * (record 80); nowhere without a kit, so a user's own Claude Code folder never gains a {@code CLAUDE.md} that every
-     * session of theirs would then load.
-     */
-    static List<Path> indexRoots(final KitRoot root) {
-        if (root.kit().isEmpty()) {
-            return List.of();
-        }
-        final List<Path> roots = new ArrayList<>(List.of(root.dir()));
-        root.brain().ifPresent(roots::add);
-        return List.copyOf(roots);
-    }
-
-    /** As {@link #createIndexes(List, List)} for the folders inside {@code claudeDir} alone. */
-    static List<Path> createIndexes(final List<FolderRoot> specs, final Path claudeDir) {
-        return createIndexes(specs, List.of(claudeDir));
-    }
-
-    /**
-     * Creates the index file each folder inside one of {@code roots} (the kit's folder, the brain) names but does not
-     * have, when the file's own folder exists: a title and how the file is kept, which {@code /reflect} then fills.
-     * Folders elsewhere and files that exist are left as they are; a file that cannot be written is logged. Answers the
-     * files created.
-     */
-    static List<Path> createIndexes(final List<FolderRoot> specs, final List<Path> roots) {
-        final List<Path> inside = roots.stream().map(r -> r.toAbsolutePath().normalize()).toList();
-        final List<Path> created = new ArrayList<>();
-        for (final FolderRoot f : specs) {
-            final Path dir = Path.of(f.path()).toAbsolutePath().normalize();
-            final Optional<Path> index = f.indexFile().map(i -> i.toAbsolutePath().normalize());
-            if (inside.stream().noneMatch(dir::startsWith) || index.isEmpty() || !index.get().startsWith(dir)
-                    || Files.exists(index.get()) || !Files.isDirectory(index.get().getParent())) {
-                continue;
-            }
-            try {
-                Files.writeString(index.get(), "# " + f.name() + "\n\nThe index of `" + HomeDir.shorten(dir.toString())
-                        + "`: one line per entry, `- [name](path) — what it holds`. `/reflect` keeps it current.\n",
-                        StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
-                created.add(index.get());
-            } catch (final IOException | RuntimeException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot create the index [file=" + index.get() + ']', e);
-            }
-        }
-        return created;
-    }
-
-    /**
-     * Where the folders go when the user changed {@code folders.json}: once a second at most, from the writer thread.
-     */
-    void onFoldersChanged(final Consumer<List<FolderRoot>> listener) {
-        foldersChanged = listener;
     }
 
     /**
@@ -844,152 +1042,12 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         foldersChanged.accept(valid(orEmpty(read)));
     }
 
-    /** A file's size and time of change, to know it changed without reading it. */
-    private record Stamp(long modified, long size) {
-        static Stamp of(final Path file) {
-            try {
-                return new Stamp(Files.getLastModifiedTime(file).toMillis(), Files.size(file));
-            } catch (final IOException e) {
-                return null;
-            }
-        }
-    }
-
-    @Override
-    public void savePanels(final List<PanelState> panels, final List<PanelState> closed) {
-        panelMeta = List.copyOf(panels);
-        closedMeta = List.copyOf(closed);
-        schedulePanels();
-    }
-
-    @Override
-    public String load(final PanelId panel) {
-        return texts.getOrDefault(panel.value(), "");
-    }
-
-    @Override
-    public void changed(final PanelId panel, final String text) {
-        texts.put(panel.value(), text);
-        edits.merge(panel.value(), 1L, Long::sum);
-        dirty.add(panel.value());
-        schedulePanels();
-    }
-
-    /**
-     * The panel closed. A panel of comando's own keeps its text here and its file; the save that follows writes what
-     * changed. A document's last text reaches its file, and comando lets go of it. The reducer forgets a panel before
-     * it drops it from the list, so its title is known.
-     */
-    @Override
-    public void forget(final PanelId panel) {
-        final String id = panel.value();
-        if (!files.document(id)) {
-            schedulePanels();
-            return;
-        }
-        final List<PanelState> meta = panelMeta;
-        final PanelState was = meta.stream().filter(p -> p.id().value().equals(id)).findFirst()
-                .orElse(new PanelState(panel, "panel", "", ""));
-        final List<String> open = meta.stream().map(p -> p.id().value()).toList();
-        submit(() -> {
-            final String text = texts.getOrDefault(id, "");
-            try {
-                if (dirty.remove(id) && (files.file(id).isPresent() || !text.isBlank())) {
-                    try {
-                        files.name(id, was.title(), reserved(open));
-                        files.write(id, text);
-                    } catch (final IOException | RuntimeException e) {
-                        // naming (a rename's move, the folder's listing) or writing failed: the text waits in
-                        // panels.json under the stored name, a document's absolute path, so it comes back on its own
-                        // file, never in panels/
-                        final String name = files.storedName(id).orElse(null);
-                        unsaved.put(id, new StoredPanel(id, was.title(), was.connection(), was.session(), name,
-                                text, null, side(was)));
-                        LOG.log(System.Logger.Level.ERROR, "cannot save the closed panel's file [panel=" + was.title() + ']', e);
-                        notices.accept("Cannot write " + (name == null ? "the file" : name) + " for the closed panel " + was.title() + ": "
-                                + reason(e) + "; comando keeps trying, and the panel comes back at the next start if it still cannot");
-                        return;
-                    }
-                }
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "cannot save the closed panel's file [panel=" + id + ']', e);
-            } finally {
-                failing.remove(id);
-                opening.remove(id);
-                texts.remove(id);
-            }
-        });
-        schedulePanels();
-    }
-
-    /** The panel was removed: its own file is deleted, a document's stays; its text and stamps are dropped. */
-    @Override
-    public void delete(final PanelId panel) {
-        final String id = panel.value();
-        removed.add(id);
-        submit(() -> {
-            dirty.remove(id);
-            edits.remove(id);
-            failing.remove(id);
-            opening.remove(id);
-            unsaved.remove(id);
-            texts.remove(id);
-            try {
-                files.remove(id);
-            } catch (final IOException | RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "cannot delete the removed panel's file [panel=" + id + ']', e);
-                notices.accept("Cannot delete the removed panel's file: " + reason(e));
-            }
-        });
-        schedulePanels();
-    }
-
-    @Override
-    public Optional<Path> file(final PanelId panel) {
-        return files.file(panel.value());
-    }
-
-    @Override
-    public boolean document(final PanelId panel) {
-        return files.document(panel.value());
-    }
-
-    @Override
-    public Optional<Path> folder() {
-        return Optional.of(files.dir());
-    }
-
-    @Override
-    public void onOutsideChange(final Consumer<Outside> listener) {
-        outsideChanges = listener;
-    }
-
-    @Override
-    public void onDeleted(final Consumer<Deleted> listener) {
-        deletions = listener;
-    }
-
     /** Checks open panels' files and {@code folders.json} each second on the writer thread: no check races a write. */
     private void pollFiles() {
         try {
             writer.scheduleWithFixedDelay(this::checkFiles, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
         } catch (final RejectedExecutionException e) {
             LOG.log(System.Logger.Level.WARNING, "store closed, panel files not watched");
-        }
-    }
-
-    /** Runs one check of the open panels' files now, on the writer thread; for tests. */
-    CompletableFuture<Void> checkFilesNow() {
-        return CompletableFuture.runAsync(this::checkFiles, writer);
-    }
-
-    /** One check of the panels' files now, on the writer thread; a closed store has nothing to check. */
-    @Override
-    public CompletableFuture<Void> checkNow() {
-        try {
-            return checkFilesNow();
-        } catch (final RejectedExecutionException _) {
-            return CompletableFuture.completedFuture(null);
         }
     }
 
@@ -1049,97 +1107,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return true;
     }
 
-    /**
-     * Binds a new panel to a file of the folder on the writer thread: the read stays off the EDT, and comes after a
-     * closing panel's last write to the same file, which is queued before it.
-     */
-    @Override
-    public CompletableFuture<Opened> open(final PanelId panel, final Path file) {
-        final CompletableFuture<Opened> done = new CompletableFuture<>();
-        try {
-            writer.execute(() -> {
-                try {
-                    final String name = file.getFileName().toString();
-                    final Set<String> live = new HashSet<>(opening);
-                    panelMeta.forEach(p -> live.add(p.id().value()));
-                    closedMeta.forEach(p -> live.add(p.id().value()));
-                    // checked and bound on the writer thread, so two opens of one file cannot both bind it
-                    for (final String other : live) {
-                        if (files.file(other).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
-                            done.complete(Opened.alreadyOpen(name));
-                            return;
-                        }
-                    }
-                    final String id = panel.value();
-                    final PanelFiles.Result r = files.bind(id, file);
-                    if (r.error().isEmpty()) {
-                        opening.add(id);
-                        texts.put(id, r.text());
-                        // a closed panel's text that never reached this file is newer than the file: the panel takes it
-                        final String stored = files.storedName(id).orElse("");
-                        unsaved.values().stream().filter(u -> stored.equalsIgnoreCase(u.file())).findFirst().ifPresent(u -> {
-                            texts.put(id, u.content());
-                            dirty.add(id);
-                            unsaved.remove(u.id());
-                            schedulePanels();
-                        });
-                    }
-                    done.complete(Opened.refused(r.error()));
-                } catch (final RuntimeException e) {
-                    done.complete(Opened.refused(reason(e)));
-                }
-            });
-        } catch (final RejectedExecutionException e) {
-            done.complete(Opened.refused("comando is closing"));
-        }
-        return done;
-    }
-
-    /**
-     * Writes a file the diff window edited, on the writer thread, so it never races a panel's write of the same file.
-     */
-    @Override
-    public CompletableFuture<String> write(final Path file, final String text) {
-        final CompletableFuture<String> done = new CompletableFuture<>();
-        try {
-            writer.execute(() -> {
-                try {
-                    PanelFiles.replace(file.toAbsolutePath().normalize(), text);
-                    done.complete(null);
-                } catch (final IOException | RuntimeException e) {
-                    LOG.log(System.Logger.Level.ERROR, "cannot write [file=" + file + ']', e);
-                    done.complete(reason(e));
-                }
-            });
-        } catch (final RejectedExecutionException e) {
-            done.complete("comando is closing");
-        }
-        return done;
-    }
-
-    @Override
-    public CompletableFuture<String> saveNow() {
-        final CompletableFuture<String> done = new CompletableFuture<>();
-        if (closed) {
-            done.complete("comando is closing");
-            return done;
-        }
-        try {
-            writer.execute(() -> {
-                try {
-                    persistPanels();
-                    done.complete(null);
-                } catch (final IOException | RuntimeException e) {
-                    LOG.log(System.Logger.Level.ERROR, "cannot save the panels", e);
-                    done.complete(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-                }
-            });
-        } catch (final RejectedExecutionException e) {
-            done.complete("comando is closing");
-        }
-        return done;
-    }
-
     private void schedulePanels() {
         schedulePanels(PANEL_DELAY_MILLIS);
     }
@@ -1159,16 +1126,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         final List<String> all = new ArrayList<>(ids);
         all.addAll(unsaved.keySet());
         return all;
-    }
-
-    /** {@code side} as stored: true for a panel in the right-hand partition, absent for one of the main tabs. */
-    private static Boolean side(final PanelState p) {
-        return p.side() ? Boolean.TRUE : null;
-    }
-
-    /** An exception's message, else its type's name. */
-    private static String reason(final Exception e) {
-        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     private void writePanels() {
@@ -1289,31 +1246,109 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         }
     }
 
-    private static <T> List<T> orEmpty(final List<T> list) {
-        return list == null ? List.of() : list;
+    /**
+     * A panel as stored: its title, bindings and the name of its file; {@code closed} is true for a closed panel of
+     * comando's own, absent for an open one. {@code content} is written only when the panel's file could not be, and
+     * read from a {@code panels.json} written before panels had files; it moves into the file at the next save.
+     * {@code side} is true for a panel in the right-hand partition, absent for one of the main tabs, so a file without
+     * it reads as before (records 133, 141). Null components are left out of the file ({@link JsonFile#BINDER}).
+     */
+    record StoredPanel(
+            String id,
+            String title,
+            String connection,
+            String session,
+            String file,
+            String content,
+            Boolean closed,
+            Boolean side
+    ) {
     }
 
-    private static String nz(final String s, final String fallback) {
-        return s == null ? fallback : s;
-    }
-
-    /** The writer thread ran its last task and ended; for tests. */
-    boolean writerTerminated() {
-        return writer.isTerminated();
-    }
-
-    /** Writes the panels now and stops the writer after the queued writes. Idempotent. */
-    @Override
-    public void close() {
-        if (closed) {
-            return;
+    /** What the store held at start: the open panels, in tab order, and the closed ones. */
+    record Loaded(
+            List<PanelState> panels,
+            List<ConnectionSpec> connections,
+            List<SessionSpec> sessions,
+            List<PanelState> closed) {
+        Loaded(
+                final List<PanelState> panels,
+                final List<ConnectionSpec> connections,
+                final List<SessionSpec> sessions) {
+            this(panels, connections, sessions, List.of());
         }
-        closed = true;
-        writer.execute(this::writePanels);
-        // no connection save is taken from here on; the one queued drains below
-        secretsWriter.shutdown();
-        ExecutorStop.drain("store", Duration.ofSeconds(5), Map.of("store", writer));
-        // one keychain call's bound plus a margin: a connection saved just before quitting still lands
-        ExecutorStop.drain("store", Duration.ofSeconds(Secrets.Keychain.TIMEOUT_SECONDS + 1), Map.of("store-secrets", secretsWriter));
+    }
+
+    /**
+     * What {@code kit-folders} holds: the roots whose folders were added once, in order, and the path of each folder of
+     * the kit comando ran on last, by name.
+     */
+    record KitPlaces(List<String> roots, Map<String, String> paths) {
+
+        /** The start of a line that records a folder's place. */
+        static final String FOLDER = "folder\t";
+
+        KitPlaces {
+            roots = List.copyOf(roots);
+            paths = Collections.unmodifiableMap(new LinkedHashMap<>(paths));
+        }
+
+        /** The places as {@code kit-folders}' lines give them. */
+        static KitPlaces of(final List<String> lines) {
+            final List<String> roots = new ArrayList<>();
+            final Map<String, String> paths = new LinkedHashMap<>();
+            for (final String l : lines) {
+                if (!l.startsWith(FOLDER)) {
+                    roots.add(l);
+                    continue;
+                }
+                final String[] parts = l.substring(FOLDER.length()).split("\t", 2);
+                if (parts.length == 2) {
+                    paths.put(parts[0], parts[1]);
+                }
+            }
+            return new KitPlaces(roots, paths);
+        }
+
+        /**
+         * These places with {@code root} recorded and the folders' places replaced by {@code kit}'s; a folder whose
+         * name or path holds a tab or a line break is not recorded, and so never follows.
+         */
+        KitPlaces with(final String root, final List<FolderRoot> kit) {
+            final List<String> r = new ArrayList<>(roots);
+            if (!r.contains(root)) {
+                r.add(root);
+            }
+            final Map<String, String> p = new LinkedHashMap<>();
+            for (final FolderRoot k : kit) {
+                if (recordable(k.name()) && recordable(k.path())) {
+                    p.put(k.name(), k.path());
+                }
+            }
+            return new KitPlaces(r, p);
+        }
+
+        /** The lines of {@code kit-folders}: the roots, then the folders' places. */
+        List<String> lines() {
+            final List<String> out = new ArrayList<>(roots);
+            paths.forEach((name, path) -> out.add(FOLDER + name + '\t' + path));
+            return out;
+        }
+
+        private static boolean recordable(final String text) {
+            return text.indexOf('\t') < 0 && text.indexOf('\n') < 0 && text.indexOf('\r') < 0
+                    && text.strip().equals(text);
+        }
+    }
+
+    /** A file's size and time of change, to know it changed without reading it. */
+    private record Stamp(long modified, long size) {
+        static Stamp of(final Path file) {
+            try {
+                return new Stamp(Files.getLastModifiedTime(file).toMillis(), Files.size(file));
+            } catch (final IOException e) {
+                return null;
+            }
+        }
     }
 }

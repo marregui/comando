@@ -74,7 +74,8 @@ Start at [docs/README.md](docs/README.md). It is a map with three reading paths.
 ## Built with
 
 Java 25 and Swing, FlatLaf, jsvg, RSyntaxTextArea, JediTerm and pty4j, commonmark-java, the PostgreSQL JDBC driver.
-The database, JSON, diffs, SQL completion and the icons are comando's own code. The build has nine Gradle modules.
+The database, JSON, diffs, SQL completion and the icons are comando's own code. The build has eight Gradle modules; the database, cdb, is a
+library of its own ([marregui/cdb](https://github.com/marregui/cdb)).
 
 ## Licence
 

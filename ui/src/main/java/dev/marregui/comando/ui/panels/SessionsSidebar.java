@@ -109,98 +109,28 @@ import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
  */
 public final class SessionsSidebar {
 
+    public static final int SESSIONS = 0;
+    public static final int KIT = 1;
+    public static final int BRAIN = 2;
+
     /** The icon of a session's Model menu and of its choices, in every menu that offers them. */
     static final String MODEL_ICON = "settings";
     /** The icon of a session's Effort menu and of its choices. */
     static final String EFFORT_ICON = "thinking";
-
-    /** What the sidebar's buttons open. */
-    public interface Dialogs {
-        /** The session dialog, on a new session, a stored one or an unsaved copy of one. */
-        ResourceActions.Editor sessions();
-
-        void importSessions();
-
-        /** Opens a file in a panel, or brings forward the panel that has it. */
-        void openFile(Path file);
-
-        /** The session dialog on a new session named {@code name}: "New session ‹title›…" of a panel without one. */
-        default void newSession(final String name) {
-        }
-
-        /** As {@link #openFile}, showing the file's text to edit rather than rendered. */
-        default void editFile(final Path file) {
-            openFile(file);
-        }
-    }
-
     /**
-     * The card a session row shows in place of a tooltip: the workspace's, the one a tab shows. {@code show} puts it
-     * under {@code row}, a rectangle of {@code over}, or beside the rows with its left edge at {@code beside}, in the
-     * same coordinates; {@code left} says the pointer left the row, so the card closes unless the pointer goes on into
-     * it.
+     * The wait before the card follows the pointer onto another row: long enough for the pointer to cross the next
+     * row's edge on its way into the card shown, which hangs just under its row.
      */
-    public interface Cards {
-        Cards NONE = new Cards() {
-            @Override
-            public void show(final String session, final JComponent over, final Rectangle row) {
-            }
-
-            @Override
-            public void left() {
-            }
-        };
-
-        void show(String session, JComponent over, Rectangle row);
-
-        /** The Linear site ticket ids link to, as the window learnt it; {@link LinearTickets.Site#NONE} until then. */
-        default LinearTickets.Site linearSite() {
-            return LinearTickets.Site.NONE;
-        }
-
-        /** As {@link #show(String, JComponent, Rectangle)}, beside the rows from {@code beside} when there is room. */
-        default void show(final String session, final JComponent over, final Rectangle row, final int beside) {
-            show(session, over, row);
-        }
-
-        /**
-         * A card of facts not this window's own, another instance's or one of its sessions' (record 124): {@code title},
-         * the {@code facts} as label and value, then under {@code heading} the {@code text} when there is any; under
-         * {@code row}, a rectangle of {@code over}, or beside the rows from {@code beside}. Known by {@code key}.
-         */
-        default void showFacts(final String key, final String title, final List<Map.Entry<String, String>> facts, final String heading, final String text, final JComponent over,
-                               final Rectangle row, final int beside) {
-        }
-
-        /** New facts and text for the card {@link #showFacts} shows under {@code key}, while it shows. */
-        default void updateFacts(final String key, final String title, final List<Map.Entry<String, String>> facts, final String heading, final String text) {
-        }
-
-        /** Whether the card {@link #showFacts} showed under {@code key} still shows. */
-        default boolean showing(final String key) {
-            return false;
-        }
-
-        /** The pointer is back on what the card shown hangs under: it stays. */
-        default void stay() {
-        }
-
-        void left();
-
-        /**
-         * {@code r} hears a row's card close: with the point on the screen the pointer left the card for, or null when
-         * it closed otherwise (its ✕, a click on it, the pointer off its row).
-         */
-        default void onClose(final Consumer<Point> r) {
-        }
-    }
-
-    /** The row the pointer is over, drawn with its ⓘ; -1 for none. */
-    private int hoveredSession = -1;
-
-    /** The session row the pointer rests on over its text. */
-    private record Rest(String name) {
-    }
+    static final int FOLLOW_MILLIS = 150;
+    /**
+     * How far the card beside the rows reaches back over them: the widest row's right padding, so the pointer leaving
+     * the card toward the names lands on a row, never on a gap between the two.
+     */
+    static final int OVERLAP = 4;
+    /**
+     * A row's own border, as {@link IconRow} sets it; the renderer puts it back on a row that stops opening a group.
+     */
+    static final Border ROW_BORDER = BorderFactory.createEmptyBorder(3, 4, 3, 4);
 
     /** Panel texts kept nowhere, for a sidebar built without the store. */
     private static final PanelTexts NO_TEXTS = new PanelTexts() {
@@ -218,6 +148,8 @@ public final class SessionsSidebar {
         }
     };
 
+    private static final String SORT_TIP = "Sort: running first, then by name";
+
     private final IntentSink intents;
     private final Dialogs dialogs;
     private final DefaultListModel<SessionState> sessionModel = new DefaultListModel<>();
@@ -228,14 +160,36 @@ public final class SessionsSidebar {
     private final Map<String, SessionRow> rows = new HashMap<>();
     private final JList<SessionState> sessions = EmptyText.over(new SessionList(sessionModel),
             "No sessions yet. Right-click the tab to add one or import stored Claude Code conversations.");
-    public static final int SESSIONS = 0;
-    public static final int KIT = 1;
-    public static final int BRAIN = 2;
-
     private final ResourceActions<SessionState> sessionActions;
     private final PanelsWithoutSession loosePanels;
     /** The panels' texts, which a session's menu has the session rewrite. */
     private final PanelTexts texts;
+    private final Debouncer cardWait = new Debouncer(FOLLOW_MILLIS, this::showCard);
+    private final TabStrip tabs = new TabStrip("Sidebar");
+    /** The Kit and Brain tabs, in that order, from {@link #KIT}; the Kit's holds the kit's jobs. */
+    private final List<FilesTab> folderTabs;
+    private final FilesTab files;
+    private final JPanel rail;
+    private final JPanel root = new JPanel(new BorderLayout());
+    /** The group each session is listed in; held with the rows while the pointer is on the list. */
+    private final Map<String, Attention> groups = new HashMap<>();
+    private final Map<Attention, Border> headed = new EnumMap<>(Attention.class);
+    /**
+     * The working sessions' icon, one for every row, turned while any session works; each turn repaints only the
+     * working rows' icons in view, as the tabs' wheel does: repainting the whole list 12 times a second held the EDT on
+     * the Java2D render lock for up to 7 % of the time while sessions worked.
+     */
+    private final SpinnerIcon spinner = new SpinnerIcon(16);
+    private final ShownTimer spin = SpinnerIcon.timer(sessions, this::spinRows);
+
+    /** Where copied details go; the system clipboard, or a test's list. */
+    Consumer<String> clipboard =
+            text -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
+    /** The time groups are read at; the system's, or a test's. */
+    LongSupplier clock = System::currentTimeMillis;
+
+    /** The row the pointer is over, drawn with its ⓘ; -1 for none. */
+    private int hoveredSession = -1;
     /** The card the session rows show; none until the shell gives the workspace's. */
     private Cards cards = Cards.NONE;
     /** The row the pointer rests on over its text, whose card shows when the timer fires; null when none. */
@@ -247,33 +201,29 @@ public final class SessionsSidebar {
      * that row's card, without a click.
      */
     private boolean following;
-    /**
-     * The wait before the card follows the pointer onto another row: long enough for the pointer to cross the next
-     * row's edge on its way into the card shown, which hangs just under its row.
-     */
-    static final int FOLLOW_MILLIS = 150;
-    /**
-     * How far the card beside the rows reaches back over them: the widest row's right padding, so the pointer leaving
-     * the card toward the names lands on a row, never on a gap between the two.
-     */
-    static final int OVERLAP = 4;
-    private final Debouncer cardWait = new Debouncer(FOLLOW_MILLIS, this::showCard);
-    private final TabStrip tabs = new TabStrip("Sidebar");
     /** Adds the window's own commands to a tab's menu, before Hide the sidebar. */
     private BiConsumer<Integer, JPopupMenu> moreForTab = (tab, menu) -> {
     };
-    /** The Kit and Brain tabs, in that order, from {@link #KIT}; the Kit's holds the kit's jobs. */
-    private final List<FilesTab> folderTabs;
-    private final FilesTab files;
-    private final JPanel rail;
-    private final JPanel root = new JPanel(new BorderLayout());
     private AppState state;
     /** The sessions are listed in their stored order, which a drag sets, rather than running first, then by name. */
     private boolean manualOrder;
-    /** Where copied details go; the system clipboard, or a test's list. */
-    Consumer<String> clipboard = text -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null);
-    /** The time groups are read at; the system's, or a test's. */
-    LongSupplier clock = System::currentTimeMillis;
+    /**
+     * The newest Claude Code version the rows are painted against: worked out once per render, not once per row of each
+     * paint, which the spinner repeats 12 times a second while a session works.
+     */
+    private String paintedNewestCli = "";
+    /** The focus the bands were last put on; null before the first render. */
+    private Focus bandsFocus;
+    /**
+     * Whether the pointer is on the session list: a session that starts or stops keeps its row until the pointer
+     * leaves, so the row under it is still the one it was on and a second click does not land on another session
+     * (record 90).
+     */
+    private boolean pointerOnList;
+    /** The groups of the rows as last listed, top down. */
+    private List<Attention> shownGroups = List.of();
+    /** Shows a session's report: a double click on a To read row asks for it. */
+    private Consumer<String> onReport = _ -> { };
 
     /** {@code toggle} hides or shows the sidebar, as ⌘B does; the owner calls {@link #show}. */
     public SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle) {
@@ -449,6 +399,11 @@ public final class SessionsSidebar {
         root.add(rail, BorderLayout.WEST);
     }
 
+    /** {@code tab} when it is a folder tab (Kit, Brain), else the Kit tab: where a look at the files goes. */
+    public static int folderTab(final int tab) {
+        return tab == BRAIN ? BRAIN : KIT;
+    }
+
     /** The tabs, or the rail while hidden; the owner sizes it to {@link #railWidth} then. */
     public JComponent component() {
         return root;
@@ -548,55 +503,15 @@ public final class SessionsSidebar {
         return files.component();
     }
 
-    /**
-     * What a tab's header offers on a right click: the tab's own actions (a new session, importing
-     * conversations, sorting the sessions while a drag ordered them by hand), then the window's commands for it, with
-     * their keys (a new or reopened panel; the folder tabs' two configuration windows). Hiding the sidebar is ⌘B or ⋯.
-     */
-    JPopupMenu tabMenu(final int tab) {
-        final JPopupMenu menu = new JPopupMenu();
-        switch (tab) {
-            case SESSIONS -> {
-                menu.add(IconMenus.item("New session…", "add", sessionActions::addNew));
-                menu.add(IconMenus.item("Import stored conversations…", "import", dialogs::importSessions));
-                final JMenuItem sorting = IconMenus.item(SORT_TIP, "sort", () -> order(false));
-                sorting.setEnabled(manualOrder); // sorted already: nothing to do until a drag orders them by hand
-                menu.add(sorting);
-            }
-            default -> {
-            }
-        }
-        moreForTab.accept(tab, menu);
-        return menu;
-    }
-
-    /** The panels without a session under the sessions; for tests. */
-    PanelsWithoutSession loosePanels() {
-        return loosePanels;
-    }
-
     /** Puts the keyboard in the filter of the folder tab in front, the Kit tab's when none is. */
     public void focusFilesFilter() {
         folderTabs.get(folderTab(selectedTab()) - KIT).filter().requestFocusInWindow();
-    }
-
-    /** {@code tab} when it is a folder tab (Kit, Brain), else the Kit tab: where a look at the files goes. */
-    public static int folderTab(final int tab) {
-        return tab == BRAIN ? BRAIN : KIT;
     }
 
     /** The width the hidden sidebar takes: the rail's. */
     public int railWidth() {
         return rail.getPreferredSize().width;
     }
-
-    /**
-     * The newest Claude Code version the rows are painted against: worked out once per render, not once per row of each
-     * paint, which the spinner repeats 12 times a second while a session works.
-     */
-    private String paintedNewestCli = "";
-    /** The focus the bands were last put on; null before the first render. */
-    private Focus bandsFocus;
 
     public void render(final AppState s) {
         state = s;
@@ -626,12 +541,6 @@ public final class SessionsSidebar {
         onReport = report;
     }
 
-    private static final String SORT_TIP = "Sort: running first, then by name";
-    /**
-     * A row's own border, as {@link IconRow} sets it; the renderer puts it back on a row that stops opening a group.
-     */
-    static final Border ROW_BORDER = BorderFactory.createEmptyBorder(3, 4, 3, 4);
-
     /** Whether the order a drag set stands, not running first, then by name; the owner keeps it across restarts. */
     public boolean manualOrder() {
         return manualOrder;
@@ -642,56 +551,57 @@ public final class SessionsSidebar {
         order(manual);
     }
 
-    private void order(final boolean manual) {
-        manualOrder = manual;
-        if (state != null) {
-            showSessions(grouped(state));
-        }
+    /** The workspace's card, which the session rows show in place of a tooltip. */
+    public void cards(final Cards c) {
+        cards = c;
+        c.onClose(this::cardClosed);
     }
 
-    /** {@code s}'s sessions as the list shows them, each put in the group it belongs to now. */
-    private List<SessionState> grouped(final AppState s) {
-        final long now = clock.getAsLong();
-        groups.clear();
-        s.sessions().forEach(x -> groups.put(x.name(), Attention.of(s, x, now)));
-        return grouped(ordered(s.sessions(), manualOrder), groups);
+    /** Puts {@code s}'s details on the clipboard: the session's menu's Copy details, and the palette's. */
+    public void copyDetails(final SessionState s) {
+        clipboard.accept(details(s));
+    }
+
+    /** Opens the session dialog on an unsaved copy of {@code s}: the session's menu's Clone…, and the palette's. */
+    public void cloneSession(final SessionState s) {
+        dialogs.sessions().cloneOf(s.name());
+    }
+
+    /** Asks, then removes {@code s} with its own panel: the session's menu's Remove…, and the palette's. */
+    public void removeSession(final SessionState s) {
+        sessionActions.remove(s);
+    }
+
+    /**
+     * What a tab's header offers on a right click: the tab's own actions (a new session, importing
+     * conversations, sorting the sessions while a drag ordered them by hand), then the window's commands for it, with
+     * their keys (a new or reopened panel; the folder tabs' two configuration windows). Hiding the sidebar is ⌘B or ⋯.
+     */
+    JPopupMenu tabMenu(final int tab) {
+        final JPopupMenu menu = new JPopupMenu();
+        switch (tab) {
+            case SESSIONS -> {
+                menu.add(IconMenus.item("New session…", "add", sessionActions::addNew));
+                menu.add(IconMenus.item("Import stored conversations…", "import", dialogs::importSessions));
+                final JMenuItem sorting = IconMenus.item(SORT_TIP, "sort", () -> order(false));
+                sorting.setEnabled(manualOrder); // sorted already: nothing to do until a drag orders them by hand
+                menu.add(sorting);
+            }
+            default -> {
+            }
+        }
+        moreForTab.accept(tab, menu);
+        return menu;
+    }
+
+    /** The panels without a session under the sessions; for tests. */
+    PanelsWithoutSession loosePanels() {
+        return loosePanels;
     }
 
     /** {@code rows} group by group, their order kept within each. */
     static List<SessionState> grouped(final List<SessionState> rows, final Map<String, Attention> groups) {
         return rows.stream().sorted(Comparator.comparing((SessionState x) -> groups.get(x.name()))).toList();
-    }
-
-    /** {@code s}'s sessions in the rows held under the pointer: each in its group as shown, a new one in its own. */
-    private List<SessionState> heldRows(final AppState s) {
-        final long now = clock.getAsLong();
-        groups.keySet().retainAll(s.sessions().stream().map(SessionState::name).toList());
-        s.sessions().forEach(x -> groups.computeIfAbsent(x.name(), _ -> Attention.of(s, x, now)));
-        return held(shownSessions(), s.sessions());
-    }
-
-    /**
-     * Lists {@code rows}. A heading is part of its row's height, which the list measures again only when its model
-     * changes: a heading that moved with no row changing says so.
-     */
-    private void showSessions(final List<SessionState> rows) {
-        sync(sessionModel, rows, sessions);
-        final List<Attention> now = rows.stream().map(this::group).toList();
-        if (!now.equals(shownGroups)) {
-            shownGroups = now;
-            if (!rows.isEmpty()) {
-                sessionModel.set(0, rows.getFirst());
-            }
-        }
-    }
-
-    private Attention group(final SessionState s) {
-        return groups.getOrDefault(s.name(), Attention.IDLE);
-    }
-
-    /** Whether the row at {@code index} is the first of its group, and so holds the group's heading. */
-    private boolean opensGroup(final int index) {
-        return index <= 0 || group(sessionModel.get(index - 1)) != group(sessionModel.get(index));
     }
 
     /** What the list calls {@code group}. */
@@ -702,69 +612,6 @@ public final class SessionsSidebar {
             case TO_READ -> "To read";
             case IDLE -> "Idle";
         };
-    }
-
-    /** The border of the row that opens {@code group}. */
-    private Border headed(final Attention group) {
-        return headed.computeIfAbsent(group, g -> BorderFactory.createCompoundBorder(new GroupHeading(heading(g)),
-                ROW_BORDER));
-    }
-
-    /**
-     * The first row of a group wears its heading as a border above its own: the list keeps one row per session, so its
-     * indexes, the hit tests and the drag know nothing of headings. Painted as the sidebar's other group headers.
-     */
-    static final class GroupHeading extends AbstractBorder {
-        private final JLabel label;
-
-        GroupHeading(final String text) {
-            label = SidebarLook.header(text);
-        }
-
-        @Override
-        public Insets getBorderInsets(final Component c, final Insets insets) {
-            insets.set(label.getPreferredSize().height, 0, 0, 0);
-            return insets;
-        }
-
-        @Override
-        public void paintBorder(
-                final Component c,
-                final Graphics g,
-                final int x,
-                final int y,
-                final int w,
-                final int h
-        ) {
-            final int height = label.getPreferredSize().height;
-            g.setColor(Theme.ground());
-            g.fillRect(x, y, w, height);
-            label.setSize(w, height);
-            final Graphics at = g.create(x, y, w, height);
-            try {
-                label.paint(at);
-            } finally {
-                at.dispose();
-            }
-        }
-    }
-
-    /**
-     * Whether the pointer is on the session list: a session that starts or stops keeps its row until the pointer
-     * leaves, so the row under it is still the one it was on and a second click does not land on another session
-     * (record 90).
-     */
-    private boolean pointerOnList;
-    /** The group each session is listed in; held with the rows while the pointer is on the list. */
-    private final Map<String, Attention> groups = new HashMap<>();
-    /** The groups of the rows as last listed, top down. */
-    private List<Attention> shownGroups = List.of();
-    private final Map<Attention, Border> headed = new EnumMap<>(Attention.class);
-    /** Shows a session's report: a double click on a To read row asks for it. */
-    private Consumer<String> onReport = _ -> { };
-
-    private List<SessionState> shownSessions() {
-        return Collections.list(sessionModel.elements());
     }
 
     /**
@@ -823,46 +670,6 @@ public final class SessionsSidebar {
         intents.dispatch(new Intent.OrderSessions(order));
     }
 
-    /** Whether a row of {@code from}'s group sits beside {@code gap}, a gap not next to {@code from} itself. */
-    private boolean inGroup(final List<SessionState> shown, final int from, final int gap) {
-        final Attention group = group(shown.get(from));
-        return gap > 0 && group(shown.get(gap - 1)) == group || gap < shown.size() && group(shown.get(gap)) == group;
-    }
-
-    /** What a session's copy puts on the clipboard. */
-    private String details(final SessionState s) {
-        return SessionRow.details(s, System.currentTimeMillis(), ZoneId.systemDefault(), newestCli());
-    }
-
-    /** The newest Claude Code version a running session reported; empty before any has. */
-    private String newestCli() {
-        return state == null ? "" : SessionRow.newestCli(state.sessions());
-    }
-
-
-    /** The row control under a mouse event on {@code s}'s cell, if any. */
-    private Optional<SessionRow.Control> control(final SessionState s, final MouseEvent e) {
-        final int i = sessions.locationToIndex(e.getPoint());
-        final Rectangle cell = sessions.getCellBounds(i, i);
-        return layOutRow(s, i).hit(cell, e.getPoint());
-    }
-
-    private SessionRow row(final SessionState s) {
-        return rows.computeIfAbsent(s.name(), name -> {
-            final SessionRow r = new SessionRow();
-            r.working(spinner);
-            return r;
-        });
-    }
-
-    /**
-     * The working sessions' icon, one for every row, turned while any session works; each turn repaints only the
-     * working rows' icons in view, as the tabs' wheel does: repainting the whole list 12 times a second held the EDT on
-     * the Java2D render lock for up to 7 % of the time while sessions worked.
-     */
-    private final SpinnerIcon spinner = new SpinnerIcon(16);
-    private final ShownTimer spin = SpinnerIcon.timer(sessions, this::spinRows);
-
     /** Turns the wheel once; the timer's tick, and for tests. */
     void spinRows() {
         spinner.advance();
@@ -882,32 +689,9 @@ public final class SessionsSidebar {
         }
     }
 
-    /** Turns the working icon while a session works, and stops it when none does. */
-    private void spinWhileWorking() {
-        spin.want(state != null && state.sessions().stream().anyMatch(SessionState::isBusy));
-    }
-
-    /** The row at {@code index}, filled as it was painted, so its controls sit where they were drawn. */
-    private SessionRow layOutRow(final SessionState s, final int index) {
-        return (SessionRow) sessions.getCellRenderer().getListCellRendererComponent(sessions, s, index, sessions.isSelectedIndex(index), false);
-    }
-
     /** Where a row's control is, in the list's coordinates; for tests. */
     Rectangle controlBounds(final int index, final SessionRow.Control control) {
         return layOutRow(sessionModel.get(index), index).bounds(sessions.getCellBounds(index, index), control);
-    }
-
-    /** What a click on a row's control does. */
-    private void act(final SessionState s, final SessionRow.Control control) {
-        switch (control) {
-            case POWER -> intents.dispatch(s.status().isUsable() ? new Intent.StopSession(s.name()) : new Intent.StartSession(s.name()));
-            case INFO -> openCard(new Rest(s.name()));
-        }
-    }
-
-    private static JMenuItem tipped(final JMenuItem i, final String tip) {
-        i.setToolTipText(Plain.text(tip));
-        return i;
     }
 
     /** One item per model, the session's own checked; a choice applies now to a running session and is saved. */
@@ -947,6 +731,114 @@ public final class SessionsSidebar {
                 (s, e) -> new Intent.SetSessionEffort(s.name(), e), intents);
     }
 
+    /**
+     * Where a card beside {@code list}'s rows starts, in its coordinates: after the widest row's icon, name and marks,
+     * reaching {@link #OVERLAP} back over them, and within the rows shown.
+     */
+    int beside(final JList<?> list) {
+        int widest = 0;
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            widest = Math.max(widest, layOutRow(sessionModel.get(i), i).getPreferredSize().width);
+        }
+        // the rows shown; a list laid out in no window shows its whole width
+        final Rectangle shown = list.getVisibleRect();
+        final int right = shown.isEmpty() ? list.getWidth() : shown.x + shown.width;
+        return Math.max(0, Math.min(widest, right) - OVERLAP);
+    }
+
+    /** Shows the card of the row the pointer rests on now, without the wait. */
+    void showCardNow() {
+        cardWait.stop();
+        showCard();
+    }
+
+    /** The name of the session row whose card waits or shows; for tests. */
+    String cardRow() {
+        return cardRow == null ? null : cardRow.name();
+    }
+
+    /** Whether the card follows the pointer onto other rows' names; for tests. */
+    boolean following() {
+        return following;
+    }
+
+    /**
+     * The menu a right click on row {@code index} opens, as Finder's: inside a selection of several sessions the menu
+     * that acts on all of them, the selection kept; elsewhere that row alone is selected and its session's own menu
+     * opens.
+     */
+    JPopupMenu rowMenu(final int index) {
+        final List<SessionState> selected = sessions.getSelectedValuesList();
+        if (selected.size() > 1 && sessions.isSelectedIndex(index)) {
+            return SessionGroupMenu.menu(selected, state, intents);
+        }
+        sessions.setSelectedIndex(index);
+        return sessionMenu(sessionModel.get(index));
+    }
+
+    JPopupMenu sessionMenu(final SessionState s) {
+        final JPopupMenu m = new JPopupMenu();
+        // the session runs its checkpoint: what acts on it waits, but a stop or an interrupt (record 130)
+        final boolean free = !s.isCheckpointing();
+        m.add(IconMenus.item("Open in a panel", "claude",
+                () -> intents.dispatch(new Intent.OpenSession(s.name(), state.focused(), PanelId.random()))));
+        m.addSeparator();
+        if (s.status().isUsable()) {
+            m.add(IconMenus.item("Stop", "stop", () -> intents.dispatch(new Intent.StopSession(s.name()))));
+            if (s.isBusy()) {
+                m.add(IconMenus.item("Interrupt the turn", "interrupt",
+                        () -> intents.dispatch(new Intent.InterruptSession(s.name()))));
+            }
+        } else {
+            m.add(IconMenus.item("Start", "play", () -> intents.dispatch(new Intent.StartSession(s.name()))))
+                    .setEnabled(SessionBar.canStart(s));
+        }
+        if (SessionBar.showsFresh(s)) {
+            m.add(tipped(IconMenus.item("Start a new conversation", "fresh",
+                            () -> intents.dispatch(new Intent.StartFresh(s.name()))),
+                    SessionRow.freshTip(s))).setEnabled(SessionBar.canStartFresh(s));
+        }
+        // the session bar's three buttons, enabled as there
+        if (SessionBar.showsReflect(s)) {
+            final String reflect = s.reflection().due() ? "Reflect, due" : "Reflect";
+            m.add(tipped(IconMenus.item(reflect, SessionBar.reflectIconName(s),
+                    () -> intents.dispatch(SessionBar.reflectIntent(s))), SessionBar.reflectTip(s)))
+                    .setEnabled(SessionBar.canReflect(s));
+        }
+        // a stopped session starts for them, as for a prompt; greyed while it stops or runs its checkpoint
+        m.add(tipped(IconMenus.item("Compact the conversation", "compact",
+                () -> intents.dispatch(SessionBar.compactIntent(s))), SessionRow.COMPACT_TIP))
+                .setEnabled(SessionBar.canCompact(s));
+        m.add(tipped(IconMenus.item("Clear the conversation", "clear-conversation",
+                () -> intents.dispatch(SessionBar.clearIntent(s))), SessionBar.clearTip(s)))
+                .setEnabled(SessionBar.canClear(s));
+        rewriteItem(s).ifPresent(m::add);
+        m.addSeparator();
+        // the menus name what the session runs at, as the row's chips did (record 89)
+        final JMenu models = IconMenus.submenu("Model: " + SessionRow.modelName(s), MODEL_ICON);
+        models.setToolTipText(SessionRow.modelTip(s));
+        modelItems(s).forEach(models::add);
+        models.setEnabled(free);
+        m.add(models);
+        final JMenu efforts = IconMenus.submenu("Effort: " + SessionRow.effortName(s), EFFORT_ICON);
+        efforts.setToolTipText(SessionRow.effortTip(s));
+        effortItems(s).forEach(efforts::add);
+        efforts.setEnabled(free);
+        m.add(efforts);
+        m.addSeparator();
+        m.add(IconMenus.item("Copy details", "copy", () -> copyDetails(s)));
+        m.addSeparator();
+        m.add(IconMenus.item("Edit…", "edit", () -> dialogs.sessions().edit(s.name()))).setEnabled(free);
+        m.add(IconMenus.item("Clone…", "copy", () -> cloneSession(s)));
+        m.add(IconMenus.item("Remove…", "close", () -> removeSession(s))).setEnabled(free);
+        return m;
+    }
+
+    private static JMenuItem tipped(final JMenuItem i, final String tip) {
+        i.setToolTipText(Plain.text(tip));
+        return i;
+    }
+
     private static List<JMenuItem> choices(
             final List<String> values,
             final String icon,
@@ -973,147 +865,222 @@ public final class SessionsSidebar {
     }
 
     /**
-     * The session list: over a control its tip; over a row's text no tooltip, as the row's card follows there once an ⓘ
-     * opened one; a row dragged by its text moves, a line marking where it will land.
+     * Shows {@code items} in {@code list}, its selection kept by name: every selected row still listed stays selected
+     * wherever it moved, and so do the range's anchor and lead, so a render between two clicks that pick rows drops
+     * none and a ⇧-click still extends from where the range started.
      */
-    private final class SessionList extends JList<SessionState> {
-        /** How far the mouse moves with the button down before a press becomes a drag. */
-        private static final int DRAG_SLOP = 5;
-        private int pressed = -1;
-        private Point pressedAt;
-        /** The gap a drag would drop into, -1 while no drag runs. */
-        private int gap = -1;
-        /** A drop just ended: a click the platform sends for the same press and release is not a click on a control. */
-        private boolean dropped;
-
-        SessionList(final DefaultListModel<SessionState> model) {
-            super(model);
-            setToolTipText("");
-        }
-
-        /** As wide as the tab while every name fits; wider than it, the tab scrolls sideways to a long name. */
-        @Override
-        public boolean getScrollableTracksViewportWidth() {
-            return fitsTab(this);
-        }
-
-        @Override
-        protected void processMouseEvent(final MouseEvent e) {
-            if (e.getID() == MouseEvent.MOUSE_CLICKED && dropped) {
-                dropped = false;
-                e.consume();
-                return;
-            }
-            if (e.getID() == MouseEvent.MOUSE_PRESSED) {
-                dropped = false;
-                final SessionState s = at(this, e);
-                // a press that extends the selection picks rows: it never starts a drag
-                final boolean onText = s != null && SwingUtilities.isLeftMouseButton(e) && !e.isPopupTrigger()
-                        && !extendsSelection(e) && control(s, e).isEmpty();
-                pressed = onText ? locationToIndex(e.getPoint()) : -1;
-                pressedAt = e.getPoint();
-                if (e.isPopupTrigger()) {
-                    // the menu decides the selection (rowMenu): the list's own press, a Ctrl-click's on the Mac,
-                    // would select the row alone first
-                    e.consume();
-                }
-            } else if (e.getID() == MouseEvent.MOUSE_RELEASED) {
-                final int from = pressed;
-                final int to = gap;
-                pressed = -1;
-                if (to >= 0) {
-                    endDrag();
-                    dropped = true;
-                    drop(from, to);
+    private static <T> void sync(final DefaultListModel<T> model, final List<T> items, final JList<T> list) {
+        final ListSelectionModel selection = list.getSelectionModel();
+        final Set<String> selected =
+                Set.copyOf(list.getSelectedValuesList().stream().map(SessionsSidebar::name).toList());
+        final String anchor = nameAt(model, selection.getAnchorSelectionIndex());
+        final String lead = nameAt(model, selection.getLeadSelectionIndex());
+        if (model.size() != items.size()) {
+            model.clear();
+            model.addAll(items);
+        } else {
+            for (int i = 0; i < items.size(); i++) {
+                if (!Objects.equals(model.get(i), items.get(i))) {
+                    model.set(i, items.get(i));
                 }
             }
-            // a release reaches the list after a drop too: its press left the selection adjusting
-            super.processMouseEvent(e);
         }
-
-        @Override
-        protected void processMouseMotionEvent(final MouseEvent e) {
-            if (e.getID() == MouseEvent.MOUSE_DRAGGED && pressed >= 0) {
-                if (gap < 0 && e.getPoint().distance(pressedAt) < DRAG_SLOP) {
-                    return;
-                }
-                final int next = gapAt(e.getPoint().y);
-                if (next != gap) {
-                    gap = next;
-                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-                    repaint();
-                }
-                // the list's own drag would move the selection along: the drag is the row's
-                return;
-            }
-            super.processMouseMotionEvent(e);
+        final int[] kept =
+                IntStream.range(0, model.size()).filter(i -> selected.contains(name(model.get(i)))).toArray();
+        if (kept.length == 0) {
+            return;
         }
-
-        /**
-         * Whether a press extends the selection rather than replacing it: ⇧ for a range, ⌘ (Ctrl off the Mac) for one
-         * more row. Any of the three keys counts, so the press needs no toolkit to tell which is the menu shortcut.
-         */
-        private static boolean extendsSelection(final MouseEvent e) {
-            return e.isShiftDown() || e.isMetaDown() || e.isControlDown();
+        if (!Arrays.equals(kept, list.getSelectedIndices())) {
+            list.setSelectedIndices(kept);
         }
-
-        private void endDrag() {
-            gap = -1;
-            setCursor(null);
-            repaint();
+        final int a = indexOf(model, anchor);
+        if (a >= 0 && a != selection.getAnchorSelectionIndex()) {
+            selection.setAnchorSelectionIndex(a);
         }
-
-        /** The gap nearest {@code y}: before the row whose upper half holds it, after the last row below them all. */
-        private int gapAt(final int y) {
-            final int n = getModel().getSize();
-            for (int i = 0; i < n; i++) {
-                final Rectangle r = getCellBounds(i, i);
-                if (y < r.y + r.height / 2) {
-                    return i;
-                }
-            }
-            return n;
-        }
-
-        @Override
-        protected void paintComponent(final Graphics g) {
-            super.paintComponent(g);
-            // the report's bar down the left edge of the selected row (record 98)
-            for (final int i : getSelectedIndices()) {
-                final Rectangle r = getCellBounds(i, i);
-                if (r != null) {
-                    // a heading above the row is not the row
-                    final int heading = layOutRow(sessionModel.get(i),
-                            i).getInsets().top - ROW_BORDER.getBorderInsets(this).top;
-                    SidebarLook.bar(g, new Rectangle(r.x, r.y + heading, r.width, r.height - heading));
-                }
-            }
-            final int n = getModel().getSize();
-            if (gap < 0 || n == 0) {
-                return;
-            }
-            final Rectangle r = getCellBounds(Math.min(gap, n - 1), Math.min(gap, n - 1));
-            final int y = gap < n ? r.y : r.y + r.height;
-            g.setColor(Theme.tint().body);
-            g.fillRect(0, Math.max(0, y - 1), getWidth(), 2);
-        }
-
-        @Override
-        public String getToolTipText(final MouseEvent e) {
-            final int i = locationToIndex(e.getPoint());
-            if (i < 0 || !getCellBounds(i, i).contains(e.getPoint())) {
-                return null;
-            }
-            final SessionState s = getModel().getElementAt(i);
-            // over a control its tip; over the text no tooltip: the row's card follows there
-            return layOutRow(s, i).tip(getCellBounds(i, i), e.getPoint()).map(Plain::text).orElse(null);
+        final int l = indexOf(model, lead);
+        if (l >= 0 && l != selection.getLeadSelectionIndex() && selection instanceof DefaultListSelectionModel d) {
+            // moves the lead alone: setLeadSelectionIndex would select or clear the rows from the anchor to it
+            d.moveLeadSelectionIndex(l);
         }
     }
 
-    /** The workspace's card, which the session rows show in place of a tooltip. */
-    public void cards(final Cards c) {
-        cards = c;
-        c.onClose(this::cardClosed);
+    /** The name of {@code model}'s row at {@code index}; null for none, as an anchor or lead of no selection. */
+    private static <T> String nameAt(final DefaultListModel<T> model, final int index) {
+        return index >= 0 && index < model.size() ? name(model.get(index)) : null;
+    }
+
+    /** The index of {@code model}'s row named {@code name}; -1 for none. */
+    private static <T> int indexOf(final DefaultListModel<T> model, final String name) {
+        for (int i = 0; name != null && i < model.size(); i++) {
+            if (name(model.get(i)).equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String name(final Object o) {
+        return o instanceof SessionState s ? s.name() : String.valueOf(o);
+    }
+
+    /**
+     * The row the pointer is over in {@code list} is now {@code now} (-1 for none), was {@code was}: both rows repaint,
+     * the ⓘ moving from one to the other; returns {@code now}.
+     */
+    private static int hover(final JList<?> list, final int was, final int now) {
+        if (was != now) {
+            for (final int i : new int[] {was, now}) {
+                if (i >= 0 && i < list.getModel().getSize()) {
+                    final Rectangle r = list.getCellBounds(i, i);
+                    if (r != null) {
+                        list.repaint(r);
+                    }
+                }
+            }
+        }
+        return now;
+    }
+
+    private static <T> T at(final JList<T> list, final MouseEvent e) {
+        final int i = list.locationToIndex(e.getPoint());
+        return i >= 0 && list.getCellBounds(i, i).contains(e.getPoint()) ? list.getModel().getElementAt(i) : null;
+    }
+
+    /** Whether {@code list}'s rows, at their widest, fit its tab: it then fills the tab, else it scrolls. */
+    private static boolean fitsTab(final JList<?> list) {
+        return !(list.getParent() instanceof JViewport v) || v.getWidth() >= list.getPreferredSize().width;
+    }
+
+    /** A tab's content, filling it, on the sidebar's ground; a name wider than the tab scrolls into view. */
+    private static JPanel section(final JComponent content) {
+        if (content instanceof JScrollPane sp) {
+            sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+            FocusRing.install(sp);
+            SidebarLook.ground(sp);
+        }
+        final JPanel p = new JPanel(new BorderLayout());
+        SidebarLook.ground(p);
+        p.add(content, BorderLayout.CENTER);
+        return p;
+    }
+
+    /** Selects the first row of {@code list} that {@code which} accepts; with none, no row. */
+    private static <T> void band(final JList<T> list, final Predicate<T> which) {
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            if (which.test(list.getModel().getElementAt(i))) {
+                list.setSelectedIndex(i);
+                return;
+            }
+        }
+        list.clearSelection();
+    }
+
+    private void order(final boolean manual) {
+        manualOrder = manual;
+        if (state != null) {
+            showSessions(grouped(state));
+        }
+    }
+
+    /** {@code s}'s sessions as the list shows them, each put in the group it belongs to now. */
+    private List<SessionState> grouped(final AppState s) {
+        final long now = clock.getAsLong();
+        groups.clear();
+        s.sessions().forEach(x -> groups.put(x.name(), Attention.of(s, x, now)));
+        return grouped(ordered(s.sessions(), manualOrder), groups);
+    }
+
+    /** {@code s}'s sessions in the rows held under the pointer: each in its group as shown, a new one in its own. */
+    private List<SessionState> heldRows(final AppState s) {
+        final long now = clock.getAsLong();
+        groups.keySet().retainAll(s.sessions().stream().map(SessionState::name).toList());
+        s.sessions().forEach(x -> groups.computeIfAbsent(x.name(), _ -> Attention.of(s, x, now)));
+        return held(shownSessions(), s.sessions());
+    }
+
+    /**
+     * Lists {@code rows}. A heading is part of its row's height, which the list measures again only when its model
+     * changes: a heading that moved with no row changing says so.
+     */
+    private void showSessions(final List<SessionState> rows) {
+        sync(sessionModel, rows, sessions);
+        final List<Attention> now = rows.stream().map(this::group).toList();
+        if (!now.equals(shownGroups)) {
+            shownGroups = now;
+            if (!rows.isEmpty()) {
+                sessionModel.set(0, rows.getFirst());
+            }
+        }
+    }
+
+    private Attention group(final SessionState s) {
+        return groups.getOrDefault(s.name(), Attention.IDLE);
+    }
+
+    /** Whether the row at {@code index} is the first of its group, and so holds the group's heading. */
+    private boolean opensGroup(final int index) {
+        return index <= 0 || group(sessionModel.get(index - 1)) != group(sessionModel.get(index));
+    }
+
+    /** The border of the row that opens {@code group}. */
+    private Border headed(final Attention group) {
+        return headed.computeIfAbsent(group, g -> BorderFactory.createCompoundBorder(new GroupHeading(heading(g)),
+                ROW_BORDER));
+    }
+
+    private List<SessionState> shownSessions() {
+        return Collections.list(sessionModel.elements());
+    }
+
+    /** Whether a row of {@code from}'s group sits beside {@code gap}, a gap not next to {@code from} itself. */
+    private boolean inGroup(final List<SessionState> shown, final int from, final int gap) {
+        final Attention group = group(shown.get(from));
+        return gap > 0 && group(shown.get(gap - 1)) == group || gap < shown.size() && group(shown.get(gap)) == group;
+    }
+
+    /** What a session's copy puts on the clipboard. */
+    private String details(final SessionState s) {
+        return SessionRow.details(s, System.currentTimeMillis(), ZoneId.systemDefault(), newestCli());
+    }
+
+    /** The newest Claude Code version a running session reported; empty before any has. */
+    private String newestCli() {
+        return state == null ? "" : SessionRow.newestCli(state.sessions());
+    }
+
+    /** The row control under a mouse event on {@code s}'s cell, if any. */
+    private Optional<SessionRow.Control> control(final SessionState s, final MouseEvent e) {
+        final int i = sessions.locationToIndex(e.getPoint());
+        final Rectangle cell = sessions.getCellBounds(i, i);
+        return layOutRow(s, i).hit(cell, e.getPoint());
+    }
+
+    private SessionRow row(final SessionState s) {
+        return rows.computeIfAbsent(s.name(), name -> {
+            final SessionRow r = new SessionRow();
+            r.working(spinner);
+            return r;
+        });
+    }
+
+    /** Turns the working icon while a session works, and stops it when none does. */
+    private void spinWhileWorking() {
+        spin.want(state != null && state.sessions().stream().anyMatch(SessionState::isBusy));
+    }
+
+    /** The row at {@code index}, filled as it was painted, so its controls sit where they were drawn. */
+    private SessionRow layOutRow(final SessionState s, final int index) {
+        return (SessionRow) sessions.getCellRenderer()
+                .getListCellRendererComponent(sessions, s, index, sessions.isSelectedIndex(index), false);
+    }
+
+    /** What a click on a row's control does. */
+    private void act(final SessionState s, final SessionRow.Control control) {
+        switch (control) {
+            case POWER -> intents.dispatch(
+                    s.status().isUsable() ? new Intent.StopSession(s.name()) : new Intent.StartSession(s.name()));
+            case INFO -> openCard(new Rest(s.name()));
+        }
     }
 
     /** A click on {@code row}'s ⓘ: its card shows now and follows the pointer onto other rows' names until closed. */
@@ -1195,165 +1162,6 @@ public final class SessionsSidebar {
     }
 
     /**
-     * Where a card beside {@code list}'s rows starts, in its coordinates: after the widest row's icon, name and marks,
-     * reaching {@link #OVERLAP} back over them, and within the rows shown.
-     */
-    int beside(final JList<?> list) {
-        int widest = 0;
-        for (int i = 0; i < list.getModel().getSize(); i++) {
-            widest = Math.max(widest, layOutRow(sessionModel.get(i), i).getPreferredSize().width);
-        }
-        // the rows shown; a list laid out in no window shows its whole width
-        final Rectangle shown = list.getVisibleRect();
-        final int right = shown.isEmpty() ? list.getWidth() : shown.x + shown.width;
-        return Math.max(0, Math.min(widest, right) - OVERLAP);
-    }
-
-    /** Shows the card of the row the pointer rests on now, without the wait. */
-    void showCardNow() {
-        cardWait.stop();
-        showCard();
-    }
-
-    /** The name of the session row whose card waits or shows; for tests. */
-    String cardRow() {
-        return cardRow == null ? null : cardRow.name();
-    }
-
-    /** Whether the card follows the pointer onto other rows' names; for tests. */
-    boolean following() {
-        return following;
-    }
-
-    /**
-     * Shows {@code items} in {@code list}, its selection kept by name: every selected row still listed stays selected
-     * wherever it moved, and so do the range's anchor and lead, so a render between two clicks that pick rows drops
-     * none and a ⇧-click still extends from where the range started.
-     */
-    private static <T> void sync(final DefaultListModel<T> model, final List<T> items, final JList<T> list) {
-        final ListSelectionModel selection = list.getSelectionModel();
-        final Set<String> selected =
-                Set.copyOf(list.getSelectedValuesList().stream().map(SessionsSidebar::name).toList());
-        final String anchor = nameAt(model, selection.getAnchorSelectionIndex());
-        final String lead = nameAt(model, selection.getLeadSelectionIndex());
-        if (model.size() != items.size()) {
-            model.clear();
-            model.addAll(items);
-        } else {
-            for (int i = 0; i < items.size(); i++) {
-                if (!Objects.equals(model.get(i), items.get(i))) {
-                    model.set(i, items.get(i));
-                }
-            }
-        }
-        final int[] kept =
-                IntStream.range(0, model.size()).filter(i -> selected.contains(name(model.get(i)))).toArray();
-        if (kept.length == 0) {
-            return;
-        }
-        if (!Arrays.equals(kept, list.getSelectedIndices())) {
-            list.setSelectedIndices(kept);
-        }
-        final int a = indexOf(model, anchor);
-        if (a >= 0 && a != selection.getAnchorSelectionIndex()) {
-            selection.setAnchorSelectionIndex(a);
-        }
-        final int l = indexOf(model, lead);
-        if (l >= 0 && l != selection.getLeadSelectionIndex() && selection instanceof DefaultListSelectionModel d) {
-            // moves the lead alone: setLeadSelectionIndex would select or clear the rows from the anchor to it
-            d.moveLeadSelectionIndex(l);
-        }
-    }
-
-    /** The name of {@code model}'s row at {@code index}; null for none, as an anchor or lead of no selection. */
-    private static <T> String nameAt(final DefaultListModel<T> model, final int index) {
-        return index >= 0 && index < model.size() ? name(model.get(index)) : null;
-    }
-
-    /** The index of {@code model}'s row named {@code name}; -1 for none. */
-    private static <T> int indexOf(final DefaultListModel<T> model, final String name) {
-        for (int i = 0; name != null && i < model.size(); i++) {
-            if (name(model.get(i)).equals(name)) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static String name(final Object o) {
-        return o instanceof SessionState s ? s.name() : String.valueOf(o);
-    }
-
-    /**
-     * The menu a right click on row {@code index} opens, as Finder's: inside a selection of several sessions the menu
-     * that acts on all of them, the selection kept; elsewhere that row alone is selected and its session's own menu
-     * opens.
-     */
-    JPopupMenu rowMenu(final int index) {
-        final List<SessionState> selected = sessions.getSelectedValuesList();
-        if (selected.size() > 1 && sessions.isSelectedIndex(index)) {
-            return SessionGroupMenu.menu(selected, state, intents);
-        }
-        sessions.setSelectedIndex(index);
-        return sessionMenu(sessionModel.get(index));
-    }
-
-    JPopupMenu sessionMenu(final SessionState s) {
-        final JPopupMenu m = new JPopupMenu();
-        // the session runs its checkpoint: what acts on it waits, but a stop or an interrupt (record 130)
-        final boolean free = !s.isCheckpointing();
-        m.add(IconMenus.item("Open in a panel", "claude", () -> intents.dispatch(new Intent.OpenSession(s.name(), state.focused(), PanelId.random()))));
-        m.addSeparator();
-        if (s.status().isUsable()) {
-            m.add(IconMenus.item("Stop", "stop", () -> intents.dispatch(new Intent.StopSession(s.name()))));
-            if (s.isBusy()) {
-                m.add(IconMenus.item("Interrupt the turn", "interrupt", () -> intents.dispatch(new Intent.InterruptSession(s.name()))));
-            }
-        } else {
-            m.add(IconMenus.item("Start", "play", () -> intents.dispatch(new Intent.StartSession(s.name()))))
-                    .setEnabled(SessionBar.canStart(s));
-        }
-        if (SessionBar.showsFresh(s)) {
-            m.add(tipped(IconMenus.item("Start a new conversation", "fresh", () -> intents.dispatch(new Intent.StartFresh(s.name()))),
-                    SessionRow.freshTip(s))).setEnabled(SessionBar.canStartFresh(s));
-        }
-        // the session bar's three buttons, enabled as there
-        if (SessionBar.showsReflect(s)) {
-            final String reflect = s.reflection().due() ? "Reflect, due" : "Reflect";
-            m.add(tipped(IconMenus.item(reflect, SessionBar.reflectIconName(s),
-                    () -> intents.dispatch(SessionBar.reflectIntent(s))), SessionBar.reflectTip(s)))
-                    .setEnabled(SessionBar.canReflect(s));
-        }
-        // a stopped session starts for them, as for a prompt; greyed while it stops or runs its checkpoint
-        m.add(tipped(IconMenus.item("Compact the conversation", "compact",
-                () -> intents.dispatch(SessionBar.compactIntent(s))), SessionRow.COMPACT_TIP))
-                .setEnabled(SessionBar.canCompact(s));
-        m.add(tipped(IconMenus.item("Clear the conversation", "clear-conversation",
-                () -> intents.dispatch(SessionBar.clearIntent(s))), SessionBar.clearTip(s)))
-                .setEnabled(SessionBar.canClear(s));
-        rewriteItem(s).ifPresent(m::add);
-        m.addSeparator();
-        // the menus name what the session runs at, as the row's chips did (record 89)
-        final JMenu models = IconMenus.submenu("Model: " + SessionRow.modelName(s), MODEL_ICON);
-        models.setToolTipText(SessionRow.modelTip(s));
-        modelItems(s).forEach(models::add);
-        models.setEnabled(free);
-        m.add(models);
-        final JMenu efforts = IconMenus.submenu("Effort: " + SessionRow.effortName(s), EFFORT_ICON);
-        efforts.setToolTipText(SessionRow.effortTip(s));
-        effortItems(s).forEach(efforts::add);
-        efforts.setEnabled(free);
-        m.add(efforts);
-        m.addSeparator();
-        m.add(IconMenus.item("Copy details", "copy", () -> copyDetails(s)));
-        m.addSeparator();
-        m.add(IconMenus.item("Edit…", "edit", () -> dialogs.sessions().edit(s.name()))).setEnabled(free);
-        m.add(IconMenus.item("Clone…", "copy", () -> cloneSession(s)));
-        m.add(IconMenus.item("Remove…", "close", () -> removeSession(s))).setEnabled(free);
-        return m;
-    }
-
-    /**
      * Has the running session rewrite its panel's whole text as a professional Markdown document, put in place of the
      * text: the focused panel when it is the session's, else the first of its panels. None for a session without an
      * open panel; disabled while that panel's text is blank or the session runs its checkpoint.
@@ -1363,32 +1171,20 @@ public final class SessionsSidebar {
         if (bound.isEmpty()) {
             return Optional.empty();
         }
-        final PanelState panel = bound.stream().filter(p -> p.id().equals(state.focused())).findFirst().orElse(bound.getFirst());
+        final PanelState panel = bound.stream().filter(p -> p.id().equals(state.focused())).findFirst()
+                .orElse(bound.getFirst());
         final String text = texts.load(panel.id());
-        final JMenuItem i = IconMenus.item(Plain.text("Rewrite " + panel.title() + " as a document"), "markdown", () -> {
+        final JMenuItem i = IconMenus.item(Plain.text("Rewrite " + panel.title() + " as a document"),
+                "markdown", () -> {
             final String now = texts.load(panel.id());
             if (!now.isBlank()) {
-                intents.dispatch(new Intent.RunText(panel.id(), EditorPanel.polishPrompt(panel.title(), now), Target.CLAUDE));
+                intents.dispatch(
+                        new Intent.RunText(panel.id(), EditorPanel.polishPrompt(panel.title(), now), Target.CLAUDE));
             }
         });
         i.setToolTipText(EditorPanel.POLISH_TIP);
         i.setEnabled(!text.isBlank() && !s.isCheckpointing());
         return Optional.of(i);
-    }
-
-    /** Puts {@code s}'s details on the clipboard: the session's menu's Copy details, and the palette's. */
-    public void copyDetails(final SessionState s) {
-        clipboard.accept(details(s));
-    }
-
-    /** Opens the session dialog on an unsaved copy of {@code s}: the session's menu's Clone…, and the palette's. */
-    public void cloneSession(final SessionState s) {
-        dialogs.sessions().cloneOf(s.name());
-    }
-
-    /** Asks, then removes {@code s} with its own panel: the session's menu's Remove…, and the palette's. */
-    public void removeSession(final SessionState s) {
-        sessionActions.remove(s);
     }
 
     /**
@@ -1410,56 +1206,280 @@ public final class SessionsSidebar {
         return state != null && state.focusedPanel().session().equals(s.name());
     }
 
+    /** What the sidebar's buttons open. */
+    public interface Dialogs {
+        /** The session dialog, on a new session, a stored one or an unsaved copy of one. */
+        ResourceActions.Editor sessions();
+
+        void importSessions();
+
+        /** Opens a file in a panel, or brings forward the panel that has it. */
+        void openFile(Path file);
+
+        /** The session dialog on a new session named {@code name}: "New session ‹title›…" of a panel without one. */
+        default void newSession(final String name) {
+        }
+
+        /** As {@link #openFile}, showing the file's text to edit rather than rendered. */
+        default void editFile(final Path file) {
+            openFile(file);
+        }
+    }
+
     /**
-     * The row the pointer is over in {@code list} is now {@code now} (-1 for none), was {@code was}: both rows repaint,
-     * the ⓘ moving from one to the other; returns {@code now}.
+     * The card a session row shows in place of a tooltip: the workspace's, the one a tab shows. {@code show} puts it
+     * under {@code row}, a rectangle of {@code over}, or beside the rows with its left edge at {@code beside}, in the
+     * same coordinates; {@code left} says the pointer left the row, so the card closes unless the pointer goes on into
+     * it.
      */
-    private static int hover(final JList<?> list, final int was, final int now) {
-        if (was != now) {
-            for (final int i : new int[] {was, now}) {
-                if (i >= 0 && i < list.getModel().getSize()) {
-                    final Rectangle r = list.getCellBounds(i, i);
-                    if (r != null) {
-                        list.repaint(r);
-                    }
-                }
+    public interface Cards {
+        Cards NONE = new Cards() {
+            @Override
+            public void show(final String session, final JComponent over, final Rectangle row) {
+            }
+
+            @Override
+            public void left() {
+            }
+        };
+
+        void show(String session, JComponent over, Rectangle row);
+
+        /** The Linear site ticket ids link to, as the window learnt it; {@link LinearTickets.Site#NONE} until then. */
+        default LinearTickets.Site linearSite() {
+            return LinearTickets.Site.NONE;
+        }
+
+        /** As {@link #show(String, JComponent, Rectangle)}, beside the rows from {@code beside} when there is room. */
+        default void show(final String session, final JComponent over, final Rectangle row, final int beside) {
+            show(session, over, row);
+        }
+
+        /**
+         * A card of facts not this window's own, another instance's or one of its sessions' (record 124):
+         * {@code title}, the {@code facts} as label and value, then under {@code heading} the {@code text} when there
+         * is any; under {@code row}, a rectangle of {@code over}, or beside the rows from {@code beside}. Known by
+         * {@code key}.
+         */
+        default void showFacts(
+                final String key,
+                final String title,
+                final List<Map.Entry<String, String>> facts,
+                final String heading,
+                final String text,
+                final JComponent over,
+                final Rectangle row,
+                final int beside) {
+        }
+
+        /** New facts and text for the card {@link #showFacts} shows under {@code key}, while it shows. */
+        default void updateFacts(
+                final String key,
+                final String title,
+                final List<Map.Entry<String, String>> facts,
+                final String heading,
+                final String text) {
+        }
+
+        /** Whether the card {@link #showFacts} showed under {@code key} still shows. */
+        default boolean showing(final String key) {
+            return false;
+        }
+
+        /** The pointer is back on what the card shown hangs under: it stays. */
+        default void stay() {
+        }
+
+        void left();
+
+        /**
+         * {@code r} hears a row's card close: with the point on the screen the pointer left the card for, or null when
+         * it closed otherwise (its ✕, a click on it, the pointer off its row).
+         */
+        default void onClose(final Consumer<Point> r) {
+        }
+    }
+
+    /** The session row the pointer rests on over its text. */
+    private record Rest(String name) {
+    }
+
+    /**
+     * The first row of a group wears its heading as a border above its own: the list keeps one row per session, so its
+     * indexes, the hit tests and the drag know nothing of headings. Painted as the sidebar's other group headers.
+     */
+    static final class GroupHeading extends AbstractBorder {
+        private final JLabel label;
+
+        GroupHeading(final String text) {
+            label = SidebarLook.header(text);
+        }
+
+        @Override
+        public Insets getBorderInsets(final Component c, final Insets insets) {
+            insets.set(label.getPreferredSize().height, 0, 0, 0);
+            return insets;
+        }
+
+        @Override
+        public void paintBorder(
+                final Component c,
+                final Graphics g,
+                final int x,
+                final int y,
+                final int w,
+                final int h
+        ) {
+            final int height = label.getPreferredSize().height;
+            g.setColor(Theme.ground());
+            g.fillRect(x, y, w, height);
+            label.setSize(w, height);
+            final Graphics at = g.create(x, y, w, height);
+            try {
+                label.paint(at);
+            } finally {
+                at.dispose();
             }
         }
-        return now;
     }
 
-    private static <T> T at(final JList<T> list, final MouseEvent e) {
-        final int i = list.locationToIndex(e.getPoint());
-        return i >= 0 && list.getCellBounds(i, i).contains(e.getPoint()) ? list.getModel().getElementAt(i) : null;
-    }
+    /**
+     * The session list: over a control its tip; over a row's text no tooltip, as the row's card follows there once an ⓘ
+     * opened one; a row dragged by its text moves, a line marking where it will land.
+     */
+    private final class SessionList extends JList<SessionState> {
+        /** How far the mouse moves with the button down before a press becomes a drag. */
+        private static final int DRAG_SLOP = 5;
 
-    /** Whether {@code list}'s rows, at their widest, fit its tab: it then fills the tab, else it scrolls. */
-    private static boolean fitsTab(final JList<?> list) {
-        return !(list.getParent() instanceof JViewport v) || v.getWidth() >= list.getPreferredSize().width;
-    }
+        private int pressed = -1;
+        private Point pressedAt;
+        /** The gap a drag would drop into, -1 while no drag runs. */
+        private int gap = -1;
+        /** A drop just ended: a click the platform sends for the same press and release is not a click on a control. */
+        private boolean dropped;
 
-    /** A tab's content, filling it, on the sidebar's ground; a name wider than the tab scrolls into view. */
-    private static JPanel section(final JComponent content) {
-        if (content instanceof JScrollPane sp) {
-            sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-            FocusRing.install(sp);
-            SidebarLook.ground(sp);
+        SessionList(final DefaultListModel<SessionState> model) {
+            super(model);
+            setToolTipText("");
         }
-        final JPanel p = new JPanel(new BorderLayout());
-        SidebarLook.ground(p);
-        p.add(content, BorderLayout.CENTER);
-        return p;
-    }
 
-    /** Selects the first row of {@code list} that {@code which} accepts; with none, no row. */
-    private static <T> void band(final JList<T> list, final Predicate<T> which) {
-        for (int i = 0; i < list.getModel().getSize(); i++) {
-            if (which.test(list.getModel().getElementAt(i))) {
-                list.setSelectedIndex(i);
+        /** As wide as the tab while every name fits; wider than it, the tab scrolls sideways to a long name. */
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return fitsTab(this);
+        }
+
+        @Override
+        public String getToolTipText(final MouseEvent e) {
+            final int i = locationToIndex(e.getPoint());
+            if (i < 0 || !getCellBounds(i, i).contains(e.getPoint())) {
+                return null;
+            }
+            final SessionState s = getModel().getElementAt(i);
+            // over a control its tip; over the text no tooltip: the row's card follows there
+            return layOutRow(s, i).tip(getCellBounds(i, i), e.getPoint()).map(Plain::text).orElse(null);
+        }
+
+        @Override
+        protected void processMouseEvent(final MouseEvent e) {
+            if (e.getID() == MouseEvent.MOUSE_CLICKED && dropped) {
+                dropped = false;
+                e.consume();
                 return;
             }
+            if (e.getID() == MouseEvent.MOUSE_PRESSED) {
+                dropped = false;
+                final SessionState s = at(this, e);
+                // a press that extends the selection picks rows: it never starts a drag
+                final boolean onText = s != null && SwingUtilities.isLeftMouseButton(e) && !e.isPopupTrigger()
+                        && !extendsSelection(e) && control(s, e).isEmpty();
+                pressed = onText ? locationToIndex(e.getPoint()) : -1;
+                pressedAt = e.getPoint();
+                if (e.isPopupTrigger()) {
+                    // the menu decides the selection (rowMenu): the list's own press, a Ctrl-click's on the Mac,
+                    // would select the row alone first
+                    e.consume();
+                }
+            } else if (e.getID() == MouseEvent.MOUSE_RELEASED) {
+                final int from = pressed;
+                final int to = gap;
+                pressed = -1;
+                if (to >= 0) {
+                    endDrag();
+                    dropped = true;
+                    drop(from, to);
+                }
+            }
+            // a release reaches the list after a drop too: its press left the selection adjusting
+            super.processMouseEvent(e);
         }
-        list.clearSelection();
+
+        @Override
+        protected void processMouseMotionEvent(final MouseEvent e) {
+            if (e.getID() == MouseEvent.MOUSE_DRAGGED && pressed >= 0) {
+                if (gap < 0 && e.getPoint().distance(pressedAt) < DRAG_SLOP) {
+                    return;
+                }
+                final int next = gapAt(e.getPoint().y);
+                if (next != gap) {
+                    gap = next;
+                    setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                    repaint();
+                }
+                // the list's own drag would move the selection along: the drag is the row's
+                return;
+            }
+            super.processMouseMotionEvent(e);
+        }
+
+        @Override
+        protected void paintComponent(final Graphics g) {
+            super.paintComponent(g);
+            // the report's bar down the left edge of the selected row (record 98)
+            for (final int i : getSelectedIndices()) {
+                final Rectangle r = getCellBounds(i, i);
+                if (r != null) {
+                    // a heading above the row is not the row
+                    final int heading = layOutRow(sessionModel.get(i),
+                            i).getInsets().top - ROW_BORDER.getBorderInsets(this).top;
+                    SidebarLook.bar(g, new Rectangle(r.x, r.y + heading, r.width, r.height - heading));
+                }
+            }
+            final int n = getModel().getSize();
+            if (gap < 0 || n == 0) {
+                return;
+            }
+            final Rectangle r = getCellBounds(Math.min(gap, n - 1), Math.min(gap, n - 1));
+            final int y = gap < n ? r.y : r.y + r.height;
+            g.setColor(Theme.tint().body);
+            g.fillRect(0, Math.max(0, y - 1), getWidth(), 2);
+        }
+
+        /**
+         * Whether a press extends the selection rather than replacing it: ⇧ for a range, ⌘ (Ctrl off the Mac) for one
+         * more row. Any of the three keys counts, so the press needs no toolkit to tell which is the menu shortcut.
+         */
+        private static boolean extendsSelection(final MouseEvent e) {
+            return e.isShiftDown() || e.isMetaDown() || e.isControlDown();
+        }
+
+        private void endDrag() {
+            gap = -1;
+            setCursor(null);
+            repaint();
+        }
+
+        /** The gap nearest {@code y}: before the row whose upper half holds it, after the last row below them all. */
+        private int gapAt(final int y) {
+            final int n = getModel().getSize();
+            for (int i = 0; i < n; i++) {
+                final Rectangle r = getCellBounds(i, i);
+                if (y < r.y + r.height / 2) {
+                    return i;
+                }
+            }
+            return n;
+        }
     }
 
     /** The focused panel and its session: what the bands stand on. */

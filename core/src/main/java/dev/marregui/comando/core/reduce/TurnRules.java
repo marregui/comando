@@ -32,11 +32,11 @@ import static dev.marregui.comando.core.reduce.Shared.sessionSpecs;
  */
 final class TurnRules {
 
-    private TurnRules() {
-    }
-
     /** The message of a turn the user interrupted, as the stream mapper reports it. */
     static final String INTERRUPTED = "interrupted";
+
+    private TurnRules() {
+    }
 
     /** The user's own prompt from {@code panel}. */
     static Transition runPrompt(final Clock clock, final AppState s, final PanelState panel, final String prompt) {
@@ -223,26 +223,6 @@ final class TurnRules {
                     Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
                     Intent.ClearTranscript _ -> Optional.empty();
         };
-    }
-
-    private static String checkpointRefusal(final String session, final String from) {
-        return (from.isEmpty() ? "" : from + ": ") + "checkpoint not sent to " + session
-                + ": its checkpoint is running, and no checkpoint interrupts or follows another (record 130)";
-    }
-
-    /**
-     * Why a prompt from {@code from} must not start {@code session}, which is not running: only the user or one of its
-     * creators starts a stopped session again (record 44); empty when it may, as for a session closed because comando
-     * quit or whose process ended on its own.
-     */
-    private static Optional<String> startRefusal(final AppState s, final SessionState session, final String from) {
-        if (from.isEmpty() || session.status().isUsable() || !session.stopped()
-                || s.creators(session.name()).contains(from)) {
-            return Optional.empty();
-        }
-        return Optional.of(from + " did not create session " + session.name()
-                + ", which was stopped; only the user or its creator starts it "
-                + "(record 44)");
     }
 
     /**
@@ -566,6 +546,26 @@ final class TurnRules {
 
     static Transition sessionTurnRunning(final Clock clock, final AppState s, final Intent.SessionTurnRunning i) {
         return Transition.of(s.withSession(i.name(), x -> x.isBusy() ? x : x.withTurns(1, clock.millis())));
+    }
+
+    private static String checkpointRefusal(final String session, final String from) {
+        return (from.isEmpty() ? "" : from + ": ") + "checkpoint not sent to " + session
+                + ": its checkpoint is running, and no checkpoint interrupts or follows another (record 130)";
+    }
+
+    /**
+     * Why a prompt from {@code from} must not start {@code session}, which is not running: only the user or one of its
+     * creators starts a stopped session again (record 44); empty when it may, as for a session closed because comando
+     * quit or whose process ended on its own.
+     */
+    private static Optional<String> startRefusal(final AppState s, final SessionState session, final String from) {
+        if (from.isEmpty() || session.status().isUsable() || !session.stopped()
+                || s.creators(session.name()).contains(from)) {
+            return Optional.empty();
+        }
+        return Optional.of(from + " did not create session " + session.name()
+                + ", which was stopped; only the user or its creator starts it "
+                + "(record 44)");
     }
 
     private static Optional<String> providerRefusal(final AppState s, final Intent.PromptSession i) {

@@ -30,9 +30,9 @@ Nothing here listens on the network: every server comando starts binds `127.0.0.
 
 ## 2. Modules
 
-![comando's nine modules and their dependencies: app on top depends on ui, claude, mcp, tools and db; each of those depends on core; db also depends on cdb; core and cdb depend on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
+![comando's eight modules and their dependencies: app on top depends on ui, claude, mcp, tools and db; each of those depends on core; db also depends on the cdb library's jar; core depends on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
 
-The code is nine Gradle modules. An arrow in the picture means "depends on". Arrows only point down, so there are no
+The code is eight Gradle modules. An arrow in the picture means "depends on". Arrows only point down, so there are no
 cycles.
 
 | Module | What it holds | Depends on | Page |
@@ -44,7 +44,7 @@ cycles.
 | `mcp` | the MCP server: the tools Claude calls and approvals | `core` | [mcp](modules/mcp.md) |
 | `tools` | Gradle runs, folder reads, git | `core` | [tools](modules/tools.md) |
 | `ui` | the Swing window: panels, widgets, themes, the terminal | `core`, and the UI libraries | [ui](modules/ui.md) |
-| `app` | the wiring, the store files, the servers comando starts, `main` | every module above except `cdb` and `testkit` | [app](modules/app.md) |
+| `app` | the wiring, the store files, the servers comando starts, `main` | every module above except `testkit`, which only its tests use | [app](modules/app.md) |
 
 Three rules shape this picture.
 

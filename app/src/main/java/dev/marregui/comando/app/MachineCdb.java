@@ -423,6 +423,10 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             return "cdb is up already: " + where(e) + (mine(e) ? "" : ", " + startedBy(e));
         }
         if (!up && !alive) {
+            if (e != null && mine(e)) {
+                // a stop asked of this instance's server that died: the watchdog leaves it down, as after a stop
+                STOPPED.put(folder, e.pid());
+            }
             return "cdb is not running";
         }
         if (!up && !mine(e)) {
@@ -714,6 +718,7 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
         final Entry e = readQuietly();
         final Optional<ProcessHandle> h = e == null ? Optional.empty() : live(e);
         if (want != null && want == h.isPresent()) {
+            alreadyThere(want, e);
             liveEntry();
             return;
         }
@@ -744,6 +749,44 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             doing = "";
         }
         liveEntry();
+    }
+
+    /**
+     * Tells the outcome {@link #want} promised when {@link #flip} finds nothing to change: {@code want}'s check reads a
+     * pid's liveness, {@code flip}'s also asks the token. A stop asked of this instance's server that no longer answers
+     * is still done through the handle that answered last in this JVM, as the watchdog's restart of a hung server is; a
+     * process never seen answering is not signalled, as its pid may name another process. A stop asked holds against
+     * the watchdog either way. Nothing is told when the errand was interrupted, as comando is closing.
+     */
+    private void alreadyThere(final boolean want, final Entry e) {
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+        if (want) {
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up already: " + where(e)
+                    + (mine(e) ? "" : ", " + startedBy(e)), false));
+            return;
+        }
+        if (e == null) {
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is not running", false));
+            return;
+        }
+        STOPPED.put(folder, e.pid());
+        final ProcessHandle last = answered;
+        if (last != null && last.pid() == e.pid() && last.isAlive() && mine(e)) {
+            doing = "stopping";
+            try {
+                stopLocked(e, last);
+            } finally {
+                doing = "";
+            }
+        } else if (ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false)) {
+            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot stop cdb: the process the registry"
+                    + " names does not answer as cdb, so it is left running [pid=" + e.pid() + ", registry=" + registry
+                    + ']', null));
+        } else {
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is not running", false));
+        }
     }
 
     /** Runs {@code start.sh} through {@link Processes} and returns the pid it printed. */

@@ -19,6 +19,10 @@ import dev.marregui.comando.core.model.InstanceName;
 /** Entry point: configuration, logging, one instance per data root, the application, an exit that closes all once. */
 public final class Main {
 
+    /** Held until the process ends; the operating system releases it, also after a crash. */
+    @SuppressWarnings("unused")
+    private static FileLock held;
+
     private Main() {
     }
 
@@ -89,10 +93,6 @@ public final class Main {
     static String lockedMessage(final Path home) {
         return "comando is already running on " + home + ", or still closing; switch to its window, or try again in a few seconds.";
     }
-
-    /** Held until the process ends; the operating system releases it, also after a crash. */
-    @SuppressWarnings("unused")
-    private static FileLock held;
 
     /** Takes the data root's lock file; false when another process holds it. */
     static boolean lock(final Path home) {
