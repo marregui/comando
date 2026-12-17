@@ -93,7 +93,9 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
      * runs in a process group of its own ({@code set -m}), immune to the launcher's hang-up ({@code nohup}), so it
      * outlives the launcher and whoever ran it.
      * <p>
-     * The 1 GiB heap cap gives concurrent sorts headroom after heap exhaustion at 256 MiB.
+     * The 1 GiB heap cap gives concurrent sorts headroom after heap exhaustion at 256 MiB. Native access is granted
+     * because the Hadoop libraries cdb uses for Parquet load native code (cdb 1.3.0); without it the JVM warns at the
+     * first conversion and a later JDK refuses the call.
      * {@code stdout.log}, cdb's only log, is appended to at every start and rotated past 10 MiB.
      */
     static final String SCRIPT = """
@@ -108,7 +110,7 @@ final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, A
             (umask 077 && : >> "%1$s/stdout.log")
             nohup "%4$s/bin/java" -XX:+UseG1GC -XX:ParallelGCThreads=2 -XX:ConcGCThreads=1 \\
               -XX:G1PeriodicGCInterval=10000 -XX:+UseCompactObjectHeaders -Xms16m -Xmx1g \\
-              -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 \\
+              -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 --enable-native-access=ALL-UNNAMED \\
               -cp "%1$s/lib/%5$s" dev.marregui.cdb.CdbServe "%1$s/cdb" %2$d --pg-port %3$d \\
               --bind 127.0.0.1 --auth-dir "%1$s" >> "%1$s/stdout.log" 2>&1 < /dev/null &
             echo $!
