@@ -6,13 +6,13 @@
 
 ## 1. Context
 
-Signing and notarisation need a paid Developer ID. The repository is private and the app is used by its author.
+Signing and notarisation need a paid Developer ID. When this was decided the repository was private and the app was used by its author.
 
 ## 2. Decision
 
 The disk image is unsigned until the repository is public; then Developer ID signing and notarisation.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

@@ -121,51 +121,7 @@ public final class CodexRpc implements AutoCloseable {
      */
     @Override
     public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        // before the input closes: once the server has exited its children are no longer its descendants
-        final List<ProcessHandle> tree = new ArrayList<>();
-        visitDescendants(tree::add);
-        try {
-            stdin.close();
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "closing codex stdin failed [session=" + name + ", cause="
-                    + e.getMessage() + ']', e);
-        }
-        boolean interrupted = false;
-        try {
-            process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-        } catch (final InterruptedException e) {
-            interrupted = true;
-        }
-        for (final ProcessHandle h : tree) {
-            terminate(h);
-        }
-        if (process.isAlive()) {
-            visitDescendants(this::terminate);
-            try {
-                process.destroyForcibly();
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
-            }
-            try {
-                process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-            } catch (final InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        try {
-            errands.close();
-        } finally {
-            try {
-                reportExit(process.isAlive() ? -1 : process.exitValue());
-            } finally {
-                if (interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        }
+        close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MILLIS));
     }
 
     static CodexRpc start(
@@ -191,6 +147,66 @@ public final class CodexRpc implements AutoCloseable {
             throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
         }
         return rpc;
+    }
+
+    /**
+     * As {@link #close()}, the server's exit awaited only until {@code graceDeadlineNanos} (a {@link System#nanoTime}
+     * value), so servers closed together share one grace period. Interrupted, it kills the tree at once and returns
+     * with the interrupt status set.
+     */
+    void close(final long graceDeadlineNanos) {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        // before the input closes: once the server has exited its children are no longer its descendants
+        final List<ProcessHandle> tree = new ArrayList<>();
+        visitDescendants(tree::add);
+        try {
+            stdin.close();
+        } catch (final IOException e) {
+            LOG.log(System.Logger.Level.DEBUG, "closing codex stdin failed [session=" + name + ", cause="
+                    + e.getMessage() + ']', e);
+        }
+        boolean interrupted = false;
+        try {
+            process.waitFor(Math.max(0L, graceDeadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (final InterruptedException e) {
+            interrupted = true;
+        }
+        for (final ProcessHandle h : tree) {
+            terminate(h);
+        }
+        if (process.isAlive()) {
+            visitDescendants(this::terminate);
+            try {
+                process.destroyForcibly();
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
+            }
+            // an interrupted close does not wait for the killed process: the caller asked to return at once
+            if (!interrupted) {
+                try {
+                    process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (final InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) {
+            // the waits below return at once with the status set, instead of each taking its full time
+            Thread.currentThread().interrupt();
+        }
+        try {
+            errands.close();
+        } finally {
+            try {
+                reportExit(process.isAlive() ? -1 : process.exitValue());
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
     }
 
     /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */

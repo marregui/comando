@@ -14,7 +14,7 @@ point.
 The grid and the plot are comando's own: the grid reads the columnar result, the plot reduces each pixel column to its
 minimum and maximum. Libraries serve the editor, diffs, Markdown and the terminal.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

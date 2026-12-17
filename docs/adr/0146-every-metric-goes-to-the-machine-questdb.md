@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-09 | accepted; dual write built; amended by [record 149](0149-questdb-is-the-only-metrics-store.md) and [record 180](0180-cdb-is-the-machine-server.md) | Miguel and Claude |
+| 2026-11-09 | accepted; changed in part by [record 149](0149-questdb-is-the-only-metrics-store.md), [record 180](0180-cdb-is-the-machine-server.md) | Miguel and Claude |
+
+Status history: accepted; dual write built; amended by [record 149](0149-questdb-is-the-only-metrics-store.md) and [record 180](0180-cdb-is-the-machine-server.md).
 
 ## 1. Context
 
@@ -11,7 +13,7 @@ root; the kit's measurements (the agent ledger, the evaluation records, the cue-
 in each kit's brain. Each question about them is a script over text files, each instance keeps its own, and the brain's
 git holds files that only grow. comando already ran QuestDB, embedded in its own JVM and in one data root, started by
 hand. On 2026-11-09 Miguel decided to move every metric into QuestDB: one place, aggregating SQL, no text files to
-process or back up, and QuestDB experience that may carry into the Edge. There are three instances on his machine, each
+process or back up. There are three instances on his machine, each
 with its own data root and kit.
 
 ## 2. Decision
@@ -20,7 +22,7 @@ with its own data root and kit.
 |---|---|---|
 | how many servers | one QuestDB per machine, in `~/.comando-questdb/`, its own process | every instance and kit writes to the same tables; the load stays out of comando's JVM |
 | who starts it | whichever writer finds none up: a comando instance (its metrics sink or the toggle) or the kit (`qdb`); comando writes the launcher `bin/start.sh` and copies the QuestDB jar to `lib/` at each start, the kit runs the launcher | metrics are never lost to a server nobody started |
-| who stops it | the instance or kit that started it, named in the registry `server.json`; it outlives its starter's quit | as the comando Edge ([record 122](0122-instances-name-kit-brain-data-root-edge.md)), without stopping at quit |
+| who stops it | the instance or kit that started it, named in the registry `server.json`; it outlives its starter's quit | as the comando gateway ([record 122](0122-instances-name-kit-brain-data-root-gateway.md)), without stopping at quit |
 | after a stop | the next metric any instance or kit writes starts it again, and that writer is the new owner (Miguel, 2026-11-09) | the server is the metrics' home; a stop is a restart, not an off switch |
 | which server is ours | the registry's pid is alive and `/exec` answers the registry's random token from table `qdb_server` | a QuestDB someone else runs on port 9000 is never taken for ours |
 | two starters at once | one POSIX lock, `start.lock`, taken by Java and Python alike | probed: `FileChannel.lock` and `fcntl.lockf` exclude each other |

@@ -30,6 +30,7 @@ import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.state.SessionSubject;
+import dev.marregui.comando.testkit.Specs;
 import dev.marregui.comando.ui.kit.async.OnEdt;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.icon.Icons;
@@ -182,7 +183,7 @@ class SessionBarTest {
     /// line, and greys out the new-conversation button while it runs.
     @Test
     void whatTheSessionDoesChangesNoControlsPlace() throws Exception {
-        final SessionState idle = SessionState.closed(SessionSpec.imported("work", "/w", "c1").withCheckpoint("/reflect"))
+        final SessionState idle = SessionState.closed(SessionSpec.imported("work", "/w", "c1"))
                 .withStatus(Status.OPEN, "");
         final SessionState busy = idle.withTurns(3, System.currentTimeMillis() - 65_000);
         final PanelState own = new PanelState(A, "work", "", "work");
@@ -238,7 +239,7 @@ class SessionBarTest {
     /// checkpoint is due; a session without a checkpoint command stays muted even when due.
     @Test
     void theContextTurnsPurpleOnceTheCheckpointIsDue() throws Exception {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withUsage(1.0, 700_000, 1_000_000, 1L);
         final PanelState own = new PanelState(A, "work", "", "work");
         final SessionBar[] bar = new SessionBar[1];
@@ -251,7 +252,7 @@ class SessionBarTest {
         assertThat(label(bar[0], "Context").getForeground()).as("as the session's row in the sidebar").isEqualTo(Theme.THINKING);
         assertThat(label(bar[0], "Context").getToolTipText()).endsWith("Reflect beside it is due");
         SwingUtilities.invokeAndWait(() -> bar[0].render(AppState.initial(List.of(own), List.of(),
-                List.of(x.withSpec(x.spec().withCheckpoint("")).withReflection(new Reflection(true, false))))));
+                List.of(x.withSpec(Specs.withCheckpoint(x.spec(), "")).withReflection(new Reflection(true, false))))));
         assertThat(label(bar[0], "Context").getForeground()).as("no checkpoint, nothing due").isEqualTo(Theme.MUTED);
     }
 
@@ -261,7 +262,7 @@ class SessionBarTest {
     @Test
     void reflectCompactAndClearSitBesideTheContextAndSendTheirCommandsAlone() throws Exception {
         final List<Intent> intents = new CopyOnWriteArrayList<>();
-        final SessionState running = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect")).withStatus(Status.OPEN, "");
+        final SessionState running = SessionState.closed(SessionSpec.fresh("work", "/w")).withStatus(Status.OPEN, "");
         final PanelState panel = new PanelState(A, "one", "", "work");
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
@@ -303,8 +304,8 @@ class SessionBarTest {
     /// and its menu icon say so. The bar's enablement is the statics' that the menus and the palette share.
     @Test
     void eachButtonIsEnabledByItsOwnPredicate() throws Exception {
-        final SessionState open = SessionState.closed(SessionSpec.imported("work", "/w", "c1")
-                .withCheckpoint("/reflect")).withStatus(Status.OPEN, "");
+        final SessionState open = SessionState.closed(SessionSpec.imported("work", "/w", "c1"))
+                .withStatus(Status.OPEN, "");
         final SessionState stopped = open.withStatus(Status.CLOSED, "");
         final SessionState stopping = open.withStatus(Status.CLOSING, "");
         final SessionState locked = open.withTurns(1, 1L).withCheckpointTurns(1);
@@ -333,7 +334,7 @@ class SessionBarTest {
         assertThat(SessionBar.reflectTip(due)).startsWith("Reflect, due: ").endsWith("sends /reflect");
         assertThat(SessionBar.reflectIconName(due)).isEqualTo("checkpoint-due");
         assertThat(SessionBar.reflectIconName(open)).isEqualTo("checkpoint");
-        assertThat(SessionBar.showsReflect(open.withSpec(open.spec().withCheckpoint("")))).isFalse();
+        assertThat(SessionBar.showsReflect(open.withSpec(Specs.withCheckpoint(open.spec(), "")))).isFalse();
         assertThat(SessionBar.reflectIntent(open)).isEqualTo(new Intent.SessionCommand("work", "/reflect"));
         assertThat(SessionBar.compactIntent(open)).isEqualTo(new Intent.SessionCommand("work", "/compact"));
         assertThat(SessionBar.clearIntent(open)).isEqualTo(new Intent.SessionCommand("work", "/clear"));
@@ -345,7 +346,7 @@ class SessionBarTest {
     @Test
     @ExtendWith(OnEdt.class)
     void reflectsIconTurnsFromGreyToPurpleAsTheContextFillsTheThreshold() {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "");
         assertThat(SessionBar.reflectShare(x, 40)).as("unknown context").isZero();
         assertThat(SessionBar.reflectShare(x.withUsage(1.0, 200_000, 0, 1L), 40)).as("unknown window").isZero();
@@ -373,7 +374,7 @@ class SessionBarTest {
     @Test
     @ExtendWith(OnEdt.class)
     void reflectBlinksFromTwoPointsBelowTheThresholdUntilTheCommandIsSent() {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withReflection(Reflection.FRESH);
         final SessionState near = x.withUsage(1.0, 380_000, 1_000_000, 1L);
         assertThat(SessionBar.blinks(x.withUsage(1.0, 379_999, 1_000_000, 1L), 40)).as("below 38%").isFalse();
@@ -381,7 +382,8 @@ class SessionBarTest {
         assertThat(SessionBar.blinks(x.withUsage(1.0, 500_000, 1_000_000, 1L)
                 .withReflection(new Reflection(true, false)), 40)).as("past it, due").isTrue();
         assertThat(SessionBar.blinks(near.withReflection(Reflection.checkpointed()), 40)).as("sent").isFalse();
-        assertThat(SessionBar.blinks(near.withSpec(near.spec().withCheckpoint("")), 40)).as("no command").isFalse();
+        assertThat(SessionBar.blinks(near.withSpec(Specs.withCheckpoint(near.spec(), "")), 40)).as("no command")
+                .isFalse();
         assertThat(SessionBar.blinks(x, 40)).as("unknown context").isFalse();
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
@@ -493,20 +495,20 @@ class SessionBarTest {
         assertThat(button(bar[0], "Session").getText()).contains("bold</b>").doesNotStartWith("<html>");
     }
 
-    /// A session writing to `/src/edge` on `eng-1` shows that branch and `edge`, not the branch of its folder.
+    /// A session writing to `/src/app` on `eng-1` shows that branch and `app`, not the branch of its folder.
     @Test
     void theChipNamesTheBranchOfTheSubjectAndItsRepository() {
         final SessionState session = SessionState.closed(SessionSpec.fresh("work", "/w")).withBranch("master")
-                .withSubject(new SessionSubject("/src/edge", "eng-1", "ENG-1", List.of()));
-        assertThat(SessionBar.chipText(session)).isEqualTo("work  ⎇ eng-1 · edge");
+                .withSubject(new SessionSubject("/src/app", "eng-1", "ENG-1", List.of()));
+        assertThat(SessionBar.chipText(session)).isEqualTo("work  ⎇ eng-1 · app");
     }
 
     /// With no branch to read, the repository's name stands alone, with no branch mark.
     @Test
     void aSubjectWithoutABranchShowsItsRepository() {
         final SessionState session = SessionState.closed(SessionSpec.fresh("work", "/w"))
-                .withSubject(new SessionSubject("/src/edge", "", "", List.of()));
-        assertThat(SessionBar.chipText(session)).isEqualTo("work · edge");
+                .withSubject(new SessionSubject("/src/app", "", "", List.of()));
+        assertThat(SessionBar.chipText(session)).isEqualTo("work · app");
     }
 
     /// With no writes the branch of the working folder shows as before, and with none the name alone.
@@ -523,7 +525,7 @@ class SessionBarTest {
     @Test
     @ExtendWith(OnEdt.class)
     void underTheConsoleStyleTheContextIsAGaugeTickedAtTheCheckpoint() {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withUsage(1.0, 500_000, 1_000_000, 1L);
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
@@ -543,7 +545,8 @@ class SessionBarTest {
             bar.render(AppState.initial(List.of(own), List.of(), List.of(x.withReflection(new Reflection(false, true)))));
             assertThat(gauge.fill()).as("not due yet").isSameAs(Theme.tint().body);
             bar.render(AppState.initial(List.of(own), List.of(),
-                    List.of(x.withSpec(x.spec().withCheckpoint("")).withReflection(new Reflection(true, false)))));
+                    List.of(x.withSpec(Specs.withCheckpoint(x.spec(), ""))
+                            .withReflection(new Reflection(true, false)))));
             assertThat(gauge.tick()).as("no checkpoint, no tick").isEqualTo(OptionalInt.empty());
             assertThat(gauge.fill()).as("no checkpoint, nothing due").isSameAs(Theme.tint().body);
         });
@@ -554,7 +557,7 @@ class SessionBarTest {
     @Test
     @ExtendWith(OnEdt.class)
     void underTheConsoleStyleAnUnknownContextStaysALabel() {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "");
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
@@ -571,7 +574,7 @@ class SessionBarTest {
     @Test
     @ExtendWith(OnEdt.class)
     void underAPlainThemeTheContextStaysALabel() {
-        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withUsage(1.0, 500_000, 1_000_000, 1L).withReflection(new Reflection(true, false));
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {

@@ -2,13 +2,13 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-27 | accepted; built in task 258; amended 2026-11-29 (task 281, §4) | Miguel and Claude |
+| 2026-11-27 | accepted; built; amended 2026-11-29 (§4) | Miguel and Claude |
 
 ## 1. Context
 
 Miguel's ChatGPT Pro plan makes OpenAI's Codex a second agent beside Claude Code. A Codex session must feel like a
 Claude session: its own panel, the same transcript blocks, the session list, start and stop, model and effort, prompts
-from other sessions, comando's MCP tools and metrics. Since task 281 it holds a Claude Code session's rights (§4).
+from other sessions, comando's MCP tools and metrics. Since 2026-11-29 it holds a Claude Code session's rights (§4).
 
 ## 2. Decision
 
@@ -69,7 +69,7 @@ from other sessions, comando's MCP tools and metrics. Since task 281 it holds a 
 - Known limits: the turn end reports no queued prompts; an interrupt asked before a turn's id arrives is sent once it
   arrives.
 
-## 4. Amendment: Codex as a peer (2026-11-29, task 281)
+## 4. Amendment: Codex as a peer (2026-11-29)
 
 Miguel: a Codex session is a first-class peer of a Claude Code session, with the same rights, tools, metrics, cdb
 access and checks.
@@ -106,7 +106,7 @@ access and checks.
 
 Thread start, resume and fork read the kit's skill frontmatter into the developer instructions alongside the existing
 skills root. The instructions tell the model to read matching skills in full before acting, and to use medium for
-sub-agents except Edge security and concurrency review lenses at xhigh. The `deep` skill uses a run token on the
+sub-agents except security and concurrency review lenses at xhigh. The `deep` skill uses a run token on the
 adapter's shared loopback listener to request high effort through `turn/settings/update`. Before starting a turn,
 comando sends a developer message with the starting effort and the live command when promotion is needed. That
 message supersedes earlier promotion instructions on resume. A turn that starts at high effort or higher proceeds

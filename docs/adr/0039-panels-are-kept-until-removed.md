@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; amended by [record 88](0088-a-session-and-its-panel-share-a-name.md) and [record 91](0091-the-panels-tab-folds-into-the-sessions-tab.md) | Miguel and Claude |
+| 2026-10-15 | accepted; changed in part by [record 88](0088-a-session-and-its-panel-share-a-name.md), [record 91](0091-the-panels-tab-folds-into-the-sessions-tab.md) | Miguel and Claude |
+
+Status history: accepted; amended by [record 88](0088-a-session-and-its-panel-share-a-name.md) and [record 91](0091-the-panels-tab-folds-into-the-sessions-tab.md).
 
 ## 1. Context
 

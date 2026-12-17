@@ -32,7 +32,8 @@ class ImportSessionsDialogTest {
     /// which is no valid path, fall back to `session`.
     @Test
     void anUntitledConversationIsNamedAfterItsFolderOrSession() {
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/edge", "", "", "", 0L, 0L))).isEqualTo("edge 1a2b3c4d");
+        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/app", "", "", "", 0L, 0L)))
+                .isEqualTo("app 1a2b3c4d");
         assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
         assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
         assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/a\0b", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
@@ -41,9 +42,11 @@ class ImportSessionsDialogTest {
     /// A titled conversation is named by its title, stripped, and a title over 48 characters is cut to 48.
     @Test
     void aTitledConversationIsNamedByItsTitleCutAt48() {
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/edge", "", "  Fix the lane  ", "", 0L, 0L)))
+        assertThat(ImportSessionsDialog.nameFor(
+                new StoredConversation("1a2b3c4d5e", "/w/app", "", "  Fix the lane  ", "", 0L, 0L)))
                 .isEqualTo("Fix the lane");
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/edge", "", "x".repeat(60), "", 0L, 0L)))
+        assertThat(ImportSessionsDialog.nameFor(
+                new StoredConversation("1a2b3c4d5e", "/w/app", "", "x".repeat(60), "", 0L, 0L)))
                 .isEqualTo("x".repeat(48));
     }
 }

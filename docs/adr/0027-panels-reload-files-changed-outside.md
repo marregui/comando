@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | accepted; its "file deleted outside" row replaced for documents by [record 34](0034-a-deleted-document-closes-its-panel.md), and for panels without a session by [record 39](0039-panels-are-kept-until-removed.md) and [record 88](0088-a-session-and-its-panel-share-a-name.md) | Miguel and Claude |
+| 2026-10-14 | accepted; changed in part by [record 34](0034-a-deleted-document-closes-its-panel.md), [record 39](0039-panels-are-kept-until-removed.md), [record 88](0088-a-session-and-its-panel-share-a-name.md) | Miguel and Claude |
+
+Status history: accepted; its "file deleted outside" row replaced for documents by [record 34](0034-a-deleted-document-closes-its-panel.md), and for panels without a session by [record 39](0039-panels-are-kept-until-removed.md) and [record 88](0088-a-session-and-its-panel-share-a-name.md).
 
 ## 1. Context
 

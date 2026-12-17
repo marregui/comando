@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; amended by [record 121](0121-an-agent-has-every-action-the-user-has.md), 2026-11-01 and 2026-12-03 (see Amendments) | Miguel and Claude |
+| 2026-10-15 | accepted; amended (see Amendments); changed in part by [record 121](0121-an-agent-has-every-action-the-user-has.md) | Miguel and Claude |
+
+Status history: accepted; amended by [record 121](0121-an-agent-has-every-action-the-user-has.md), 2026-11-01 and 2026-12-03 (see Amendments).
 
 ## 1. Context
 

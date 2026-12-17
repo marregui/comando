@@ -114,7 +114,7 @@ final class JsonSamples {
 
     /// Two sessions, every field set on the first, the second fresh, with non-ASCII text in its name.
     static List<SessionSpec> sessions() {
-        return List.of(new SessionSpec("eden", "/Users/me/edge", "opus", "xhigh", 12.5, "0e952c0a-3aa6-4026",
+        return List.of(new SessionSpec("eden", "/Users/me/app", "opus", "xhigh", 12.5, "0e952c0a-3aa6-4026",
                         StartMode.RESUME, "/reflect", "the summary\nof two lines", "lead", "family",
                         1_763_100_000_000L),
                 SessionSpec.fresh("Ünïcode ✓ 😀", "/tmp/a b"));

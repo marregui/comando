@@ -731,15 +731,16 @@ class McpServerTest {
         assertThat(sink.of(Intent.SessionLayout.class)).isEmpty();
     }
 
-    /// A request for the retired tab is refused. The view's id selects it even if another view has that title.
+    /// A tab name that is neither a fixed tab nor a view is refused. The view's id selects it even if another view has
+    /// that title.
     @Test
-    void aRetiredTabNameDoesNotSelectAView() throws Exception {
+    void anUnknownTabNameIsRefusedAndAViewIdWinsOverATitle() throws Exception {
         final ViewSpec.Table table = new ViewSpec.Table(List.of("a"), List.of(List.of("1")));
         final ViewState numericTitle = new ViewState(1L, "2", table, Placement.LOWER, false, "work", 1L);
-        final ViewState view = new ViewState(2L, "frontear", table, Placement.LOWER, false, "work", 2L);
+        final ViewState view = new ViewState(2L, "notes", table, Placement.LOWER, false, "work", 2L);
         state.set(state.get().withViews(List.of(numericTitle, view)));
 
-        assertThat(tool("ui_set_layout", "{\"lower_tab\":\"frontear\"}").path("isError").asBoolean()).isTrue();
+        assertThat(tool("ui_set_layout", "{\"lower_tab\":\"no-such-tab\"}").path("isError").asBoolean()).isTrue();
         assertThat(sink.of(Intent.SessionLayout.class)).isEmpty();
 
         assertThat(tool("ui_set_layout", "{\"lower_tab\":\"2\"}").path("isError").asBoolean()).isFalse();

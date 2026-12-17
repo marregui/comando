@@ -112,10 +112,10 @@ class LowerPanelApprovalsTest {
 
     /** Two sessions working: `work` on its checkpoint when {@code checkpointing}; the focused panel is `work`'s own. */
     private static AppState state(final boolean checkpointing) {
-        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L);
         final SessionState work = checkpointing ? busy.withCheckpointTurns(1) : busy;
-        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o").withCheckpoint("/reflect"))
+        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L);
         final List<PanelState> panels = List.of(new PanelState(OWN, "work", "", "work"), new PanelState(OTHER, "other", "", "other"));
         return AppState.initial(panels, List.of(), List.of(work, other)).withFocused(OWN);

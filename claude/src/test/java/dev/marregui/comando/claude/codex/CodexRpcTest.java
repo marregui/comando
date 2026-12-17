@@ -11,6 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.ObjectNode;
+import dev.marregui.comando.core.loop.Errands;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -140,6 +142,37 @@ class CodexRpcTest {
         assertThat(rpc.isAlive()).isFalse();
         assertThat(rpc.notify("initialized", null)).isFalse();
         assertThat(listener.calls).containsExactly("exited 0 ");
+    }
+
+    /// An interrupted close cuts its grace period short: it kills the server at once and returns with the interrupt
+    /// status set, though a child that escaped the kill still holds the server's output.
+    @Test
+    void anInterruptedCloseReturnsAtOnce() throws Exception {
+        final CodexRpc rpc = start("escaped");
+        get(rpc.request("initialize", Json.object()));
+        final long pid = rpc.pid();
+        final AtomicBoolean stillInterrupted = new AtomicBoolean();
+        final long tookMillis;
+        try (final Errands closing = new Errands("test-rpc-close")) {
+            // a grace period past the test's wait: only the interrupt ends it
+            final long graceDeadlineNanos = System.nanoTime() + WAIT.toNanos();
+            final Thread closer = closing.start("test-rpc-close-s", () -> {
+                rpc.close(graceDeadlineNanos);
+                stillInterrupted.set(Thread.currentThread().isInterrupted());
+            });
+            // the server execs its last sleep only once the child that holds its output has left its tree
+            Awaitility.await().atMost(WAIT).until(() -> closer.getState() == Thread.State.TIMED_WAITING
+                    && ProcessHandle.of(pid).flatMap(h -> h.info().command()).orElse("").endsWith("sleep"));
+            final long interruptedNanos = System.nanoTime();
+            closer.interrupt();
+            closer.join(WAIT);
+            tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - interruptedNanos);
+            assertThat(closer.isAlive()).isFalse();
+        }
+
+        assertThat(tookMillis).isLessThan(CodexRpc.CLOSE_WAIT_MILLIS / 2);
+        assertThat(stillInterrupted).isTrue();
+        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
     /// Both failed walks still allow forced termination of a reader holding an outstanding history request.

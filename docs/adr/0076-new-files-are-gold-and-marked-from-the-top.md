@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-20 | accepted; the repository row's mark amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md); its gold replaced by [record 83](0083-one-gold-chosen-beside-clear.md) | Miguel and Claude |
+| 2026-10-20 | accepted; changed in part by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md), [record 83](0083-one-gold-chosen-beside-clear.md) | Miguel and Claude |
+
+Status history: accepted; the repository row's mark amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md); its gold replaced by [record 83](0083-one-gold-chosen-beside-clear.md).
 
 ## 1. Context
 

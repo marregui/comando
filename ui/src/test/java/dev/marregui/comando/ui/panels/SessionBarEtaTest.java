@@ -284,7 +284,7 @@ class SessionBarEtaTest {
     }
 
     private static SessionState busy(final SessionEta e) {
-        return SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        return SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L).withEta(e);
     }
 

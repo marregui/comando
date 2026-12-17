@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-31 | accepted; built; amended by [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the Session tab's veil lifts while a card waits), 2026-11-01 and 2026-11-30 (no checkpoint interrupts or follows another; see Amendments) | Miguel and Claude |
+| 2026-10-31 | accepted; amended (see Amendments); changed in part by [record 131](0131-an-automatic-checkpoint-asks-nothing.md) | Miguel and Claude |
+
+Status history: accepted; built; amended by [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the Session tab's veil lifts while a card waits), 2026-11-01 and 2026-11-30 (no checkpoint interrupts or follows another; see Amendments).
 
 ## 1. Context
 

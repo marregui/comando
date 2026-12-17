@@ -6,7 +6,7 @@
 
 ## 1. Context
 
-Question U5 of the design plan: the official MCP Java SDK or a small JSON-RPC implementation. comando needs four
+An open question of the first design: the official MCP Java SDK or a small JSON-RPC implementation. comando needs four
 methods over HTTP (`initialize`, `ping`, `tools/list`, `tools/call`), bearer tokens and an Origin check.
 
 ## 2. Decision

@@ -194,11 +194,6 @@ public record SessionSpec(
                 carried, createdBy, family, unreadMillis, planMode);
     }
 
-    public SessionSpec withCheckpoint(final String newCheckpoint) {
-        return new SessionSpec(name, workDir, model, effort, budgetUsd, claudeSessionId, startMode, newCheckpoint,
-                carried, createdBy, family, unreadMillis, planMode);
-    }
-
     /** The checkpoint's summary that goes in front of the next prompt; empty once it has gone. */
     public SessionSpec withCarried(final String newCarried) {
         return new SessionSpec(name, workDir, model, effort, budgetUsd, claudeSessionId, startMode, checkpoint,

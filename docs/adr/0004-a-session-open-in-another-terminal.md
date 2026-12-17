@@ -14,7 +14,7 @@ conversation open.
 A conversation imported from Claude Code's files starts the first time with `--resume <id> --fork-session`. From then
 on the session resumes the fork's own id. A session started by comando resumes its own conversation.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

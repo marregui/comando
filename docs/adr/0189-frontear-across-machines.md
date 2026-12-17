@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-21 | accepted; built in task 224; amends [record 186](0186-instances-trust-the-overseer.md) §3 (authority of a remote asker) and [record 187](0187-frontear-lab-node-per-instance.md) §2.1 (links to other machines); the comando integration superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+| 2026-11-21 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built; amends [record 186](0186-instances-trust-the-overseer.md) §3 (authority of a remote asker) and [record 187](0187-frontear-lab-node-per-instance.md) §2.1 (links to other machines); the comando integration superseded by [record 199](0199-comando-instances-run-in-isolation.md).
 
 ## 1. Context
 

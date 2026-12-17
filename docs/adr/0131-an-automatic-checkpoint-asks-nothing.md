@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-01 | accepted; built; amended 2026-11-01 (see Amendments); the Later group, `decision_hold` and the decision tools replaced by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md) | Miguel and Claude |
+| 2026-11-01 | accepted; amended (see Amendments); changed in part by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md) | Miguel and Claude |
+
+Status history: accepted; built; amended 2026-11-01 (see Amendments); the Later group, `decision_hold` and the decision tools replaced by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md).
 
 ## 1. Context
 
@@ -19,7 +21,7 @@ that when he is idle he can check and progress through them.
 
 Two smaller faults came up on the way. The Approvals tab, which sits beside the focused session, shows every session's
 cards with nothing grouping them. And while a session's checkpoint runs, its Session tab is greyed under the lock's veil,
-so the cards shown in it look disabled although they answer (scratchpad task 42).
+so the cards shown in it look disabled although they answer.
 
 ## 2. Decision
 
@@ -32,7 +34,7 @@ so the cards shown in it look disabled although they answer (scratchpad task 42)
 | Settle | sends the decision's session its checkpoint command without `--auto`, from its panel, so it asks; the focused panel's session when the decision's own is gone; refused while the target's checkpoint runs (record 130) | a checkpoint the user starts is where decisions are answered; the session settles each with `decisions_settled` once answered |
 | Dismiss | the decision leaves unasked | a decision that no longer matters needs no session |
 | the live cards | one queue for the window, grouped: the focused session's cards first, under its name; then each other session's, the group holding the oldest card first | the cards that concern the session in front of the user come first, and none is hidden |
-| the veil over the Session tab | lifted while the checkpointing session has a waiting card, back when none waits and the checkpoint still runs; the reducer's refusals are unchanged | a card that answers must look as if it answers (task 42) |
+| the veil over the Session tab | lifted while the checkpointing session has a waiting card, back when none waits and the checkpoint still runs; the reducer's refusals are unchanged | a card that answers must look as if it answers |
 | agents | `decision_hold`, `decisions_settled`, `decision_settle` and `decision_dismiss` are actions (record 121); `ui_get_state` lists `later` with ids | an agent has every action the user has |
 
 ## 3. Consequences

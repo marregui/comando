@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | accepted; the close rule replaced by [record 39](0039-panels-are-kept-until-removed.md), the rule for edits made outside comando by [record 27](0027-panels-reload-files-changed-outside.md), "specs open only from `panels/`" by [record 29](0029-the-scratchpad-is-a-navigator.md) | Miguel and Claude |
+| 2026-10-14 | accepted; changed in part by [record 39](0039-panels-are-kept-until-removed.md), [record 27](0027-panels-reload-files-changed-outside.md), [record 29](0029-the-scratchpad-is-a-navigator.md) | Miguel and Claude |
+
+Status history: accepted; the close rule replaced by [record 39](0039-panels-are-kept-until-removed.md), the rule for edits made outside comando by [record 27](0027-panels-reload-files-changed-outside.md), "specs open only from `panels/`" by [record 29](0029-the-scratchpad-is-a-navigator.md).
 
 ## 1. Context
 

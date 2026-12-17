@@ -3,6 +3,7 @@ package dev.marregui.comando.app;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -212,7 +213,8 @@ class StoreTest {
         Files.writeString(home.resolve("folders.json"), "[{\"name\":\"Scratchpad\",\"path\":\"/s\",\"deletable\":true,\"listedIn\":\"ALPHA.md\"}]");
         try (final Store store = new Store(home)) {
             assertThat(store.loadFolders(CLAUDE_DIR)).as("entries that go to the Trash, with their listing file")
-                    .containsExactly(new FolderRoot("Scratchpad", "/s", "", List.of()).withTrash("ALPHA.md"));
+                    .containsExactly(new FolderRoot("Scratchpad", "/s", "", List.of(), FolderRoot.FOLDER, true,
+                            "ALPHA.md"));
         }
         Files.writeString(home.resolve("folders.json"), "{not json");
         try (final Store store = new Store(home)) {
@@ -900,6 +902,35 @@ class StoreTest {
         }
         try (final Store store = new Store(data)) {
             assertThat(store.loadFolders(kit)).extracting(FolderRoot::path).as("saved").containsExactly(b.resolve("MEMORY").toString());
+        }
+    }
+
+    /// A folders file that cannot be read at a start is not saved over, and the kit's folders are not recorded as
+    /// shown: the next start, with the file readable, adds them to the user's list.
+    @Test
+    void aFoldersFileUnreadableAtTheFirstStartGetsTheKitsFoldersAtTheNext() throws Exception {
+        final Path kit = Files.createDirectories(home.resolve("comando-kit"));
+        final Path brain = Files.createDirectories(home.resolve("brain/MEMORY")).getParent();
+        final KitRoot.Manifest manifest = new KitRoot.Manifest("k", brain.toString(),
+                List.of(new FolderRoot("Memory", "MEMORY", "", List.of(), "memory")),
+                List.of(), List.of(), List.of(), List.of(), Set.of("Memory"));
+        final KitRoot root = new KitRoot(kit, Optional.of(manifest), home.resolve(".claude"), "", "");
+        final Path data = Files.createDirectories(home.resolve("data"));
+        final Path notes = Files.createDirectories(home.resolve("notes"));
+        try (final Store store = new Store(data)) {
+            store.saveFolders(List.of(new FolderRoot("Notes", notes.toString(), "", List.of())));
+        }
+        final Path file = data.resolve("folders.json");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+        try (final Store store = new Store(data)) {
+            store.withKitFolders(store.loadFolders(kit), root);
+        } finally {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        }
+        try (final Store store = new Store(data)) {
+            assertThat(store.withKitFolders(store.loadFolders(kit), root)).extracting(FolderRoot::path)
+                    .as("the user's folder kept, the kit's added")
+                    .contains(notes.toString(), brain.resolve("MEMORY").toString());
         }
     }
 

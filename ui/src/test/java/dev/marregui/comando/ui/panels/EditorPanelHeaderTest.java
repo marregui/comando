@@ -78,7 +78,7 @@ class EditorPanelHeaderTest {
     /// connection toggle, whose tooltip says how to bind one when unbound, and shows no "no connection" word chip.
     @Test
     void theHeaderHoldsTheConnectionAndTheControlsAndTheSessionBarTheSession() throws Exception {
-        final SessionState running = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect")).withStatus(Status.OPEN, "");
+        final SessionState running = SessionState.closed(SessionSpec.fresh("work", "/w")).withStatus(Status.OPEN, "");
         final PanelState panel = new PanelState(A, "one", "", "work");
         final EditorPanel[] p = new EditorPanel[1];
         SwingUtilities.invokeAndWait(() -> {

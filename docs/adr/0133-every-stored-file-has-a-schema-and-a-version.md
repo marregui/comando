@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-01 | accepted; built; the row `decisions.json` removed by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md) | Miguel and Claude |
+| 2026-11-01 | accepted; changed in part by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md), [record 185](0185-frontear-is-the-only-octopus-network.md), [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+
+Status history: accepted; built; the row `decisions.json` removed by [record 150](0150-a-card-only-when-a-session-cannot-go-on.md); superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); the rows of the network between instances removed in #18 (2026-12-09, [record 199](0199-comando-instances-run-in-isolation.md)).
 
 ## 1. Context
 
@@ -43,13 +45,13 @@ when one is wrong comando says what is wrong and helps back to a good state, nev
 | `kit-folders` | data root | comando | 2 | `# comando kit-folders, version 2`, then one kit root a line, the roots whose folders the Files tab gained once, and a line `folder<TAB>name<TAB>path` for each folder of the kit comando ran on last, where the kit put it; a version 1 file reads as roots only |
 | `opened-files` | data root | comando | 1 | `# comando opened-files, version 1`, then one absolute path a line, oldest first |
 | `delivered/<session>` | data root | comando | 1 | `# comando delivered, version 1`, then `began<TAB><millis>`, when the file was made, then a line `<sentMillis><TAB><sha256>` per prompt comando delivered to the session from another session or instance, oldest first, at most 1,000: when it was sent, epoch milliseconds, and the SHA-256 in hex of its text stripped; the session's name URL-encoded as the file's. A stored prompt is delivered when one of them holds its text and was sent from 5 s after to a day before its line; a session without a file, and a stored prompt from before the file began, read the prompt's header as its sender |
-| `instances-seen.json` | data root | comando | 1 | `{"version", "instances": [{slug, name, version, role, kit, started, lastSeen}]}` |
+| `instances-seen.json` (no longer read or written, #18) | data root | comando | 1 | `{"version", "instances": [{slug, name, version, role, kit, started, lastSeen}]}` |
 | `instance.json` | data root | the kit's instance tool, and comando for `role` | 1 | `{"version", "name", "role"}`; comando writes the role into it only while it is version 1 or has none, and reads the name and role as given |
-| `agents.json` | data root | the user; comando writes `peers.deny` from the Instances tab | 1 | `{"version", "grants": {"<caller>": ["destructive"]}, "peers": {"deny": ["<instance>"]}}`; a later version grants nothing and refuses every peer, and is not written |
-| `~/.comando-edge.json` | home folder | the comando that started the Edge | 1 | `{"version", "pid", "owner", "name", "ports": {mqtt, websocket, api, jmx}, "started"}`; read by every instance on the machine |
+| `agents.json` | data root | the user | 1 | `{"version", "grants": {"<caller>": ["destructive"]}}`; a later version grants nothing and is not written; `peers.deny`, which the Instances tab wrote, is no longer read since #18 |
+| the gateway's registry (no longer read or written, #18) | home folder | the comando that started the gateway | 1 | `{"version", "pid", "owner", "name", "ports": {mqtt, websocket, api, jmx}, "started"}`; read by every instance on the machine |
 | `intents-*.jsonl` | log folder, with `-Dcomando.recordIntents=true` | comando | 1 | a first line `{"at", "type": "@state", "version", "checkpointThreshold", "state"}`, then one intent a line, a threshold change as `{"type": "@threshold", "percent"}` |
 | `comando-kit.json` | the kit's root | the kit (an agent or the kit's own tool); comando repairs it | `kit`: 1 | `{"kit", "name", "brain", "folders": [{name, path, root, index, excludes, icon, deletable, listedIn, group}], "requirements": [{tool, check, install}], "credentials": [{key, for, where}], "jobs": [{name, schedule, command}]}`; `brain` optional (absolute, `~/…` or relative to the root; absent: the root's `BRAIN`; `COMANDO_BRAIN` wins over it, D10); a folder's `root` optional, `kit` (the default) or `brain`, its `path` relative to that root (`.` the root itself); other paths relative to the root |
-| messages between instances | the comando Edge's topics | comando | `schema`: 1 | presence, question and reply carry `schema` (the presence's `version` is comando's release); a question of a later schema is answered refused, a presence or reply of a later schema is read for the keys this one has |
+| messages between instances (none since #18) | the gateway's topics | comando | `schema`: 1 | presence, question and reply carry `schema` (the presence's `version` is comando's release); a question of a later schema is answered refused, a presence or reply of a later schema is read for the keys this one has |
 
 Not under this rule, each for its reason:
 
@@ -57,15 +59,15 @@ Not under this rule, each for its reason:
 |---|---|
 | themes (`themes/*.json`) | the user's own files, in the format of [record 126](0126-themes-are-json-files.md) |
 | `metrics/*.jsonl`, `audit/*.jsonl`, comando's log files | append-only records for people and tools, read back by comando at most as a hint (the last context of a conversation); each line's shape is version 1 while it carries no `version`, and the first change to a line's shape adds one to that line |
-| `cache/`, `help/`, the Edge's install record, `run/` | made again from their source (the jar, a diagram's text, the Edge's zip, the running session) when missing or unreadable |
-| the Edge's `edge/conf/` (`config.xml` and the files copied from the release) and `edge/admin-password` | the Edge's own formats, which comando sets again at each start: the listeners and the admin API's account from comando's settings, the password made again when it does not read; both the user's alone (rule 15) |
+| `cache/`, `help/`, the gateway's install record (until #18), `run/` | made again from their source (the jar, a diagram's text, the gateway's zip, the running session) when missing or unreadable |
+| the gateway's configuration folder (`config.xml` and the files copied from the release) and its admin password, until #18 | the gateway's own formats, which comando sets again at each start: the listeners and the admin API's account from comando's settings, the password made again when it does not read; both the user's alone (rule 15) |
 
 ## 3. Consequences
 
 - `JsonFile` writes every store file as `{"version", <list>}` and reads a bare list as version 1; `Store` tells each file
   of a later version once and writes nothing to it; the window does the same for `settings.json` and `opened-files`,
-  one notice each at its start (`Settings.refusal`, `OpenedFiles.refusal`). `VersionedLines` reads and writes the line files; `Settings`,
-  `Peers`, `EmbeddedEdge` and `IntentLog` carry their version as the table says.
+  one notice each at its start (`Settings.refusal`, `OpenedFiles.refusal`). `VersionedLines` reads and writes the line files; `Settings`
+  and `IntentLog` carry their version as the table says, as the peers and the gateway did until #18.
 - A comando from before this record reads a store file written by this one as unreadable and moves it aside: going back
   to such a build loses no data, but its window starts without that state.
 - `KitJson` validates each manifest folder with `FolderKind` and returns the entries it left out as
@@ -73,7 +75,7 @@ Not under this rule, each for its reason:
   `KitJson.repair` and the palette's Kit ▸ Repair comando-kit.json… take the entries out.
 - Tested in `StoreTest` (a versioned file, a bare list, a later version kept and told; a kit folder kept at both starts
   or left out with its reason), `SettingsTest`, `OpenedFilesTest`, `KitJsonTest` (no version is 1, a later one refused,
-  folders left out and named, the repair), `KitRootTest`, `IntentLogTest` and `PeersTest`.
+  folders left out and named, the repair), `KitRootTest`, `IntentLogTest`, and `PeersTest` until #18.
 
 ## 4. Alternatives
 

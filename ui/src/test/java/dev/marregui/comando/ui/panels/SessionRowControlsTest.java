@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.Specs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SessionRowControlsTest {
 
     private static SessionState closed(final String conversation, final String checkpoint) {
-        final SessionSpec spec = SessionSpec.fresh("s", "/tmp").withCheckpoint(checkpoint);
+        final SessionSpec spec = Specs.withCheckpoint(SessionSpec.fresh("s", "/tmp"), checkpoint);
         return SessionState.closed(conversation.isEmpty() ? spec : spec.resumable(conversation));
     }
 

@@ -109,8 +109,7 @@ import dev.marregui.comando.ui.kit.vcs.RepoChanges;
  */
 final class FilesTab {
 
-    /** A git repository's top folder: its icon; its mark after its name while it has changes. */
-    static final String GIT_ICON = "folder-git";
+    /** A git repository's top folder: its mark after its name while it has changes. */
     static final String CHANGES_ICON = "changes";
     /** After the name of a new (untracked) file and of each folder on the way down to one. */
     static final String NEW_ICON = "new-file";
@@ -262,9 +261,12 @@ final class FilesTab {
             });
             t.colors(this::colorOf);
             // a repository's top folder: its own icon with git's mark on it, in git's colours
-            t.nodeIcons(n -> isGroupRow(n) ? null : repoAt(n).map(r -> (Icon) new OverlayIcon(icon(n.getUserObject() instanceof ViewSpec.TreeNode node
-                    ? rowIcon(node).orElse("folder") : "folder"), Icons.get(Icons.GIT_BADGE))).orElse(null));
-            t.tips(n -> isJobs(n) ? jobsTip(jobs) : isGroupRow(n) ? groupTip(n) : repoAt(n).map(FilesTab::repoTip).or(() -> rowTip(n))
+            t.nodeIcons(n -> isGroupNode(n) ? null : repoAt(n).map(r -> (Icon) new OverlayIcon(
+                    icon(n.getUserObject() instanceof ViewSpec.TreeNode node
+                            ? rowIcon(node).orElse("folder") : "folder"),
+                    Icons.get(Icons.GIT_BADGE))).orElse(null));
+            t.tips(n -> isJobsNode(n) ? jobsTip(jobs) : isGroupNode(n) ? groupTip(n)
+                    : repoAt(n).map(FilesTab::repoTip).or(() -> rowTip(n))
                     .orElse(holdsNew(n) ? NEW_TIP : isChanged(n) ? CHANGED_FILE_TIP : holdsChanged(n) ? CHANGED_TIP : null));
             t.trailing(this::marks);
             // one click opens or closes a folder; a double click on a top-level row shows its changes instead
@@ -275,7 +277,8 @@ final class FilesTab {
                 public void mouseClicked(final MouseEvent e) {
                     if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
                         final TreePath p = t.tree().getPathForLocation(e.getX(), e.getY());
-                        if (p != null && isTop(p.getPath()) && !isJobs((DefaultMutableTreeNode) p.getLastPathComponent())) {
+                        if (p != null && isTopPath(p.getPath())
+                                && !isJobsNode((DefaultMutableTreeNode) p.getLastPathComponent())) {
                             t.undoClickToggle(p);
                             openChanges(t, p);
                         }
@@ -559,7 +562,7 @@ final class FilesTab {
      * the arrow and the dot, not by its colour.
      */
     Color colorOf(final DefaultMutableTreeNode n) {
-        if (isJobs(n)) {
+        if (isJobsNode(n)) {
             return jobs.failed().isEmpty() && jobs.error().isEmpty() ? null : Theme.DANGER;
         }
         if (!(n.getUserObject() instanceof ViewSpec.TreeNode node) || changes.repos().isEmpty() || !node.link().startsWith(SourceLinks.SCHEME)) {
@@ -634,7 +637,7 @@ final class FilesTab {
      * group than the row above it begins; null for the first row, any other row and every node inside one.
      */
     String header(final DefaultMutableTreeNode n) {
-        if (!isTop(n) || !(n.getUserObject() instanceof ViewSpec.TreeNode node)
+        if (!isTopNode(n) || !(n.getUserObject() instanceof ViewSpec.TreeNode node)
                 || !(n.getParent() instanceof DefaultMutableTreeNode root)) {
             return null;
         }
@@ -678,7 +681,7 @@ final class FilesTab {
             // asked for by name: a missing index says so in the status bar, as any file that cannot be opened
             f.indexFile().ifPresent(index ->
                     menu.add(IconMenus.item("Open " + f.index(), "index", () -> open.accept(index))));
-            if (isTop(at.getPath())) {
+            if (isTopPath(at.getPath())) {
                 addChanges(menu, at);
                 folderMenu.accept(f, menu);
             }
@@ -894,8 +897,8 @@ final class FilesTab {
         return Path.of(repo.root()).toAbsolutePath().normalize().relativize(folder).toString().replace('\\', '/');
     }
 
-    private static boolean isTop(final DefaultMutableTreeNode n) {
-        return isTop(n.getPath());
+    private static boolean isTopNode(final DefaultMutableTreeNode n) {
+        return isTopPath(n.getPath());
     }
 
     /** A folder node's name in a title: its row's name, then the subfolders leading to it. */
@@ -911,7 +914,7 @@ final class FilesTab {
     }
 
     /** Whether {@code path} ends at a top-level row. */
-    private static boolean isTop(final Object[] path) {
+    private static boolean isTopPath(final Object[] path) {
         return path.length == ROW + 1;
     }
 
@@ -952,7 +955,7 @@ final class FilesTab {
         return names;
     }
 
-    private static boolean isGroupRow(final DefaultMutableTreeNode n) {
+    private static boolean isGroupNode(final DefaultMutableTreeNode n) {
         return n.getUserObject() instanceof ViewSpec.TreeNode node && isGroupRow(node);
     }
 
@@ -965,7 +968,7 @@ final class FilesTab {
         return new ViewSpec.TreeNode(label, "", List.of());
     }
 
-    private static boolean isJobs(final DefaultMutableTreeNode n) {
+    private static boolean isJobsNode(final DefaultMutableTreeNode n) {
         return n.getUserObject() instanceof ViewSpec.TreeNode node && isJobs(node);
     }
 
@@ -1024,7 +1027,7 @@ final class FilesTab {
             for (int c = 0; c < node.getChildCount() && next == null; c++) {
                 final DefaultMutableTreeNode child = (DefaultMutableTreeNode) node.getChildAt(c);
                 if (child.getUserObject() instanceof ViewSpec.TreeNode n && n.label().equals(name) && !isGroupRow(n)
-                        && rowFolder(child).isEmpty()) {
+                        && nodeFolder(child).isEmpty()) {
                     next = child;
                 }
             }
@@ -1109,7 +1112,7 @@ final class FilesTab {
                 || node.children().isEmpty() && node.detail().isEmpty()) {
             return Optional.empty();
         }
-        Path p = Path.of(rowFolder(path[at]).orElseThrow().path());
+        Path p = Path.of(nodeFolder(path[at]).orElseThrow().path());
         for (int i = at + 1; i < path.length; i++) {
             if (((DefaultMutableTreeNode) path[i]).getUserObject() instanceof ViewSpec.TreeNode c) {
                 p = p.resolve(c.label());
@@ -1145,7 +1148,7 @@ final class FilesTab {
 
     /** Whether {@code n} is a folder's row: a top-level one or a group's folder inside its row. */
     private boolean isFolderRow(final DefaultMutableTreeNode n) {
-        return rowFolder(n).isPresent();
+        return nodeFolder(n).isPresent();
     }
 
     private boolean isFolderRow(final TreePath p) {
@@ -1153,7 +1156,7 @@ final class FilesTab {
     }
 
     /** The folder whose row {@code o}, a tree node, is; empty for any other node. */
-    private Optional<FolderRoot> rowFolder(final Object o) {
+    private Optional<FolderRoot> nodeFolder(final Object o) {
         return o instanceof DefaultMutableTreeNode n && n.getUserObject() instanceof ViewSpec.TreeNode node
                 && !isJobs(node) && n.getLevel() >= ROW && n.getLevel() <= ROW + 1 ? rowFolder(node) : Optional.empty();
     }
@@ -1173,7 +1176,7 @@ final class FilesTab {
     /** Where in {@code path} the nearest folder row is, counting from the top; -1 when none. */
     private int folderIndex(final Object[] path) {
         for (int i = Math.min(path.length - 1, ROW + 1); i >= ROW; i--) {
-            if (rowFolder(path[i]).isPresent()) {
+            if (nodeFolder(path[i]).isPresent()) {
                 return i;
             }
         }
@@ -1194,7 +1197,7 @@ final class FilesTab {
      * (record 97); the dot on the way down to a new file not opened yet; both on a node that has both.
      */
     private Icon marks(final DefaultMutableTreeNode n) {
-        if (isJobs(n)) {
+        if (isJobsNode(n)) {
             return jobs.pending() ? Icons.get(NEW_ICON) : null;
         }
         final boolean changed = repoAt(n).filter(r -> !r.changes().isEmpty()).isPresent()
@@ -1212,7 +1215,7 @@ final class FilesTab {
 
     /** A top-level row's hover text in a repository: the branch, and what it holds that the last commit does not. */
     private Optional<String> rowTip(final DefaultMutableTreeNode n) {
-        if (!isTop(n) || isJobs(n)) {
+        if (!isTopNode(n) || isJobsNode(n)) {
             return Optional.empty();
         }
         final Optional<Path> folder = folderPath(n).map(p -> p.toAbsolutePath().normalize());
@@ -1261,7 +1264,7 @@ final class FilesTab {
         final DefaultMutableTreeNode root = (DefaultMutableTreeNode) tree.tree().getModel().getRoot();
         for (int i = 0; i < root.getChildCount(); i++) {
             final DefaultMutableTreeNode c = (DefaultMutableTreeNode) root.getChildAt(i);
-            if (isGroupRow(c) && rowFolder(c).filter(f -> groupsOpened.add(f.name())).isPresent()) {
+            if (isGroupNode(c) && nodeFolder(c).filter(f -> groupsOpened.add(f.name())).isPresent()) {
                 tree.tree().expandPath(new TreePath(root).pathByAddingChild(c));
             }
         }
@@ -1338,7 +1341,7 @@ final class FilesTab {
 
     /** A group's row's tooltip: where it is, then its repository's branch and changes. */
     private String groupTip(final DefaultMutableTreeNode n) {
-        final String where = rowFolder(n).map(f -> Labels.shortPath(f.path())).orElse("");
+        final String where = nodeFolder(n).map(f -> Labels.shortPath(f.path())).orElse("");
         return repoAt(n).map(r -> Plain.text(where + " · ") + repoTip(r))
                 .orElse(where.isEmpty() ? null : Plain.text(where));
     }
@@ -1387,12 +1390,12 @@ final class FilesTab {
         for (int i = 0; i < root.getChildCount(); i++) {
             final DefaultMutableTreeNode c = (DefaultMutableTreeNode) root.getChildAt(i);
             final TreePath top = new TreePath(root).pathByAddingChild(c);
-            if (rowFolder(c).filter(f -> f.name().equals(name)).isPresent()) {
+            if (nodeFolder(c).filter(f -> f.name().equals(name)).isPresent()) {
                 return top;
             }
             for (int j = 0; j < c.getChildCount(); j++) {
                 final DefaultMutableTreeNode m = (DefaultMutableTreeNode) c.getChildAt(j);
-                if (rowFolder(m).filter(f -> f.name().equals(name)).isPresent()) {
+                if (nodeFolder(m).filter(f -> f.name().equals(name)).isPresent()) {
                     return top.pathByAddingChild(m);
                 }
             }
@@ -1453,7 +1456,7 @@ final class FilesTab {
     /** The folder of the nearest folder row on {@code path}, the node's own when it is one. */
     private Optional<FolderRoot> folderOf(final TreePath path) {
         final int at = folderIndex(path.getPath());
-        return at < 0 ? Optional.empty() : rowFolder(path.getPathComponent(at));
+        return at < 0 ? Optional.empty() : nodeFolder(path.getPathComponent(at));
     }
 
     /** The tree in front: the filter's while it has text, else the folders'. */
@@ -1464,7 +1467,7 @@ final class FilesTab {
     /** The folder whose row is selected in the tree in front, or null. */
     private FolderRoot selectedFolder() {
         final TreePath p = shown().tree().getSelectionPath();
-        return p == null ? null : rowFolder(p.getLastPathComponent()).orElse(null);
+        return p == null ? null : nodeFolder(p.getLastPathComponent()).orElse(null);
     }
 
     private void activate(final ViewSpec.TreeNode n) {

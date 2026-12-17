@@ -52,11 +52,11 @@ class SkillInstructionsTest {
     void explainsTurnAndReviewEffort() {
         assertThat(CodexInstructions.forThread("", kit))
                 .contains("session's configured effort as your default (normally medium)",
-                        "Only on an Edge task whose code, review or root-cause work merits high effort, "
+                        "Only on a task whose code, review or root-cause work justifies high effort, "
                                 + "invoke deep FIRST",
                         "use the current turn's promotion command to raise effort to high for the rest of the turn",
                         "For every spawn_agent call, explicitly set reasoning_effort to medium",
-                        "Use xhigh for a security or concurrency review lens on Edge code",
+                        "Use xhigh for a security or concurrency review lens.",
                         "Never use low, minimal or max.");
     }
 

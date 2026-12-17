@@ -13,7 +13,7 @@ results, one transcript and one terminal.
 
 Results, Session and Terminal show the focused panel's. Approvals lists every session's requests.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

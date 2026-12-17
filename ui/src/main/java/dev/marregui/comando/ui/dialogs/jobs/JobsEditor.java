@@ -13,7 +13,6 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -652,12 +651,6 @@ public final class JobsEditor {
         openLog.setEnabled(logFile().isPresent());
         list.repaint();
         changed.run();
-    }
-
-    /** For tests: the problems of the selected job as the form shows them, in field order. */
-    Map<String, String> problemsShown() {
-        final int i = list.getSelectedIndex();
-        return i < 0 ? Map.of() : new LinkedHashMap<>(problems(i));
     }
 
     /**

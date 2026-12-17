@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-12 | accepted; built; the Logbook in its tab order superseded by [record 198](0198-the-logbook-tab-is-removed.md); the Scratchpad tab superseded by [record 200](0200-the-scratchpad-joins-the-brain-tab.md) | Miguel and Claude |
+| 2026-11-12 | accepted; changed in part by [record 198](0198-the-logbook-tab-is-removed.md), [record 200](0200-the-scratchpad-joins-the-brain-tab.md) | Miguel and Claude |
+
+Status history: accepted; built; the Logbook in its tab order superseded by [record 198](0198-the-logbook-tab-is-removed.md); the Scratchpad tab superseded by [record 200](0200-the-scratchpad-joins-the-brain-tab.md).
 
 ## 1. Context
 

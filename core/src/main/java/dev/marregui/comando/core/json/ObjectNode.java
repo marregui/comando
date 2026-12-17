@@ -150,11 +150,6 @@ public final class ObjectNode extends JsonNode {
         return set(name, value == null ? NullNode.INSTANCE : BooleanNode.valueOf(value));
     }
 
-    /** Puts JSON null under {@code name}; returns this object. */
-    public ObjectNode putNull(final String name) {
-        return set(name, NullNode.INSTANCE);
-    }
-
     /** Puts a new empty object under {@code name} and returns it. */
     public ObjectNode putObject(final String name) {
         final ObjectNode child = new ObjectNode();
@@ -265,14 +260,4 @@ public final class ObjectNode extends JsonNode {
         return children.hashCode();
     }
 
-    @Override
-    void collectValuesAsString(final String name, final List<String> found) {
-        for (final Map.Entry<String, JsonNode> entry : children.entrySet()) {
-            if (name.equals(entry.getKey())) {
-                found.add(entry.getValue().asString());
-            } else {
-                entry.getValue().collectValuesAsString(name, found);
-            }
-        }
-    }
 }

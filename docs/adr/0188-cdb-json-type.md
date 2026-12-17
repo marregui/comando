@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-21 | accepted; built in task 222 | Miguel and Claude |
+| 2026-11-21 | accepted; built | Miguel and Claude |
 
 ## 1. Context
 

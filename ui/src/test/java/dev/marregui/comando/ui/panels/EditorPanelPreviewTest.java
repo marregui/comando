@@ -91,9 +91,9 @@ class EditorPanelPreviewTest {
             lines.append("line ").append(i).append('\n');
         }
         final String first = lines.toString();
-        final EditorPanel log = panel("hivemq.log", p -> {
+        final EditorPanel log = panel("broker.log", p -> {
             p.editor().load(first);
-            p.file(Path.of("/home/.comando/edge/log/hivemq.log"), true);
+            p.file(Path.of("/home/.comando/broker/log/broker.log"), true);
             p.setSize(600, 300);
             layOut(p);
         });

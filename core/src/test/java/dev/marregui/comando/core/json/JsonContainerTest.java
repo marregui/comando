@@ -26,7 +26,7 @@ class JsonContainerTest {
                 .put("bi0", (Integer) null).put("bl0", (Long) null).put("bd0", (Double) null).put("bb0", (Boolean) null)
                 .put("s0", (String) null).put("dec0", (BigDecimal) null).put("big0", (BigInteger) null)
                 .put("I", Integer.valueOf(3)).put("L", Long.valueOf(4L)).put("D", Double.valueOf(0.5))
-                .put("B", Boolean.FALSE).putNull("n");
+                .put("B", Boolean.FALSE).set("n", Json.nullNode());
         assertThat(Json.write(object)).isEqualTo("{\"s\":\"x\",\"i\":1,\"l\":2,\"d\":1.5,\"f\":2.5,\"b\":true,"
                 + "\"bd\":1.50,\"bi\":123456789012345678901,\"bi0\":null,\"bl0\":null,\"bd0\":null,\"bb0\":null,"
                 + "\"s0\":null,\"dec0\":null,\"big0\":null,\"I\":3,\"L\":4,\"D\":0.5,\"B\":false,\"n\":null}");
@@ -54,7 +54,7 @@ class JsonContainerTest {
     /// kind of value, and refuses a JSON Pointer in place of a name.
     @Test
     void objectWithArrayFindsOrCreates() {
-        final ObjectNode object = Json.object().putNull("n").put("s", "x");
+        final ObjectNode object = Json.object().set("n", Json.nullNode()).put("s", "x");
         final ArrayNode created = object.withArray("a");
         created.add(1);
         assertThat(object.withArray("a")).isSameAs(created);

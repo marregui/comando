@@ -2,14 +2,14 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-16 | accepted; built in task 166 | Miguel and Claude |
+| 2026-11-16 | accepted; built | Miguel and Claude |
 
 Read against comando `7619532d`; QuestDB `ad347c73bf` for comparison.
 
 ## 1. Context
 
-A cdb query ran its cursor tree on one thread, the request's. Task 160's soak (2 M rows, the six bench queries under
-the Cosa flood) measured QuestDB 1.5–6× faster than cdb on five of six; QuestDB spreads a filter, GROUP BY or SAMPLE BY
+A cdb query ran its cursor tree on one thread, the request's. A soak (2 M rows, the six bench queries under
+an MQTT load flood) measured QuestDB 1.5–6× faster than cdb on five of six; QuestDB spreads a filter, GROUP BY or SAMPLE BY
 over its worker pool (12 cores in that container), compiles filters (`jit=true` in its log) and runs SIMD aggregates.
 cdb's thread-confinement test allowed no executor below the servers and the applier. Miguel, 2026-11-16: spread every
 operator over the cores; the same answer every run; one shared pool of cores − 1.
@@ -35,7 +35,7 @@ operator over the cores; the same answer every run; one shared pool of cores −
   run gives the same bits.
 - A query's CPU can reach the pool's size: concurrent heavy queries share the pool, and the applier keeps its own
   thread.
-- Measured in task 166 (`docs/cdb.md` §4), 2 M-row bench, 11 workers: B 12 → 3.5 ms, D 58 → 11 ms, F 14 → 3.2 ms,
+- Measured (`docs/cdb.md` §4), 2 M-row bench, 11 workers: B 12 → 3.5 ms, D 58 → 11 ms, F 14 → 3.2 ms,
   C 17 → 12 ms, E 22 → 18 ms, A unchanged at 1 ms.
 
 ## 4. Alternatives not taken

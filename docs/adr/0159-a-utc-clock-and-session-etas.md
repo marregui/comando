@@ -25,14 +25,14 @@ and Reflect already did so.
    palette); the reducer starts the session and sends the command, as for a prompt. They stay off while the session
    stops or runs its checkpoint (record 130).
 
-4. Amended 2026-11-15 (task 148): `session_eta` also takes the timebox the user gave, `box_minutes`, and when,
+4. Amended 2026-11-15: `session_eta` also takes the timebox the user gave, `box_minutes`, and when,
    `box_given_utc` (`HH:mm` in UTC, the last such time at or before now, or an ISO-8601 instant; empty is now; any
    other text is refused). `SessionEta` keeps them and when the session set the estimate. The activity and the ETA on
    the session bar open the card a session's row shows, in place of a tooltip, after the same rest: every fact in UTC,
    moved on each tick while it shows. The kit's `measure phase <task> go --quoted N` prints a line asking the
    session to call `session_eta` with the box and the go's time.
 
-5. Amended 2026-11-15 (task 153, Miguel: "the activity is useless ... I want the eta always visible ... like a HUD in
+5. Amended 2026-11-15 (Miguel: "the activity is useless ... I want the eta always visible ... like a HUD in
    a fighter jet"): the activity label goes and the ETA shows at all times, as one run of work. `SessionEta.run` is the
    run: when it started, its deadline and where that came from (`BOX`, the timebox; `ESTIMATE`, the session's goal;
    `DEFAULT`, comando's), the percent the session reports and when, and when it ended. A turn that starts with no task

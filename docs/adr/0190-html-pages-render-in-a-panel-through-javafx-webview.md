@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-22 | accepted; built in task 229; the pages that run their scripts widened on 2026-11-23 (task 244) to every page comando's own work makes; takes up the WebView fallback named in [record 2](0002-swing-and-flatlaf-as-the-ui-toolkit.md) §2; a library [record 157](0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md) admits; OpenJFX pinned to 25.0.4 on 2026-11-27, as 25.0.5 and 25.0.5.1 freeze comando on a page whose `localStorage` an earlier run left (§3) | Miguel and Claude |
+| 2026-11-22 | accepted | Miguel and Claude |
+
+Status history: accepted; built; the pages that run their scripts widened on 2026-11-23 to every page comando's own work makes; takes up the WebView fallback named in [record 2](0002-swing-and-flatlaf-as-the-ui-toolkit.md) §2; a library [record 157](0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md) admits; OpenJFX pinned to 25.0.4 on 2026-11-27, as 25.0.5 and 25.0.5.1 freeze comando on a page whose `localStorage` an earlier run left (§3).
 
 ## 1. Context
 
@@ -39,7 +41,7 @@ only". The candidates compared on 2026-11-22:
 ## 3. Consequences
 
 - New dependency: the OpenJFX jars for the build's platform, 25.0.5.1 when built, 25.0.4 since 2026-11-27 (below).
-  Measured in task 229 on an M2 Max
+  Measured on an M2 Max
   (`:app:appImage`, `mac-aarch64`): the six jars are 48.3 MiB, `javafx-web` 40 MB of it; the application image is
   188 MB. The runtime gains `java.net.http`, `jdk.jsobject`, `jdk.unsupported.desktop` and `jdk.xml.dom`.
 - OpenJFX is pinned to 25.0.4 (2026-11-27). On 25.0.5 and 25.0.5.1 a page that reads `localStorage` which an

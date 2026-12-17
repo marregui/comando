@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-30 | accepted; built; five more light themes and the chooser by [record 128](0128-a-chooser-of-twelve-themes.md); amended 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-30 | accepted; amended (see Amendments); changed in part by [record 128](0128-a-chooser-of-twelve-themes.md) | Miguel and Claude |
+
+Status history: accepted; built; five more light themes and the chooser by [record 128](0128-a-chooser-of-twelve-themes.md); amended 2026-11-01 (see Amendments).
 
 ## 1. Context
 

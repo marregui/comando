@@ -13,7 +13,7 @@ SQL. It is a personal repository, public since 2026-10-27.
 
 The name stays "comando". The code of every module lives under the package `dev.marregui.comando`.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

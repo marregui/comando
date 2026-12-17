@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-16 | accepted; the row "files", proposed, replaced by [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md), which adds the scratchpad icon; the rows bar, files and read-only removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md) | Miguel and Claude |
+| 2026-10-16 | accepted; changed in part by [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md), [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md) | Miguel and Claude |
+
+Status history: accepted; the row "files", proposed, replaced by [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md), which adds the scratchpad icon; the rows bar, files and read-only removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md).
 
 ## 1. Context
 

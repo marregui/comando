@@ -114,7 +114,7 @@ card. The exception is a `Bash` command that contains the word `rm` or `rmdir`, 
 | Typing into a terminal raises a card, unless `agents.json` grants it. | `TerminalTools` | Commands you never saw. |
 | `db_run_sql` runs only statements that read. | `SqlPolicy` | A write through the query tool. |
 | A result is bounded: 200 rows by default, 10,000 a page, 64 KiB of text. | `McpTools` | A reply that floods the model's context. |
-| A wait is bounded: 600 s for a session or an instance, 120 s for a terminal. | `McpTools`, `TerminalTools` | A call that never returns. |
+| A wait is bounded: 600 s for a session, 120 s for a terminal. | `McpTools`, `TerminalTools` | A call that never returns. |
 
 `SqlPolicy` reads only words. A statement passes when it starts with `SELECT`, `WITH`, `SHOW`, `EXPLAIN`,
 `DESCRIBE` or `TABLES` and contains no word that writes. When in doubt it answers "not read-only".

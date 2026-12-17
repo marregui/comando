@@ -135,11 +135,4 @@ public record FolderRoot(String name, String path, String index, List<String> ex
     public FolderRoot withName(final String newName) {
         return new FolderRoot(newName, path, index, excludes, icon, deletable, listedIn, group);
     }
-
-    /**
-     * A folder whose entries go to the Trash from the folder tabs, each leaving its lines in {@code listing}, if set.
-     */
-    public FolderRoot withTrash(final String listing) {
-        return new FolderRoot(name, path, index, excludes, icon, true, listing, group);
-    }
 }

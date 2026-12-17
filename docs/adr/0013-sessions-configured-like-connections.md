@@ -6,13 +6,13 @@
 
 ## 1. Context
 
-Requirement R13 of the design plan asks for sessions configured through the UI. Connections already had a dialog.
+The first design asked for sessions configured through the UI. Connections already had a dialog.
 
 ## 2. Decision
 
 Sessions are configured with the same dialog and interaction as connections, and switched from a persistent sidebar.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

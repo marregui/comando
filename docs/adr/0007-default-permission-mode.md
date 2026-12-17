@@ -14,7 +14,7 @@ own cards.
 A session uses the CLI's configured default unless its spec names a mode. Approvals go through comando's `approve`
 tool.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

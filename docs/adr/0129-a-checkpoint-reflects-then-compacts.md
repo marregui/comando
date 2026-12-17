@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-31 | accepted; built; amended by [record 130](0130-a-session-locks-while-its-checkpoint-runs.md) (the session locks while its checkpoint runs) and [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the automatic checkpoint carries `--auto`); the threshold amended 2026-11-01 (see Amendments: 10–100 %, no off); after an automatic checkpoint the session carries on, amended 2026-11-01 (see Amendments); a model call below the threshold starts a crossing, amended 2026-11-05 (see Amendments) | Miguel and Claude |
+| 2026-10-31 | accepted; amended (see Amendments); changed in part by [record 130](0130-a-session-locks-while-its-checkpoint-runs.md), [record 131](0131-an-automatic-checkpoint-asks-nothing.md) | Miguel and Claude |
+
+Status history: accepted; built; amended by [record 130](0130-a-session-locks-while-its-checkpoint-runs.md) (the session locks while its checkpoint runs) and [record 131](0131-an-automatic-checkpoint-asks-nothing.md) (the automatic checkpoint carries `--auto`); the threshold amended 2026-11-01 (see Amendments: 10–100 %, no off); after an automatic checkpoint the session carries on, amended 2026-11-01 (see Amendments); a model call below the threshold starts a crossing, amended 2026-11-05 (see Amendments).
 
 ## 1. Context
 

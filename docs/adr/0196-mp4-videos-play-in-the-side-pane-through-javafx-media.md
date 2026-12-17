@@ -1,10 +1,12 @@
 # 196. MP4 videos play in the side pane through JavaFX's media player
 
-Since task 251 they play in the lower panel; the file keeps its name, as other records' links name it.
+Since 2026-11-24 they play in the lower panel; the file keeps its name, as other records' links name it.
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-24 | accepted; built in task 250; moved to the lower panel, one video playing at a time and playing on while hidden, the same day (task 251); uses the `javafx-media` module that [record 190](0190-html-pages-render-in-a-panel-through-javafx-webview.md) already ships | Miguel and Claude |
+| 2026-11-24 | accepted | Miguel and Claude |
+
+Status history: accepted; built; moved to the lower panel, one video playing at a time and playing on while hidden, the same day; uses the `javafx-media` module that [record 190](0190-html-pages-render-in-a-panel-through-javafx-webview.md) already ships.
 
 ## 1. Context
 
@@ -40,7 +42,7 @@ WebView's and the view would be a page, with the page tools, for a file that is 
 
 `VideoPlayerUiTest`, on a MacBook Pro, 2026-11-24: the 2.0 s fixture (H.264 baseline, yuv420p, AAC, 17.9 KB) gets
 ready with its length, plays, pauses, at its end pauses back at its start and seeks to its middle, in 7.3 s; a view
-hidden while it plays plays on (task 251); of two players, the one started last plays and the other pauses (task 251); a text file named `.mp4` fails at the 10 s deadline in 10.2 s; the first load of
+hidden while it plays plays on; of two players, the one started last plays and the other pauses; a text file named `.mp4` fails at the 10 s deadline in 10.2 s; the first load of
 a process took 6 s, which sets the deadline. A 5 min 32 s High-profile video made by a session played in a one-off
 run of the same test. On Linux the
 test requires a refused video to say why and is skipped there, as the CI machine may lack an H.264 decoder.

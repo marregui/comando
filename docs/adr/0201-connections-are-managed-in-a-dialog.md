@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-12-09 | accepted; built; supersedes the Connections tab of [record 28](0028-the-sidebar-has-three-tabs.md), [record 70](0070-the-sidebars-tabs-in-one-row-with-a-menu-each.md), [record 74](0074-the-sidebars-lists-have-no-bar-of-buttons.md) and [record 200](0200-the-scratchpad-joins-the-brain-tab.md), the connection dialog without a list of [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md), the connection row of [record 92](0092-a-connection-row-is-its-icon-and-name.md), the sidebar's icons that [record 116](0116-one-connection-toggle.md)'s toggle matched, and the Help menu of [record 114](0114-help-menu-and-corner-buttons.md), which gains Manage connections… | Miguel and Claude |
+| 2026-12-09 | accepted; changes [record 28](0028-the-sidebar-has-three-tabs.md), [record 70](0070-the-sidebars-tabs-in-one-row-with-a-menu-each.md), [record 74](0074-the-sidebars-lists-have-no-bar-of-buttons.md), [record 200](0200-the-scratchpad-joins-the-brain-tab.md), [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md), [record 92](0092-a-connection-row-is-its-icon-and-name.md), [record 116](0116-one-connection-toggle.md), [record 114](0114-help-menu-and-corner-buttons.md) | Miguel and Claude |
+
+Status history: accepted; built; supersedes the Connections tab of [record 28](0028-the-sidebar-has-three-tabs.md), [record 70](0070-the-sidebars-tabs-in-one-row-with-a-menu-each.md), [record 74](0074-the-sidebars-lists-have-no-bar-of-buttons.md) and [record 200](0200-the-scratchpad-joins-the-brain-tab.md), the connection dialog without a list of [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md), the connection row of [record 92](0092-a-connection-row-is-its-icon-and-name.md), the sidebar's icons that [record 116](0116-one-connection-toggle.md)'s toggle matched, and the Help menu of [record 114](0114-help-menu-and-corner-buttons.md), which gains Manage connections….
 
 ## 1. Context
 

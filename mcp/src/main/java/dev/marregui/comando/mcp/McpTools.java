@@ -709,7 +709,6 @@ public final class McpTools {
                 case "session" -> LowerTab.SESSION;
                 case "approvals" -> LowerTab.APPROVALS;
                 case "terminal" -> LowerTab.TERMINAL;
-                case "frontear" -> throw new IllegalArgumentException("the Frontear tab was removed; pass a view id");
                 default -> lowerView(s.views(), tab);
             };
         }

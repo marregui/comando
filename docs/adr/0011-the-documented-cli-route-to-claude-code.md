@@ -14,7 +14,7 @@ through the Agent SDK's control protocol on the same stdio stream.
 The documented route: `claude -p --input-format stream-json --output-format stream-json`, `--permission-prompt-tool`,
 and an HTTP MCP server on localhost. The control protocol is used only for `interrupt`.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

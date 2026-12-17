@@ -71,8 +71,8 @@ comando runs Claude Code four more ways, each with a time limit:
 | `claude --safe-mode -p --model haiku --effort low` | the summary on a tab's card, one at a time | 30 s |
 | `codex app-server` | after each usage read, when Codex is installed, for the Codex plan's usage | 10 s |
 
-comando is tested with Claude Code from 2.1.316 up to, not including, 2.2.0. Another version gets a warning at
-start, not a refusal. comando reads what a session can do from the capabilities in its `system/init` event.
+The Claude Code versions comando is tested with, and where it looks for `claude`, are in
+[Development, Prerequisites](development.md#1-prerequisites). Another version gets a warning at start, not a refusal. comando reads what a session can do from the capabilities in its `system/init` event.
 
 ### 1.2 Mapping the stream
 

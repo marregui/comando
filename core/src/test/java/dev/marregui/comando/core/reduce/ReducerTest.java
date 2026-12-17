@@ -36,6 +36,7 @@ import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.testkit.FakeClock;
+import dev.marregui.comando.testkit.Specs;
 import dev.marregui.comando.testkit.States;
 
 import static dev.marregui.comando.testkit.States.P1;
@@ -174,7 +175,7 @@ class ReducerTest {
     /// outside it and an unknown folder each move nothing and say why.
     @Test
     void entriesGoToTheTrashOnlyFromADeletableFolderAndNeverTheFolderItselfOrAPathOutside() {
-        final FolderRoot pad = new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad").withTrash("ALPHA.md");
+        final FolderRoot pad = new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad", true, "ALPHA.md");
         final FolderRoot kb = new FolderRoot("KB", "/kb", "ALPHA.md", List.of());
         state = state.withFolders(List.of(pad, kb));
         apply(new Intent.DeleteFiles("Scratchpad", List.of("/s/2026-10-18/a.md", "/s/2026-10-17")));
@@ -1259,7 +1260,7 @@ class ReducerTest {
         assertThat(effects).as("the work back").containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 505_000L, 1_000_000L, true, "interrupted"));
 
-        final SessionSpec silent = state.session("work").orElseThrow().spec().withCheckpoint("");
+        final SessionSpec silent = Specs.withCheckpoint(state.session("work").orElseThrow().spec(), "");
         state = state.withSession(state.session("work").orElseThrow().withSpec(silent).withCheckpointArmed(true));
         apply(new Intent.RunText(P1, "no command", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 600_000L, 1_000_000L, false, "", "big"));
@@ -2331,7 +2332,7 @@ class ReducerTest {
         apply(new Intent.StartSession("work"));
         apply(new Intent.SessionStarted("work"));
         assertThat(Reducer.refusal(state, new Intent.Checkpoint("work"))).isEmpty();
-        state = state.withSession(state.session("work").orElseThrow().withSpec(States.WORK.withCheckpoint("")));
+        state = state.withSession(state.session("work").orElseThrow().withSpec(Specs.withCheckpoint(States.WORK, "")));
         assertThat(Reducer.refusal(state, new Intent.Checkpoint("work"))).contains("Session work has no command to send: its checkpoint command is empty");
         final String panel = state.panel(P1).orElseThrow().title();
         assertThat(Reducer.refusal(state, new Intent.SaveSession("", SessionSpec.fresh(panel, "/tmp")))).get(InstanceOfAssertFactories.STRING)

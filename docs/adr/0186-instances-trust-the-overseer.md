@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-21 | accepted; built in task 218; supersedes [record 132](0132-instances-working-together-follow-seven-rules.md) R5's third-session clause and R6; amended by [record 189](0189-frontear-across-machines.md) (a remote asker's authority); superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+| 2026-11-21 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built; supersedes [record 132](0132-instances-working-together-follow-seven-rules.md) R5's third-session clause and R6; amended by [record 189](0189-frontear-across-machines.md) (a remote asker's authority); superseded by [record 199](0199-comando-instances-run-in-isolation.md).
 
 ## 1. Context
 
@@ -38,7 +40,7 @@ himself. Each instance's kit and brain stay its own: only messages cross.
 | what crosses | only messages; an instance never reads or writes another instance's folders, kit or brain |
 | messages | written as markdown (short lines, headings, lists, tables): the user reads them in the receiving panel |
 | where it is said | the system prompt appended to every session (`UiInstructions.text(<instance name>)`), which ends saying whether its instance is main or a surrogate, and the descriptions of `instance_ask` and `session_send`; the octopus network is named frontear ([record 184](0184-frontear-comandos-own-mqtt-octopus-network.md)) |
-| presence | the key saying whether an instance hosts frontear is `host`; `edge`, from before, is still written beside it with the same value and read when `host` is missing, for one release |
+| presence | the key saying whether an instance hosts frontear is `host`; the gateway flag of record 124, from before, is still written beside it with the same value and read when `host` is missing, for one release |
 | names | only main, which has no name, is `main` to the others and marked the overseer: an instance does not start with a name equal to `main`, `overseer` or `comando` in any case, one whose id is `main`, or one holding `·`, which would pass for a role or a session in a header |
 
 Superseded in record 132: R5's clause that a question goes into the reply rather than into a new `instance_ask`
@@ -53,6 +55,6 @@ destructive, and main's is the user's).
   changes.
 - The refusal of a waiting session is checked when the question arrives: a session that starts its own wait after
   its question was taken is not refused, and the two waits end at their bounds as before.
-- An older instance reading the new presence reads its `edge` key, so it shows the host as before.
+- An older instance reading the new presence reads its gateway flag, so it shows the host as before.
 - The rules for the sessions sit in comando's appended system prompt, so every instance's sessions read the same
   text whatever their kit says; a kit may still add its own.

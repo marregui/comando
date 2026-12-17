@@ -218,7 +218,7 @@ class SessionCardUiTest {
         final Path project = Files.createDirectories(home.resolve("projects").resolve("-eden"));
         Files.writeString(project.resolve(ID + ".jsonl"), """
                 {"type":"user","cwd":"%s","gitBranch":"main","message":{"role":"user","content":"draft the release notes"}}
-                {"type":"ai-title","aiTitle":"Edge release notes"}
+                {"type":"ai-title","aiTitle":"Broker release notes"}
                 """.formatted(folder.toString().replace("\\", "\\\\")));
         try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
                 home.resolve("projects"), false),
@@ -241,7 +241,7 @@ class SessionCardUiTest {
             final JComboBox<?> picker = onEdt(() -> inDialog(d, JComboBox.class, c -> "claudeSessionId".equals(c.getName())));
             Awaitility.await("the stored conversation offered").atMost(WAIT).until(() -> onEdt(picker::getItemCount) == 2);
             assertThat(onEdt(() -> String.valueOf(picker.getItemAt(0)))).isEqualTo("A new conversation");
-            assertThat(onEdt(() -> String.valueOf(picker.getItemAt(1)))).startsWith("Edge release notes · ");
+            assertThat(onEdt(() -> String.valueOf(picker.getItemAt(1)))).startsWith("Broker release notes · ");
 
             onEdt(() -> {
                 inDialog(d, JTextField.class, t -> "name".equals(t.getName())).setText("notes");

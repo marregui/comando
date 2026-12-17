@@ -13,7 +13,7 @@ A vertical slice that runs end to end was needed before the shared resource dial
 M1: one session per panel, start and resume, the sessions sidebar, the prompt bar and dispatch, the stopgap transcript,
 approvals, session restore, `ui_show_table` and `ui_plot`. `ResourceDialog<S>` in M2.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

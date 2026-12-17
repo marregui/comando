@@ -17,25 +17,30 @@ for the newest release). Run each step, report what it printed when it fails, an
 
 | Need | Check | When it is missing |
 |---|---|---|
-| Claude Code CLI, 2.1.316 or later | `claude --version` | the session running this recipe is Claude Code; comando finds `claude` at `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, else on `PATH`. An older version: ask the user to update it (`claude update`) before going on |
-| GitHub CLI, signed in | `gh auth status` and `gh repo view marregui/comando --json name` | install `gh` (macOS `brew install gh`; Debian and Ubuntu `sudo apt-get install -y gh`; Windows `winget install --id GitHub.cli -e`), then ask the user to run `gh auth login` |
-| Python 3.9 or later | `python3 --version` (`python` on Windows) | comando calls the kit's `install/kit.py` with it ([The kit](docs/kit.md#scheduled-jobs)), and a kit's hooks and tools may need it; ask the user to install it |
-| a desktop session | macOS; Linux with X11 or Wayland (XWayland); Windows 10 or 11 | comando is a window application |
+| Claude Code CLI | `claude --version` | the session running this recipe is Claude Code. The versions comando is tested with, and where it looks for `claude`, are in [Development, Prerequisites](docs/development.md#1-prerequisites); an older version: ask the user to update it (`claude update`) before going on |
+| `curl` | `curl --version` (`curl.exe --version` on Windows) | ships with macOS, Windows 10 and 11, and most Linux desktops; on Debian and Ubuntu `sudo apt-get install -y curl` |
+| a desktop session | macOS; Linux with X11 or Wayland (XWayland); Windows 10 or 11, built but not tested | comando is a window application |
 
-No Java is needed: each package carries its own runtime. A comando release needs, at least, the newest Claude Code on
-the day it was released (2.1.316 above); trouble with a later Claude Code is reported as an issue on
-`marregui/comando`.
+No Java, GitHub CLI or Python is needed: each package carries its own runtime, and the release files are public
+downloads. Python is needed only for the optional kit ([§5](#5-the-kit)). Trouble with a Claude Code later than the
+tested range is reported as an issue on `marregui/comando`.
+
+**Without an agent.** A person can do the same by hand: download this system's file from
+<https://github.com/marregui/comando/releases/latest> in a browser, then follow [§3](#3-install). Or build it from a
+clone with JDK 25, as in [§2](#2-choose-the-release-and-the-file).
 
 ## 2. Choose the release and the file
 
 The tag is the last part of a release link (`https://github.com/marregui/comando/releases/tag/v2.1.0` is `v2.1.0`).
-For a link ending in `/releases/latest`, or no link, take the newest release:
+For a link ending in `/releases/latest`, or no link, take the newest release, where GitHub's `latest` link leads:
 
 ```sh
-gh release list -R marregui/comando --exclude-drafts --exclude-pre-releases -L 1 --json tagName --jq '.[0].tagName'
+TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/marregui/comando/releases/latest)
+TAG=${TAG##*/}
 ```
 
-An empty answer means there is no release yet: tell the user, and stop.
+A `TAG` of `releases` (the link led to the release list) means there is no release yet: tell the user, and stop. The
+version in a file name is the tag without its `v` (`VERSION=${TAG#v}`).
 
 Each release has one file per system:
 
@@ -45,19 +50,28 @@ Each release has one file per system:
 | Linux | `x86_64` | `comando-<version>-linux-x64.tar.gz` |
 | Windows | `AMD64` | `comando-<version>-windows-x64.zip` |
 
-Another architecture has no package: tell the user so, and that comando builds from source with JDK 25
-(`./gradlew :app:installDist`, [Development](docs/development.md)). Download the file into a new, empty folder
-(`TAG` is the tag chosen above):
+Another architecture has no package: tell the user so, and that comando builds from a clone with JDK 25 into the
+same kind of file, which [§3](#3-install) then installs ([Development](docs/development.md)):
+
+```sh
+git clone --branch "$TAG" https://github.com/marregui/comando.git && cd comando
+./gradlew :app:package -PreleaseVersion="${TAG#v}"   # the file is in app/build/package
+```
+
+Else download the file into a new, empty folder (`TAG` is the tag chosen above):
 
 ```sh
 DL=$(mktemp -d)
-gh release download "$TAG" -R marregui/comando -p 'comando-*-macos-arm64.dmg' -D "$DL"      # macOS
-gh release download "$TAG" -R marregui/comando -p 'comando-*-linux-x64.tar.gz' -D "$DL"     # Linux
+BASE=https://github.com/marregui/comando/releases/download/$TAG
+curl -fL -o "$DL/comando-${TAG#v}-macos-arm64.dmg" "$BASE/comando-${TAG#v}-macos-arm64.dmg"      # macOS
+curl -fL -o "$DL/comando-${TAG#v}-linux-x64.tar.gz" "$BASE/comando-${TAG#v}-linux-x64.tar.gz"    # Linux
 ```
 
 ```powershell
+$TAG = (curl.exe -fsSL -o NUL -w '%{url_effective}' https://github.com/marregui/comando/releases/latest).Split('/')[-1]   # or a tag of your own, as 'v2.1.0'
 $DL = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "comando-$(Get-Random)")
-gh release download $TAG -R marregui/comando -p 'comando-*-windows-x64.zip' -D $DL           # Windows
+$V = $TAG.TrimStart('v')
+curl.exe -fL -o "$DL\comando-$V-windows-x64.zip" "https://github.com/marregui/comando/releases/download/$TAG/comando-$V-windows-x64.zip"
 ```
 
 ## 3. Install
@@ -128,9 +142,13 @@ for the user from [The kit](docs/kit.md) and [The brain](docs/brain.md) of the i
 (`TAG` from [§2](#2-choose-the-release-and-the-file); later, `v` and the version **About comando** names):
 
 ```sh
-gh api -H 'Accept: application/vnd.github.raw' "repos/marregui/comando/contents/docs/kit.md?ref=$TAG"
-gh api -H 'Accept: application/vnd.github.raw' "repos/marregui/comando/contents/docs/brain.md?ref=$TAG"
+curl -fsSL "https://raw.githubusercontent.com/marregui/comando/$TAG/docs/kit.md"
+curl -fsSL "https://raw.githubusercontent.com/marregui/comando/$TAG/docs/brain.md"
 ```
+
+A kit needs Python 3.9 or later (`python3 --version`; `python` on Windows): comando calls the kit's `install/kit.py`
+with it ([The kit](docs/kit.md#scheduled-jobs)), and a kit's hooks and tools may need it. When it is missing, ask the
+user to install it before creating the kit; comando itself runs without it.
 
 Ask the user: "comando is installed. Create a kit and a brain for it now? They go in `~/comando-kit` and
 `~/comando-brain` and leave your own `~/.claude` alone." When the user already has a kit (a folder with a

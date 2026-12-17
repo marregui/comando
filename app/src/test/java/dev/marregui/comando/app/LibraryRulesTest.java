@@ -17,7 +17,6 @@ class LibraryRulesTest {
         noClasses().should().dependOnClassesThat().resideInAnyPackage(
                         "tools.jackson..",
                         "com.fasterxml.jackson..",
-                        "com.hivemq.client..",
                         "io.netty..",
                         "io.reactivex..",
                         "com.github.difflib..",

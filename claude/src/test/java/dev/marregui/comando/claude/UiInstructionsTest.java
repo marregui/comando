@@ -21,6 +21,6 @@ class UiInstructionsTest {
     @Test
     void sessionsCanStillWorkWithEachOtherInThisWindow() {
         assertThat(UiInstructions.text("b")).contains("session_send", "session_read", "in the receiving panel")
-                .doesNotContain("instance_ask", "frontear_read", "carries the user's authority");
+                .doesNotContain("carries the user's authority");
     }
 }

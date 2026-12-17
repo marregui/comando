@@ -2,13 +2,15 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-22 | accepted; built in task 234, §3 extended in task 236, §3.1 measured again on JDK 25.0.5 in task 221; changes the link queue bound of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) | Miguel and Claude |
+| 2026-11-22 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built, §3 extended, §3.1 measured again on JDK 25.0.5; changes the link queue bound of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md).
 
 ## 1. Context
 
 A link's messages wait for its strand to append them to the log in a queue ([record 184](0184-frontear-comandos-own-mqtt-octopus-network.md)). The
 queue held at most 1,000 messages, under one publisher's Receive Maximum of 1,024. Four publishers with 512 messages
-in flight each fill it within one append batch. In task 232's load rounds, alice's link to bob answered 283,080
+in flight each fill it within one append batch. In the load rounds, alice's link to bob answered 283,080
 publishes `0x97` at 80,000 msg/s. `FrontearStress` (two nodes in one JVM, 128-byte payloads, 4 publishers × 512,
 30 s steps) refused 2,960 messages at 40,000 msg/s and 13,514 by the end of the 80,000 msg/s step, and the queue's
 peak read 1000/1000 in every 10 s interval. A refused publisher backs off and sends again, so a burst the strand
@@ -28,7 +30,7 @@ refuses to take more.
 | the append batch | the strand appends at most 1,000 deliveries a task, the old bound, so its other steps run between |
 | what a refusal says | the same as before: `0x97`, counted in `refused` (QoS 1) or `dropped` (QoS 0); the debug log names the bound that refused |
 
-Why 50 ms: the p99 at 60,000 msg/s, the highest rate the live link kept up with in task 232, was 30.7 ms. A strand
+Why 50 ms: the p99 at 60,000 msg/s, the highest rate the live link kept up with, was 30.7 ms. A strand
 50 ms behind has fallen behind that. On JDK 25.0.5 (§3.1) the live link's p99 at 60,000 msg/s is 17.5 to 22.8 ms and
 it keeps up to 120,000 msg/s, so the bound still sits above a strand that keeps up.
 
@@ -37,7 +39,7 @@ it keeps up to 120,000 msg/s, so the bound still sits above a strand that keeps 
 Every figure in this section was taken on JDK 25 GA (25+36). That build wakes a virtual thread from a timed park up
 to about a second late under load: a virtual thread parking 1 ms in the stress JVM overslept by up to 990 ms while a
 platform thread beside it overslept by at most 10 ms, and the same tree on JDK 25.0.5 shows neither the late wake-ups
-nor the latency tails (task 221). The refusal counts and the allocation figures below compare runs on the same JDK and
+nor the latency tails. The refusal counts and the allocation figures below compare runs on the same JDK and
 stand; the latency figures carry that JDK's tails. §3.1 gives the latencies on JDK 25.0.5.
 
 `FrontearStress --minutes 0.5 --rate 40000,60000,80000,100000 --publishers 4 --window 512 --payload 128`, on an Apple
@@ -60,7 +62,7 @@ per-message encode work, timed single-threaded over 2,000,000 messages a round, 
 buffered writes are pinned by the client's tests: a ping, a PUBACK and a QoS 0 publish each reach a gateway on a
 quiet connection, so the last write of a burst is flushed.
 
-The same task cut the link path's allocation (task 232's R2: alice's link to bob allocated 151 MB/s at 60,000
+The same task cut the link path's allocation (the load rounds' R2: alice's link to bob allocated 151 MB/s at 60,000
 msg/s). JFR (`settings=profile`) over the same three `FrontearStress` runs, read with `jfrq alloc`; bytes divided by
 the messages the link sent. jfrq weighs a virtual thread's samples by its carrier's allocation, which inflates the
 absolute figures, the same way in every run:
@@ -74,7 +76,7 @@ absolute figures, the same way in every run:
 `CodecAllocationTest` pins the first: a PUBLISH allocates 48 B and a PUBACK 24 B with their values valid, measured
 by the thread's allocation counter.
 
-### 3.1 Measured again on JDK 25.0.5 (task 221)
+### 3.1 Measured again on JDK 25.0.5
 
 comando `e5867eb1`, Temurin 25.0.5.1, Apple M2 Max with 12 cores, 2026-11-23, while other comando sessions built
 (load average 5 to 18, sampled every 5 s). Live: alice's node to bob's over their link, 4 publishers × 512 in flight,

@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-22 | accepted; built in task 232; changes the presence of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) to schema 2; superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+| 2026-11-22 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built; changes the presence of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) to schema 2; superseded by [record 199](0199-comando-instances-run-in-isolation.md).
 
 ## 1. Context
 

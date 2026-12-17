@@ -38,9 +38,9 @@ class TerminalTabsTest {
     /// panel is focused.
     @Test
     void aTerminalNotStartedTakesItsPanelsCurrentDirectoryOnEveryRender(@TempDir final Path root) throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
         final Path lane2 = Files.createDirectory(root.resolve("lane2"));
-        final List<SessionState> sessions = List.of(SessionState.closed(SessionSpec.fresh("eden", edge.toString())),
+        final List<SessionState> sessions = List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString())),
                 SessionState.closed(SessionSpec.fresh("lane2", lane2.toString())));
         final TerminalTabs tabs = new TerminalTabs();
 
@@ -51,7 +51,7 @@ class TerminalTabsTest {
         final AppState bound = AppState.initial(
                 List.of(new PanelState(P1, "one", "", "eden"), new PanelState(P2, "two", "", "")), List.of(), sessions);
         tabs.render(bound, false);
-        assertThat(tabs.terminal(P1).directory()).as("bound after the terminal was created").isEqualTo(edge);
+        assertThat(tabs.terminal(P1).directory()).as("bound after the terminal was created").isEqualTo(eden);
 
         final AppState focusTwo = bound.withFocused(P2);
         tabs.render(focusTwo, false);
@@ -67,9 +67,9 @@ class TerminalTabsTest {
     /// exit bar and Restart use the directory the panel is bound to now.
     @Test
     void anExitedShellRestartsWhereItsPanelIsBoundNow(@TempDir final Path root) throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
         final Path lane2 = Files.createDirectory(root.resolve("lane2"));
-        final List<SessionState> sessions = List.of(SessionState.closed(SessionSpec.fresh("eden", edge.toString())),
+        final List<SessionState> sessions = List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString())),
                 SessionState.closed(SessionSpec.fresh("lane2", lane2.toString())));
         final AppState bound = AppState.initial(List.of(new PanelState(P1, "one", "", "eden")), List.of(), sessions);
         final AppState rebound = AppState.initial(List.of(new PanelState(P1, "one", "", "lane2")), List.of(), sessions);
@@ -84,10 +84,10 @@ class TerminalTabsTest {
                 atRebind.set(tabs.terminal(P1).directory());
             });
             assertThat(runningAtRebind).as("the shell ran when the panel was rebound").isTrue();
-            assertThat(atRebind.get()).as("a running shell keeps its directory").isEqualTo(edge);
+            assertThat(atRebind.get()).as("a running shell keeps its directory").isEqualTo(eden);
 
             final TerminalWidget t = tabs.terminal(P1);
-            final AtomicReference<Path> dir = new AtomicReference<>(edge);
+            final AtomicReference<Path> dir = new AtomicReference<>(eden);
             final AtomicBoolean running = new AtomicBoolean(true);
             final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
             while (System.nanoTime() - deadline < 0 && (running.get() || !dir.get().equals(lane2))) {
@@ -174,10 +174,10 @@ class TerminalTabsTest {
     /// the one in front; a second call gives the same terminal.
     @Test
     void aTerminalMadeForAPanelNotFocusedIsNotShown(@TempDir final Path root) throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
         final AppState s = AppState.initial(
                 List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "eden")), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("eden", edge.toString()))));
+                List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString()))));
         final TerminalTabs tabs = new TerminalTabs();
         final AtomicReference<TerminalWidget> made = new AtomicReference<>();
         final AtomicReference<TerminalWidget> front = new AtomicReference<>();
@@ -194,7 +194,7 @@ class TerminalTabsTest {
                 frontVisible.set(tabs.terminal(P1).component().isVisible());
             });
             assertThat(made.get()).isSameAs(tabs.terminal(P2));
-            assertThat(made.get().directory()).isEqualTo(edge);
+            assertThat(made.get().directory()).isEqualTo(eden);
             assertThat(same).as("made once").isTrue();
             assertThat(front.get()).as("the focused panel's terminal stays in front").isSameAs(tabs.terminal(P1));
             assertThat(madeVisible).as("the new card is not shown").isFalse();

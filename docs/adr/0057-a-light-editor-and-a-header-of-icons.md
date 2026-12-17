@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-17 | accepted; the rows theme, scope and "what turns light" replaced by [record 93](0093-comando-is-dark-throughout.md), which takes the theme button out of the header; the header's clear removed by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md) | Miguel and Claude |
+| 2026-10-17 | accepted; changed in part by [record 93](0093-comando-is-dark-throughout.md), [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md) | Miguel and Claude |
+
+Status history: accepted; the rows theme, scope and "what turns light" replaced by [record 93](0093-comando-is-dark-throughout.md), which takes the theme button out of the header; the header's clear removed by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md).
 
 ## 1. Context
 

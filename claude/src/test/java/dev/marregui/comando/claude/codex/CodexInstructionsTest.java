@@ -14,7 +14,7 @@ class CodexInstructionsTest {
     void claudeAgentsRunAsClaude() {
         final String text = CodexInstructions.text(Path.of("/kit"), Path.of("/kit/BRAIN"), "ui");
 
-        assertThat(text).contains("sam-reviewer", "claude -p --agent <name>",
+        assertThat(text).contains("reviewer, writer", "claude -p --agent <name>",
                 "never play the agent with a sub-agent of your own");
     }
 }

@@ -45,7 +45,7 @@ class CodexMapperTest {
         final List<Block.AssistantText> texts = blocks(Block.AssistantText.class);
         assertThat(texts).hasSize(2).noneMatch(Block.AssistantText::streaming);
         assertThat(texts.getFirst().text()).isEqualTo("I’ll run each command separately and record its exit status.");
-        assertThat(texts.getLast().text()).startsWith("1. Scratchpad `touch` → exit `0`")
+        assertThat(texts.getLast().text()).startsWith("1. Notes `touch` → exit `0`")
                 .endsWith("MCP tools available — none.");
         final List<Block.ToolCall> calls = blocks(Block.ToolCall.class);
         assertThat(calls).extracting(Block.ToolCall::name).containsExactly("Bash", "Bash");

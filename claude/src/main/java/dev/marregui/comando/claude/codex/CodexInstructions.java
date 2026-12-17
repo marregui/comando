@@ -25,7 +25,7 @@ public final class CodexInstructions {
     /** The text for a session whose kit is {@code kitRoot} and brain {@code brain}, after {@code uiInstructions}. */
     public static String text(final Path kitRoot, final Path brain, final String uiInstructions) {
         return """
-                You are a Codex session inside comando, a peer of its Claude Code sessions, under Miguel's kit.
+                You are a Codex session inside comando, a peer of its Claude Code sessions, under the user's kit.
 
                 - Instructions: start with %1$s/docs/CODEX.md, the Codex entry point for the shared kit. If this older \
                 kit has no Codex entry point, use %1$s/CLAUDE.md and the engine mappings below. \
@@ -38,7 +38,7 @@ public final class CodexInstructions {
                 - Before the first Java or Python edit, read the whole rules file in one shell call of the form \
                 cat -- <absolute rules path>, with an output budget large enough to hold it. The kit records that read.
                 - /reflect: when asked, run %1$s/skills/reflect/SKILL.md yourself.
-                - Claude agents: when the kit dispatches a Claude agent (sam-reviewer, reviewer, writer, \
+                - Claude agents: when the kit dispatches a Claude agent (reviewer, writer, \
                 final-look, sweeper), run it as Claude with claude -p --agent <name> '<task naming its spec>' \
                 </dev/null in the shell and wait for its report; never play the agent with a sub-agent of your own.
                 - User decisions: call comando's ask_user tool to show a question card in this session's \
@@ -53,12 +53,12 @@ public final class CodexInstructions {
     static String forThread(final String base, final Path kitRoot) {
         final String effort = """
                 Effort protocol. Use the session's configured effort as your default (normally medium).
-                Only on an Edge task whose code, review or root-cause work merits high effort, invoke deep FIRST. \
+                Only on a task whose code, review or root-cause work justifies high effort, invoke deep FIRST. \
                 To invoke deep, read its entire SKILL.md first. If this turn runs at high effort or higher, proceed.
                 Otherwise use the current turn's promotion command to raise effort to high for the rest of the turn.
                 If there is no command for the current turn, ask the user to start the work after setting /effort high.
                 For every spawn_agent call, explicitly set reasoning_effort to medium. Use xhigh for a security \
-                or concurrency review lens on Edge code. All other lenses and verifiers use medium. \
+                or concurrency review lens. All other lenses and verifiers use medium. \
                 Never use low, minimal or max.
                 """;
         final List<String> skills = skillLines(kitRoot);

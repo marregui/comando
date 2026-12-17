@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-28 | accepted on 2026-10-29; amended 2026-11-01 and 2026-11-09 (see Amendments); amended by [record 149](0149-questdb-is-the-only-metrics-store.md) | Miguel and Claude |
+| 2026-10-28 | accepted; amended (see Amendments); changed in part by [record 149](0149-questdb-is-the-only-metrics-store.md) | Miguel and Claude |
+
+Status history: accepted on 2026-10-29; amended 2026-11-01 and 2026-11-09 (see Amendments); amended by [record 149](0149-questdb-is-the-only-metrics-store.md).
 
 ## 1. Context
 
@@ -10,7 +12,7 @@ Miguel: nothing captured the metrics that would improve the work as it goes; the
 allowances went unused while some tasks are better done by certain models at a certain effort, which he wants
 calibrated automatically. The only record of who did what, at which model, and whether it passed was the agent
 ledger, written by hand. comando sees every turn's `result`, every sub-agent's start and end, and reads the plans'
-usage every few minutes, and kept none of it. The fleet vision, a design kept outside the repository, sets out the
+usage every few minutes, and kept none of it. A wider design sets out the
 schema, the calibration loop that reads it and the pacing of the allowances; this record builds its first increment,
 the capture.
 
@@ -36,7 +38,7 @@ in QuestDB as time series, not in files; the files here can feed it (the vision'
 `MetricsLog`, `StreamMapper.metrics`, `ClaudeAdapter.metrics`, `SubagentFiles.spend` and `AppConfig.metricsDir` are
 added. A sub-agent's spend reads its file once more at its end, on the sub-agent thread.
 
-Not built here, from the fleet vision: `verdict` events (acceptance, review findings, corrections) that score each run,
+Not built here, and left for later: `verdict` events (acceptance, review findings, corrections) that score each run,
 which calibration needs; `tool`, `send`, `approval`, `stall` and `reflect` events; the importer of sessions comando did
 not run; retention and roll-ups; rows in the embedded QuestDB; the effort set per turn by `/effort`, which the stream
 does not carry.

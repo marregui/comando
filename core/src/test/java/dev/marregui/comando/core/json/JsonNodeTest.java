@@ -300,16 +300,6 @@ class JsonNodeTest {
         assertThat(Json.missing().propertyStream().count()).isZero();
     }
 
-    /// `findValuesAsString` collects every matching property's text in document order and does not search inside a
-    /// match.
-    @Test
-    void findValuesAsStringWalksTheTree() {
-        final JsonNode tree =
-                Json.readTree("{\"k\":1,\"x\":[{\"k\":\"two\"},{\"y\":{\"k\":true}}],\"z\":{\"k\":null}}");
-        assertThat(tree.findValuesAsString("k")).containsExactly("1", "two", "true", "");
-        assertThat(tree.findValuesAsString("none")).isEmpty();
-    }
-
     /// Trees are equal by content and kind: the same number held as an int and as a long differs, as in Jackson;
     /// equal trees hash alike; property order does not matter to an object's equality.
     @Test

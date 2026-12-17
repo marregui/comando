@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-17 | accepted; amended by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md), [record 87](0087-a-session-row-shows-the-tabs-card.md) and [record 89](0089-a-session-row-is-one-line.md) | Miguel and Claude |
+| 2026-10-17 | accepted; changed in part by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md), [record 87](0087-a-session-row-shows-the-tabs-card.md), [record 89](0089-a-session-row-is-one-line.md) | Miguel and Claude |
+
+Status history: accepted; amended by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md), [record 87](0087-a-session-row-shows-the-tabs-card.md) and [record 89](0089-a-session-row-is-one-line.md).
 
 ## 1. Context
 

@@ -12,7 +12,7 @@ Running SQL on a closed connection opens it. A prompt on a stopped session needs
 
 Sending a prompt starts the panel's session when it is stopped, resuming its conversation when it has one.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 
