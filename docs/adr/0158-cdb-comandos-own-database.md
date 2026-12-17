@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-14 | accepted; built, in shadow beside QuestDB; its storage amended by [record 161](0161-cdb-write-ahead-log.md); its "where" superseded by [record 202](0202-cdb-is-a-library-of-its-own.md) | Miguel and Claude |
+| 2026-11-14 | accepted; changed in part by [record 161](0161-cdb-write-ahead-log.md), [record 202](0202-cdb-is-a-library-of-its-own.md) | Miguel and Claude |
+
+Status history: accepted; built, in shadow beside QuestDB; its storage amended by [record 161](0161-cdb-write-ahead-log.md); its "where" superseded by [record 202](0202-cdb-is-a-library-of-its-own.md).
 
 ## 1. Context
 
@@ -21,7 +23,7 @@ becomes one more vendor comando connects to.
 | where | module `cdb` in this repository, package `dev.marregui.comando.cdb`, JDK only | no public interface other than comando |
 | its surface | one public facade, `Cdb` (`open`, `run`, `explain`, `describe`, `appender`, `tables`, `close`), and `CdbServe`, the launcher; only `db.Cdb*` classes reach it, and only the facade, checked by `CdbArchitectureTest` | one way in keeps the inside free to change |
 | layers | `sql` (text to syntax tree) → `plan` (names and types resolved; `Signatures` holds every type rule) → `exec` (a tree of cursors over pages of 1,024 rows; `exec/expr` compiles scalars, `exec/agg` holds accumulators) → `store`; beside them `catalog` (`tables()`, `table_columns()`, `SHOW`, `long_sequence`) and `serve` | no package depends upward |
-| SQL | what the 604 shapes use and nothing more: SELECT with WHERE, LATEST ON, SAMPLE BY, implicit or explicit GROUP BY, ORDER BY, the LIMIT forms; UNION, EXCEPT, INTERSECT; WITH; joins; one window shape; CREATE TABLE as QuestDB writes it, UPDATE, SHOW; the 26 functions the corpus calls; and for Cosa (2026-11-15): `INSERT … VALUES` and `INSERT … SELECT`, `ALTER TABLE ADD COLUMN` and `SET TTL`, `coalesce`, `percentile_cont(x, p)` | a query that needs more fails with a clear error and is added when a real query asks |
+| SQL | what the 604 shapes use and nothing more: SELECT with WHERE, LATEST ON, SAMPLE BY, implicit or explicit GROUP BY, ORDER BY, the LIMIT forms; UNION, EXCEPT, INTERSECT; WITH; joins; one window shape; CREATE TABLE as QuestDB writes it, UPDATE, SHOW; the 26 functions the corpus calls; and for an MQTT load client (2026-11-15): `INSERT … VALUES` and `INSERT … SELECT`, `ALTER TABLE ADD COLUMN` and `SET TTL`, `coalesce`, `percentile_cont(x, p)` | a query that needs more fails with a clear error and is added when a real query asks |
 | types | BOOLEAN, LONG, DOUBLE, TIMESTAMP (µs, UTC), SYMBOL, VARCHAR; INT, SHORT and BYTE are LONG, STRING is VARCHAR, DATE is TIMESTAMP; NULL is `Long.MIN_VALUE`, NaN or a null reference | six types cover every column of the 28 tables |
 | storage | per table `_meta` (format 2: a SYMBOL column keeps its CAPACITY, NOCACHE and INDEX CAPACITY options; format 1 still reads, with the defaults), `_txn` (the checkpointed transaction, replaced through `_txn.tmp` and an atomic move), `_wal` (the commits since that checkpoint, one forced record each; 2026-11-15, [record 161](0161-cdb-write-ahead-log.md)), symbol files, and partition folders `<partition>.<txn>/` with one file per column, read through FFM mappings; a commit appends in place to a partition whose new rows all come after its committed ones, else rewrites that partition (its committed rows and the new merged, deduplicated on the upsert keys), unforced; a small commit is durable once its record is forced in `_wal`, and a checkpoint (every 256 records or 16 MiB, a commit of 100,000 rows or more, a definition change, a truncate, a close) forces the files and replaces `_txn`; `_txn` and the log's records say what is committed (2026-11-15; before, every commit rewrote, and every commit forced each file it wrote) | most writes add rows after the last: an append costs the new rows, a rewrite the whole partition; [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) §2 |
 | concurrency | one writer per table, any number of snapshot readers counted per folder (snapshots may share a folder at different row counts); a folder goes once no reader holds it and the checkpointed `_txn` does not name it; `/write` bodies parsed outside any lock and group-committed per table, tables in parallel (2026-11-15; before, one lock over every `/write`); one store per root, held by an exclusive file lock | a reader never sees a folder removed under it; concurrent writers of one table share one commit; two processes never publish over each other; [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) §3 |
@@ -34,7 +36,7 @@ becomes one more vendor comando connects to.
   that remain are listed by class in the dream backlog; cutover waits until they are closed.
 - The strict compare on the captured corpus (2026-11-14): 559 queries compared, 495 identical, 64 checked departures,
   0 failing.
-- PostgreSQL wire (2026-11-15, for Cosa): `CdbServe ROOT PORT --pg-port N [--bind ADDR]` adds protocol 3.0 (simple and
+- PostgreSQL wire (2026-11-15, for an MQTT load client): `CdbServe ROOT PORT --pg-port N [--bind ADDR]` adds protocol 3.0 (simple and
   extended query, text and binary values, QuestDB's type OIDs, trust authentication, no transactions: the status is
   tracked for the driver only); off unless asked, so the shadow serves HTTP only. comando still reaches cdb in-process
   through `CdbAdapter`.

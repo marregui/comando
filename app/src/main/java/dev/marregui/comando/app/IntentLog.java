@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntSupplier;
 
@@ -25,6 +26,7 @@ import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.view.ViewSpec;
 
 /**
@@ -291,10 +293,13 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
         }
     }
 
-    /** A replay that selected the retired Frontear tab selects Session in its place. */
+    /** A replay that selected a tab this version no longer has selects Session in its place. */
     private static void restoreTab(final JsonNode tab) {
-        if (tab instanceof final ObjectNode selected && selected.path("kind").asString("").equals("FRONTEAR")) {
-            selected.put("kind", "SESSION");
+        if (tab instanceof final ObjectNode selected) {
+            final String kind = selected.path("kind").asString("");
+            if (!kind.isEmpty() && Arrays.stream(LowerTab.Kind.values()).noneMatch(k -> k.name().equals(kind))) {
+                selected.put("kind", LowerTab.Kind.SESSION.name());
+            }
         }
     }
 

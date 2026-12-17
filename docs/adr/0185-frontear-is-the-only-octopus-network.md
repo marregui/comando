@@ -2,19 +2,20 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-21 | accepted; built in task 218; superseded in part by [record 187](0187-frontear-lab-node-per-instance.md) (one node per instance, linked); supersedes the gateway of [record 122](0122-instances-name-kit-brain-data-root-edge.md) §2.4 and the selection of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) §3; superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+| 2026-11-21 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built; superseded in part by [record 187](0187-frontear-lab-node-per-instance.md) (one node per instance, linked); supersedes the gateway of [record 122](0122-instances-name-kit-brain-data-root-gateway.md) §2.4 and the selection of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) §3; superseded by [record 199](0199-comando-instances-run-in-isolation.md).
 
 ## 1. Context
 
 comando instances on one machine meet on one local MQTT 5 gateway, the octopus network
-([record 123](0123-instances-consult-each-other.md)). [Record 122](0122-instances-name-kit-brain-data-root-edge.md)
-§2.4 made that gateway the open-source HiveMQ Edge, downloaded (359 MB), checked and run as a child process with its
+([record 123](0123-instances-consult-each-other.md)). [Record 122](0122-instances-name-kit-brain-data-root-gateway.md)
+§2.4 made that gateway an open-source MQTT broker, downloaded, checked and run as a child process with its
 own admin account, WebSocket, admin and JMX ports. [Record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) §3 added a
-frontear node inside comando as an alternative, chosen by a system property, with the embedded HiveMQ Edge kept as the
+frontear node inside comando as an alternative, chosen by a system property, with the embedded broker kept as the
 default. Neither started by itself: the instances found each other only after someone pressed the corner button.
 
-Miguel, 2026-11-21: "this is not comando edge, but instead it is comando frontear; we will not allude to edge anymore.
-there is no edge, that is a hivemq thing." The embedded HiveMQ Edge is removed, frontear is the only octopus network, and the name
+Miguel, 2026-11-21: the gateway is comando's own and carries its own name. The embedded broker is removed, frontear is the only octopus network, and the name
 users and agents read is frontear.
 
 ## 2. Decision
@@ -29,16 +30,16 @@ users and agents read is frontear.
 | a port held by another process | one notice naming the port; the process is probed, never signalled, and the start is tried again at the next look |
 | tests | `-Dcomando.peers=false`, set by every test task of `app` and by `:app:snapshot`: the instance neither starts nor joins a node and never binds 18883 |
 | the corner button | its tooltip names frontear, says what it is and gives its state: "Start frontear: comando's octopus network between instances, one node per machine on MQTT 18883 (stopped)" or "Stop frontear: comando's octopus network between instances; only the comando hosting it stops it (running, hosted here)" |
-| what is left behind | an `edge/` folder in a data root and the old registry in the home folder are neither read nor removed |
+| what is left behind | the gateway's folder in a data root and the old registry in the home folder are neither read nor removed |
 
 ## 3. Consequences
 
 - The instances meet without a click: the first comando to start hosts frontear, the others connect.
-- No 359 MB download, no SHA-256 pin to keep current, no second process, and no WebSocket, admin or JMX port.
+- No download of several hundred megabytes, no SHA-256 pin to keep current, no second process, and no WebSocket, admin or JMX port.
 - When the host quits, the others are without a gateway until the next look, up to 5 s; each instance's peer link
   republishes its retained presence when it connects again, so the Instances tab fills again by itself.
-- The parity test that compared a frontear node with the pinned HiveMQ release, field by field, is given up with
+- The parity test that compared a frontear node with the pinned broker release, field by field, is given up with
   the release; frontear's own tests remain the check of its MQTT 5.
-- An older comando that still runs the embedded HiveMQ Edge holds 18883: the newer one says so once and waits for the port.
-- The system property that chose the octopus network and the data root's `edge/` setting of `AppConfig` are gone.
+- An older comando that still runs the embedded broker holds 18883: the newer one says so once and waits for the port.
+- The system property that chose the octopus network and the gateway folder setting of `AppConfig` are gone.
 - The help menu loses the gateway's log: frontear writes to comando's own log.

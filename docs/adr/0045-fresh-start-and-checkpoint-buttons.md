@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; the checkpoint counting it left out added by [record 46](0046-clear-buttons-text-coloured-by-kind-checkpoint-due.md) | Miguel and Claude |
+| 2026-10-15 | accepted; changed in part by [record 46](0046-clear-buttons-text-coloured-by-kind-checkpoint-due.md) | Miguel and Claude |
+
+Status history: accepted; the checkpoint counting it left out added by [record 46](0046-clear-buttons-text-coloured-by-kind-checkpoint-due.md).
 
 ## 1. Context
 

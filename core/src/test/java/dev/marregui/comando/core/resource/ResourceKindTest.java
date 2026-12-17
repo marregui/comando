@@ -21,6 +21,7 @@ import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.Specs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -53,14 +54,13 @@ class ResourceKindTest {
     /// rejected.
     @Test
     void aFolderWhoseEntriesGoToTheTrashKeepsItsListingFileAndTheListingIsAFileName() {
-        final FolderRoot pad = new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad").withTrash("ALPHA.md");
+        final FolderRoot pad = new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad", true, "ALPHA.md");
         assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(pad))).isEqualTo(pad);
         assertThat(pad.withName("Pad").deletable()).isTrue();
         assertThat(pad.withName("Pad").listedIn()).isEqualTo("ALPHA.md");
         final FolderRoot grouped = new FolderRoot("KB", "/b/kb", "", List.of(), "knowledge", false, "", "Brain");
         assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(grouped))).as("its group kept").isEqualTo(grouped);
         assertThat(grouped.withName("Base").group()).isEqualTo("Brain");
-        assertThat(grouped.withTrash("INDEX.md").group()).isEqualTo("Brain");
         assertThat(new FolderRoot("n", "/p", "", List.of(), "folder", false, "", null).group()).as("none read: empty").isEmpty();
         assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p")).deletable()).as("by default a folder keeps its files").isFalse();
         for (final String bad : List.of("day/ALPHA.md", "..", "a\\b")) {
@@ -131,13 +131,13 @@ class ResourceKindTest {
     /// a stored session that has none.
     @Test
     void aSessionSurvivesItsDialogFieldsWithItsCheckpoint() {
-        final SessionSpec spec = new SessionSpec("eden", "/Users/x/edge", "opus", "high", 15.0, "id-1",
+        final SessionSpec spec = new SessionSpec("eden", "/Users/x/app", "opus", "high", 15.0, "id-1",
                 StartMode.RESUME, "/reflect", "");
         assertThat(SessionKind.INSTANCE.fromAttributes(SessionKind.INSTANCE.toAttributes(spec))).isEqualTo(spec);
-        final SessionSpec silent = new SessionSpec("eden", "/Users/x/edge", "", "", 0.0, "", StartMode.NEW, "", "");
+        final SessionSpec silent = new SessionSpec("eden", "/Users/x/app", "", "", 0.0, "", StartMode.NEW, "", "");
         assertThat(SessionKind.INSTANCE.fromAttributes(SessionKind.INSTANCE.toAttributes(silent)).checkpoint())
                 .as("an emptied checkpoint stays empty: the button is hidden").isEmpty();
-        assertThat(new SessionSpec("eden", "/Users/x/edge", "", "", 0.0, "", StartMode.NEW, null, null).checkpoint())
+        assertThat(new SessionSpec("eden", "/Users/x/app", "", "", 0.0, "", StartMode.NEW, null, null).checkpoint())
                 .as("a spec read from a file written before the field existed gets the default").isEqualTo("/reflect");
     }
 
@@ -187,7 +187,8 @@ class ResourceKindTest {
         assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", kit)))).isFalse();
         assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.imported("s", kit, "id-1")))).isFalse();
         assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", "/elsewhere")))).isTrue();
-        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", kit).withCheckpoint("/compact")))).isTrue();
+        final SessionSpec compacting = Specs.withCheckpoint(SessionSpec.fresh("s", kit), "/compact");
+        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(compacting))).isTrue();
         assertThat(ConnectionKind.INSTANCE.attributes()).noneMatch(Attribute::advanced);
     }
 

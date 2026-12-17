@@ -8,7 +8,7 @@
 
 A session's panel is a prompt editor; the conversation it drives is read in the lower panel's Session tab, under it.
 The eye moves down to read the answer and up again to write the next prompt, while chat tools put the conversation
-above the input. Miguel accepted a trial of that order on 2026-11-08 (task 77, proposal 6).
+above the input. Miguel accepted a trial of that order on 2026-11-08.
 
 ## 2. Decision
 

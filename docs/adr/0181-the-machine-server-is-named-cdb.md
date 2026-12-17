@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-18 | accepted; built in task 194 | Miguel and Claude |
+| 2026-11-18 | accepted; built | Miguel and Claude |
 
 Amends [record 180](0180-cdb-is-the-machine-server.md), whose §3 left the names for a separate change.
 

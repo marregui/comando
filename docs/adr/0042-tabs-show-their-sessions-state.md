@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-15 | accepted; its statuses amended by [record 43](0043-a-session-waiting-on-background-work-shows-it.md) (waiting); amended 2026-10-30 (see Amendments) | Miguel and Claude |
+| 2026-10-15 | accepted; amended (see Amendments); changed in part by [record 43](0043-a-session-waiting-on-background-work-shows-it.md) | Miguel and Claude |
+
+Status history: accepted; its statuses amended by [record 43](0043-a-session-waiting-on-background-work-shows-it.md) (waiting); amended 2026-10-30 (see Amendments).
 
 ## 1. Context
 

@@ -28,6 +28,6 @@ than from pictures.
 
 - `IconSet` names the sets; `Icons.get` hands out one icon per name and size that paints the chosen set's file, so
   components keep their icons and a switch repaints. The sets live in `icons/sets/<id>/`, generated from the geometry
-  by a script kept outside the repository; Classic stays in `icons/`.
+  by a script; Classic stays in `icons/`.
 - The tint recolours Classic's gold only; the sets' colours are fixed.
 - Once a set is chosen as the best, the others can go, and the chosen one can become Classic.

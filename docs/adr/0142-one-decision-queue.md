@@ -10,7 +10,7 @@ Record 131 gave decisions a place to wait: the Approvals tab's Later group, fill
 dismissed one at a time. Three ways of asking Miguel stayed apart: a question card (AskUserQuestion) that nobody
 answered within the approval timeout was lost with its call; a held decision could only be settled, not answered;
 and the scratchpad's "Waiting on Miguel" table was written by hand beside the Later group, so the two drifted. Miguel
-accepted one queue on 2026-11-08 (task 77, proposal 4).
+accepted one queue on 2026-11-08.
 
 ## 2. Decision
 

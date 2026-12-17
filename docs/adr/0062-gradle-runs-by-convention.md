@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-18 | accepted; the command amended by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md): the first `gradle-serial` on comando's `PATH`, else `./gradlew` | Miguel and Claude |
+| 2026-10-18 | accepted; changed in part by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md) | Miguel and Claude |
+
+Status history: accepted; the command amended by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md): the first `gradle-serial` on comando's `PATH`, else `./gradlew`.
 
 ## 1. Context
 

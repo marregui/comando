@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-30 | accepted; §2 built (§2.1 amended 2026-10-31, §2's permission mode and extra folders amended 2026-11-01, see Amendments), §3 proposed for the packaging work | Miguel and Claude |
+| 2026-10-30 | accepted; amended (see Amendments) | Miguel and Claude |
+
+Status history: accepted; §2 built (§2.1 amended 2026-10-31, §2's permission mode and extra folders amended 2026-11-01, see Amendments), §3 proposed for the packaging work.
 
 ## 1. Context
 
@@ -21,7 +23,7 @@ instance: every one of its seven sessions runs in the kit's folder, `~/.claude`,
 | order | **Name** first, its hint "what this session is for: it names its panel and its ongoing conversation" (Miguel, same day: the name gives the session its meaning and purpose, and it goes on); then Conversation (NEW, RESUME, FORK) and Stored conversation; then Model, Effort, Permission mode; then **More**, folded: Working directory, Extra folders, Checkpoint prompt |
 | defaults | an empty Model, Effort or Permission mode shows, in the choice itself and muted, the value it stands for and where it comes from: "medium · the kit's default", "bypassPermissions · the kit's default: runs every tool unasked", "claude-opus-5-5 · Claude Code's default". Empty still means "follow the kit", so a later change there reaches the session; a value picked holds for that session; a clone shows its source's. The application reads the root's `settings.json` (`model`, `effortLevel`, `permissions.defaultMode`) at start into `SessionKind.Defaults`, and Claude Code's own model from the first start of a session that names none (`SessionInit`). `bypassPermissions` is a choice, as it is the kit's default. Generic: `Attribute.whenEmpty`, drawn by the dialog's renderer and, for the open model choice, as its placeholder |
 | explanations | every session field has an ⓘ after its label (the sidebar rows' mark). A click shows the sidebar's card (`TabCard`) in its explaining form under the label: the field's name, "What it is" and two or three sentences (`Attribute.about`), with the close button, no facts and nothing to read again. It closes at its close button, at a second click on the ⓘ, or once the pointer has left the label for `TabCard.LEAVE_GRACE_MILLIS` (500 ms) without reaching the card, the grace the workspace's tab cards use, now kept by the card itself. A tooltip was tried first and dropped the same day: its timer closed it before the text was read. The line under the field stays one short hint |
-| where it runs | a line above the form: "Runs on kit ~/.claude_comando_expert · brain …/BRAIN · instance Comando Expert". A session does not choose a kit or a brain: one kit and one brain per instance ([record 122](0122-instances-name-kit-brain-data-root-edge.md)); another kit is another instance |
+| where it runs | a line above the form: "Runs on kit ~/.claude_comando_expert · brain …/BRAIN · instance Comando Expert". A session does not choose a kit or a brain: one kit and one brain per instance ([record 122](0122-instances-name-kit-brain-data-root-gateway.md)); another kit is another instance |
 | working directory | a new session starts in the kit's folder, as the user's sessions do (it was the focused session's folder, else the last used, else home); the field is under More, its hint "this folder's CLAUDE.md and git branch; the kit's by default". More opens by itself when the folder is not the kit's, there are extra folders, or the checkpoint prompt is not `/reflect` |
 | budget | not asked: `--max-budget-usd` binds only on API billing, and the user's plan is a subscription. A stored budget is kept by an edit (the form keeps the values it does not show) and still reaches the CLI |
 | wording | hints say what a field does, not its flag; "Next start" is "Conversation", "Extra directories" "Extra folders", "Checkpoint command" "Checkpoint prompt" |

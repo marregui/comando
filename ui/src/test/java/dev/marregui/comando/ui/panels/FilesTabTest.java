@@ -385,7 +385,7 @@ class FilesTabTest {
     /// folder and a folder that is not deletable never offer it.
     @Test
     void aDeletableFoldersSelectionGoesToTheTrashAfterAskingAndNoOtherFolderOffersIt() throws Exception {
-        final Fixture f = new Fixture(new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad").withTrash("ALPHA.md"),
+        final Fixture f = new Fixture(new FolderRoot("Scratchpad", "/s", "", List.of(), "scratchpad", true, "ALPHA.md"),
                 new FolderRoot("KB", "/kb", "", List.of()));
         f.edt(() -> f.tree().expandRow(0));
         f.edt(() -> f.show("Scratchpad", folder("Scratchpad", folder("2026-10-18", file("ALPHA.md"), file("READ-01.md"), folder("work", file("a.py"))))));

@@ -21,17 +21,20 @@ class SessionCatalogueTest {
     /// Two dated JSONL files and an unrelated text file distinguish ordering, extraction, and filtering.
     @Test
     void listsConversationsNewestFirstWithTheirDirectoryTitleAndLastPrompt(@TempDir final Path projects) throws Exception {
-        final Path project = Files.createDirectories(projects.resolve("-Users-x-edge"));
+        final Path project = Files.createDirectories(projects.resolve("-Users-x-alpha"));
         final Path older = project.resolve("11111111-aaaa.jsonl");
         Files.writeString(older, """
-                {"type":"user","cwd":"/Users/x/edge","gitBranch":"main","message":{"role":"user","content":"first"},"origin":{"kind":"human"}}
+                {"type":"user","cwd":"/Users/x/alpha","gitBranch":"main",\
+                "message":{"role":"user","content":"first"},"origin":{"kind":"human"}}
                 {"type":"ai-title","aiTitle":"Old work"}
                 """);
         final Path newer = project.resolve("22222222-bbbb.jsonl");
         Files.writeString(newer, """
-                {"type":"user","cwd":"/Users/x/edge","gitBranch":"main","message":{"role":"user","content":"hello"},"origin":{"kind":"human"}}
+                {"type":"user","cwd":"/Users/x/alpha","gitBranch":"main",\
+                "message":{"role":"user","content":"hello"},"origin":{"kind":"human"}}
                 {"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}
-                {"type":"user","cwd":"/Users/x/edge","gitBranch":"fix/1","message":{"role":"user","content":"now the fix"},"origin":{"kind":"human"}}
+                {"type":"user","cwd":"/Users/x/alpha","gitBranch":"fix/1",\
+                "message":{"role":"user","content":"now the fix"},"origin":{"kind":"human"}}
                 {"type":"custom-title","customTitle":"ENG-1 fix"}
                 """);
         Files.setLastModifiedTime(older, FileTime.fromMillis(1_000L));
@@ -42,7 +45,7 @@ class SessionCatalogueTest {
 
         assertThat(entries).extracting(SessionCatalogue.Entry::sessionId).containsExactly("22222222-bbbb", "11111111-aaaa");
         final SessionCatalogue.Entry e = entries.getFirst();
-        assertThat(e.cwd()).isEqualTo("/Users/x/edge");
+        assertThat(e.cwd()).isEqualTo("/Users/x/alpha");
         assertThat(e.branch()).isEqualTo("fix/1");
         assertThat(e.title()).isEqualTo("ENG-1 fix");
         assertThat(e.lastPrompt()).isEqualTo("now the fix");

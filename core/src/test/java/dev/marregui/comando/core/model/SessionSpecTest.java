@@ -35,7 +35,7 @@ class SessionSpecTest {
     void everyEditKeepsThePlanMode() {
         final SessionSpec plans = SessionSpec.fresh("s", "/w").withPlanMode(true);
         for (final SessionSpec edited : new SessionSpec[]{plans.withName("t"), plans.resumable("id").restarted(),
-                plans.withCheckpoint(""), plans.withCarried("c"), plans.withModel("opus"), plans.withEffort("high"),
+                plans.withCarried("c"), plans.withModel("opus"), plans.withEffort("high"),
                 plans.withCreatedBy("lead"), plans.withFamily("root"), plans.withUnread(5L)}) {
             assertThat(edited.planMode()).as(edited.toString()).isTrue();
         }

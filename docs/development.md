@@ -18,7 +18,7 @@ organised is in [Architecture](architecture.md).
 | Claude Code CLI | sessions | Looked for at `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, else `claude` on the `PATH`. `COMANDO_CLAUDE` overrides. Tested from 2.1.316 up to, not including, 2.2.0; another version is named in a warning at start. |
 | Codex CLI | Codex sessions, history and plan usage | Optional. Looked for at `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, else `codex` on the `PATH`. `COMANDO_CODEX` overrides. |
 | Docker | the PostgreSQL adapter test (Testcontainers) | Optional. Without it that test is skipped. |
-| macOS | the login keychain, `:app:dmg` | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has a package, built by the release workflow, and no test run. |
+| macOS | the login keychain, the disk image `:app:package` makes there | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has a package, built by the release workflow, and no test run: it is untested. |
 | IntelliJ IDEA's `idea` launcher | "Open in IntelliJ" | Optional. Without it a file opens in the system's default application. |
 | `mmdc` (Mermaid CLI) | diagrams in Markdown previews | Optional. Looked for on the `PATH`, under `~/.nvm`, in `/opt/homebrew/bin` and `/usr/local/bin`. Without it a Mermaid block is not drawn. |
 | folders of documents | the sidebar's Kit and Brain tabs | Optional. At first the kit's folders when there is a kit, else Claude Code's folder, until you choose your own ([The kit](kit.md)). A configured folder that is missing says so in its row. |
@@ -183,7 +183,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 |---|---|---|---|
 | `comando.home` | system property | — | the data root; wins over `COMANDO_HOME`; a leading `~` is the home folder |
 | `COMANDO_HOME` | environment | `~/.comando` | the data root; a leading `~` is the home folder |
-| `comando.name`, `COMANDO_NAME` | system property, environment | the data root's `instance.json` `name` (written by whoever creates the instance), else its folder: none for `~/.comando`, `b` for `~/.comando_b` | the instance's name: the Dock's, the menu bar's and the window's `comando · b` (a name that says comando, `Comando Expert`, as it is), and the Dock badge, its first letter ([record 122](adr/0122-instances-name-kit-brain-data-root-edge.md)) |
+| `comando.name`, `COMANDO_NAME` | system property, environment | the data root's `instance.json` `name` (written by whoever creates the instance), else its folder: none for `~/.comando`, `b` for `~/.comando_b` | the instance's name: the Dock's, the menu bar's and the window's `comando · b` (a name that says comando, `Comando Expert`, as it is), and the Dock badge, its first letter ([record 122](adr/0122-instances-name-kit-brain-data-root-gateway.md)) |
 | `COMANDO_CLAUDE` | environment | the search in [§1](#1-prerequisites) | the Claude Code executable |
 | `COMANDO_CODEX` | environment | the search in [§1](#1-prerequisites) | the Codex executable |
 | `CLAUDE_CONFIG_DIR` | environment | unset | the root comando's sessions run on, in place of the folders it looks in (`~/.claude`, `~/comando-kit`, `~/.claude/comando-kit`) ([The kit](kit.md)) |

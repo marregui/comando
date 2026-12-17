@@ -8,7 +8,7 @@
 
 A session's work ends in files: code, a report, a spec. To review them Miguel read the transcript for paths, or the
 Files tab's gold marks (record 76), which show every changed file of the checkout, other sessions' included. He
-accepted a view of what one session wrote on 2026-11-08 (task 77, proposal 5).
+accepted a view of what one session wrote on 2026-11-08.
 
 ## 2. Decision
 

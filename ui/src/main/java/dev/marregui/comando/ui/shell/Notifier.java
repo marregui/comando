@@ -9,8 +9,8 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.view.Clip;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Platform;
@@ -47,15 +47,12 @@ final class Notifier {
     }
 
     /**
-     * Runs {@code command} with no input and its output discarded, for at most {@code bound}, then stops it; true when
-     * it ended within the bound.
+     * Runs {@code command} with no input and its output dropped, for at most {@code bound}, then stops it and every
+     * process it started; true when it ended within the bound.
      */
     static boolean run(final List<String> command, final Duration bound) {
         try {
-            final Process p = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-            p.getOutputStream().close();
-            if (!p.waitFor(bound.toMillis(), TimeUnit.MILLISECONDS)) {
-                p.destroyForcibly();
+            if (Processes.run(command, bound, 0).timedOut()) {
                 LOG.log(System.Logger.Level.DEBUG, "notification not posted in time [seconds=" + bound.toSeconds() + ']');
                 return false;
             }

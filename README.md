@@ -2,20 +2,25 @@
 
 ![Where a block goes: SQL to the panel's database, a prompt or a slash command to the panel's claude -p session; back come results, plots and EXPLAIN trees from the database, and from the session a transcript, tables, plots, diffs and approval cards](docs/images/glance.svg)
 
-**One editor for SQL and Claude Code, built around the way I work.**
+**One editor for SQL, Claude Code and Codex, built around the way I work.**
+
+<!-- Screenshot to be added at docs/images/screenshot.png: the window with a panel's editor, its session's transcript
+and a query result. Once the file exists, show it here:
+![comando's window: a panel's editor, its session's transcript and a query result](docs/images/screenshot.png) -->
+
 
 [![build](https://github.com/marregui/comando/actions/workflows/build.yml/badge.svg)](https://github.com/marregui/comando/actions/workflows/build.yml)
 ![Java 25](https://img.shields.io/badge/Java-25-E76F00?logo=openjdk&logoColor=white)
-![macOS, Linux and Windows](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-desktop%20app-000000)
+![macOS and Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-desktop%20app-000000)
 ![Claude Code 2.1](https://img.shields.io/badge/Claude%20Code-2.1-D97757?logo=anthropic&logoColor=white)
 ![QuestDB and PostgreSQL](https://img.shields.io/badge/QuestDB%20%C2%B7%20PostgreSQL-PG%20wire-336791?logo=postgresql&logoColor=white)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 ## In one paragraph
 
-comando is a desktop workbench for people who work with databases and with Claude Code. You write in one editor. A
-block of text runs as SQL on the panel's database, or goes as a prompt to the panel's Claude Code session. Claude
-answers in the same window, with tables, plots, diffs and approval cards. Around that editor sit a database and a way to give
+comando is a desktop workbench for people who work with databases and with Claude Code or Codex. You write in one
+editor. A block of text runs as SQL on the panel's database, or goes as a prompt to the panel's Claude Code or Codex
+session. The agent answers in the same window, with tables, plots, diffs and approval cards. Around that editor sit a database and a way to give
 an agent a memory. Both are written for comando, and its documentation explains each.
 
 ## What you get
@@ -24,6 +29,7 @@ an agent a memory. Both are written for comando, and its documentation explains 
 |---|---|---|
 | **One editor, two targets** | SQL and prompts in one Markdown file per panel; each block goes where it belongs | [Workbench](docs/workbench.md) |
 | **Claude Code, headless** | one `claude -p` process per session, with your own Claude Code setup | [Claude Code in comando](docs/claude-code.md) |
+| **Codex too** | a Codex session runs over `codex app-server` when the Codex CLI is installed | [Record 197](docs/adr/0197-codex-sessions-over-app-server.md) |
 | **Claude drives the window** | an MCP server inside the app; approvals are cards you answer | [Claude Code in comando](docs/claude-code.md) |
 | **Databases** | PostgreSQL and QuestDB over the PG wire protocol, and comando's own database, cdb | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
 | **A kit and a brain** | the tools, rules and memory an agent works with | [Kit and brain](docs/kit-and-brain.md) |
@@ -43,10 +49,12 @@ Claude Code follows [INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens t
 |---|---|
 | macOS, Apple silicon | `comando-<version>-macos-arm64.dmg` |
 | Linux, x64 | `comando-<version>-linux-x64.tar.gz` |
-| Windows, x64 | `comando-<version>-windows-x64.zip` |
+| Windows, x64 (built, not tested) | `comando-<version>-windows-x64.zip` |
 
 Each file carries its own Java runtime. You also need the [Claude Code](https://github.com/anthropics/claude-code)
-CLI. comando keeps its data in `~/.comando`.
+CLI, in a version [Development](docs/development.md#1-prerequisites) names; the Codex CLI is optional. Without
+Claude Code, download the file from the release page by hand and follow [INSTALL.md](INSTALL.md) §3. comando keeps
+its data in `~/.comando`.
 
 ## Build from source
 

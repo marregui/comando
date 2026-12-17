@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | accepted; its reading rules replaced by [record 29](0029-the-scratchpad-is-a-navigator.md), its one-row strip by [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md); its Connections tab removed by [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
+| 2026-10-14 | accepted; changed in part by [record 29](0029-the-scratchpad-is-a-navigator.md), [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md), [record 201](0201-connections-are-managed-in-a-dialog.md) | Miguel and Claude |
+
+Status history: accepted; its reading rules replaced by [record 29](0029-the-scratchpad-is-a-navigator.md), its one-row strip by [record 40](0040-one-resource-per-dialog-and-two-tab-rows.md); its Connections tab removed by [record 201](0201-connections-are-managed-in-a-dialog.md).
 
 ## 1. Context
 

@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 import java.util.stream.Stream;
 
 /**
@@ -217,10 +216,4 @@ public final class ArrayNode extends JsonNode {
         return children.hashCode();
     }
 
-    @Override
-    void collectValuesAsString(final String name, final List<String> found) {
-        for (final JsonNode child : children) {
-            child.collectValuesAsString(name, found);
-        }
-    }
 }

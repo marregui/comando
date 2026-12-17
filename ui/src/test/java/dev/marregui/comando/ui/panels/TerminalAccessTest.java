@@ -44,10 +44,10 @@ class TerminalAccessTest {
     }
 
     /// Two panels, the first focused; the second bound to a session working in `eden`.
-    private AppState state(final Path edge) {
+    private AppState state(final Path eden) {
         return AppState.initial(
                 List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "eden")), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("eden", edge.toString()))));
+                List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString()))));
     }
 
     /// Terminals whose shell runs `command`, shown for the focused panel as the lower panel's render does.
@@ -67,10 +67,10 @@ class TerminalAccessTest {
     /// in front, not started. A second start leaves the running shell as it is and says so.
     @Test
     void aStartOnAPanelNotFocusedStartsItsShellInThePanelsFolder() throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
-        final TerminalAccess access = access(state(edge), List.of("/bin/sh", "-c", "sleep 30"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
 
-        assertThat(access.start(P2, Optional.empty())).startsWith("started a shell in " + edge);
+        assertThat(access.start(P2, Optional.empty())).startsWith("started a shell in " + eden);
         assertThat(running(P2)).isTrue();
         final AtomicReference<TerminalWidget> front = new AtomicReference<>();
         final AtomicReference<Path> dir = new AtomicReference<>();
@@ -78,7 +78,7 @@ class TerminalAccessTest {
             front.set(tabs.focused());
             dir.set(tabs.terminal(P2).directory());
         });
-        assertThat(dir.get()).isEqualTo(edge);
+        assertThat(dir.get()).isEqualTo(eden);
         assertThat(front.get()).as("the focused panel's terminal stays in front").isSameAs(tabs.terminal(P1));
         assertThat(running(P1)).isFalse();
         assertThat(access.start(P2, Optional.empty())).startsWith("the shell of two already runs");
@@ -87,9 +87,9 @@ class TerminalAccessTest {
     /// A start in a directory asked for opens the shell there; one that does not exist is refused.
     @Test
     void aStartOpensTheShellInTheDirectoryAskedFor() throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
         final Path other = Files.createDirectory(root.resolve("other"));
-        final TerminalAccess access = access(state(edge), List.of("/bin/sh", "-c", "sleep 30"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
 
         assertThat(access.start(P2, Optional.of(root.resolve("missing")))).startsWith("refused: no such directory");
         assertThat(running(P2)).isFalse();
@@ -101,8 +101,8 @@ class TerminalAccessTest {
     /// opens; a panel without a shell has no process id.
     @Test
     void theListNamesEveryEditorPanelWithWhetherItsShellStartedAndRuns() throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
-        final TerminalAccess access = access(state(edge), List.of("/bin/sh", "-c", "sleep 30"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
         access.start(P2, Optional.empty());
 
         final List<TerminalPort.Terminal> listed = access.list();
@@ -111,15 +111,15 @@ class TerminalAccessTest {
         assertThat(listed).extracting(TerminalPort.Terminal::started).containsExactly(false, true);
         assertThat(listed).extracting(TerminalPort.Terminal::running).containsExactly(false, true);
         assertThat(listed.getFirst().pid()).isEqualTo(-1);
-        assertThat(listed.getLast().directory()).isEqualTo(edge);
+        assertThat(listed.getLast().directory()).isEqualTo(eden);
     }
 
     /// A send to a shell that never started, or that was stopped, is refused and starts nothing; a stop ends the
     /// running shell, and a second stop says it was not running.
     @Test
     void aSendToAStoppedShellIsRefusedAndAStopEndsTheShell() throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
-        final TerminalAccess access = access(state(edge), List.of("/bin/sh", "-c", "sleep 30"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
 
         assertThat(access.send(P2, "ls", true)).isEqualTo("refused: the shell of two is not running");
         assertThat(tabs.terminal(P2)).as("no terminal made for a refused send").isNull();
@@ -136,8 +136,8 @@ class TerminalAccessTest {
     /// Every action on a panel the state does not hold is refused, and no terminal is made for it.
     @Test
     void anUnknownPanelIsRefused() throws Exception {
-        final Path edge = Files.createDirectory(root.resolve("eden"));
-        final TerminalAccess access = access(state(edge), List.of("/bin/sh", "-c", "sleep 30"));
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
         final PanelId gone = new PanelId("gone");
 
         assertThat(access.start(gone, Optional.empty())).isEqualTo("refused: no such panel [panel=gone]");

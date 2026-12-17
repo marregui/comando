@@ -121,6 +121,40 @@ public final class CodexRpc implements AutoCloseable {
      */
     @Override
     public void close() {
+        close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MILLIS));
+    }
+
+    static CodexRpc start(
+            final String name,
+            final List<String> argv,
+            final Path workDir,
+            final Listener listener,
+            final Function<Process, Stream<ProcessHandle>> descendants
+    ) throws IOException {
+        final Path stderrFile = OwnerOnly.tempFile("comando-codex-", ".stderr");
+        final Process process;
+        try {
+            process = new ProcessBuilder(argv).directory(workDir.toFile()).redirectError(stderrFile.toFile())
+                    .start();
+        } catch (final IOException | RuntimeException e) {
+            Files.deleteIfExists(stderrFile);
+            throw e;
+        }
+        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
+        final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
+        if (reader == null || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
+            rpc.close();
+            throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
+        }
+        return rpc;
+    }
+
+    /**
+     * As {@link #close()}, the server's exit awaited only until {@code graceDeadlineNanos} (a {@link System#nanoTime}
+     * value), so servers closed together share one grace period. Interrupted, it kills the tree at once and returns
+     * with the interrupt status set.
+     */
+    void close(final long graceDeadlineNanos) {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
@@ -135,7 +169,7 @@ public final class CodexRpc implements AutoCloseable {
         }
         boolean interrupted = false;
         try {
-            process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+            process.waitFor(Math.max(0L, graceDeadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
         } catch (final InterruptedException e) {
             interrupted = true;
         }
@@ -166,31 +200,6 @@ public final class CodexRpc implements AutoCloseable {
                 }
             }
         }
-    }
-
-    static CodexRpc start(
-            final String name,
-            final List<String> argv,
-            final Path workDir,
-            final Listener listener,
-            final Function<Process, Stream<ProcessHandle>> descendants
-    ) throws IOException {
-        final Path stderrFile = OwnerOnly.tempFile("comando-codex-", ".stderr");
-        final Process process;
-        try {
-            process = new ProcessBuilder(argv).directory(workDir.toFile()).redirectError(stderrFile.toFile())
-                    .start();
-        } catch (final IOException | RuntimeException e) {
-            Files.deleteIfExists(stderrFile);
-            throw e;
-        }
-        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
-        final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
-        if (reader == null || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
-            rpc.close();
-            throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
-        }
-        return rpc;
     }
 
     /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */

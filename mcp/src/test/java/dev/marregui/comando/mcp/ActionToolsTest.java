@@ -194,7 +194,7 @@ class ActionToolsTest {
         assertThat(cdb.asked).containsExactly(true, false);
         assertThat(call("foreman", "server_start", "{\"server\":\"kafka\"}").text()).contains("one of [cdb]");
         final JsonNode servers = Json.readTree(tools.stateJson()).path("servers");
-        assertThat(servers.findValuesAsString("name")).containsExactly("cdb");
+        assertThat(servers.values().stream().map(n -> n.path("name").asString()).toList()).containsExactly("cdb");
         assertThat(servers.get(0).path("running").asBoolean()).isTrue();
         assertThat(sink.of(Intent.Notify.class)).anyMatch(n -> n.text().startsWith("foreman: server start"));
     }
@@ -220,7 +220,8 @@ class ActionToolsTest {
         assertThat(call("foreman", "panel_focus", "{\"panel\":\"no such\"}").text()).contains("panels:");
         assertThat(call("foreman", "session_command", "{\"session\":\"mine\",\"command\":\"compact\"}").text()).contains("slash");
         final JsonNode s = Json.readTree(tools.stateJson());
-        assertThat(s.path("sessions").findValuesAsString("createdBy")).contains("foreman", "mine");
+        assertThat(s.path("sessions").values().stream().map(n -> n.path("createdBy").asString()).toList())
+                .contains("foreman", "mine");
         assertThat(s.has("approvals")).isTrue();
         assertThat(s.has("closedPanels")).isTrue();
     }

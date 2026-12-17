@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | accepted; the conclusion's colour replaced on 2026-10-19 (see Amendments), then by [record 83](0083-one-gold-chosen-beside-clear.md) | Miguel and Claude |
+| 2026-10-14 | accepted; amended (see Amendments); changed in part by [record 83](0083-one-gold-chosen-beside-clear.md) | Miguel and Claude |
+
+Status history: accepted; the conclusion's colour replaced on 2026-10-19 (see Amendments), then by [record 83](0083-one-gold-chosen-beside-clear.md).
 
 ## 1. Context
 

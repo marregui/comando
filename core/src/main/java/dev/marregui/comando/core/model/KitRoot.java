@@ -48,8 +48,6 @@ public record KitRoot(Path dir, Optional<Manifest> kit, Path userDir, String ref
      * kits made before were cloned, the same name.
      */
     public static final String CLONE = "comando-kit";
-    /** The brain's folder a new install makes in the user's home, beside the kit, named by the manifest. */
-    public static final String HOME_BRAIN = "comando-brain";
     /** The brain's folder in the kit when neither {@link #BRAIN_ENV} nor the manifest names one. */
     public static final String BRAIN = "BRAIN";
     /** The variable that names the brain, over the manifest; every session comando starts gets it. */

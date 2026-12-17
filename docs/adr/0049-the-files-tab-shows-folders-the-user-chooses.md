@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-16 | accepted; bar, sync interval and order amended by [record 51](0051-folder-buttons-together-read-only-folders-icons.md); the click and the index replaced by [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md); amended 2026-10-28 (see Amendments); bar, folder dialog and configuration row removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md); the bound raised by [record 68](0068-git-changes-and-a-side-by-side-diff.md); the row "sync" amended 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-16 | accepted; amended (see Amendments); changed in part by [record 51](0051-folder-buttons-together-read-only-folders-icons.md), [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md), [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md), [record 68](0068-git-changes-and-a-side-by-side-diff.md) | Miguel and Claude |
+
+Status history: accepted; bar, sync interval and order amended by [record 51](0051-folder-buttons-together-read-only-folders-icons.md); the click and the index replaced by [record 52](0052-files-open-on-a-double-click-the-bar-follows-the-selection.md); amended 2026-10-28 (see Amendments); bar, folder dialog and configuration row removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md); the bound raised by [record 68](0068-git-changes-and-a-side-by-side-diff.md); the row "sync" amended 2026-11-01 (see Amendments).
 
 ## 1. Context
 

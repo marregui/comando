@@ -97,6 +97,50 @@ class ClaudeAdapterTest {
         return adapter;
     }
 
+    /// A start that fails after its configuration was written and its ticket registered, here on a launch that is
+    /// missing, deletes the configuration, revokes the ticket and reports the failed start.
+    @Test
+    void aStartThatFailsAfterItsTicketCleansUp() throws IOException {
+        adapter = new ClaudeAdapter(sink, transcripts, gateway,
+                new ClaudeSettings("claude", runDir, tmp.resolve("projects"), UiInstructions.text(""), null));
+        adapter.start(SessionSpec.fresh("work", tmp.toString()));
+
+        final Intent.SessionExited exit = sink.await(Intent.SessionExited.class, WAIT);
+        assertThat(exit.exitCode()).isEqualTo(-1);
+        assertThat(revoked).containsExactly("token-work");
+        try (final Stream<Path> files = Files.list(runDir)) {
+            assertThat(files).as("the MCP configuration is deleted").isEmpty();
+        }
+    }
+
+    /// A configuration whose write fails after its file was made, here on a token UTF-8 cannot encode, is deleted
+    /// when the start fails: no file keeps the revoked token.
+    @Test
+    void aConfigurationThatFailsToWriteIsDeleted() throws IOException {
+        final McpGateway unwritable = new McpGateway() {
+            @Override
+            public Ticket register(final String session) {
+                // a lone surrogate: the file is made, then its write fails
+                return new Ticket("http://127.0.0.1:1/mcp", "token-" + (char) 0xD800);
+            }
+
+            @Override
+            public void unregister(final String session, final Ticket ticket) {
+                revoked.add(ticket.token());
+            }
+        };
+        adapter = new ClaudeAdapter(sink, transcripts, unwritable,
+                new ClaudeSettings("claude", runDir, tmp.resolve("projects"), UiInstructions.text(""), null));
+        adapter.start(SessionSpec.fresh("work", tmp.toString()));
+
+        final Intent.SessionExited exit = sink.await(Intent.SessionExited.class, WAIT);
+        assertThat(exit.error()).startsWith("cannot write the MCP configuration");
+        assertThat(revoked).containsExactly("token-" + (char) 0xD800);
+        try (final Stream<Path> files = Files.list(runDir)) {
+            assertThat(files).as("the MCP configuration is deleted").isEmpty();
+        }
+    }
+
     private List<Block> blocks(final String session) {
         final Transcript t = transcripts.of(session);
         final List<Block> out = new ArrayList<>();

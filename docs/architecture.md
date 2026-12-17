@@ -48,7 +48,9 @@ cycles.
 
 Three rules shape this picture.
 
-- **`core` knows nobody.** It has no dependency but the JDK. It cannot open a socket, a window or a file by accident.
+- **`core` knows nobody.** It has no dependency but the JDK. It has no UI, no JDBC and no network: it never opens a
+  window, a database connection or a socket. It does read and write files and start processes, through small helpers
+  of its own (`AtomicFiles`, `Mapped`, `Processes`).
 - **The adapters do not know each other.** `ui` cannot call `db`; `claude` cannot call `mcp`. They meet only in `core`'s
   types.
 - **Only `app` sees everything.** It builds each part and hands it to the others. So the whole program is wired in one

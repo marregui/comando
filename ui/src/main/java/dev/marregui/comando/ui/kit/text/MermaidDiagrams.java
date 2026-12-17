@@ -17,7 +17,6 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -26,6 +25,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.loop.ExecutorStop;
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.model.AtomicFiles;
 import dev.marregui.comando.core.view.Clip;
@@ -53,6 +53,8 @@ public final class MermaidDiagrams {
     private static final String STYLE = "transparent|" + SCALE;
     static final Duration TIMEOUT = Duration.ofSeconds(30);
     private static final int MAX_REASON_CHARS = 200;
+    /** Of mmdc's standard error only the first line is shown; a stack trace past this is not read. */
+    private static final int MAX_ERR_BYTES = 64 * 1024;
 
     /** What the preview can show for a diagram. */
     public sealed interface Diagram {
@@ -165,29 +167,24 @@ public final class MermaidDiagrams {
             waiting.finish(key);
             return;
         }
-        Process p = null;
         try {
             Files.createDirectories(cache);
             final Path in = Files.createTempFile(cache, "." + key, ".mmd");
             final Path out = cache.resolve("." + key + ".tmp.png");
-            final Path err = Files.createTempFile(cache, "." + key, ".err");
             try {
                 Files.writeString(in, source, StandardCharsets.UTF_8);
-                final ProcessBuilder pb = new ProcessBuilder(mmdc.toString(), "-q", "-i", in.toString(), "-o", out.toString(),
-                        "-t", light ? "default" : "dark", "-b", "transparent", "-s", Integer.toString(SCALE))
-                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .redirectError(err.toFile());
+                final List<String> argv = List.of(mmdc.toString(), "-q", "-i", in.toString(), "-o", out.toString(),
+                        "-t", light ? "default" : "dark", "-b", "transparent", "-s", Integer.toString(SCALE));
                 // mmdc is a node script and an app started from Finder has no node on its PATH: mmdc's folder first
-                pb.environment().put("PATH", mmdc.getParent() + File.pathSeparator + System.getenv().getOrDefault("PATH", "/usr/bin:/bin"));
-                p = pb.start();
-                drawing = p;
-                p.getOutputStream().close();
-                if (!p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                    // mmdc drives a headless Chromium; stopping node alone would leave the browser running
-                    stop(p);
+                final String path = mmdc.getParent() + File.pathSeparator
+                        + System.getenv().getOrDefault("PATH", "/usr/bin:/bin");
+                // past the bound, or on close, mmdc and the headless Chromium it drives are ended together
+                final Processes.Result r = Processes.run(argv, env -> env.put("PATH", path), null, null, timeout, 0,
+                        MAX_ERR_BYTES, p -> drawing = p);
+                if (r.timedOut()) {
                     failures.put(key, "mmdc did not finish within " + timeout.toSeconds() + " s");
-                } else if (p.exitValue() != 0 || !Files.isRegularFile(out)) {
-                    failures.put(key, "mmdc cannot draw it: " + firstLine(Mapped.text(err)));
+                } else if (r.exitCode() != 0 || !Files.isRegularFile(out)) {
+                    failures.put(key, "mmdc cannot draw it: " + firstLine(r.stderr()));
                 } else {
                     AtomicFiles.move(out, png);
                 }
@@ -195,17 +192,13 @@ public final class MermaidDiagrams {
                 drawing = null;
                 Files.deleteIfExists(in);
                 Files.deleteIfExists(out);
-                Files.deleteIfExists(err);
             }
         } catch (final IOException | RuntimeException e) {
             // any failure is the diagram's, told once: a key left waiting would show as drawing forever
             failures.put(key, "cannot draw it: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         } catch (final InterruptedException e) {
+            // close interrupted the wait; the run ended mmdc and what it started before it gave up
             Thread.currentThread().interrupt();
-            if (p != null) {
-                // close interrupted the wait before it could see this process: it would outlive comando
-                stop(p);
-            }
             waiting.abandon(key);
             return;
         }

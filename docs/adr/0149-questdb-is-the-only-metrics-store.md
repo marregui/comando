@@ -40,7 +40,7 @@ the notice. `MetricsSink` loses the import (`importFiles`, `qdb-imported.txt`) a
 146's rows "comando's write path", "history" and, for comando's metrics, "the switch" are replaced by this record.
 
 The kit was the other reader of these files: its `ledger pending` and `ledger add --agent` read `comando_agent` from
-QuestDB since the same change (kit task 95), so no reader is left on the files once both land. `~/.comando/metrics/` is
+QuestDB since the same change, so no reader is left on the files once both land. `~/.comando/metrics/` is
 removed only after the kit has switched and a last `qdb verify` shows QuestDB holds their rows.
 
 Tested in `MetricsTest` (the lines a loopback QuestDB receives for a turn, a sub-agent, a background sub-agent and the

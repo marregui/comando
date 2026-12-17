@@ -54,7 +54,7 @@ class CommandsTest {
     /// stops, which the reducer refuses, and Compact and Clear while it is stopped.
     @Test
     void theSessionsCommandsAreOffWhileItsCheckpointRuns() {
-        final SessionState open = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState open = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L);
         final SessionState locked = open.withCheckpointTurns(1);
         final SessionState stopped = SessionState.closed(SessionSpec.imported("old", "/w", "abc"));

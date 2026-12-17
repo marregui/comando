@@ -1,6 +1,5 @@
 package dev.marregui.comando.core.json;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
@@ -339,16 +338,6 @@ public abstract sealed class JsonNode implements Iterable<JsonNode>
         return properties().stream();
     }
 
-    /**
-     * The text of every property {@code name} in this tree, as {@link #asString()} gives it, in document order; the
-     * value of a matching property is not searched further.
-     */
-    public final List<String> findValuesAsString(final String name) {
-        final List<String> found = new ArrayList<>();
-        collectValuesAsString(name, found);
-        return found;
-    }
-
     /** A copy that shares nothing mutable with this node; a value node is its own copy. */
     public abstract JsonNode deepCopy();
 
@@ -371,10 +360,6 @@ public abstract sealed class JsonNode implements Iterable<JsonNode>
     /** The value {@link #asBoolean()} gives, or {@code null} where it throws. */
     Boolean asBooleanOrNull() {
         return null;
-    }
-
-    /** Adds the text of every property {@code name} below this node to {@code found}. */
-    void collectValuesAsString(final String name, final List<String> found) {
     }
 
     /** What kind of node this is, for messages. */

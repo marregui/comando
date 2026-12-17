@@ -2,14 +2,16 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-16 | accepted; its `jfrq` key removed by [record 54](0054-comando-knows-nothing-of-jfr.md); the rows "a setup of the user's own" and "offer at start" replaced by [record 61](0061-the-kit-overrides-a-setup-of-the-users-own-with-consent.md); the row "tool paths" replaced by [record 62](0062-gradle-runs-by-convention.md); installing the kit and a setup of the user's own replaced by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md), which keeps one memory for every project | Miguel and Claude |
+| 2026-10-16 | accepted; changed in part by [record 54](0054-comando-knows-nothing-of-jfr.md), [record 61](0061-the-kit-overrides-a-setup-of-the-users-own-with-consent.md), [record 62](0062-gradle-runs-by-convention.md), [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md) | Miguel and Claude |
+
+Status history: accepted; its `jfrq` key removed by [record 54](0054-comando-knows-nothing-of-jfr.md); the rows "a setup of the user's own" and "offer at start" replaced by [record 61](0061-the-kit-overrides-a-setup-of-the-users-own-with-consent.md); the row "tool paths" replaced by [record 62](0062-gradle-runs-by-convention.md); installing the kit and a setup of the user's own replaced by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md), which keeps one memory for every project.
 
 ## 1. Context
 
 comando is built for a way of working with Claude Code: memory and a knowledge base that a checkpoint (`/reflect`)
 keeps current, reviews against stated requirements, agents given specs with an executable acceptance, and Gradle runs
-that queue per checkout. That way lived in one user's private Claude Code plugin and skills. comando's code leaned on it
-in two places: Gradle runs looked for `gradle-serial` in that plugin's folder, and jfrq in that user's workspace.
+that queue per checkout. That way lived in one user's own Claude Code setup. comando's code leaned on it
+in two places: Gradle runs looked for `gradle-serial` and for jfrq in that user's own folders.
 [Record 46](0046-clear-buttons-text-coloured-by-kind-checkpoint-due.md) ruled that comando reads nothing of a user's
 Claude Code setup, so that it works for anyone. A public comando that leaves the way of working out gives a new user the
 window without the method.

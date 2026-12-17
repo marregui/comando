@@ -6,7 +6,7 @@
 
 ## 1. Context
 
-[Record 122](0122-instances-name-kit-brain-data-root-edge.md) gave each instance its own roots and a network.
+[Record 122](0122-instances-name-kit-brain-data-root-gateway.md) gave each instance its own roots and a network.
 [Records 123](0123-instances-consult-each-other.md) and [124](0124-the-sidebar-shows-the-instances.md)
 added consultations and a sidebar tab, and [record 132](0132-instances-working-together-follow-seven-rules.md)
 set rules for working together. The network gained a corner button under [record 114](0114-help-menu-and-corner-buttons.md).
@@ -21,7 +21,7 @@ introduced Frontear as its network. [Record 186](0186-instances-trust-the-overse
 
 ## 2. Decision
 
-Each comando instance runs on its own. The Java Frontear engine lives in a separate private repository.
+Each comando instance runs on its own.
 comando no longer builds the engine, starts an MQTT listener, tracks other instances, pairs machines or
 relays prompts across instances. Sessions within one instance can still use `session_send` and `session_read`.
 The machine's cdb remains available as a database service.

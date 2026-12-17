@@ -7,7 +7,7 @@
 ## 1. Context
 
 Miguel, 2026-11-10: comando is to be his digital logbook. Reading what the Approvals tab and the scratchpad did with a
-decision for him (scratchpad task 97) showed three faults.
+decision for him showed three faults.
 
 | Finding | What it did | Why it was a fault |
 |---|---|---|
@@ -27,7 +27,7 @@ decision for him (scratchpad task 97) showed three faults.
 | the Logbook tab | the sidebar's fourth tab, after Files and before Instances, over the newest day folder's `INDEX.md`: **Needs you (N)** first, hidden at 0, then the open tasks by topic; a double click opens the task as a Markdown view; the right-click menu resumes it in a session, asks its decisions in a session, or opens its documents | what needs the user is read in one list, not by reading the whole index |
 | the store | `INDEX.md` stays the store; comando only reads it, again after it changes, on the folder poll's thread; sessions edit it as they did | a concurrent edit by a session cannot be lost by a write of comando's |
 
-Miguel decided the Later group's removal and the timeout (D1), the Logbook tab (D2) and the store (D3) of task 97 on
+Miguel decided the Later group's removal and the timeout (D1), the Logbook tab (D2) and the store (D3) on
 2026-11-10.
 
 2026-11-11, after Miguel used the first build: the Logbook tab is built from the sidebar's parts, not new widgets. It
@@ -51,7 +51,7 @@ opens a ticket in the browser and a document in a panel. The menu, each item wit
   settings no longer allow the decision tools; that change is the kit's, made with this one.
 - A question unanswered in 24 hours is lost with its call, as a permission card is: nothing is left to answer once the
   call is gone.
-- Unchecked: that Claude Code honours an MCP server timeout of 24 hours and 5 minutes. Task 97 settles it with a call
+- Unchecked: that Claude Code honours an MCP server timeout of 24 hours and 5 minutes. A call
   held past 70 minutes; if Claude Code caps the wait, the session asks again and comando binds the second ask to the card
   that is showing.
 - A task's page is its section of the index as written; a task with no `**Needs you:**` line and a State that does not

@@ -41,7 +41,7 @@ class KitJsonTest {
                  "install": {"macos": ["brew", "install", "git"], "windows": ["winget", "install", "--id", "Git.Git", "-e", "--silent"]}}
               ],
               "credentials": [
-                {"key": "LINEAR_API_KEY", "for": "linear-api.sh, /linear", "where": "Linear ▸ Settings ▸ API ▸ Personal API keys"}
+                {"key": "TICKETS_API_KEY", "for": "tickets-api.sh, /tickets", "where": "Tickets ▸ Settings ▸ API"}
               ],
               "jobs": [
                 {"name": "transcript-sweep", "schedule": {"daily": "07:15"}, "command": ["bin/transcript-sweep"]}
@@ -66,8 +66,8 @@ class KitJsonTest {
                 new FolderRoot("Memory", "BRAIN/MEMORY", "MEMORY.md", List.of("old"), "memory"));
         assertThat(kit.requirements()).containsExactly(new KitRoot.Requirement("git", List.of("git", "--version"),
                 Map.of("macos", List.of("brew", "install", "git"), "windows", List.of("winget", "install", "--id", "Git.Git", "-e", "--silent"))));
-        assertThat(kit.credentials()).containsExactly(new KitRoot.Credential("LINEAR_API_KEY", "linear-api.sh, /linear",
-                "Linear ▸ Settings ▸ API ▸ Personal API keys"));
+        assertThat(kit.credentials()).containsExactly(new KitRoot.Credential(
+                "TICKETS_API_KEY", "tickets-api.sh, /tickets", "Tickets ▸ Settings ▸ API"));
         assertThat(kit.jobs()).containsExactly(new KitRoot.Job("transcript-sweep", Map.of("daily", "07:15"),
                 List.of("bin/transcript-sweep")));
     }

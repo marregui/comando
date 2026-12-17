@@ -203,10 +203,10 @@ class CheckpointLockTest {
      * {@code other} on a prompt. The focused panel is {@code work}'s own; {@code notes} has no session.
      */
     private static AppState state(final boolean locked) {
-        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L);
         final SessionState work = locked ? busy.withCheckpointTurns(1) : busy;
-        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o").withCheckpoint("/reflect"))
+        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L);
         final List<PanelState> panels = List.of(new PanelState(OWN, "work", "", "work"),
                 new PanelState(NOTES, "notes", "", ""), new PanelState(OTHER, "other", "", "other"));

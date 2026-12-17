@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-19 | accepted; the row "where" replaced by [record 71](0071-repositories-in-the-files-tab.md); the title, the problems line and the index creation amended by [record 73](0073-the-claude-folders-window-explains-and-creates-the-index.md); amended 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-19 | accepted; amended (see Amendments); changed in part by [record 71](0071-repositories-in-the-files-tab.md), [record 73](0073-the-claude-folders-window-explains-and-creates-the-index.md) | Miguel and Claude |
+
+Status history: accepted; the row "where" replaced by [record 71](0071-repositories-in-the-files-tab.md); the title, the problems line and the index creation amended by [record 73](0073-the-claude-folders-window-explains-and-creates-the-index.md); amended 2026-11-01 (see Amendments).
 
 ## 1. Context
 

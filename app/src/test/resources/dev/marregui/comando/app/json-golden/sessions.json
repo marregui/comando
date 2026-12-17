@@ -2,7 +2,7 @@
   "version" : 1,
   "sessions" : [ {
     "name" : "eden",
-    "workDir" : "/Users/me/edge",
+    "workDir" : "/Users/me/app",
     "model" : "opus",
     "effort" : "xhigh",
     "budgetUsd" : 12.5,

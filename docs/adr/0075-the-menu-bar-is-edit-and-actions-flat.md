@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-19 | accepted; its Claude Code kit… item removed by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md); its menu bar replaced by [record 114](0114-help-menu-and-corner-buttons.md); the command's name amended 2026-11-01 (see Amendments) | Miguel and Claude |
+| 2026-10-19 | accepted; amended (see Amendments); changed in part by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md), [record 114](0114-help-menu-and-corner-buttons.md) | Miguel and Claude |
+
+Status history: accepted; its Claude Code kit… item removed by [record 80](0080-the-kit-is-a-claude-code-setup-comando-runs-its-sessions-on.md); its menu bar replaced by [record 114](0114-help-menu-and-corner-buttons.md); the command's name amended 2026-11-01 (see Amendments).
 
 ## 1. Context
 

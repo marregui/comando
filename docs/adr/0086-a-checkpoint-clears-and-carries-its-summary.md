@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-25 | accepted; its rule for which panel the rewrite acts on amended by [record 88](0088-a-session-and-its-panel-share-a-name.md); the header's buttons moved to the session bar by [record 105](0105-a-session-bar-under-the-lower-panel.md); its clear and carried summary replaced by a compaction by [record 129](0129-a-checkpoint-reflects-then-compacts.md) | Miguel and Claude |
+| 2026-10-25 | accepted; changed in part by [record 88](0088-a-session-and-its-panel-share-a-name.md), [record 105](0105-a-session-bar-under-the-lower-panel.md), [record 129](0129-a-checkpoint-reflects-then-compacts.md) | Miguel and Claude |
+
+Status history: accepted; its rule for which panel the rewrite acts on amended by [record 88](0088-a-session-and-its-panel-share-a-name.md); the header's buttons moved to the session bar by [record 105](0105-a-session-bar-under-the-lower-panel.md); its clear and carried summary replaced by a compaction by [record 129](0129-a-checkpoint-reflects-then-compacts.md).
 
 ## 1. Context
 

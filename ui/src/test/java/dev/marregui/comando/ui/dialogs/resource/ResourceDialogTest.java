@@ -580,7 +580,7 @@ class ResourceDialogTest {
     /// nothing the reducer would drop, so the edit is not reported saved and lost.
     @Test
     void saveOnASessionRunningItsCheckpointKeepsTheFormOpenWithTheReason() {
-        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w").withCheckpoint("/reflect"))
+        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w"))
                 .withStatus(Status.OPEN, "").withTurns(1, 1L).withCheckpointTurns(1);
         assertThat(work.isCheckpointing()).isTrue();
         final PanelId own = new PanelId("own");
@@ -624,29 +624,32 @@ class ResourceDialogTest {
         final AppState s = States.twoPanels().withSessions(List.of(SessionState.closed(SessionSpec.imported("held", "/tmp", "held-1"))));
         d.prepareNew(s);
         final long hour = System.currentTimeMillis() - 3_600_000L;
-        d.offer(List.of(new StoredConversation("c0ffee-1", "/work/edge", "main", "Edge release notes", "", hour, 10),
+        d.offer(List.of(new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10),
                 new StoredConversation("held-1", "/tmp", "", "Held elsewhere", "", hour, 10),
                 new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy", hour, 10)));
         assertThat(rows(d)).containsExactly(ConversationField.NEW_ONE,
-                ConversationField.label(new StoredConversation("c0ffee-1", "/work/edge", "main", "Edge release notes", "", hour, 10), System.currentTimeMillis()),
+                ConversationField.label(
+                        new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10),
+                        System.currentTimeMillis()),
                 ConversationField.label(new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy", hour, 10), System.currentTimeMillis()));
-        assertThat(rows(d).get(1)).startsWith("Edge release notes · /work/edge · ");
+        assertThat(rows(d).get(1)).startsWith("Broker release notes · /work/app · ");
         assertThat(rows(d).get(2)).as("no title: its last prompt").startsWith("why is the GC busy · ");
         assertThat(isShownIn(combo(d, "startMode"), d.content())).as("nothing to continue or copy").isFalse();
 
         text(d, "name").setText("notes");
         picker(d).setSelectedIndex(1);
         assertThat(combo(d, "startMode").getSelectedItem()).isEqualTo(ConversationField.COPY);
-        assertThat(text(d, "workDir").getText()).as("its folder").isEqualTo("/work/edge");
+        assertThat(text(d, "workDir").getText()).as("its folder").isEqualTo("/work/app");
         assertThat(isShownIn(text(d, "workDir"), d.content())).as("More open to show it").isTrue();
         click(d, "Save");
         final SessionSpec copied = sink.of(Intent.SaveSession.class).getLast().spec();
         assertThat(copied.claudeSessionId()).isEqualTo("c0ffee-1");
         assertThat(copied.startMode()).isEqualTo(StartMode.FORK);
-        assertThat(copied.workDir()).isEqualTo("/work/edge");
+        assertThat(copied.workDir()).isEqualTo("/work/app");
 
         d.prepareNew(s);
-        d.offer(List.of(new StoredConversation("c0ffee-1", "/work/edge", "main", "Edge release notes", "", hour, 10)));
+        d.offer(List.of(
+                new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10)));
         text(d, "name").setText("notes 2");
         picker(d).setSelectedIndex(1);
         combo(d, "startMode").setSelectedItem(ConversationField.CONTINUE);
@@ -664,8 +667,9 @@ class ResourceDialogTest {
         d.prepare(s, "imp");
         assertThat(String.valueOf(picker(d).getSelectedItem())).isEqualTo("Its own · stored conversation c0ffee");
         assertThat(combo(d, "startMode").getSelectedItem()).as("an import copies at its first start").isEqualTo(ConversationField.COPY);
-        d.offer(List.of(new StoredConversation("c0ffee", "/tmp", "", "Edge release notes", "", System.currentTimeMillis(), 10)));
-        assertThat(String.valueOf(picker(d).getSelectedItem())).startsWith("Its own · Edge release notes · ");
+        d.offer(List.of(new StoredConversation("c0ffee", "/tmp", "", "Broker release notes", "",
+                System.currentTimeMillis(), 10)));
+        assertThat(String.valueOf(picker(d).getSelectedItem())).startsWith("Its own · Broker release notes · ");
 
         picker(d).setSelectedIndex(0);
         assertThat(isShownIn(combo(d, "startMode"), d.content())).isFalse();

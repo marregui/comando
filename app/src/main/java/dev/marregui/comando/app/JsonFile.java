@@ -24,8 +24,10 @@ import dev.marregui.comando.core.model.AtomicFiles;
  * written, and {@link #refused} says why, for the user. A write goes to a temporary file in the same directory and is
  * moved over the old one atomically, so a crash leaves the old or the new content, never a torn file. A write of the
  * bytes this run last wrote, to a file whose modification time and size are still those that write left, writes
- * nothing. A file that cannot be read is renamed aside ({@code .corrupt-<time>}) instead of being overwritten by the
- * next save.
+ * nothing. A file whose content is not a store file (it does not parse, or does not bind) is renamed aside
+ * ({@code .corrupt-<time>}) instead of being overwritten by the next save. A file that cannot be read at all (too many
+ * open files, no permission) is kept as it is and refused, like one of a later version, so the next save does not
+ * replace the good content with an empty list.
  */
 final class JsonFile<T> {
 
@@ -43,7 +45,7 @@ final class JsonFile<T> {
     private final String key;
     private final int version;
     private final TypeRef<T> type;
-    /** Why the file is neither read nor written: a later version; empty while it is this comando's. */
+    /** Why the file is neither read nor written: a later version, or a read that failed; empty while neither. */
     private volatile String refused = "";
     /**
      * The bytes this run last wrote and the file's stamp right after; null until a write. Written and read by the thread
@@ -69,8 +71,8 @@ final class JsonFile<T> {
     }
 
     /**
-     * Why the file is kept as it is and not written: it is of a later version than this comando reads; empty when it is
-     * not.
+     * Why the file is kept as it is and not written: it is of a later version than this comando reads, or it could not
+     * be read; empty when neither.
      */
     String refused() {
         return refused;
@@ -99,8 +101,8 @@ final class JsonFile<T> {
     }
 
     /**
-     * The content, or null when the file is missing, unreadable (then it is moved aside), or of a later version (then it
-     * stays, and {@link #refused} says so).
+     * The content, or null when the file is missing, not a store file (then it is moved aside), of a later version or
+     * cannot be read (then it stays, and {@link #refused} says so).
      */
     T read() {
         if (!exists()) {
@@ -114,14 +116,21 @@ final class JsonFile<T> {
                     "a store file of a later version, kept and not written [file=" + path + ", reason=" + e.getMessage()
                             + ']');
             return null;
-        } catch (final JsonException | IOException e) {
+        } catch (final JsonException | NotAStoreFile e) {
             final Path aside = path.resolveSibling(path.getFileName() + ".corrupt-" + Instant.now().toEpochMilli());
-            LOG.log(System.Logger.Level.ERROR, "unreadable store file kept aside [file=" + path + ", aside=" + aside + ']', e);
+            LOG.log(System.Logger.Level.ERROR,
+                    "unreadable store file kept aside [file=" + path + ", aside=" + aside + ']', e);
             try {
                 Files.move(path, aside);
             } catch (final IOException moveFailed) {
                 LOG.log(System.Logger.Level.ERROR, "cannot move the unreadable file aside [file=" + path + ']', moveFailed);
             }
+            return null;
+        } catch (final IOException e) {
+            // the content may be good: moved aside, or saved over, the user's list would be gone for a passing failure
+            refused = path.getFileName() + " cannot be read (" + e.getMessage() + "). It is kept as it is and nothing"
+                    + " is saved to it until comando starts again";
+            LOG.log(System.Logger.Level.ERROR, "cannot read a store file, kept and not written [file=" + path + ']', e);
             return null;
         }
     }
@@ -129,18 +138,18 @@ final class JsonFile<T> {
     /** The file's list, of version 1 when it is a bare array or names no version. */
     private T content(final JsonNode root) throws IOException {
         if (root == null || root.isMissingNode() || root.isNull()) {
-            throw new IOException("empty");
+            throw new NotAStoreFile("empty");
         }
         if (root.isArray()) {
             return bind(root);
         }
         if (!root.isObject()) {
-            throw new IOException("neither a JSON object nor a list");
+            throw new NotAStoreFile("neither a JSON object nor a list");
         }
         final JsonNode v = root.path(VERSION);
         final int read = v.isMissingNode() ? 1 : v.asInt(-1);
         if (read < 1) {
-            throw new IOException("\"version\" is " + v + ", not a schema version");
+            throw new NotAStoreFile("\"version\" is " + v + ", not a schema version");
         }
         if (read > version) {
             throw new LaterVersion(path.getFileName() + " is of version " + read + ", written by a later comando; this one reads version " + version
@@ -207,6 +216,13 @@ final class JsonFile<T> {
     /** A file of a later version than this comando reads. */
     private static final class LaterVersion extends IOException {
         LaterVersion(final String message) {
+            super(message);
+        }
+    }
+
+    /** A file that was read whole but holds no store file's list: empty, or neither an object nor a list. */
+    private static final class NotAStoreFile extends IOException {
+        NotAStoreFile(final String message) {
             super(message);
         }
     }

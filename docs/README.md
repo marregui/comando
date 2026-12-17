@@ -80,7 +80,7 @@ Colours mean the same in every picture.
 | Blue | comando |
 | Copper | Claude Code |
 | Green | the kit and the brain |
-| Grey | other instances, and what travels between them |
+| Grey | what lies outside comando, and what travels to it |
 
 > **Learn: abstraction.** Nobody can hold a whole system in their head at once. So engineers draw it at several
 > levels, like maps: a country map shows cities, a city map shows streets. Each level hides the detail of the one

@@ -2,17 +2,19 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-19 | proposed; v1 being built in task 200; superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); the comando integration superseded by [record 199](0199-comando-instances-run-in-isolation.md) | Miguel and Claude |
+| 2026-11-19 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: proposed; v1 being built; superseded in part by [record 185](0185-frontear-is-the-only-octopus-network.md); the comando integration superseded by [record 199](0199-comando-instances-run-in-isolation.md).
 
 ## 1. Context
 
 comando instances talk to each other over MQTT 5 ([record 123](0123-instances-consult-each-other.md)):
-`MqttPeerGateway` connects to the comando Edge, a separate MQTT server process that `EmbeddedEdge` downloads and runs.
+`MqttPeerGateway` connects to the comando gateway, a separate MQTT server process that comando downloads and runs.
 comando already speaks MQTT 5 with its own client and codec ([record 157](0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md)).
 What it does not own is the gateway in the middle, nor a way for several gateways to form an octopus network, nor a way to change an
 octopus network at run time other than by editing a gateway's configuration.
 
-Miguel, 2026-11-19: a gateway of comando's own, from scratch, with no code dependency on any HiveMQ product and as
+Miguel, 2026-11-19: a gateway of comando's own, from scratch, with no code dependency on another MQTT product and as
 few third-party libraries as possible; the smallest MQTT 5 that comando's use needs, without breaking the
 specification; configuration only by MQTT messages, signed, from a control pod; one link per peer with one internal
 subscriber per link and one append-only log per link; production quality, tested for parity against an external
@@ -85,12 +87,12 @@ in bytes or by a window, as each strand's field comment states.
 ## 3. Consequences
 
 - comando can run its instances' gateway in process: a system property puts a frontear node, hosted by the
-  first instance, where the comando Edge (`EmbeddedEdge`) is; the Edge stays the default until frontear is accepted.
-  Parity with the pinned HiveMQ Edge release is tested by `FrontearParityTest` (`COMANDO_PARITY=true`): 31 scenarios,
+  first instance, where the comando gateway is; the gateway stays the default until frontear is accepted.
+  Parity with the pinned MQTT broker release is tested by `FrontearParityTest` (`COMANDO_PARITY=true`): 31 scenarios,
   19 the same, 12 differing only where MQTT 5 allows it and section 2.2 declares it.
 - At-least-once over a link: a message queued on a link may arrive twice after a reconnect; receivers deduplicate by
   correlation data.
-- A durable append costs one file force (about 4 ms on an Apple SSD, measured in task 200); throughput comes from
+- A durable append costs one file force (about 4 ms on an Apple SSD, measured); throughput comes from
   grouping appends behind a force. An append only copies the record into the log's in-memory round (at most
   `LogOptions.maxRoundBytes`, 8 MiB by default, usage in `LinkLog.roundBytes()`; past it the append is refused and the
   publisher gets 0x97); the log's forcer thread writes the round's frames, forces them, then acknowledges, so the

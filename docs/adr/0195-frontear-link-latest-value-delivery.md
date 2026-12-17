@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-23 | accepted; built in task 232 without a record of its own, recorded and tested across restarts in task 221; amends the link backlog of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) | Miguel and Claude |
+| 2026-11-23 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built without a record of its own, recorded and tested across restarts; amends the link backlog of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md).
 
 ## 1. Context
 

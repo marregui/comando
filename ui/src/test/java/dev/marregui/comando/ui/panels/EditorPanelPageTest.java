@@ -90,9 +90,9 @@ class EditorPanelPageTest {
     void pagesInASessionsWorkingDirectoryOrClaudeCodesTemporaryFolderRunTheirScripts() throws Exception {
         final PanelState report = new PanelState(new PanelId("report"), "report", "", "");
         final AppState s = AppState.initial(List.of(report), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("work", "/clones/t7-edge"))));
+                List.of(SessionState.closed(SessionSpec.fresh("work", "/clones/t7-app"))));
         final String uid = String.valueOf(new UnixSystem().getUid());
-        assertThat(scriptsOf(report, s, "/clones/t7-edge/docs/map.html")).containsExactly(true);
+        assertThat(scriptsOf(report, s, "/clones/t7-app/docs/map.html")).containsExactly(true);
         assertThat(scriptsOf(report, s, "/tmp/claude-" + uid + "/session/scratchpad/a.html")).containsExactly(true);
         assertThat(scriptsOf(report, s, "/private/tmp/claude-" + uid + "/a.html")).containsExactly(true);
         assertThat(scriptsOf(report, s, "/tmp/claude-" + uid + "0/a.html")).containsExactly(false);

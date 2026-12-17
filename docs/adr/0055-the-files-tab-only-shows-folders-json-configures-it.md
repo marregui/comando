@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-17 | accepted; the Trash returns for folders marked deletable in [record 63](0063-a-tabs-menu-closes-many-and-a-scratchpads-entries-go-to-the-trash.md); the configuration row replaced by [record 69](0069-a-window-edits-the-files-tab-folders.md) | Miguel and Claude |
+| 2026-10-17 | accepted; changed in part by [record 63](0063-a-tabs-menu-closes-many-and-a-scratchpads-entries-go-to-the-trash.md), [record 69](0069-a-window-edits-the-files-tab-folders.md) | Miguel and Claude |
+
+Status history: accepted; the Trash returns for folders marked deletable in [record 63](0063-a-tabs-menu-closes-many-and-a-scratchpads-entries-go-to-the-trash.md); the configuration row replaced by [record 69](0069-a-window-edits-the-files-tab-folders.md).
 
 ## 1. Context
 

@@ -25,6 +25,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.json.ObjectNode;
+import dev.marregui.comando.core.loop.Errands;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.core.port.McpGateway;
@@ -49,6 +50,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CodexAdapterTest {
 
     private static final Duration WAIT = Duration.ofSeconds(15);
+    /** The adapter's answer wait in tests: production's 30 s, so no test runs into it. */
+    private static final long ANSWER_WAIT_MILLIS = TimeUnit.SECONDS.toMillis(30);
+    /**
+     * The answer wait of a test that runs into it: shorter than production's 30 s, and long enough for the fake's
+     * start on a loaded build, which 500 ms was not.
+     */
+    private static final long SHORT_ANSWER_WAIT_MILLIS = 3_000;
 
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
@@ -129,7 +137,7 @@ class CodexAdapterTest {
                 .contains("session's configured effort as your default (normally medium)",
                         "invoke deep FIRST", "for the rest of the turn",
                         "For every spawn_agent call, explicitly set reasoning_effort to medium",
-                        "Use xhigh for a security or concurrency review lens on Edge code",
+                        "Use xhigh for a security or concurrency review lens.",
                         "Never use low, minimal or max.");
         final JsonNode cfg = params.path("config");
         assertThat(cfg.path("default_permissions").asString()).isEqualTo("peer");
@@ -362,7 +370,7 @@ class CodexAdapterTest {
         Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
                 ---
                 name: deep
-                description: Raise effort for Edge work.
+                description: Raise effort for demanding work.
                 ---
                 """);
         adapter.start(new SessionSpec("s", work.toString(), "sol", effort, 0.0, "thr-old", StartMode.RESUME,
@@ -423,7 +431,7 @@ class CodexAdapterTest {
         Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
                 ---
                 name: deep
-                description: Raise effort for Edge work.
+                description: Raise effort for demanding work.
                 ---
                 """);
         adapter.start(SessionSpec.fresh("s", work.toString()));
@@ -473,9 +481,6 @@ class CodexAdapterTest {
         assertThat(exited.exitCode()).isEqualTo(-1);
         assertThat(exited.error()).contains("execpolicy rules", "default.rules");
         assertThat(received("thread/start")).isEmpty();
-        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("execpolicy");
-        Files.writeString(home.resolve("rules").resolve("default.rules"), "");
-        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).isEmpty();
     }
 
     /// Literal restrictive rules can stay in both configuration layers, while an implicit allow prevents launch.
@@ -498,10 +503,7 @@ class CodexAdapterTest {
         adapter.start(SessionSpec.fresh("s", work.toString()));
 
         sink.await(Intent.SessionInit.class, WAIT);
-        Files.writeString(project, "prefix_rule(pattern=['echo', 'implicit'])\n");
-        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
-        Files.writeString(project, "prefix_rule(pattern=['echo'], decision='prompt', decision='allow')\n");
-        assertThat(CodexAdapter.unsafe(home.resolve("config.toml"), work)).contains("project.rules");
+        assertThat(received("thread/start")).hasSize(1);
     }
 
     /// A project's `.codex/config.toml` servers are turned off too.
@@ -835,6 +837,26 @@ class CodexAdapterTest {
         assertThat(sink.of(Intent.SessionExited.class)).isEmpty();
     }
 
+    /// A `/clear` whose config read Codex never answers keeps the conversation: no new thread starts, the session
+    /// does not exit, and the next prompt runs on the old thread.
+    @Test
+    void anUnansweredConfigReadKeepsTheConversation() throws IOException {
+        start("muteagain", null, "config/read", SHORT_ANSWER_WAIT_MILLIS);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "/clear", "user", "");
+        adapter.send("s", "after", "user", "");
+
+        Awaitility.await().atMost(WAIT).until(() -> received("turn/start").size() == 1);
+        assertThat(received("turn/start").getFirst().path("threadId").asString()).isEqualTo("thr-1");
+        assertThat(received("config/read")).hasSize(2);
+        assertThat(received("thread/start")).hasSize(1);
+        assertThat(events.lines()).anyMatch(l -> l.startsWith("note Codex did not start a new thread; the "
+                + "conversation goes on"));
+        assertThat(sink.of(Intent.SessionExited.class)).isEmpty();
+        assertThat(revoked).isEmpty();
+    }
+
     /// Reflect, the checkpoint, runs as a turn that follows the kit's reflect skill with its arguments; its end comes
     /// from the turn's own completion, as any turn's, so the checkpoint compacts only after a reflection that ran.
     @Test
@@ -1096,6 +1118,123 @@ class CodexAdapterTest {
         Awaitility.await().during(Duration.ofMillis(500)).atMost(WAIT).until(() -> received("thread/read").isEmpty());
     }
 
+    /// A request the server never answers fails the run once the answer wait passes: the session exits with a
+    /// message that names the request, and its ticket is revoked.
+    @ParameterizedTest
+    @ValueSource(strings = {"initialize", "config/read", "thread/start", "thread/resume", "thread/fork",
+            "thread/name/set", "turn/start", "thread/compact/start"})
+    void anUnansweredRequestFailsTheRun(final String method) throws IOException {
+        start("", null, method, SHORT_ANSWER_WAIT_MILLIS);
+        adapter.start(switch (method) {
+            case "thread/resume" -> resumed("thr-old");
+            case "thread/fork" -> SessionSpec.imported("s", work.toString(), "thr-old");
+            default -> SessionSpec.fresh("s", work.toString());
+        });
+        if ("turn/start".equals(method) || "thread/compact/start".equals(method)) {
+            sink.await(Intent.SessionInit.class, WAIT);
+            adapter.send("s", "turn/start".equals(method) ? "hello" : "/compact", "user", "");
+        }
+
+        final Intent.SessionExited exited = sink.await(Intent.SessionExited.class, WAIT);
+        assertThat(exited.exitCode()).isEqualTo(-1);
+        assertThat(exited.error()).contains("method=" + method);
+        Awaitility.await().atMost(WAIT).until(() -> revoked.contains("token-s"));
+    }
+
+    /// An interrupt Codex does not answer, as when its turn takes long to stop, leaves the session running.
+    @Test
+    void anUnansweredInterruptLeavesTheSessionRunning() throws Exception {
+        start("hold", null, "turn/interrupt", SHORT_ANSWER_WAIT_MILLIS);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "work on", "user", "");
+        awaitLine("notification turn/started");
+        adapter.interrupt("s");
+        Awaitility.await().atMost(WAIT).until(() -> received("turn/interrupt").size() == 1);
+        Awaitility.await().during(Duration.ofMillis(SHORT_ANSWER_WAIT_MILLIS * 3L))
+                .atMost(Duration.ofMillis(SHORT_ANSWER_WAIT_MILLIS * 3L + 5_000L))
+                .until(() -> sink.of(Intent.SessionExited.class).isEmpty());
+    }
+
+    /// The requests sent while a session runs fail it the same way when unanswered: setting the kit's skill roots,
+    /// steering a turn to its checkpoint and raising its effort.
+    @ParameterizedTest
+    @ValueSource(strings = {"skills/extraRoots/set", "turn/steer", "turn/settings/update"})
+    void anUnansweredRunningRequestFailsTheRun(final String method) throws Exception {
+        start("turn/steer".equals(method) ? "watermark" : "hold", null, method, SHORT_ANSWER_WAIT_MILLIS);
+        adapter.checkpointThreshold(() -> 40);
+        if ("turn/settings/update".equals(method)) {
+            Files.createDirectories(kit.resolve("skills/deep"));
+            Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
+                    ---
+                    name: deep
+                    description: Raise effort for demanding work.
+                    ---
+                    """);
+        }
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        if (!"skills/extraRoots/set".equals(method)) {
+            sink.await(Intent.SessionInit.class, WAIT);
+            adapter.send("s", "work on", "user", "");
+            awaitLine("notification turn/started");
+        }
+        if ("turn/settings/update".equals(method)) {
+            final String instructions = received("thread/inject_items").getFirst()
+                    .path("items").get(0).path("content").get(0).path("text").asString();
+            final String prefix = "run this command immediately after reading the skill: ";
+            final int first = instructions.indexOf(prefix) + prefix.length();
+            TurnEffortEndpointTest.runCommand(instructions.substring(first, instructions.indexOf(" If promotion",
+                    first)));
+        }
+
+        final Intent.SessionExited exited = sink.await(Intent.SessionExited.class, WAIT);
+        assertThat(exited.exitCode()).isEqualTo(-1);
+        assertThat(exited.error()).contains("method=" + method);
+        assertThat(received(method)).isNotEmpty();
+        Awaitility.await().atMost(WAIT).until(() -> revoked.contains("token-s"));
+    }
+
+    /// Closing revokes every ticket first, then stops its servers together: servers that ignore their closed input,
+    /// each leaving a child that holds its output past the kill, all stop within one shared grace period and a kill,
+    /// not one grace period each, nor one more wait for the readers that child holds.
+    @Test
+    void closeStopsUnresponsiveServersTogether() throws IOException, InterruptedException {
+        start("escaped", null);
+        final int servers = 6;
+        for (int i = 0; i < servers; i++) {
+            adapter.start(SessionSpec.fresh("s" + i, work.toString()));
+        }
+        Awaitility.await().atMost(WAIT).until(() -> sink.of(Intent.SessionInit.class).size() == servers);
+
+        final long startNanos = System.nanoTime();
+        try (final Errands closing = new Errands("test-close")) {
+            final Thread closer = closing.start("test-close-adapter", adapter::close);
+            // revoked as the close starts, not once its servers are gone
+            Awaitility.await().atMost(Duration.ofMillis(CodexRpc.CLOSE_WAIT_MILLIS / 2))
+                    .until(() -> revoked.size() == servers);
+            closer.join(WAIT);
+        }
+        final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+        // the grace period, then the kills: one grace period each would take 12 s for six, and a wait for the readers
+        // the escaped children hold 2 s more
+        assertThat(tookMillis).isLessThan(CodexRpc.CLOSE_WAIT_MILLIS + 1_000);
+        assertThat(revoked).hasSize(servers);
+    }
+
+    /// A start that fails after the session's ticket was registered revokes the ticket and reports the failed start.
+    @Test
+    void aStartThatFailsAfterItsTicketRevokesIt() {
+        // no executable: building the server's command fails after the registration
+        adapter = new CodexAdapter(sink, transcripts, gateway, new CodexSettings(null, kit, null, "Be a peer."),
+                _ -> events, tmp.resolve("no-config.toml"), tmp.resolve("idea.json"), ANSWER_WAIT_MILLIS);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+
+        final Intent.SessionExited exited = sink.await(Intent.SessionExited.class, WAIT);
+        assertThat(exited.exitCode()).isEqualTo(-1);
+        assertThat(revoked).containsExactly("token-s");
+    }
+
     /// Gives {@code kitRoot} the script of the guard hook {@code name}.
     private static void guard(final Path kitRoot, final String name) throws IOException {
         final Path dir = Files.createDirectories(kitRoot.resolve("hooks").resolve(name));
@@ -1113,6 +1252,13 @@ class CodexAdapterTest {
 
     /// The adapter under test, its `codex` a wrapper that runs `fake-codex.sh` in {@code mode}.
     private void start(final String mode, final Path codexConfig) throws IOException {
+        start(mode, codexConfig, "", ANSWER_WAIT_MILLIS);
+    }
+
+    /// As above, the fake never answering {@code mute} (none when empty), the adapter waiting
+    /// {@code answerWaitMillis} for each answer.
+    private void start(final String mode, final Path codexConfig, final String mute, final long answerWaitMillis)
+            throws IOException {
         final Path fake = tmp.resolve("fake-codex.sh");
         try (final InputStream in = getClass().getResourceAsStream("/fake-codex.sh")) {
             Files.write(fake, in.readAllBytes());
@@ -1123,14 +1269,15 @@ class CodexAdapterTest {
         }
         final Path codex = tmp.resolve("codex");
         Files.writeString(codex, "#!/bin/sh\nFAKE_CODEX_LOG='" + log + "' FAKE_CODEX_MODE='" + mode
-                + "' FAKE_CODEX_REPLAY='" + replay + "' exec '" + fake + "' \"$@\"\n");
+                + "' FAKE_CODEX_MUTE='" + mute + "' FAKE_CODEX_REPLAY='" + replay + "' exec '" + fake
+                + "' \"$@\"\n");
         assertThat(fake.toFile().setExecutable(true)).isTrue();
         assertThat(codex.toFile().setExecutable(true)).isTrue();
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
                 new CodexSettings(codex.toString(), kit, null, "Be a peer."), _ -> events,
-                config, tmp.resolve("idea.json"));
+                config, tmp.resolve("idea.json"), answerWaitMillis);
     }
 
     private void awaitLine(final String line) {

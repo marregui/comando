@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-13 | accepted; item 24.6 replaced by [record 25](0025-no-prompt-bar.md); its menus (24.8) replaced by [record 36](0036-five-menus-by-subject.md), [record 59](0059-three-menus-for-what-has-no-key.md) and [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md); amended 2026-11-01 (see Amendments: the whole conversation, keys through it, no movement on updates away from the view) | Claude |
+| 2026-10-13 | accepted; amended (see Amendments); changed in part by [record 25](0025-no-prompt-bar.md), [record 36](0036-five-menus-by-subject.md), [record 59](0059-three-menus-for-what-has-no-key.md), [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md) | Claude |
+
+Status history: accepted; item 24.6 replaced by [record 25](0025-no-prompt-bar.md); its menus (24.8) replaced by [record 36](0036-five-menus-by-subject.md), [record 59](0059-three-menus-for-what-has-no-key.md) and [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md); amended 2026-11-01 (see Amendments: the whole conversation, keys through it, no movement on updates away from the view).
 
 ## 1. Context
 

@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-17 | accepted; built in task 179 | Miguel and Claude |
+| 2026-11-17 | accepted; built | Miguel and Claude |
 
 Read against comando `c8de3fe6`. Supersedes the clause "not page reuse across `next()`" of
 [record 167](0167-cdb-heap-reduction.md); the rest of record 167 stands.
@@ -32,7 +32,7 @@ under 7 MB/s. Miguel, 2026-11-17: opt-in page reuse, through `Cursor.borrow()`.
 ## 3. Measured
 
 Same machine, table and harness as §1 (median of 11 warm runs over pgjdbc, no recording; allocation from jfrq-live
-windows of 12 executions each), `c8de3fe6` against this change; the allocation before is task 177's windows on
+windows of 12 executions each), `c8de3fe6` against this change; the allocation before is earlier windows on
 `5f6603a5`, whose query code `c8de3fe6` keeps:
 
 | Query (1e8 rows) | before ms | after ms | allocation before | allocation after |
@@ -52,6 +52,6 @@ The answers of seven battery queries hash the same on both builds, three runs ea
   operators' tests again with `-da` for `Page`.
 - The scan's scratch page is cleared before each use, so its text bytes no longer grow across calls.
 - A page that is lent or a scan's scratch is filled, so its text vectors are sized for all 1,024 rows at once
-  (`Page.allocateFull`, task 181); other pages still start their per-value arrays at 16 values and grow.
+  (`Page.allocateFull`); other pages still start their per-value arrays at 16 values and grow.
 - Results, row order and every sum's rounding are unchanged: the same values reach the same accumulators in the same
   order.

@@ -80,7 +80,8 @@ public final class SessionKind implements ResourceKind<SessionSpec> {
         return List.of(
                 Attribute.of("name", "Name", Attribute.Kind.TEXT, true, "what this session is for: it names its panel and its ongoing conversation")
                         .about("A session is one ongoing line of work: you stop it, resume it, checkpoint it. Its name is how you find it again, "
-                                + "in its panel, the sidebar and Claude Code. Name it by purpose: edge-release, reviews."),
+                                + "in its panel, the sidebar and Claude Code. "
+                                + "Name it by purpose: app-release, reviews."),
                 // one row for the conversation: picked by title, folder and age, never typed as an id (record 125)
                 Attribute.of("claudeSessionId", "Conversation", Attribute.Kind.CONVERSATION, false,
                                 "a new one, or one stored on disk to continue or copy")

@@ -29,10 +29,10 @@ class CardFactsTest {
     @Test
     void aSubjectGivesItsFactsAfterTheFolder() {
         final List<CardFacts.Fact> facts = facts(SESSION.withSubject(
-                new SessionSubject("/src/edge", "feature/eng-1", "ENG-1", List.of("/src/one", "/src/two"))));
+                new SessionSubject("/src/app", "feature/eng-1", "ENG-1", List.of("/src/one", "/src/two"))));
         assertThat(facts).containsSubsequence(
                 new CardFacts.Fact("Folder", Labels.shortPath("/w")),
-                new CardFacts.Fact("Repository", Labels.shortPath("/src/edge")),
+                new CardFacts.Fact("Repository", Labels.shortPath("/src/app")),
                 new CardFacts.Fact("Branch", "feature/eng-1"),
                 new CardFacts.Fact("Ticket", "ENG-1"),
                 new CardFacts.Fact("Also", Labels.shortPath("/src/one") + " · " + Labels.shortPath("/src/two")));
@@ -41,7 +41,7 @@ class CardFactsTest {
     /// A branch that names no ticket and a session with one repository leave Ticket and Also out.
     @Test
     void aFactWithNothingToSayIsLeftOut() {
-        assertThat(facts(SESSION.withSubject(new SessionSubject("/src/edge", "main", "", List.of()))))
+        assertThat(facts(SESSION.withSubject(new SessionSubject("/src/app", "main", "", List.of()))))
                 .extracting(CardFacts.Fact::label).contains("Repository", "Branch").doesNotContain("Ticket", "Also");
     }
 
@@ -56,9 +56,9 @@ class CardFactsTest {
     /// Copy details carries the repository with its branch, the ticket and the others, full paths for a clipboard.
     @Test
     void copyDetailsNamesTheSubject() {
-        final SessionSubject subject = new SessionSubject("/src/edge", "eng-1", "ENG-1", List.of("/src/one"));
+        final SessionSubject subject = new SessionSubject("/src/app", "eng-1", "ENG-1", List.of("/src/one"));
         final String details = SessionRow.details(SESSION.withSubject(subject), 0L, ZoneOffset.UTC, "");
-        assertThat(details).contains("Repository: /src/edge · eng-1\n", "Ticket: ENG-1\n", "Also: /src/one\n");
+        assertThat(details).contains("Repository: /src/app · eng-1\n", "Ticket: ENG-1\n", "Also: /src/one\n");
     }
 
     /// A running session's CLI version is labelled with its own program: Codex for a Codex session, Claude Code for a

@@ -29,14 +29,19 @@
 #            page once the test releases it
 #   drop-history drops history replies; stuck-history also stays alive after EOF
 #   starts   appends a line to $FAKE_CODEX_LOG.starts as it starts
+#   escaped  answers as usual, stays alive after EOF, and leaves a child outside its tree that holds its stdout
+#   muteagain answers $FAKE_CODEX_MUTE the first time, never after
+# $FAKE_CODEX_MUTE names one method the fake reads and logs but never answers.
 log=${FAKE_CODEX_LOG:-/dev/null}
 mode=${FAKE_CODEX_MODE:-}
+mute=${FAKE_CODEX_MUTE:-}
 if [ "$mode" = starts ]; then
   printf 'started\n' >> "$log.starts"
 fi
 thread=thr-1
 threads=0
 n=0
+muted=0
 turn=
 compacting=
 completed() {
@@ -53,6 +58,15 @@ compacted() {
 }
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$log"
+  if [ -n "$mute" ]; then
+    case "$line" in
+      *'"method":"'"$mute"'"'*)
+        muted=$((muted + 1))
+        if [ "$mode" != muteagain ] || [ "$muted" -gt 1 ]; then
+          continue
+        fi ;;
+    esac
+  fi
   id=$(printf '%s\n' "$line" | sed -n 's/^{"id":\([0-9][0-9]*\),.*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
@@ -231,7 +245,11 @@ while IFS= read -r line; do
       completed completed ;;
   esac
 done
-if [ "$mode" = stuck-history ]; then
+if [ "$mode" = escaped ]; then
+  # A child that leaves the server's tree, so no kill reaches it, and holds its stdout past the close.
+  ( sleep 10 & )
+fi
+if [ "$mode" = stuck-history ] || [ "$mode" = escaped ]; then
   # Outlast the close grace period, with no child left behind by a forced stop.
   exec sleep 20
 fi

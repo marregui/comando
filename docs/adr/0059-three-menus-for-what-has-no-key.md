@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-18 | accepted; Tool settings removed by [record 62](0062-gradle-runs-by-convention.md); the bar replaced by [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md) | Miguel and Claude |
+| 2026-10-18 | accepted; changed in part by [record 62](0062-gradle-runs-by-convention.md), [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md) | Miguel and Claude |
+
+Status history: accepted; Tool settings removed by [record 62](0062-gradle-runs-by-convention.md); the bar replaced by [record 75](0075-the-menu-bar-is-edit-and-actions-flat.md).
 
 ## 1. Context
 

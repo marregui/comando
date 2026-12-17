@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-19 | accepted; the double click on a repository's row, the view's title and its groups replaced by [record 71](0071-repositories-in-the-files-tab.md); the window extended by [record 72](0072-the-comparison-window-edits-rolls-back-and-removes.md); the colours amended by [record 76](0076-new-files-are-gold-and-marked-from-the-top.md); the double click amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md); the row "the theme" replaced by [record 93](0093-comando-is-dark-throughout.md) | Miguel and Claude |
+| 2026-10-19 | accepted; changed in part by [record 71](0071-repositories-in-the-files-tab.md), [record 72](0072-the-comparison-window-edits-rolls-back-and-removes.md), [record 76](0076-new-files-are-gold-and-marked-from-the-top.md), [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md), [record 93](0093-comando-is-dark-throughout.md) | Miguel and Claude |
+
+Status history: accepted; the double click on a repository's row, the view's title and its groups replaced by [record 71](0071-repositories-in-the-files-tab.md); the window extended by [record 72](0072-the-comparison-window-edits-rolls-back-and-removes.md); the colours amended by [record 76](0076-new-files-are-gold-and-marked-from-the-top.md); the double click amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md); the row "the theme" replaced by [record 93](0093-comando-is-dark-throughout.md).
 
 ## 1. Context
 

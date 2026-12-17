@@ -72,7 +72,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     /**
      * The per-server timeout written into a session's MCP configuration: it also raises Claude Code's idle window, so
      * an approval card can wait for the user. It is five minutes past the approval timeout (24 h), so comando denies a
-     * card before Claude Code drops the call (Miguel, 2026-11-10: a card waits while its session waits).
+     * card before Claude Code drops the call (the user's decision, 2026-11-10: a card waits while its session waits).
      */
     public static final Duration MCP_TIMEOUT = Duration.ofHours(24).plusMinutes(5);
 
@@ -774,6 +774,14 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         } catch (final IOException e) {
             failStart(s, run, "cannot start " + settings.executable() + ": " + e.getMessage()
                     + "; install Claude Code, or set COMANDO_CLAUDE to its path");
+        } catch (final RuntimeException e) {
+            if (run.process != null) {
+                // the process runs and needs both: its exit cleans up
+                throw e;
+            }
+            // after the configuration and its ticket: the failed start deletes the one and revokes the other
+            LOG.log(System.Logger.Level.ERROR, "claude start failed [session=" + s.name + ']', e);
+            failStart(s, run, "cannot start " + settings.executable() + ": " + e);
         }
     }
 
@@ -898,6 +906,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         final Path file = settings.runDir().resolve(name.replaceAll("[^A-Za-z0-9._-]", "_") + '-' + UUID.randomUUID() + ".mcp.json");
         // the file holds the session's bearer token: owner-only from its creation, never readable in between
         OwnerOnly.file(file);
+        // the run's before the write: a write that fails leaves a file the failed start deletes
+        run.mcpConfig = file;
         Files.writeString(file, root.toString());
         return file;
     }

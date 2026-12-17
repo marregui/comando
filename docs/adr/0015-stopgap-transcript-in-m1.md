@@ -12,7 +12,7 @@ The painted transcript was the largest UI item. M1 needed a transcript sooner.
 
 One `HTMLEditorKit` pane per completed block in M1; the painted renderer replaces it in M2.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

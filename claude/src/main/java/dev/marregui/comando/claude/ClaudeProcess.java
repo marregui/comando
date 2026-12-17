@@ -95,7 +95,25 @@ final class ClaudeProcess {
     static ClaudeProcess start(final String name, final List<String> argv, final Path workDir, final RootLaunch launch,
                                final Errands helpers, final Consumer<String> onLine, final IntConsumer onExit,
                                final Duration drain) throws IOException {
-        final Path stderrFile = OwnerOnly.tempFile("comando-claude-", ".stderr");
+        return start(name, argv, workDir, launch, helpers, helpers, OwnerOnly.tempFile("comando-claude-", ".stderr"),
+                onLine, onExit, drain);
+    }
+
+    /**
+     * As {@link #start(String, List, Path, RootLaunch, Errands, Consumer, IntConsumer, Duration)}, the stdin writer
+     * run on {@code writers}, the exit waiter on {@code waiters}, stderr going to {@code stderrFile}, which the start
+     * takes over: it is deleted at the exit, or when the start fails.
+     */
+    static ClaudeProcess start(final String name,
+                               final List<String> argv,
+                               final Path workDir,
+                               final RootLaunch launch,
+                               final Errands writers,
+                               final Errands waiters,
+                               final Path stderrFile,
+                               final Consumer<String> onLine,
+                               final IntConsumer onExit,
+                               final Duration drain) throws IOException {
         Process process;
         try {
             final ProcessBuilder pb = new ProcessBuilder(argv).directory(workDir.toFile()).redirectError(stderrFile.toFile());
@@ -106,13 +124,13 @@ final class ClaudeProcess {
             throw e;
         }
         final ClaudeProcess p = new ClaudeProcess(process, stderrFile, name);
-        if (helpers.start("claude-in-" + name, p::writeStdin) == null) {
+        if (writers.start("claude-in-" + name, p::writeStdin) == null) {
             p.kill();
             p.dropStderr();
             throw new IOException("comando is closing");
         }
         final Thread reader = Thread.ofPlatform().name("claude-out-" + name).daemon(true).start(() -> p.readStdout(onLine));
-        final Thread exit = helpers.start("claude-exit-" + name, () -> {
+        final Thread exit = waiters.start("claude-exit-" + name, () -> {
             int code;
             try {
                 code = p.process.waitFor();
@@ -137,6 +155,7 @@ final class ClaudeProcess {
             // closed between the two errands: nothing will wait for the exit, so the process ends now
             p.kill();
             p.closeInput();
+            p.dropStderr();
             throw new IOException("comando is closing");
         }
         return p;

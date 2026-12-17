@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-22 | accepted; built in task 232; changes the link log's segment format of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) to version 2 | Miguel and Claude |
+| 2026-11-22 | Superseded: removed in #18 (2026-12-09) | Miguel and Claude |
+
+Status history: accepted; built; changes the link log's segment format of [record 184](0184-frontear-comandos-own-mqtt-octopus-network.md) to version 2.
 
 ## 1. Context
 
@@ -20,7 +22,7 @@ length and a u32 CRC32C, then the PUBLISH as MQTT 5 writes it. A message a link 
 | 128 | the payload |
 
 Every record of a link repeats the topic, the packet id, the property names and most of the queue time's digits. The
-goal set for task 232: at most 40 bytes over payload and topic for that shape, crash safety as before, a versioned
+goal set: at most 40 bytes over payload and topic for that shape, crash safety as before, a versioned
 format whose reader reads the logs written before it with no migration step, and no loss of throughput.
 
 ## 2. Decision

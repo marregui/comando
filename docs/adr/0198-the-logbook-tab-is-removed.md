@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-12-09 | accepted; built; supersedes the Logbook tab of [record 150](0150-a-card-only-when-a-session-cannot-go-on.md) and the Logbook in [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md)'s tab order | Miguel and Claude |
+| 2026-12-09 | accepted; changes [record 150](0150-a-card-only-when-a-session-cannot-go-on.md), [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md) | Miguel and Claude |
+
+Status history: accepted; built; supersedes the Logbook tab of [record 150](0150-a-card-only-when-a-session-cannot-go-on.md) and the Logbook in [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md)'s tab order.
 
 ## 1. Context
 

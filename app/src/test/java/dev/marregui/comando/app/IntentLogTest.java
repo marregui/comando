@@ -177,7 +177,7 @@ class IntentLogTest {
     @Test
     void aLogWithRetiredTabsAndPresenceStillReplays(@TempDir final Path dir) throws Exception {
         final ObjectNode initial = (ObjectNode) IntentLog.BINDER.toTree(States.twoPanels());
-        final ObjectNode oldTab = Json.object().put("kind", "FRONTEAR").put("viewId", 0);
+        final ObjectNode oldTab = Json.object().put("kind", "RETIRED").put("viewId", 0);
         initial.set("lowerTab", oldTab);
         initial.putObject("panelTabs").set(States.P2.value(), oldTab);
         final ObjectNode start = Json.object().put("type", IntentLog.STATE);
@@ -191,8 +191,8 @@ class IntentLogTest {
                 {"type":"InstancesChanged","intent":{"instances":{"connected":true}}}
                 {"type":"Arrange","intent":{"layout":%s}}
                 {"type":"SessionLayout","intent":{"session":"work","panel":null,"tab":%s,"layout":%s}}
-                {"type":"SessionFocus","intent":{"session":"work","panel":%s,"tab":{"kind":"FRONTEAR","viewId":0}}}
-                {"type":"SelectLowerTab","intent":{"tab":{"kind":"FRONTEAR","viewId":0}}}
+                {"type":"SessionFocus","intent":{"session":"work","panel":%s,"tab":{"kind":"RETIRED","viewId":0}}}
+                {"type":"SelectLowerTab","intent":{"tab":{"kind":"RETIRED","viewId":0}}}
                 """.formatted(oldLayoutJson, Json.write(oldTab), oldLayoutJson,
                 Json.write(IntentLog.BINDER.toTree(States.P2))));
         final IntentLog.Replay replay = IntentLog.read(file);

@@ -483,13 +483,14 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         secretAccounts = accounts;
         final List<SessionSpec> s = orEmpty(sessions.read());
         tellRefused(connections, sessions);
-        // a panel binds to a connection and a session by name: with either file of a later version unread, the bindings
-        // are blanked for this run only, and panels.json is kept as it is so a later comando finds them (record 133)
+        // a panel binds to a connection and a session by name: with either file unread (of a later version, or failing
+        // to read), the bindings are blanked for this run only, and panels.json is kept as it is so they come back
+        // (record 133)
         for (final JsonFile<?> later : List.of(connections, sessions)) {
             if (!later.refused().isEmpty()) {
                 panels.refuse(
                         PANELS_JSON + " is kept as it is and not written while comando runs: its panels name what "
-                        + later.path().getFileName() + " holds, which is of a later version");
+                        + later.path().getFileName() + " holds, which this run could not read");
             }
         }
         List<PanelState> p = new ArrayList<>();
@@ -603,7 +604,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
 
     /**
      * The folder tabs' folders; without a readable {@code folders.json}, the default: Claude Code's folder {@code
-     * claudeDir} (an unreadable file is moved aside). A list the user emptied stays empty: no folder is a choice.
+     * claudeDir} (a file that does not parse is moved aside; one that cannot be read is kept, refused for this run). A
+     * list the user emptied stays empty: no folder is a choice.
      */
     List<FolderRoot> loadFolders(final Path claudeDir) {
         final List<FolderRoot> read = folders.read();
@@ -646,7 +648,9 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         final List<FolderRoot> placed = first ? KitFolders.atStart(foldersDefaulted ? List.of() : loaded, kit) : loaded;
         final List<FolderRoot> merged = follow(placed, before.paths(), kit);
         final KitPlaces now = before.with(key, kit);
-        if (!now.equals(before)) {
+        // a folders file kept unread this run is not saved, so the kit's folders are not recorded as shown either: the
+        // next start, with the file read, adds them
+        if (!now.equals(before) && folders.refused().isEmpty()) {
             try {
                 Files.createDirectories(kitFolders.getParent());
                 AtomicFiles.writeString(kitFolders, VersionedLines.text(KIT_FOLDERS, KIT_FOLDERS_VERSION, now.lines()));
@@ -1008,8 +1012,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     }
 
     /**
-     * Tells the user of each file kept as it is because a later comando wrote it (record 133), once, as it is read at
-     * the start.
+     * Tells the user of each file kept as it is, because a later comando wrote it (record 133) or it could not be
+     * read, once, as it is read at the start.
      */
     @SafeVarargs
     private void tellRefused(final JsonFile<? extends List<?>>... files) {
@@ -1231,8 +1235,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     }
 
     /**
-     * Writes a settings file; a failure is told, and the next change writes the whole list again. A file of a later
-     * version is not written: the start told the user why (record 133).
+     * Writes a settings file; a failure is told, and the next change writes the whole list again. A file refused at
+     * the start (of a later version, or unreadable) is not written: the start told the user why (record 133).
      */
     private <T> void write(final JsonFile<T> file, final T value) {
         if (!file.refused().isEmpty()) {

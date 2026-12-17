@@ -2,15 +2,15 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-16 | accepted; built in task 166 | Miguel and Claude |
+| 2026-11-16 | accepted; built | Miguel and Claude |
 
 Read against comando `7619532d`.
 
 ## 1. Context
 
-[Record 161](0161-cdb-write-ahead-log.md) answers a logged commit after its `_wal` record is forced. Task 160's soak:
-the cdb Cosa writes one `/write` at a time, each commit waits for its force (13 ms median, 184 ms longest on the Docker
-VM's disk), and Edge dropped 4.3 % of the cdb Cosa's messages at its queue limit, the drops following the force time
+[Record 161](0161-cdb-write-ahead-log.md) answers a logged commit after its `_wal` record is forced. A soak:
+the MQTT load client writes one `/write` at a time, each commit waits for its force (13 ms median, 184 ms longest on the Docker
+VM's disk), and the broker dropped 4.3 % of the load client's messages at its queue limit, the drops following the force time
 minute by minute (r = 0.91). QuestDB's default `cairo.commit.mode` is `nosync`: it never waits for the disk and
 dropped none. Miguel, 2026-11-15: cdb's commits stay durable by default; 2026-11-16: build the compromise between
 the two.
@@ -35,7 +35,7 @@ the two.
   interval instead of one per commit.
 - Requests that must survive a power cut ask for it per request; the rest of a client's traffic takes the timed force.
 - A cdb build before this record cannot open a log of format 2.
-- Known limits, measured against the power-cut model (`DiskModel`'s stale image), not fixed in task 166: a retract
+- Known limits, measured against the power-cut model (`DiskModel`'s stale image), not fixed: a retract
   gives its txn back under the same salt, and a scan's cut of a torn tail at open keeps the salt, so a stale disk
   block holding the frame cut could pass its CRC after a later power cut; the forcer's figures are not yet in
   `wal_tables()`.
@@ -44,6 +44,6 @@ the two.
 
 | Alternative | Why not |
 |---|---|
-| A group-commit delay (PostgreSQL `commit_delay`) | groups only concurrent commits of a table; Cosa sends one at a time |
+| A group-commit delay (PostgreSQL `commit_delay`) | groups only concurrent commits of a table; the load client sends one at a time |
 | No force (QuestDB `nosync`) | the loss is whatever the OS has not written back, unbounded by cdb |
 | The applier forcing on its deadlines | a long apply batch would delay forces past N |

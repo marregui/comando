@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-16 | accepted; its last paragraph replaced by [record 50](0050-comando-ships-a-claude-code-kit.md); the session rows' start time amended by [record 53](0053-session-rows-compact-clear-copy-and-an-order-of-your-own.md); its clear buttons amended by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md) | Miguel and Claude |
+| 2026-10-16 | accepted; changed in part by [record 50](0050-comando-ships-a-claude-code-kit.md), [record 53](0053-session-rows-compact-clear-copy-and-an-order-of-your-own.md), [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md) | Miguel and Claude |
+
+Status history: accepted; its last paragraph replaced by [record 50](0050-comando-ships-a-claude-code-kit.md); the session rows' start time amended by [record 53](0053-session-rows-compact-clear-copy-and-an-order-of-your-own.md); its clear buttons amended by [record 86](0086-a-checkpoint-clears-and-carries-its-summary.md).
 
 ## 1. Context
 

@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | replaced by [record 59](0059-three-menus-for-what-has-no-key.md); its icon rule amended by [record 47](0047-help-opens-its-files-as-documents.md) | Miguel and Claude |
+| 2026-10-14 | replaced by [record 59](0059-three-menus-for-what-has-no-key.md); changed in part by [record 47](0047-help-opens-its-files-as-documents.md) | Miguel and Claude |
+
+Status history: replaced by [record 59](0059-three-menus-for-what-has-no-key.md); its icon rule amended by [record 47](0047-help-opens-its-files-as-documents.md).
 
 ## 1. Context
 

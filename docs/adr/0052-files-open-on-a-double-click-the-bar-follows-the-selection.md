@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-16 | accepted; the rows bar, tips, clone a file, remove a file and read-only removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md); the click amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md) | Miguel and Claude |
+| 2026-10-16 | accepted; changed in part by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md), [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md) | Miguel and Claude |
+
+Status history: accepted; the rows bar, tips, clone a file, remove a file and read-only removed by [record 55](0055-the-files-tab-only-shows-folders-json-configures-it.md); the click amended by [record 78](0078-a-rows-marks-and-double-click-show-its-changes.md).
 
 ## 1. Context
 

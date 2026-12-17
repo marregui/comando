@@ -369,7 +369,7 @@ class ToolsAdapterTest {
     @Test
     void aFolderTreeOrdersDaysAndDocumentsAndLeavesOutHiddenBuildAndExcludedEntries(@TempDir final Path dir) throws Exception {
         Files.writeString(dir.resolve("PLAN.md"), "# plan");
-        Files.createDirectories(dir.resolve("datahub"));
+        Files.createDirectories(dir.resolve("notes"));
         for (final String left : List.of(".git", "build", "node_modules", "Tools")) {
             Files.createDirectories(dir.resolve(left));
         }
@@ -384,7 +384,8 @@ class ToolsAdapterTest {
         adapter().readFolders(List.of(folder("Scratchpad", dir, "tools")));
         final ViewSpec.TreeNode root = sink.await(Intent.FolderLoaded.class, WAIT).tree();
         assertThat(root.label()).isEqualTo("Scratchpad");
-        assertThat(root.children()).extracting(ViewSpec.TreeNode::label).containsExactly("datahub", "2026-10-11", "2026-10-12", "PLAN.md");
+        assertThat(root.children()).extracting(ViewSpec.TreeNode::label)
+                .containsExactly("notes", "2026-10-11", "2026-10-12", "PLAN.md");
         assertThat(root.children().get(2).children()).as("folders first, then files by name").extracting(ViewSpec.TreeNode::label)
                 .containsExactly("work", "ALPHA.md", "READ-01-X.md");
         assertThat(root.children().get(2).children().getFirst().children()).as("every level, not three")
@@ -422,7 +423,8 @@ class ToolsAdapterTest {
                 | `work/` | `mine.py` |
                 | READ-01-X-OCT-18.md | the result |
                 """);
-        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), "scratchpad").withTrash("ALPHA.md");
+        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), "scratchpad", true,
+                "ALPHA.md");
         final List<Path> trashed = new CopyOnWriteArrayList<>();
         final ToolsAdapter tools = withTrash(bin, trashed);
         tools.watchFolders(List.of(pad));
@@ -452,7 +454,7 @@ class ToolsAdapterTest {
     void nothingGoesWithoutATrashAndNeitherTheFolderNorAnythingOutsideItEverGoes(@TempDir final Path dir, @TempDir final Path bin) throws Exception {
         final Path a = Files.writeString(dir.resolve("a.md"), "a");
         final Path outside = Files.writeString(bin.resolve("outside.md"), "o");
-        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of()).withTrash("");
+        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), FolderRoot.FOLDER, true, "");
         adapter().deleteFiles(pad, List.of(a.toString()));
         final Intent.Notify none = sink.await(Intent.Notify.class, n -> n.level() == Notice.Level.ERROR, WAIT);
         assertThat(none.text()).isEqualTo("Nothing moved to the Trash; cannot move a.md: this desktop has no Trash");
@@ -480,7 +482,8 @@ class ToolsAdapterTest {
         final Path x = Files.writeString(day.resolve("x.md"), "x");
         final Path locked = Files.writeString(day.resolve("locked.md"), "l");
         Files.writeString(dir.resolve("ALPHA.md"), "- `2026-10-18/x.md`: listed above too\n");
-        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of()).withTrash("ALPHA.md");
+        final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), FolderRoot.FOLDER, true,
+                "ALPHA.md");
         final List<Path> trashed = new CopyOnWriteArrayList<>();
         final ToolsAdapter tools = new ToolsAdapter(sink, consoles, () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), file -> {
             if (file.equals(locked)) {

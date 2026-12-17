@@ -1,6 +1,7 @@
 package dev.marregui.comando.claude;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -116,6 +117,21 @@ class ClaudeProcessTest {
         closed.close();
         assertThatThrownBy(() -> ClaudeProcess.start("t", List.of("sh", "-c", "sleep 30"), dir, RootLaunch.INHERIT, closed, line -> { }, c -> { }))
                 .isInstanceOf(IOException.class).hasMessage("comando is closing");
+    }
+
+    /// When the owner closes after the stdin writer started but before the exit waiter did, the start throws and
+    /// deletes the stderr file it took over: nothing would read it at an exit.
+    @Test
+    void aStartRefusedAtItsExitWaiterDeletesTheStderrFile(@TempDir final Path dir) throws IOException {
+        final Path stderr = Files.createFile(dir.resolve("claude.stderr"));
+        final Errands closed = new Errands("closed");
+        closed.close();
+        try (final Errands writers = new Errands("writers")) {
+            assertThatThrownBy(() -> ClaudeProcess.start("t", List.of("sh", "-c", "sleep 30"), dir, RootLaunch.INHERIT,
+                    writers, closed, stderr, _ -> { }, _ -> { }, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS)))
+                    .isInstanceOf(IOException.class).hasMessage("comando is closing");
+        }
+        assertThat(stderr).as("the stderr file is deleted").doesNotExist();
     }
 
     /// A blocked session process creates only `claude-out-budget` as a platform thread; stdin and exit waits do not add

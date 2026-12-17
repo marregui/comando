@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-17 | accepted; built in task 187; its names amended by [record 181](0181-the-machine-server-is-named-cdb.md) | Miguel and Claude |
+| 2026-11-17 | accepted; built; its names amended by [record 181](0181-the-machine-server-is-named-cdb.md) | Miguel and Claude |
 
 Read against comando `20109841`. Amends [record 146](0146-every-metric-goes-to-the-machine-questdb.md): the registry,
 the token, the start lock, the owner rule and the ports stay; the process they describe is cdb's server, not
@@ -13,8 +13,7 @@ QuestDB's.
 Since 2026-11-14, every write to the machine's QuestDB was also written to cdb (the kit's `cdb-serve` job on
 127.0.0.1:9100), and a nightly job compared the two on the SQL the machine runs (`kit_cdb_parity`). By 2026-11-17:
 559 query shapes compared a night, 496 identical, 63 checked departures, 0 wrong answers on the nights of 11-16 and
-11-17; the cutover list (store data safety, `/write` batch atomicity, `/exec` timestamps and offsets, routing) closed
-in task 155; the kit's own queries at 1.13× QuestDB's time after task 185; Cosa soaks with equal rows, no leak, a
+11-17; the cutover list (store data safety, `/write` batch atomicity, `/exec` timestamps and offsets, routing) closed; the kit's own queries at 1.13× QuestDB's time; load-rig soaks with equal rows, no leak, a
 third of QuestDB's CPU. Miguel, 2026-11-17: replace QuestDB now, with two of the four parity nights he had asked for.
 
 ## 2. Decision

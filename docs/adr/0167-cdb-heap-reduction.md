@@ -2,13 +2,13 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-16 | accepted; built in task 167 | Miguel and Claude |
+| 2026-11-16 | accepted; built | Miguel and Claude |
 
 Read against comando `96b0bba3`.
 
 ## 1. Context
 
-Task 166's soak (`--log-force-ms 100`, 18 min, the Cosa three-way rig): live heap about 6 MB and no leak; allocation
+A soak (`--log-force-ms 100`, 18 min, the three-way load rig): live heap about 6 MB and no leak; allocation
 7.7 MB/s, `long[]` 32 % and `double[]` 11 % (page vectors), the applier's row blocks the top allocator (1.97 MB/s); each
 timed force opened the log file. Bench query E (`select * from bench where seq > 1000000 order by seq limit 500`)
 spent 42 % of its CPU decoding a VARCHAR column for rows the sort dropped. Every column file of every version was
@@ -43,4 +43,4 @@ made lazily, released when idle and warned of at 81 % of the limit; not page reu
 - Each read of a column by a query thread updates the version's read count and last-read time, shared by its readers.
 - Measured on the 2 M-row bench (`docs/cdb.md` §4): every answer the same; E (ORDER BY … LIMIT 500 with a filter)
   5.5–5.8 ms against 7.6–24.7 before; A, B, F within 0.3 ms; C 12.2–13.6 against 11.3–12.1; D 11.1 against
-  9.1–10.7. The heap's allocation rate under the Cosa load was not measured again.
+  9.1–10.7. The heap's allocation rate under the MQTT load was not measured again.

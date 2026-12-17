@@ -274,10 +274,10 @@ class SessionsSidebarTest {
     void aSessionRowConnectsAndChangesModelAndEffort() throws Exception {
         final SessionsSidebar.Dialogs dialogs = new Dialogs();
         final List<Intent> intents = new CopyOnWriteArrayList<>();
-        final SessionState edge =
+        final SessionState eden =
                 SessionState.closed(SessionSpec.fresh("eden", "/w/eden").withModel("opus").withEffort("high"));
         final PanelState panel = new PanelState(new PanelId("p"), "spec", "", "");
-        final AppState state = AppState.initial(List.of(panel), List.of(), List.of(edge));
+        final AppState state = AppState.initial(List.of(panel), List.of(), List.of(eden));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, dialogs, () -> {
@@ -317,11 +317,11 @@ class SessionsSidebarTest {
         });
 
         intents.clear();
-        final List<JMenuItem> models = sidebar.modelItems(edge);
+        final List<JMenuItem> models = sidebar.modelItems(eden);
         assertThat(models).extracting(JMenuItem::getText).containsExactly("fable", "opus", "sonnet", "haiku");
         assertThat(models).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText).containsExactly("opus");
         SwingUtilities.invokeAndWait(() -> models.getFirst().doClick());
-        final List<JMenuItem> efforts = sidebar.effortItems(edge);
+        final List<JMenuItem> efforts = sidebar.effortItems(eden);
         assertThat(efforts).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText).containsExactly("high");
         SwingUtilities.invokeAndWait(() -> efforts.getLast().doClick());
         assertThat(intents).containsExactly(new Intent.SetSessionModel("eden", "fable"),
@@ -346,9 +346,10 @@ class SessionsSidebarTest {
         };
         final List<Intent> intents = new CopyOnWriteArrayList<>();
         final List<String> asked = new CopyOnWriteArrayList<>();
-        final SessionState edge = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
+        final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
         final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local")).with(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "local", "")), List.of(local), List.of(edge));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "local", "")),
+                List.of(local), List.of(eden));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, dialogs, () -> {
@@ -366,11 +367,11 @@ class SessionsSidebarTest {
         SwingUtilities.invokeAndWait(() -> {
             menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), "New session…").doClick();
             menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), "Import stored conversations…").doClick();
-            menuItem(sidebar.sessionMenu(edge), "Edit…").doClick();
+            menuItem(sidebar.sessionMenu(eden), "Edit…").doClick();
         });
         assertThat(opened).containsExactly("new session", "import", "edit session eden");
 
-        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.sessionMenu(edge), "Remove…").doClick());
+        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.sessionMenu(eden), "Remove…").doClick());
         assertThat(intents).containsExactly(new Intent.RemoveSession("eden"));
     }
 
@@ -592,11 +593,11 @@ class SessionsSidebarTest {
     /// panel, is muted; the row's controls are the state icon and the ⓘ, and the icon's tooltip says what a click does.
     @Test
     void aRowDimsTheNameWhileItsOwnPanelIsNotOpenAndItsStateIconConnects() throws Exception {
-        final SessionState edge = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
+        final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
         final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work")).withStatus(Status.OPEN, "");
         final SessionState old = SessionState.closed(SessionSpec.fresh("old", "/w/old"));
         final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "work", "", "work"),
-                new PanelState(new PanelId("q"), "PLAN.md", "", "work", true)), List.of(), List.of(edge, work, old))
+                new PanelState(new PanelId("q"), "PLAN.md", "", "work", true)), List.of(), List.of(eden, work, old))
                 .withClosed(List.of(new PanelState(new PanelId("e"), "eden", "", "eden")));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
@@ -1528,9 +1529,10 @@ class SessionsSidebarTest {
     /// HTML, so no draw parses one.
     @Test
     void eachSessionKeepsItsOwnRowAndNoRowLabelHoldsHtml() throws Exception {
-        final SessionState edge = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
+        final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
         final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work")).withStatus(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")), List.of(), List.of(edge, work));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")),
+                List.of(), List.of(eden, work));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intent -> {

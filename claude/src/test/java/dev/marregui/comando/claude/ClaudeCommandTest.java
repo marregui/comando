@@ -18,13 +18,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Names no extra folder and no permission mode but plan: the kit's settings hold.
 class ClaudeCommandTest {
 
-    /// A new `edge` session includes stream JSON, its supplied `id-new`, MCP approval plumbing, and UI instructions;
+    /// A new `alpha` session includes stream JSON, its supplied `id-new`, MCP approval plumbing, and UI instructions;
     /// absent model and budget values must not add optional flags.
     @Test
     void newSessionGetsItsIdAndComandosTools() {
-        final List<String> argv = ClaudeCommand.of("claude", SessionSpec.fresh("edge", "/w"), "id-new", Path.of("/run/x.json"), "ui text");
+        final List<String> argv = ClaudeCommand.of("claude", SessionSpec.fresh("alpha", "/w"), "id-new",
+                Path.of("/run/x.json"), "ui text");
         assertThat(String.join(" ", argv)).startsWith("claude -p --input-format stream-json --output-format stream-json --verbose")
-                .contains("--include-hook-events", "--session-id id-new", "--name edge", "--mcp-config /run/x.json",
+                .contains("--include-hook-events", "--session-id id-new", "--name alpha", "--mcp-config /run/x.json",
                         "--permission-prompt-tool mcp__comando__approve", "--append-system-prompt ui text")
                 .doesNotContain("--model", "--resume", "--max-budget-usd");
     }
@@ -33,7 +34,7 @@ class ClaudeCommandTest {
     /// options; no new-session or MCP options are emitted without a configuration file.
     @Test
     void resumeAndForkUseTheStoredId() {
-        final SessionSpec spec = new SessionSpec("edge", "/w", "opus", "high", 5.0, "id-1", StartMode.FORK, "", "");
+        final SessionSpec spec = new SessionSpec("alpha", "/w", "opus", "high", 5.0, "id-1", StartMode.FORK, "", "");
         final String argv = String.join(" ", ClaudeCommand.of("claude", spec, "", null, "ui text"));
         assertThat(argv).contains("--resume id-1 --fork-session", "--model opus", "--effort high", "--max-budget-usd 5.0")
                 .doesNotContain("--session-id", "--mcp-config", "--permission-prompt-tool", "--append-system-prompt");

@@ -69,10 +69,6 @@ public final class JobsDialog {
         return dialog;
     }
 
-    JButton saveButton() {
-        return save;
-    }
-
     private void enable() {
         save.setEnabled(!saving && editor.valid() && editor.dirty());
         cancel.setEnabled(!saving);

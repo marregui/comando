@@ -9,8 +9,7 @@
 A notice said what had happened and, at best, where to look by hand: the stall notices ended "the log has where
 (Tools ▸ Help ▸ Show the log)", which opened the log at its end, among thousands of lines. A click on the notice in
 the status bar opened the list of recent notices, and a click in the list copied one. This record changes that click.
-The inventory of every place comando raises a notice (111 sites, 18 kinds of target) is kept outside the repository
-with the session's work.
+The inventory of every place comando raises a notice (111 sites, 18 kinds of target) was taken by hand.
 
 ## 2. Decision
 

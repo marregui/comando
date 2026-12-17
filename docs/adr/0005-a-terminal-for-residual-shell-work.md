@@ -12,7 +12,7 @@ With Claude in comando, the remaining reasons to open iTerm2 are interactive log
 
 An embedded terminal, one per editor panel, after M1.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

@@ -14,7 +14,7 @@ comando's JVM.
 An HTTP MCP server on `127.0.0.1` and an ephemeral port, with a bearer token for each session's process in the
 `--mcp-config` headers.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 

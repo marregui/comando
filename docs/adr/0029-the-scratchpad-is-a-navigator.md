@@ -2,7 +2,9 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-10-14 | accepted; its Markdown row replaced by [record 30](0030-documents-open-rendered-and-coloured.md), its deletion sentence by [record 34](0034-a-deleted-document-closes-its-panel.md), its fixed folder and always-on read by [record 49](0049-the-files-tab-shows-folders-the-user-chooses.md); its JFR icon removed by [record 54](0054-comando-knows-nothing-of-jfr.md) | Miguel and Claude |
+| 2026-10-14 | accepted; changed in part by [record 30](0030-documents-open-rendered-and-coloured.md), [record 34](0034-a-deleted-document-closes-its-panel.md), [record 49](0049-the-files-tab-shows-folders-the-user-chooses.md), [record 54](0054-comando-knows-nothing-of-jfr.md) | Miguel and Claude |
+
+Status history: accepted; its Markdown row replaced by [record 30](0030-documents-open-rendered-and-coloured.md), its deletion sentence by [record 34](0034-a-deleted-document-closes-its-panel.md), its fixed folder and always-on read by [record 49](0049-the-files-tab-shows-folders-the-user-chooses.md); its JFR icon removed by [record 54](0054-comando-knows-nothing-of-jfr.md).
 
 ## 1. Context
 

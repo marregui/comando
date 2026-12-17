@@ -7,7 +7,7 @@
 ## 1. Context
 
 The window needs a code editor, a terminal, a table and a plot over large results, and a transcript of rich text. The
-design plan (§4.6) compared Swing with JavaFX, Compose Desktop and a web UI. Swing has RSyntaxTextArea for the editor
+first design compared Swing with JavaFX, Compose Desktop and a web UI. Swing has RSyntaxTextArea for the editor
 and JediTerm for the terminal, keeps the existing code, and gave the smallest package of the four.
 
 ## 2. Decision
@@ -15,7 +15,7 @@ and JediTerm for the terminal, keeps the existing code, and gave the smallest pa
 Swing with FlatLaf, and RSyntaxTextArea for the editor. A JavaFX `WebView` is the fallback for documents only, used if
 the painted transcript fails.
 
-Miguel decided, on the default proposed in the review of the design plan.
+Miguel decided, on the default proposed when the first design was reviewed.
 
 ## 3. Consequences
 
@@ -27,4 +27,4 @@ image built on 2026-10-26 measures 98 MB.
 
 | Option | Why rejected |
 |---|---|
-| JavaFX, Compose Desktop, a web UI | RSyntaxTextArea and JediTerm are Swing components, the existing code is Swing, and Swing gave the smallest package in the plan's comparison |
+| JavaFX, Compose Desktop, a web UI | RSyntaxTextArea and JediTerm are Swing components, the existing code is Swing, and Swing gave the smallest package of the toolkits compared |
