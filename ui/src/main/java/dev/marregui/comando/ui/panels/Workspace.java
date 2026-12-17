@@ -757,10 +757,10 @@ public final class Workspace {
             return new CardFacts("", List.of());
         }
         final long now = clock.getAsLong();
-        final String newest = SessionRow.newestCli(shown.sessions());
         if (key.startsWith(SESSION_KEY)) {
             final String name = key.substring(SESSION_KEY.length());
-            final CardFacts facts = CardFacts.of(Optional.empty(), shown.session(name), "", "", now, newest);
+            final Optional<SessionState> session = shown.session(name);
+            final CardFacts facts = CardFacts.of(Optional.empty(), session, "", "", now, newestCli(session));
             return facts.title().isEmpty() ? new CardFacts(name, facts.facts()) : facts;
         }
         final PanelId id = new PanelId(key);
@@ -768,7 +768,12 @@ public final class Workspace {
         final Optional<SessionState> session = panel.map(PanelState::session).filter(x -> !x.isEmpty()).flatMap(shown::session);
         final String doing = panel.map(p -> TabStatus.describe(p, shown, statuses.getOrDefault(id, TabStatus.NONE), now)).orElse("");
         final String file = texts.file(id).map(f -> Labels.shortPath(f.toString())).orElse("");
-        return CardFacts.of(panel, session, doing, file, now, newest);
+        return CardFacts.of(panel, session, doing, file, now, newestCli(session));
+    }
+
+    /** The newest CLI version a running session on {@code session}'s engine reported; empty without a session. */
+    private String newestCli(final Optional<SessionState> session) {
+        return session.map(s -> SessionRow.newestCli(shown.sessions(), s)).orElse("");
     }
 
     /** Where Linear's tickets are found: learnt so far, kept by {@code keep} as more is learnt. */

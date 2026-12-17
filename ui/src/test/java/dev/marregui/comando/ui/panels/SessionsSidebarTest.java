@@ -50,6 +50,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalKind;
 import dev.marregui.comando.core.model.ConnectionSpec;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
@@ -1335,7 +1336,8 @@ class SessionsSidebarTest {
         final long started = 1_760_000_000_000L;
         final SessionState older = running("eden", "2.1.302", started);
         final SessionState newer = running("docs", "2.1.303", started);
-        final String newest = SessionRow.newestCli(List.of(older, newer, SessionState.closed(SessionSpec.fresh("new", "/w/new"))));
+        final SessionState stopped = SessionState.closed(SessionSpec.fresh("new", "/w/new"));
+        final String newest = SessionRow.newestCli(List.of(older, newer, stopped), Engine.CLAUDE);
         assertThat(newest).isEqualTo("2.1.303");
 
         assertThat(SessionRow.title(newer, true, false, 0, newest).marks()).isEmpty();
@@ -1351,7 +1353,32 @@ class SessionsSidebarTest {
         assertThat(Versions.compare("2.2.0", "2.1.303")).isPositive();
         assertThat(Versions.compare("2.1.10", "2.1.9")).as("by number, not text").isPositive();
         assertThat(Versions.compare("", "2.1.303")).isNegative();
-        assertThat(SessionRow.newestCli(List.of())).isEmpty();
+        assertThat(SessionRow.newestCli(List.of(), Engine.CLAUDE)).isEmpty();
+    }
+
+    /// Each engine has its own version numbers: a Codex session on the newest Codex gets no `↑` beside a Claude session
+    /// on a higher-numbered Claude Code, and one on an older Codex gets it against the newest Codex alone.
+    @Test
+    void aCodexSessionIsComparedOnlyWithOtherCodexSessions() {
+        final long started = 1_760_000_000_000L;
+        final SessionState claude = running("eden", "2.1.348", started);
+        final SessionState codexNew = codex(running("sol", "0.178.0", started));
+        final SessionState codexOld = codex(running("luna", "0.177.0", started));
+        final List<SessionState> all = List.of(claude, codexNew, codexOld);
+        assertThat(SessionRow.newestCli(all, Engine.CLAUDE)).isEqualTo("2.1.348");
+        assertThat(SessionRow.newestCli(all, Engine.CODEX)).isEqualTo("0.178.0");
+
+        final String newestCodex = SessionRow.newestCli(all, Engine.CODEX);
+        assertThat(SessionRow.title(codexNew, true, false, 0, newestCodex).marks()).as("the newest Codex").isEmpty();
+        assertThat(SessionRow.title(codexOld, true, false, 0, newestCodex).marks()).as("an older Codex")
+                .containsExactly(new IconRow.Mark("↑", Theme.ATTENTION));
+        final String newestClaude = SessionRow.newestCli(all, Engine.CLAUDE);
+        assertThat(SessionRow.title(claude, true, false, 0, newestClaude).marks()).isEmpty();
+        assertThat(SessionRow.cliText(codexNew)).isEqualTo("codex 0.178.0");
+        assertThat(SessionRow.newestCli(all, codexOld)).as("a session's own engine").isEqualTo("0.178.0");
+        assertThat(SessionRow.newestCli(all, claude)).isEqualTo("2.1.348");
+        assertThat(SessionRow.details(codexOld, started, ZoneOffset.UTC, newestCodex))
+                .contains("Codex: 0.177.0, older than the 0.178.0 another session runs");
     }
 
     /// [Versions#compare] treats a missing part as 0 and reads only the leading digits of a part, so a
@@ -1415,6 +1442,38 @@ class SessionsSidebarTest {
     private static SessionState running(final String name, final String cliVersion, final long started) {
         return SessionState.closed(SessionSpec.fresh(name, "/w/" + name)).withStatus(Status.OPEN, "").withStarted(started)
                 .withInfo(new SessionInfo("id-" + name, "claude-opus-5-5", "/w/" + name, cliVersion, "auto", List.of()), started);
+    }
+
+    /// The sidebar paints each row against the newest version of the row's own engine: beside a Claude session on
+    /// 2.1.348, the Codex session on the newest Codex has no `↑` and the one on an older Codex has it.
+    @Test
+    void theSidebarPaintsTheArrowAgainstTheRowsOwnEngine() throws Exception {
+        final long started = 1_760_000_000_000L;
+        final SessionState claude = running("eden", "2.1.348", started);
+        final SessionState codexNew = codex(running("sol", "0.178.0", started));
+        final SessionState codexOld = codex(running("luna", "0.177.0", started));
+        final PanelState panel = new PanelState(new PanelId("p"), "main", "", "");
+        final AppState state = AppState.initial(List.of(panel), List.of(), List.of(claude, codexNew, codexOld));
+        final SessionsSidebar sidebar = sidebar(state, new ArrayList<>());
+        final JList<?> list = sessionList(sidebar);
+        final List<String> titles = on(() -> titles(list));
+        assertThat(titles).containsExactlyInAnyOrder("eden", "sol", "luna ↑");
+    }
+
+    /** The line each row of {@code list} shows, top down. */
+    private static <T> List<String> titles(final JList<T> list) {
+        final List<String> out = new ArrayList<>();
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            final T value = list.getModel().getElementAt(i);
+            final IconRow row = (IconRow) list.getCellRenderer()
+                    .getListCellRendererComponent(list, value, i, false, false);
+            out.add(row.titleText());
+        }
+        return out;
+    }
+
+    private static SessionState codex(final SessionState s) {
+        return s.withSpec(s.spec().withModel("sol"));
     }
 
     private static List<String> names(final JList<?> list) throws Exception {

@@ -55,7 +55,7 @@ record CardFacts(String title, List<Fact> facts) {
             final String id = s.spec().claudeSessionId();
             add(facts, "Conversation", id.substring(0, Math.min(8, id.length())));
             if (!SessionRow.cliText(s).isEmpty()) {
-                add(facts, "Claude Code", s.info().cliVersion()
+                add(facts, SessionRow.cliName(s), s.info().cliVersion()
                         + (SessionRow.olderCli(s, newestCli) ? " · older than " + newestCli + "; start again to update" : ""));
             }
         });

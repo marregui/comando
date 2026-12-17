@@ -7,6 +7,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import dev.marregui.comando.core.model.SessionSpec;
+import dev.marregui.comando.core.model.Status;
+import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.state.SessionSubject;
 import dev.marregui.comando.ui.kit.format.Labels;
@@ -57,6 +59,22 @@ class CardFactsTest {
         final SessionSubject subject = new SessionSubject("/src/edge", "eng-1", "ENG-1", List.of("/src/one"));
         final String details = SessionRow.details(SESSION.withSubject(subject), 0L, ZoneOffset.UTC, "");
         assertThat(details).contains("Repository: /src/edge · eng-1\n", "Ticket: ENG-1\n", "Also: /src/one\n");
+    }
+
+    /// A running session's CLI version is labelled with its own program: Codex for a Codex session, Claude Code for a
+    /// Claude one.
+    @Test
+    void theCliVersionIsLabelledWithItsEngine() {
+        final SessionState claude = running(SessionSpec.fresh("eden", "/w"), "2.1.348");
+        final SessionState codex = running(SessionSpec.fresh("sol", "/w").withModel("sol"), "0.178.0");
+        assertThat(facts(claude)).contains(new CardFacts.Fact("Claude Code", "2.1.348"));
+        assertThat(facts(codex)).contains(new CardFacts.Fact("Codex", "0.178.0"))
+                .extracting(CardFacts.Fact::label).doesNotContain("Claude Code");
+    }
+
+    private static SessionState running(final SessionSpec spec, final String cliVersion) {
+        return SessionState.closed(spec).withStatus(Status.OPEN, "")
+                .withInfo(new SessionInfo("id", spec.model(), "/w", cliVersion, "auto", List.of()), 1L);
     }
 
     private static List<CardFacts.Fact> facts(final SessionState session) {
