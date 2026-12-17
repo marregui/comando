@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
@@ -106,9 +107,14 @@ class ThreadBudgetTest {
         // strand's thread ending just after its executor says it has terminated
         Awaitility.await("no strand of comando's left after close").atMost(STRAND_EXIT)
                 .untilAsserted(() -> assertThat(made(madeBefore)).as("comando's strands, forks and errands alive after close").isEmpty());
-        Awaitility.await("nothing of comando's left after close").atMost(Duration.ofSeconds(20))
-                .untilAsserted(() -> assertThat(comandos(before)).as(() -> "comando's platform threads after close, "
-                        + "each with where it stands, to name the code that started it:\n" + stacks(before)).isEmpty());
+        // the stacks, and the native view a thread without Java frames adds, are read once, after the wait has failed
+        try {
+            Awaitility.await("nothing of comando's left after close").atMost(Duration.ofSeconds(20))
+                    .until(() -> comandos(before).isEmpty());
+        } catch (final ConditionTimeoutException _) {
+            assertThat(comandos(before)).as(() -> "comando's platform threads after close, "
+                    + "each with where it stands, to name the code that started it:\n" + stacks(before)).isEmpty();
+        }
     }
 
     /**
@@ -137,10 +143,13 @@ class ThreadBudgetTest {
 
     /**
      * Each thread {@link #comandos} counts: its class, whether a daemon, its state and its top frames. A thread named
-     * by the JDK's default ({@code Thread-5}) says nothing of its owner; its frames do.
+     * by the JDK's default ({@code Thread-5}) says nothing of its owner; its frames do. A thread with no Java frame was
+     * started by native code and attached to the JVM, so the native view of the process follows, which names its
+     * library ({@link NativeThreads}).
      */
     private static String stacks(final Set<Long> before) {
         final StringBuilder out = new StringBuilder();
+        final boolean[] frameless = {false};
         Thread.getAllStackTraces().forEach((t, frames) -> {
             if (t.isAlive() && !t.isVirtual() && !before.contains(t.threadId())
                     && NOT_COMANDO.stream().noneMatch(t.getName()::startsWith)) {
@@ -149,8 +158,12 @@ class ThreadBudgetTest {
                 for (int i = 0; i < Math.min(12, frames.length); i++) {
                     out.append("    at ").append(frames[i]).append('\n');
                 }
+                frameless[0] |= frames.length == 0;
             }
         });
+        if (frameless[0]) {
+            out.append(NativeThreads.describe());
+        }
         return out.toString();
     }
 
