@@ -150,6 +150,7 @@ val uiTestClasses = listOf(
     "SessionBarButtonsUiTest",
     "WebPageViewUiTest",
     "StoredPageUiTest",
+    "FxNodeInitUiTest",
     "VideoPlayerUiTest",
 )
 
