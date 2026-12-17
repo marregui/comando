@@ -56,6 +56,7 @@ import javax.swing.border.Border;
 
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.KitJobs;
 import dev.marregui.comando.core.model.LinearTickets;
@@ -208,10 +209,10 @@ public final class SessionsSidebar {
     /** The sessions are listed in their stored order, which a drag sets, rather than running first, then by name. */
     private boolean manualOrder;
     /**
-     * The newest Claude Code version the rows are painted against: worked out once per render, not once per row of each
-     * paint, which the spinner repeats 12 times a second while a session works.
+     * The newest CLI version of each engine the rows are painted against: worked out once per render, not once per row
+     * of each paint, which the spinner repeats 12 times a second while a session works.
      */
-    private String paintedNewestCli = "";
+    private Map<Engine, String> paintedNewestCli = Map.of();
     /** The focus the bands were last put on; null before the first render. */
     private Focus bandsFocus;
     /**
@@ -250,7 +251,7 @@ public final class SessionsSidebar {
                     boundToFocused(s),
                     state == null ? 0 : state.pendingApprovals(s.name()), selected,
                     selected ? list.getSelectionBackground() : list.getBackground(), selected ? list.getSelectionForeground() : list.getForeground(),
-                    paintedNewestCli);
+                    paintedNewestCli.getOrDefault(SessionRow.engine(s), ""));
             r.hovered(index == hoveredSession);
             final Attention group = group(s);
             r.setBorder(opensGroup(index) ? headed(group) : ROW_BORDER);
@@ -518,7 +519,7 @@ public final class SessionsSidebar {
         showSessions(pointerOnList ? heldRows(s) : grouped(s));
         spinWhileWorking();
         // a session reporting a newer CLI version changes the other rows too: theirs is older now
-        final String newest = newestCli();
+        final Map<Engine, String> newest = newestCli();
         if (!newest.equals(paintedNewestCli)) {
             paintedNewestCli = newest;
             sessions.repaint();
@@ -1040,12 +1041,23 @@ public final class SessionsSidebar {
 
     /** What a session's copy puts on the clipboard. */
     private String details(final SessionState s) {
-        return SessionRow.details(s, System.currentTimeMillis(), ZoneId.systemDefault(), newestCli());
+        return SessionRow.details(s, System.currentTimeMillis(), ZoneId.systemDefault(),
+                state == null ? "" : SessionRow.newestCli(state.sessions(), s));
     }
 
-    /** The newest Claude Code version a running session reported; empty before any has. */
-    private String newestCli() {
-        return state == null ? "" : SessionRow.newestCli(state.sessions());
+    /** The newest CLI version a running session of each engine reported; an engine none has reported is absent. */
+    private Map<Engine, String> newestCli() {
+        if (state == null) {
+            return Map.of();
+        }
+        final Map<Engine, String> newest = new EnumMap<>(Engine.class);
+        for (final Engine e : Engine.values()) {
+            final String v = SessionRow.newestCli(state.sessions(), e);
+            if (!v.isEmpty()) {
+                newest.put(e, v);
+            }
+        }
+        return newest;
     }
 
     /** The row control under a mouse event on {@code s}'s cell, if any. */

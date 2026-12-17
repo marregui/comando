@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Optional;
 import javax.swing.Icon;
 
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.state.SessionSubject;
@@ -22,11 +23,12 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  * One session in the sidebar's list, one line (record 90): its state icon, which a click connects or disconnects
  * (its engine's colour while running, grey while stopped, faint while starting or stopping, red when failed;
  * it spins while the session works and shows the hourglass while it waits on background work); its name,
- * dimmed while its own panel is not open, with an amber ↑ when it runs an older Claude Code than another running
- * session, the context in purple once its checkpoint is due, and the approvals waiting. Everything else a session does
- * is in its menu. Its folder, branch, context and the rest are on the card its ⓘ shows (record 87). The list paints it
- * as a cell renderer, so its controls are not live: the list finds them under a click with {@link #hit}. A connection's
- * row in the connections' dialog has the same look ({@link ConnectionRow}) and no live controls (record 201).
+ * dimmed while its own panel is not open, with an amber ↑ when it runs an older CLI than another running
+ * session on its engine, the context in purple once its checkpoint is due, and the approvals waiting. Everything else
+ * a session does is in its menu. Its folder, branch, context and the rest are on the card its ⓘ shows (record 87).
+ * The list paints it as a cell renderer, so its controls are not live: the list finds them under a click with
+ * {@link #hit}. A connection's row in the connections' dialog has the same look ({@link ConnectionRow}) and no live
+ * controls (record 201).
  */
 final class SessionRow extends IconRow {
 
@@ -44,7 +46,7 @@ final class SessionRow extends IconRow {
 
     /** The icon a working session shows in place of its state, turned by the list's timer. */
     private Icon working = Icons.get("claude");
-    /** The last comparison of the row's Claude Code version with the newest: the two versions and the answer. */
+    /** The last comparison of the row's CLI version with the newest on its engine: the two versions and the answer. */
     private String comparedVersion = "";
     private String comparedNewest = "";
     private boolean comparedOlder;
@@ -61,7 +63,7 @@ final class SessionRow extends IconRow {
     /**
      * Shows {@code s}: the name dimmed when its own panel is not {@code open}, in the accent colour when
      * {@code focused} (one of its panels is the focused panel); {@code approvals} counts the waiting approvals;
-     * {@code newestCli} is the newest Claude Code version a running session reported.
+     * {@code newestCli} is the newest version a running session on {@code s}'s engine reported.
      */
     SessionRow show(final SessionState s, final boolean open, final boolean focused, final int approvals, final boolean selected,
                     final Color background, final Color foreground, final String newestCli) {
@@ -75,19 +77,33 @@ final class SessionRow extends IconRow {
     }
 
     /**
-     * The Claude Code version the session reported when it started, "claude 2.1.303", while it runs; empty before it
-     * reports one. Each start runs the CLI installed then, so sessions started before an update run the older one.
+     * The CLI version the session reported when it started, "claude 2.1.303" or "codex 0.178.0", while it runs; empty
+     * before it reports one. Each start runs the CLI installed then, so sessions started before an update run the older
+     * one.
      */
     static String cliText(final SessionState s) {
         final String v = s.info().cliVersion();
-        return v.isEmpty() || !s.status().isUsable() ? "" : "claude " + v;
+        return v.isEmpty() || !s.status().isUsable() ? "" : (engine(s) == Engine.CODEX ? "codex " : "claude ") + v;
     }
 
-    /** The newest Claude Code version among the running sessions; empty when none has reported one. */
-    static String newestCli(final List<SessionState> sessions) {
+    /** The engine {@code s} runs, which its model names. */
+    static Engine engine(final SessionState s) {
+        return Engine.of(s.spec().model());
+    }
+
+    /** The name of the CLI {@code s} runs: "Claude Code" or "Codex". */
+    static String cliName(final SessionState s) {
+        return engine(s) == Engine.CODEX ? "Codex" : "Claude Code";
+    }
+
+    /**
+     * The newest CLI version among the running sessions on {@code engine}; empty when none has reported one. Each
+     * engine has its own numbering, so a Claude Code version is never compared with a Codex one.
+     */
+    static String newestCli(final List<SessionState> sessions, final Engine engine) {
         String newest = "";
         for (final SessionState s : sessions) {
-            if (!cliText(s).isEmpty() && Versions.compare(s.info().cliVersion(), newest) > 0) {
+            if (engine(s) == engine && !cliText(s).isEmpty() && Versions.compare(s.info().cliVersion(), newest) > 0) {
                 newest = s.info().cliVersion();
             }
         }
@@ -105,7 +121,15 @@ final class SessionRow extends IconRow {
         return comparedOlder;
     }
 
-    /** Whether {@code s} runs an older Claude Code than {@code newestCli}: it started before the CLI was updated. */
+    /** The newest CLI version among the running sessions on {@code s}'s engine; empty when none has reported one. */
+    static String newestCli(final List<SessionState> sessions, final SessionState s) {
+        return newestCli(sessions, engine(s));
+    }
+
+    /**
+     * Whether {@code s} runs an older CLI than {@code newestCli}, the newest on its own engine: it started before the
+     * CLI was updated.
+     */
     static boolean olderCli(final SessionState s, final String newestCli) {
         return !cliText(s).isEmpty() && Versions.compare(s.info().cliVersion(), newestCli) < 0;
     }
@@ -149,7 +173,7 @@ final class SessionRow extends IconRow {
                 : context + " (" + Labels.tokens(s.contextTokens()) + " of " + Labels.tokens(s.contextWindow()) + " tokens)").append('\n');
         sb.append("Model: ").append(modelName(s)).append(", effort ").append(effortName(s)).append('\n');
         if (!cliText(s).isEmpty()) {
-            sb.append("Claude Code: ").append(s.info().cliVersion());
+            sb.append(cliName(s)).append(": ").append(s.info().cliVersion());
             if (olderCli(s, newestCli)) {
                 sb.append(", older than the ").append(newestCli).append(" another session runs; start this one again to use it");
             }
@@ -275,7 +299,8 @@ final class SessionRow extends IconRow {
 
     /**
      * The name, dimmed when its own panel is not open, in the accent colour while one of its panels has the focus; an
-     * amber ↑ when it runs an older Claude Code than another running session ({@code newestCli} as in {@link #show});
+     * amber ↑ when it runs an older CLI than another running session on its engine ({@code newestCli} as in
+     * {@link #show});
      * the context in purple once the checkpoint is due; the approvals waiting. Never wraps.
      */
     static Title title(final SessionState s, final boolean open, final boolean focused, final int approvals, final String newestCli) {

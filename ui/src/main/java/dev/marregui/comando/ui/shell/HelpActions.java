@@ -12,6 +12,7 @@ import javax.swing.JDialog;
 import javax.swing.JFrame;
 
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.Placement;
@@ -83,16 +84,25 @@ final class HelpActions {
 
     /**
      * About comando: the card of {@link About}, over the window; when it is open already it comes forward. The Claude
-     * Code version is the one the most recent session reported; before any session started there is none to show.
+     * Code version is the one the most recent Claude session reported; before one started there is none to show.
      */
     void showAbout() {
         if (about != null && about.isDisplayable()) {
             about.toFront();
             return;
         }
-        final String claude = deps.state().get().sessions().stream().filter(s -> !s.info().cliVersion().isEmpty())
-                .max(Comparator.comparingLong(SessionState::startedMillis)).map(s -> s.info().cliVersion()).orElse("");
+        final String claude = claudeVersion(deps.state().get().sessions());
         about = About.show(frame.get(), About.load(About.facts(deps.version(), deps.home(), claude)), this::followAbout);
+    }
+
+    /**
+     * The Claude Code version the most recently started Claude session reported; a Codex session's version is of
+     * another program, so it is never shown as Claude Code's.
+     */
+    static String claudeVersion(final List<SessionState> sessions) {
+        return sessions.stream()
+                .filter(s -> Engine.of(s.spec().model()) == Engine.CLAUDE && !s.info().cliVersion().isEmpty())
+                .max(Comparator.comparingLong(SessionState::startedMillis)).map(s -> s.info().cliVersion()).orElse("");
     }
 
     /** A link of the About card: the tutorial, the data root, or a page in the browser. */

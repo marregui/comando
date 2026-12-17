@@ -83,6 +83,7 @@ import dev.marregui.comando.ui.kit.async.EdtWatchdog;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.desktop.Platform;
+import dev.marregui.comando.ui.kit.desktop.WakeRepaint;
 import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.media.OnePlaying;
@@ -406,6 +407,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
             Desktop.getDesktop().setQuitHandler((event, response) -> Edt.later(() -> quitFlow.request(response)));
         }
+        // a window left black by a display sleep is painted again when the screen wakes
+        WakeRepaint.install();
         notifier = new Notifier(frame);
         final DiffWindow diffWindow = new DiffWindow(frame, () -> {
             final DiffWindow d = parts.diffWindow();
