@@ -169,7 +169,7 @@ Run them with `./gradlew :db:test`. They use real databases, not mocks of JDBC.
 
 | Test | Against | What it pins down |
 |---|---|---|
-| `DbAdapterTest` | QuestDB, embedded in the test | Open, run, cancel, schema, Claude's queries, no lane left behind |
+| `DbAdapterTest` | cdb, embedded in the test and served on the Postgres wire | Open, run, cancel, schema, Claude's queries, no lane left behind |
 | `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | Cancel ends a running statement; a withdrawn query never runs |
 | `LaneTest` | A server that stops answering | Claude's queries and schema loads are bounded in time |
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
