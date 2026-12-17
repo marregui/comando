@@ -1216,9 +1216,9 @@ class CodexAdapterTest {
         }
         final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
 
-        // the grace period, then the kills: one grace period each would take 12 s for six, and a wait for the readers
-        // the escaped children hold 2 s more
-        assertThat(tookMillis).isLessThan(CodexRpc.CLOSE_WAIT_MILLIS + 1_000);
+        // one shared grace period, then the kills and at most one wait for a killed server to exit (on Linux the fake
+        // takes that wait in full): servers closed one at a time would take twice that for each of the six
+        assertThat(tookMillis).isLessThan(2L * CodexRpc.CLOSE_WAIT_MILLIS + 1_000);
         assertThat(revoked).hasSize(servers);
     }
 

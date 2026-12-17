@@ -183,11 +183,18 @@ public final class CodexRpc implements AutoCloseable {
             } catch (final RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
             }
-            try {
-                process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-            } catch (final InterruptedException e) {
-                interrupted = true;
+            // an interrupted close does not wait for the killed process: the caller asked to return at once
+            if (!interrupted) {
+                try {
+                    process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (final InterruptedException e) {
+                    interrupted = true;
+                }
             }
+        }
+        if (interrupted) {
+            // the waits below return at once with the status set, instead of each taking its full time
+            Thread.currentThread().interrupt();
         }
         try {
             errands.close();
