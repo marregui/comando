@@ -110,6 +110,17 @@ class MachineCdbTest {
         assertThat(memoryFlags).containsExactlyInAnyOrder("-Xms16m", "-Xmx1g");
     }
 
+    /// The server may call native code: the Hadoop libraries cdb uses for Parquet load it, and the JVM warns, or later
+    /// refuses, without the grant.
+    @Test
+    void theServerMayCallNativeCode(@TempDir final Path dir) throws IOException {
+        final String script = MachineCdb.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
+
+        // a JVM option grants nothing once it follows the main class: it must come before it
+        final int grant = script.indexOf(" --enable-native-access=ALL-UNNAMED ");
+        assertThat(grant).isNotNegative().isLessThan(script.indexOf(MachineCdb.CDB_SERVE));
+    }
+
     /// The copied jar's name follows its bytes: the same jar gives the same name, another gives another.
     @Test
     void theJarsNameFollowsItsBytes(@TempDir final Path dir) throws IOException {
