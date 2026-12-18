@@ -28,7 +28,10 @@ public final class OwnerOnly {
 
     /** Creates {@code dir} and the folders above it that are missing, and narrows {@code dir} to its owner. */
     public static Path folder(final Path dir) throws IOException {
-        Files.createDirectories(dir);
+        // createDirectories throws and catches FileAlreadyExistsException for a folder that exists, the common case
+        if (!Files.isDirectory(dir)) {
+            Files.createDirectories(dir);
+        }
         narrow(dir);
         return dir;
     }

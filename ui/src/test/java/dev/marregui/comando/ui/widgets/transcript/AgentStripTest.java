@@ -3,9 +3,13 @@ package dev.marregui.comando.ui.widgets.transcript;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
 import java.util.List;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.RepaintManager;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -22,6 +26,7 @@ import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.widget.WidgetContext;
+import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas.RunningAgent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -108,6 +113,34 @@ class AgentStripTest {
         } finally {
             Theme.choose(ground, tint);
         }
+    }
+
+    /// A tick repaints a running chip's spinner only: the region it asks to repaint is the icon's square, not the chip
+    /// with its text.
+    @Test
+    void aTickRepaintsOnlyTheSpinner() {
+        final AgentStrip strip = new AgentStrip(_ -> { }, _ -> { }, () -> 0L);
+        strip.show(List.of(new RunningAgent("a1", "Check the adapter's tail", 1_000L, "")), List.of());
+        final JLabel chip = strip.chips().getFirst();
+        chip.setSize(chip.getPreferredSize());
+        final List<Rectangle> asked = new ArrayList<>();
+        final RepaintManager before = RepaintManager.currentManager(chip);
+        RepaintManager.setCurrentManager(new RepaintManager() {
+            @Override
+            public void addDirtyRegion(final JComponent c, final int x, final int y, final int w, final int h) {
+                if (c == chip) {
+                    asked.add(new Rectangle(x, y, w, h));
+                }
+            }
+        });
+        try {
+            strip.tick();
+        } finally {
+            RepaintManager.setCurrentManager(before);
+        }
+        assertThat(asked).hasSize(1);
+        assertThat(asked.getFirst().width).as("the icon's width").isEqualTo(chip.getIcon().getIconWidth());
+        assertThat(asked.getFirst().width).as("not the whole chip").isLessThan(chip.getWidth() / 2);
     }
 
     private static BufferedImage painted(final JLabel chip) {

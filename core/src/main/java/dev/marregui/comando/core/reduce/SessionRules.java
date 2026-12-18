@@ -519,16 +519,20 @@ final class SessionRules {
         if (text.isEmpty()) {
             return OptionalLong.of(nowMillis);
         }
-        try {
-            final LocalTime at = LocalTime.parse(text, DateTimeFormatter.ofPattern("H:mm"));
-            final ZonedDateTime now = Instant.ofEpochMilli(nowMillis).atZone(ZoneOffset.UTC);
-            ZonedDateTime given = now.with(at).truncatedTo(ChronoUnit.MINUTES);
-            if (given.isAfter(now)) {
-                given = given.minusDays(1);
+        // told by its shape, not by a failed parse: an ISO-8601 instant has a 'T' (or 't', which the parser takes)
+        // between date and time, H:mm none
+        if (text.indexOf('T') < 0 && text.indexOf('t') < 0) {
+            try {
+                final LocalTime at = LocalTime.parse(text, DateTimeFormatter.ofPattern("H:mm"));
+                final ZonedDateTime now = Instant.ofEpochMilli(nowMillis).atZone(ZoneOffset.UTC);
+                ZonedDateTime given = now.with(at).truncatedTo(ChronoUnit.MINUTES);
+                if (given.isAfter(now)) {
+                    given = given.minusDays(1);
+                }
+                return OptionalLong.of(given.toInstant().toEpochMilli());
+            } catch (final DateTimeParseException _) {
+                return OptionalLong.empty(); // no 'T': not an instant either
             }
-            return OptionalLong.of(given.toInstant().toEpochMilli());
-        } catch (final DateTimeParseException _) {
-            // not a time of day: an instant, or nothing
         }
         try {
             final Instant at = OffsetDateTime.parse(text).toInstant();

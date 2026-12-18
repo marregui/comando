@@ -6,6 +6,7 @@ import java.io.RandomAccessFile;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
@@ -15,6 +16,8 @@ import java.util.Random;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import dev.marregui.comando.testkit.ThrownExceptions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -239,6 +242,20 @@ class SubagentFilesTest {
                 new SubagentFiles.Conversation(subagents.resolve("agent-a1.jsonl"), SubagentFiles.SCAN_BYTES);
         c.read();
         assertThat(c.render("_footer_")).startsWith("> Count the widgets").endsWith("There are 3 widgets.\n\n_footer_\n");
+    }
+
+    /// A transcript not written yet has size 0, read without a [NoSuchFileException] thrown: a tail reads it every
+    /// period; a written one has its size.
+    @Test
+    void aFileNotWrittenYetHasSizeZeroWithoutAThrownException() throws Exception {
+        final Path absent = subagents.resolve("agent-a9.jsonl");
+        final long thrown = ThrownExceptions.count(NoSuchFileException.class, tmp.resolve("size.jfr"), () -> {
+            assertThat(SubagentFiles.size(absent)).isZero();
+            return null;
+        });
+        assertThat(thrown).isZero();
+        final Path written = subagents.resolve("agent-a1.jsonl");
+        assertThat(SubagentFiles.size(written)).isEqualTo(Files.size(written));
     }
 
     private static String userText(final String text) {

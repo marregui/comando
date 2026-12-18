@@ -580,9 +580,15 @@ final class FilesTab {
         return changes.of(file).filter(k -> k == RepoStatus.Kind.UNTRACKED).isPresent() && !opened.contains(file);
     }
 
-    /** Whether {@code n} is a folder (a folder row or a subfolder) on the way down to a new file not opened yet. */
+    /**
+     * Whether {@code n} is a folder (a folder row or a subfolder) on the way down to a new file not opened yet, or
+     * inside a folder git does not track.
+     */
     boolean holdsNew(final DefaultMutableTreeNode n) {
-        return folderPath(n).filter(p -> towardsNew.contains(p.toAbsolutePath().normalize())).isPresent();
+        return folderPath(n).map(p -> p.toAbsolutePath().normalize())
+                .filter(p -> towardsNew.contains(p)
+                        || changes.of(p).filter(k -> k == RepoStatus.Kind.UNTRACKED).isPresent())
+                .isPresent();
     }
 
     /** Whether {@code n} is a file git tracks that differs from {@code HEAD}: changed, added, renamed, in conflict. */

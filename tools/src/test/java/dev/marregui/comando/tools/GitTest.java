@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// [Git] runs git for the folder tabs (Kit, Brain, Scratchpad) and the Changes view: status, the two texts of a change,
 /// and the repositories of a folder.
 /// - Status lists every kind of change, the branch and the ignored folders; a missing git is a status that says so.
+/// - An untracked folder is one change, its path ending in `/`, however many files it holds.
 /// - A change's texts are `HEAD`'s version and the working tree's; binary files and submodules are not compared.
 /// - A repository without commits, or a path missing from `HEAD`, has nothing before, whatever the user's locale.
 /// - Line ends compare as git commits them, and a link as its target.
@@ -69,7 +70,8 @@ class GitTest {
     }
 
     /// In a test repository with a modified, added, deleted, renamed and untracked file, status reports branch `main`,
-    /// no error, each change with its kind, and `dist` as the ignored folder.
+    /// no error, each change with its kind, the untracked folder `notes/` as one change, not its file, and `dist` as
+    /// the ignored folder.
     @Test
     void statusListsEveryKindOfChangeAndTheIgnoredFolder(@TempDir final Path dir) throws Exception {
         final Path root = repo(dir.toRealPath());
@@ -82,10 +84,41 @@ class GitTest {
                     new RepoStatus.FileChange("added.txt", "", RepoStatus.Kind.ADDED),
                     new RepoStatus.FileChange("gone.txt", "", RepoStatus.Kind.DELETED),
                     new RepoStatus.FileChange("new name.txt", "old.txt", RepoStatus.Kind.RENAMED),
-                    new RepoStatus.FileChange("notes/deep/n.md", "", RepoStatus.Kind.UNTRACKED),
+                    new RepoStatus.FileChange("notes/", "", RepoStatus.Kind.UNTRACKED),
                     new RepoStatus.FileChange("src/main/A.java", "", RepoStatus.Kind.MODIFIED));
             assertThat(read.ignored()).containsExactly(root.resolve("dist"));
         }
+    }
+
+    /// An untracked folder holding many files, one of them ignored, is one UNTRACKED change `work/`, not one per file,
+    /// and the ignored file inside it is still among the ignored entries. Its texts carry a note, not a comparison.
+    @Test
+    void anUntrackedFolderIsOneChangeAndItsIgnoredFilesStayIgnored(@TempDir final Path dir) throws Exception {
+        final Path root = repo(dir.toRealPath());
+        Files.writeString(root.resolve(".gitignore"), "dist/\n*.pyc\n");
+        Files.createDirectories(root.resolve("work/sub"));
+        for (int i = 0; i < 50; i++) {
+            Files.writeString(root.resolve("work/sub/f" + i + ".md"), "f\n");
+        }
+        Files.writeString(root.resolve("work/x.pyc"), "x");
+        try (final Git git = new Git()) {
+            final Git.Read read = git.status(root);
+            assertThat(read.status().changes()).filteredOn(c -> c.kind() == RepoStatus.Kind.UNTRACKED)
+                    .extracting(RepoStatus.FileChange::path).containsExactly("notes/", "work/");
+            assertThat(read.ignored()).containsExactlyInAnyOrder(root.resolve("dist"), root.resolve("work/x.pyc"));
+            final ChangeTexts t = git.texts(root, new RepoStatus.FileChange("work/", "", RepoStatus.Kind.UNTRACKED));
+            assertThat(t.note()).isEqualTo("a folder git does not track: not compared");
+        }
+    }
+
+    /// A `? dir/` record parses as one UNTRACKED change whose path keeps the trailing `/`, beside a file's record.
+    @Test
+    void parseKeepsAnUntrackedFolderAsOneChangeWithItsSlash() {
+        final String out = String.join("\0", "? scratch/work/", "? a.txt", "");
+        assertThat(Git.parse(Path.of("/r"), out.getBytes(StandardCharsets.UTF_8), false).status().changes())
+                .containsExactly(
+                new RepoStatus.FileChange("a.txt", "", RepoStatus.Kind.UNTRACKED),
+                new RepoStatus.FileChange("scratch/work/", "", RepoStatus.Kind.UNTRACKED));
     }
 
     /// A modified file's texts are `HEAD`'s and the working tree's; a rename keeps one text on both sides, a deletion

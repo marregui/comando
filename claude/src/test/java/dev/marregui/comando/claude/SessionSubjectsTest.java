@@ -1,6 +1,7 @@
 package dev.marregui.comando.claude;
 
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -18,6 +19,7 @@ import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.testkit.RecordingSink;
+import dev.marregui.comando.testkit.ThrownExceptions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -222,6 +224,19 @@ class SessionSubjectsTest {
         assertThat(subjects.inKit(kit.resolve("BRAIN"))).isTrue();
         assertThat(subjects.inKit(work)).isFalse();
         assertThat(subjects.inKit(Files.createSymbolicLink(tmp.resolve("kit"), kit))).isTrue();
+    }
+
+    /// A folder that does not exist is read by its written form alone, without a [NoSuchFileException] thrown: the
+    /// working folder is read on every pass.
+    @Test
+    void anAbsentFolderIsReadWithoutAThrownException() throws Exception {
+        final Path kit = projects.getParent();
+        final long thrown = ThrownExceptions.count(NoSuchFileException.class, tmp.resolve("absent.jfr"), () -> {
+            assertThat(subjects.inKit(kit.resolve("absent"))).isTrue();
+            assertThat(subjects.inKit(tmp.resolve("absent"))).isFalse();
+            return null;
+        });
+        assertThat(thrown).isZero();
     }
 
     /// A turn that writes to `repo` ends with [Intent.SessionSubjectRead] naming its branch and ticket; a second turn

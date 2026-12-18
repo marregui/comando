@@ -8,6 +8,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.marregui.comando.testkit.ThrownExceptions;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -30,6 +32,18 @@ class OwnerOnlyTest {
         final Path wide = Files.createDirectory(tmp.resolve("audit"));
         Files.setPosixFilePermissions(wide, PosixFilePermissions.fromString("rwxrwxrwx"));
         OwnerOnly.folder(wide);
+        assertThat(Files.getPosixFilePermissions(wide)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
+    }
+
+    /// A folder that exists is narrowed without a [FileAlreadyExistsException] thrown, as `Files.createDirectories`
+    /// throws and catches one for it: the common case, on every write of a periodic record.
+    @Test
+    void aFolderThatExistsIsNarrowedWithoutAThrownException(@TempDir final Path tmp) throws Exception {
+        final Path wide = Files.createDirectory(tmp.resolve("audit"));
+        Files.setPosixFilePermissions(wide, PosixFilePermissions.fromString("rwxrwxrwx"));
+        final long thrown = ThrownExceptions.count(FileAlreadyExistsException.class, tmp.resolve("folder.jfr"),
+                () -> OwnerOnly.folder(wide));
+        assertThat(thrown).isZero();
         assertThat(Files.getPosixFilePermissions(wide)).isEqualTo(PosixFilePermissions.fromString("rwx------"));
     }
 

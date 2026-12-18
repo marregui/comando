@@ -1,8 +1,11 @@
 package dev.marregui.comando.core.reduce;
 
+import java.nio.file.Path;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.state.AppState;
@@ -10,6 +13,7 @@ import dev.marregui.comando.core.state.SessionEta;
 import dev.marregui.comando.core.state.SessionEta.Run.Source;
 import dev.marregui.comando.testkit.FakeClock;
 import dev.marregui.comando.testkit.States;
+import dev.marregui.comando.testkit.ThrownExceptions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -240,6 +244,22 @@ class ReducerEtaTest {
         for (final int ok : new int[] {-1, 0, 100}) {
             assertThat(Reducer.refusal(States.twoPanels(), estimate("shipped", 20, 0, "", ok))).as("percent=%d", ok).isEmpty();
         }
+    }
+
+    /// An instant given is read without a [DateTimeParseException] thrown, as its shape tells it from `HH:mm` before
+    /// any parse; a short text that is no time of day is still refused.
+    @Test
+    void anInstantGivenIsReadWithoutAThrownException(@TempDir final Path tmp) throws Exception {
+        final long thrown = ThrownExceptions.count(DateTimeParseException.class, tmp.resolve("eta.jfr"), () -> {
+            assertThat(given("2026-11-15T11:40:00Z")).isEqualTo(NOON_MILLIS - 20 * MINUTE_MILLIS);
+            assertThat(given("11:50")).isEqualTo(NOON_MILLIS - 10 * MINUTE_MILLIS);
+            assertThat(given("011:50")).as("leading zeros, read as before").isEqualTo(NOON_MILLIS - 10 * MINUTE_MILLIS);
+            assertThat(given("2026-11-15t11:40:00z")).as("lower case, read as before")
+                    .isEqualTo(NOON_MILLIS - 20 * MINUTE_MILLIS);
+            return null;
+        });
+        assertThat(thrown).isZero();
+        assertThat(Reducer.refusal(States.twoPanels(), estimate("shipped", 20, 30, "1:5x", -1))).isPresent();
     }
 
     private static Intent.SessionEta estimate(final String goal, final int goalMinutes, final int boxMinutes, final String boxGiven,

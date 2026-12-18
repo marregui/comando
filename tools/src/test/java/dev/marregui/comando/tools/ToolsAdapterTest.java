@@ -267,7 +267,8 @@ class ToolsAdapterTest {
 
             sink.clear();
             tools.watchFolders(List.of(a));
-            final Intent.FolderLoaded first = sink.await(Intent.FolderLoaded.class, WAIT);
+            // the read before may still send B from its second pass, which the watch made unsent: wait for A itself
+            final Intent.FolderLoaded first = sink.await(Intent.FolderLoaded.class, l -> l.folder().equals(a), WAIT);
             assertThat(first.folder()).as("a folder newly watched is read at once").isEqualTo(a);
             tools.pollFolders(Duration.ofMillis(20));
             Files.createDirectory(dir.resolve("b").resolve("unwatched"));
