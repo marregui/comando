@@ -644,10 +644,11 @@ without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening
 
 A text file of at most 2 MB opens in a panel. A larger one, to 4 MB, or a binary one shows in the side pane.
 
-**The scratchpad's index is generated.** `BRAIN/SCRATCHPAD/INDEX.md` under the kit root comando resolved (while dated
-folders remain, the newest one's `INDEX.md`) is a view of the task index the kit keeps in cdb. Opening it, by a double
-click, ⏎ or a session's `ui_open_file`, first runs the kit's `task-index snapshot`,
-for at most 10 s, with that kit root as `CLAUDE_CONFIG_DIR`, which writes the file afresh; then the file opens. A panel
+**The scratchpad's index is generated.** `SCRATCHPAD/INDEX.md` in the brain comando resolved, in the kit or
+anywhere else (while dated folders remain, the newest one's `INDEX.md`), is a view of the task index the kit keeps in
+cdb. Opening it, by a double click, ⏎ or a session's `ui_open_file`, first runs the kit's
+`tools/task-index/task-index snapshot`, for at most 10 s, with the kit as `CLAUDE_CONFIG_DIR` and the brain as
+`COMANDO_BRAIN`, which writes the file afresh, its open tasks in ascending order; then the file opens. A panel
 already open on it, or one reopened, takes the new text before it comes forward, so it never shows the old text first.
 When the tool is missing, fails or runs past its time, the file opens as it is and a notice says why. Any other
 `INDEX.md`, an older day's included, opens as it is, without the tool or a notice. Its panel or view then follows the

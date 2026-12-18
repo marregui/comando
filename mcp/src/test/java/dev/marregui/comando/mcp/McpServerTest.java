@@ -827,7 +827,7 @@ class McpServerTest {
         final Path script = Files.createDirectories(kit.resolve("tools/task-index")).resolve("task-index");
         Files.writeString(script, "#!/bin/sh\nprintf 'fresh %s' \"$CLAUDE_CONFIG_DIR\" > '" + index + "'\n");
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
-        tools.dayIndex(new DayIndex(kit, Duration.ofSeconds(10)));
+        tools.dayIndex(new DayIndex(kit, kit.resolve("BRAIN"), Duration.ofSeconds(10)));
         final String open = "{\"path\":\"" + index + "\"}";
         final ViewSpec fresh = new ViewSpec.Markdown("fresh " + kit, index.toString());
 

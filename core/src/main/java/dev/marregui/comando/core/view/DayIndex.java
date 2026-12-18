@@ -14,33 +14,37 @@ import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.model.KitRoot;
 
 /**
- * The scratchpad's index, {@code <kit>/BRAIN/SCRATCHPAD/INDEX.md} (while dated folders remain, the newest one's
- * {@code INDEX.md}): a view of the task index the kit keeps in cdb, generated when it is opened. Opening it first
- * runs the kit's {@code task-index snapshot}, with {@code CLAUDE_CONFIG_DIR} naming the kit, which rewrites that one
- * file whole, then shows the file; when the tool is missing, fails or runs past its time, the file opens as it is and
- * the caller is told why in one line. The index of an older day folder, which the tool does not write, opens as it
- * is, with nothing told.
+ * The scratchpad's index, {@code <brain>/SCRATCHPAD/INDEX.md} (while dated folders remain, the newest one's
+ * {@code INDEX.md}): a view of the task index the kit keeps in cdb, generated when it is opened. The brain is the one
+ * the window resolved ({@link KitRoot#brain}), anywhere, not only the kit's {@code BRAIN}. Opening it first runs the
+ * kit's {@code task-index snapshot}, with {@code CLAUDE_CONFIG_DIR} naming the kit and {@code COMANDO_BRAIN} the brain,
+ * which rewrites that one file whole, then shows the file; when the tool is missing, fails or runs past its time, the
+ * file opens as it is and the caller is told why in one line. The index of an older day folder, which the tool does
+ * not write, opens as it is, with nothing told.
  *
  * @param kit     the kit's folder, absolute and normalised; empty without a kit, when no file is a day index
+ * @param brain   the brain's folder, absolute and normalised; empty without a kit
  * @param timeout how long the tool may run
  */
-public record DayIndex(Path kit, Duration timeout) {
+public record DayIndex(Path kit, Path brain, Duration timeout) {
 
     /** The longest a regeneration holds the opening of the file back (Miguel, 2026-12-11). */
     public static final Duration TIMEOUT = Duration.ofSeconds(10);
     /** The index file's name. */
     public static final String NAME = "INDEX.md";
     /** No kit: no file is the scratchpad's index. */
-    public static final DayIndex NONE = new DayIndex(Path.of(""), TIMEOUT);
+    public static final DayIndex NONE = new DayIndex(Path.of(""), Path.of(""), TIMEOUT);
     /** The variable that names the kit to the tool, as to every Claude Code it serves. */
     private static final String KIT_ENV = "CLAUDE_CONFIG_DIR";
     /** The most of the tool's output read back: its first line of standard error is all that is told. */
     private static final int MAX_OUT = 64 * 1024;
     private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
-    /** The scratchpad index of {@code root}'s kit; {@link #NONE} without a kit. */
+    /** The scratchpad index of {@code root}'s brain; {@link #NONE} without a kit. */
     public static DayIndex of(final KitRoot root) {
-        return root.kit().isPresent() ? new DayIndex(root.dir(), TIMEOUT) : NONE;
+        return root.kit().isPresent()
+                ? new DayIndex(root.dir(), root.brain().orElse(root.dir().resolve(KitRoot.BRAIN)), TIMEOUT)
+                : NONE;
     }
 
     /** What the window tells when {@code file} opens as it is: the regeneration failed for {@code why}. */
@@ -53,9 +57,9 @@ public record DayIndex(Path kit, Duration timeout) {
         return kit.resolve("tools").resolve("task-index").resolve("task-index");
     }
 
-    /** The folder of the day folders, where the tool writes: {@code BRAIN/SCRATCHPAD} under the kit. */
+    /** The folder of the day folders, where the tool writes: {@code SCRATCHPAD} in the brain. */
     public Path scratchpad() {
-        return kit.resolve("BRAIN").resolve("SCRATCHPAD");
+        return brain.resolve("SCRATCHPAD");
     }
 
     /**
@@ -108,7 +112,10 @@ public record DayIndex(Path kit, Duration timeout) {
         }
         try {
             final Processes.Result r = Processes.run(List.of(tool.toString(), "snapshot"),
-                    env -> env.put(KIT_ENV, kit.toString()), null, null, timeout, MAX_OUT);
+                    env -> {
+                        env.put(KIT_ENV, kit.toString());
+                        env.put(KitRoot.BRAIN_ENV, brain.toString());
+                    }, null, null, timeout, MAX_OUT);
             if (r.timedOut()) {
                 return "task-index snapshot ran past " + timeout.toSeconds() + " s";
             }

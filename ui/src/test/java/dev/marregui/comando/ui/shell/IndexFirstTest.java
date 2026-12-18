@@ -136,7 +136,7 @@ class IndexFirstTest {
     }
 
     private IndexFirst first() {
-        return new IndexFirst(() -> new DayIndex(kit, WAIT), sink, texts);
+        return new IndexFirst(() -> new DayIndex(kit, kit.resolve("BRAIN"), WAIT), sink, texts);
     }
 
     /// Opens `file` from the EDT, as the window does, and records what the opening found.

@@ -7,13 +7,13 @@
 A kit is a folder that tells Claude Code how to work: its instructions, rules, hooks, skills, helper types and
 programs. comando runs every session on that folder, so every agent in the window works by the same written
 habits. That is what makes their work predictable: permission rules and guard hooks decide what an agent may do,
-and agent specs end in a check that runs ([Agents and gates](#agents-and-gates)). It also makes it improvable and
-measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#scheduled-jobs) can
+and agent specs end in a check that runs ([Agents and gates](#8-agents-and-gates)). It also makes it improvable and
+measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#7-scheduled-jobs) can
 measure how well the sessions recall and follow it ([the learning loop](brain.md#8-the-learning-loop)). This page says what is in a kit, how comando finds it, and what comando does
 with it. The kit holds behaviour. What sessions remember lives in the [brain](brain.md). The map of both is
 [The kit and the brain](kit-and-brain.md).
 
-## What a kit is
+## 1. What a kit is
 
 A kit is configuration, kept as plain files in one folder. Claude Code calls that folder its configuration
 directory. Change a file and every later session behaves differently. Nothing is compiled.
@@ -38,7 +38,7 @@ A kit belongs in git. A commit is then a version of how your sessions behave, an
 > go back to yesterday's version. A kit is exactly that for an AI agent: its behaviour is a folder you can diff.
 > comando leans on this. It commits and pushes a kit's changes as a backup, and reads its version from a git tag.
 
-## What each part does
+## 2. What each part does
 
 Each part acts at a known moment of a session's life. Claude Code announces these moments as events, and the kit
 decides what happens at each.
@@ -72,7 +72,7 @@ decides what happens at each.
 > risky actions, fail closed is the safe choice. comando does the same with a broken manifest: it runs with no kit
 > and says why, instead of guessing.
 
-## How comando finds a kit
+## 3. How comando finds a kit
 
 comando looks for the kit once, when it starts. It walks a fixed list of places and takes the first that holds a
 `comando-kit.json`. The folder it settles on is the **root**.
@@ -105,7 +105,7 @@ A new install uses `~/comando-kit` and `~/comando-brain`. Your own `~/.claude` s
 > way through `PATH`. The order is the whole design: earlier places override later ones. comando puts
 > `CLAUDE_CONFIG_DIR` first, so one variable can point a second comando at a second kit.
 
-## How comando hosts a kit
+## 4. How comando hosts a kit
 
 Hosting means one thing: every Claude Code process comando starts runs on the kit. comando sets the process's
 environment before it starts it. The session then loads the kit's files by itself.
@@ -145,7 +145,7 @@ CLAUDE_CONFIG_DIR=~/comando-kit claude auth status --text
 > child again. It is the cheapest way to tell a program where things are. comando uses it to host a kit: it writes
 > five names into the table, and Claude Code and the kit's hooks read them.
 
-## The manifest
+## 5. The manifest
 
 `comando-kit.json` is the one file a kit writes for comando. It sits at the top of the kit. It says what the kit is
 called, where its brain is, which folders comando's tabs show, and which jobs run on a schedule.
@@ -185,7 +185,7 @@ An invented example:
 | `folders` | The folders comando's tabs show | See below |
 | `requirements` | Programs the kit needs | `tool`, a `check` command, an `install` command per `macos`, `linux`, `windows` |
 | `credentials` | Secrets the kit needs | `key`, `for`, `where`; never a value |
-| `jobs` | Scheduled jobs | See [Scheduled jobs](#scheduled-jobs) |
+| `jobs` | Scheduled jobs | See [Scheduled jobs](#7-scheduled-jobs) |
 
 A folder entry has a `name` (used once), a `root` (`kit`, the default, or `brain`) and a `path` inside that root.
 The path is relative and has no `..`; `"."` is the root itself. Optional keys: `index` (the file that lists the
@@ -215,7 +215,7 @@ as `comando-kit.json.bak-<time>`. It removes nothing when the file's faults diff
 > higher than comando knows, comando says the kit is newer and asks you to upgrade comando. The reason is in
 > [ADR 0133](adr/0133-every-stored-file-has-a-schema-and-a-version.md).
 
-## What comando shows and does
+## 6. What comando shows and does
 
 comando shows the folders the manifest lists in the sidebar's **Kit** and **Brain** tabs. A manifest
 with no `folders` adds none. With the group `Kit` on the kit's root, the kit shows as one unit: a **KIT** row in the
@@ -245,7 +245,7 @@ upgrade to the tag you chose, following the kit's own `INSTALL.md`, section Upgr
 an error, comando reads the version again. Only when it reads the new tag does comando offer to restart the
 sessions still running on the old kit. A busy session is left alone.
 
-## Scheduled jobs
+## 7. Scheduled jobs
 
 A job is a program of the kit that runs on a clock, with no window open: a nightly tidy, a weekly report. The
 manifest lists the jobs. The operating system's scheduler starts them.
@@ -297,7 +297,7 @@ that shows the file in an editor panel, to read or change it. **Save** hands the
 > program that must always run. Each system has its own. comando does not become a scheduler. It hands the kit's
 > list to the one your system already has, so a job runs whether comando is open or not.
 
-## Agents and gates
+## 8. Agents and gates
 
 Two parts of a kit decide how safely the work gets done: who does a task, and what may stop it.
 
@@ -324,7 +324,7 @@ The audit log is append-only: one file of JSON lines per UTC day, in the `audit`
 > No single layer needs to be perfect. A kit's rules, its hooks and comando's approval card are three such layers,
 > and the audit log shows afterwards what passed.
 
-## Make a minimal kit
+## 9. Make a minimal kit
 
 You can host a kit with five files. This one is invented; grow it from there.
 
@@ -351,9 +351,9 @@ You can host a kit with five files. This one is invented; grow it from there.
 1. Create the folder `~/comando-kit`, put the files in it, and run `git init`.
 2. Create the brain's folder, `~/comando-brain`, as a git repository of its own.
    [The brain](brain.md) says what goes in it.
-3. Sign the kit's folder in, as in [How comando hosts a kit](#how-comando-hosts-a-kit).
+3. Sign the kit's folder in, as in [How comando hosts a kit](#4-how-comando-hosts-a-kit).
 4. Restart comando. The **Kit** tab shows the KIT row and the **Brain** tab the BRAIN row, one per `folders` entry.
-   A row is missing? **Use the kit's folders** adds it ([the actions](#what-comando-shows-and-does)).
+   A row is missing? **Use the kit's folders** adds it ([the actions](#6-what-comando-shows-and-does)).
 
 Add a remote and `vN.N.N` tags, and comando offers backups and upgrades. Add `install/kit.py`, and it shows your jobs.
 

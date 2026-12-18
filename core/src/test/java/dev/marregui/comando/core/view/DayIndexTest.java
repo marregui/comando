@@ -52,7 +52,7 @@ class DayIndexTest {
     /// the scratchpad, the day folder's other files and any file without a kit are not.
     @Test
     void onlyTheNewestDayFoldersIndexRegenerates() throws IOException {
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
         assertThat(day.regenerates(index)).isTrue();
         assertThat(day.regenerates(scratchpad.resolve("2026-12-11/work/../INDEX.md"))).isTrue();
         final Path link = Files.createSymbolicLink(dir.resolve("pad"), scratchpad);
@@ -77,7 +77,7 @@ class DayIndexTest {
         Files.delete(index);
         Files.delete(index.getParent());
         final Path top = Files.writeString(scratchpad.resolve("INDEX.md"), "old");
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
         assertThat(day.written()).isEqualTo(top);
         assertThat(day.regenerates(top)).isTrue();
         final Path link = Files.createSymbolicLink(dir.resolve("pad"), scratchpad);
@@ -93,12 +93,31 @@ class DayIndexTest {
         assertThat(DayIndex.of(new KitRoot(kit, Optional.empty(), dir))).isEqualTo(DayIndex.NONE);
     }
 
+    /// A brain outside the kit, named by `COMANDO_BRAIN`, holds the index: its scratchpad's `INDEX.md` regenerates,
+    /// the kit's own `BRAIN` does not, and the tool is told the brain in `COMANDO_BRAIN`.
+    @Test
+    void aBrainOutsideTheKitHoldsTheIndex() throws IOException {
+        final Path brain = Files.createDirectories(dir.resolve("elsewhere").resolve("brain"));
+        final Path pad = Files.createDirectories(brain.resolve("SCRATCHPAD"));
+        final Path top = Files.writeString(pad.resolve("INDEX.md"), "old");
+        final KitRoot.Manifest manifest = new KitRoot.Manifest("kit", "", List.of(), List.of(), List.of(), List.of());
+        final DayIndex day = DayIndex.of(new KitRoot(kit, Optional.of(manifest), dir, "", brain.toString()));
+        assertThat(day.brain()).isEqualTo(brain);
+        assertThat(day.written()).isEqualTo(top);
+        assertThat(day.regenerates(top)).isTrue();
+        assertThat(day.regenerates(index)).isFalse();
+
+        tool("[ \"$1\" = snapshot ] && printf 'fresh %s' \"$COMANDO_BRAIN\" > '" + top + "'");
+        assertThat(opened(day, top)).isEqualTo("fresh " + brain);
+        assertThat(told).isEmpty();
+    }
+
     /// The tool runs `snapshot` with `CLAUDE_CONFIG_DIR` naming the kit, and the view shows what it wrote, with
     /// nothing told.
     @Test
     void aDayIndexOpensAsTheKitsToolWroteIt() throws IOException {
         tool("[ \"$1\" = snapshot ] && printf 'fresh %s' \"$CLAUDE_CONFIG_DIR\" > '" + index + "'");
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
 
         assertThat(opened(day, index)).isEqualTo("fresh " + kit);
         assertThat(told).isEmpty();
@@ -111,7 +130,7 @@ class DayIndexTest {
         final Path other = Files.writeString(scratchpad.resolve("2026-12-11/NOTES.md"), "notes");
         final Path ran = dir.resolve("ran");
         tool("touch '" + ran + "'");
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
 
         assertThat(opened(day, other)).isEqualTo("notes");
         assertThat(opened(day, older)).isEqualTo("old");
@@ -123,7 +142,7 @@ class DayIndexTest {
     @Test
     void aFailedToolStillOpensTheFile() throws IOException {
         tool("echo 'cdb is locked' >&2; echo more >&2; exit 3");
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
 
         assertThat(opened(day, index)).isEqualTo("old");
         assertThat(told).containsExactly("INDEX.md opened as it is: the view could not be regenerated: "
@@ -134,7 +153,7 @@ class DayIndexTest {
     @Test
     void aToolPastItsTimeStillOpensTheFile() throws IOException {
         tool("exec sleep 30");
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
 
         final long start = System.nanoTime();
         assertThat(opened(day, index)).isEqualTo("old");
@@ -146,7 +165,7 @@ class DayIndexTest {
     /// Without the tool the file opens as it is, and where the tool was looked for is told.
     @Test
     void aMissingToolStillOpensTheFile() throws IOException {
-        final DayIndex day = new DayIndex(kit, SHORT);
+        final DayIndex day = new DayIndex(kit, kit.resolve("BRAIN"), SHORT);
 
         assertThat(opened(day, index)).isEqualTo("old");
         final Path tool = kit.resolve("tools/task-index/task-index");
