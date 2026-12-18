@@ -264,10 +264,12 @@ class ToolsAdapterTest {
             tools.readFolders(List.of(a));
             sink.await(Intent.FolderLoaded.class, l -> l.folder().name().equals("A") && sink.of(Intent.FolderLoaded.class).size() == 3, WAIT);
             assertThat(sink.of(Intent.FolderLoaded.class)).as("a read sends even an unchanged tree").hasSize(3);
-
-            sink.clear();
+        }
+        // a fresh adapter: on the one above, the watch would forget what was sent of B, and a read's second pass still
+        // running would send B again; here only the watch's own reads and the polls reach the sink
+        sink.clear();
+        try (final ToolsAdapter tools = adapter()) {
             tools.watchFolders(List.of(a));
-            // the read before may still send B from its second pass, which the watch made unsent: wait for A itself
             final Intent.FolderLoaded first = sink.await(Intent.FolderLoaded.class, l -> l.folder().equals(a), WAIT);
             assertThat(first.folder()).as("a folder newly watched is read at once").isEqualTo(a);
             tools.pollFolders(Duration.ofMillis(20));
