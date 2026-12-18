@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="480" viewBox="0 0 1000 480" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>Where a block goes: SQL to the panel's database, a prompt or a slash command to the panel's claude -p session; back come results, plots and EXPLAIN trees from the database, and from the session a transcript, tables, plots, diffs and approval cards</title>
+  <title>Where a block goes: SQL to the panel's database, a prompt or a slash command to the panel's session, Claude Code (claude -p) or Codex (codex app-server); back come results, plots and EXPLAIN trees from the database, and from the session a transcript, tables, plots, diffs and approval cards</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -30,7 +30,7 @@
     <text x="656" y="218">EXPLAIN trees</text>
   </g>
   <text x="656" y="298" font-size="13" letter-spacing="2.5" fill="#D98E5F">THE PANEL'S SESSION</text>
-  <text x="656" y="326" font-family="Menlo, Consolas, monospace" font-size="15" fill="#E8E8E8">claude -p</text>
+  <text x="656" y="326" font-family="Menlo, Consolas, monospace" font-size="15" fill="#E8E8E8">claude -p · codex app-server</text>
   <g font-size="13" fill="#9AA0A6">
     <text x="656" y="350">back: a transcript, tables, plots,</text>
     <text x="656" y="368">diffs, approval cards</text>
@@ -51,8 +51,8 @@
     <text x="40" y="420">Cmd+Enter sends the block where the gutter says it goes. Ctrl replaces Cmd on Linux and Windows.</text>
     <rect x="40" y="440" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="452">you</text>
     <rect x="104" y="440" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="126" y="452">comando and its databases</text>
-    <rect x="306" y="440" width="14" height="14" rx="3" fill="#D98E5F"/><text x="328" y="452">Claude Code</text>
-    <text x="430" y="452">Solid: what you send. Dashed: what comes back.</text>
+    <rect x="306" y="440" width="14" height="14" rx="3" fill="#D98E5F"/><text x="328" y="452">Claude Code or Codex</text>
+    <text x="484" y="452">Solid: what you send. Dashed: what comes back.</text>
     <text x="960" y="452" text-anchor="end">comando · README</text>
   </g>
 </svg>
