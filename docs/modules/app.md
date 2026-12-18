@@ -15,13 +15,14 @@ a port and knows nothing of the other five. Only `app` sees them all.
 | Port of `core` | Class plugged in | Module |
 |---|---|---|
 | `DatabasePort` | `DbRouter` | [`db`](db.md) |
-| `ClaudePort` | `ClaudeAdapter` | [`claude`](claude.md) |
+| `ClaudePort` | `EnginePort`, over `ClaudeAdapter` and `CodexAdapter` | `core`, over [`claude`](claude.md) |
 | `ApprovalPort` | `McpServer` | [`mcp`](mcp.md) |
 | `UiPort` | `ComandoUi` | [`ui`](ui.md) |
 | `PersistencePort` | `Store` | `app` |
 | `ToolPort` | `ToolsAdapter` | [`tools`](tools.md) |
 
-One line of `App` joins them: `new EffectRouter(db, claude, mcp, ui, store, devTools)`. The reducer needs an effect
+One line of `App` joins them: `new EffectRouter(db, engines, mcp, ui, store, devTools)`, where `engines` is the
+`EnginePort` over the two session adapters. The reducer needs an effect
 handler before those six exist, so `App.DeferredEffects` stands in until they do.
 
 `app` connects more than the ports. A part asks for an interface, and `app` hands it another part:
@@ -29,7 +30,7 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 | Who asks | What it gets | Through |
 |---|---|---|
 | `mcp` `McpTools` | The databases of `db` | The router, given at construction |
-| `claude` `ClaudeAdapter` | The MCP server of `mcp` | Given at construction |
+| `claude` `ClaudeAdapter`, `CodexAdapter` | The MCP server of `mcp` | Given at construction |
 | `ui` | `claude` `ClaudeTopics` | `ComandoUi.topics` |
 | `ui`, the Search view | `Searcher` | `ComandoUi.search` |
 | `ui` | `RootSetup`: the kit root, its version and its jobs | `ui`'s `Setup` |
@@ -77,22 +78,24 @@ the last part built closes first. The table lists the parts in closing order.
 | Closes | Part | What it is |
 |---|---|---|
 | 1 | The kit check's strand | The periodic read of the kit's version and of the queues |
-| 2 | `Searcher` | The Search view's searches |
-| 3 | `ClaudeTopics` | The short asks behind the tabs' cards |
-| 4 | `ToolsAdapter` | Repositories, folders and runs |
-| 5 | The metrics log | What the sessions measure |
-| 6 | `ClaudeAdapter` | The Claude Code sessions and their processes |
-| 7 | `McpServer` | The tools Claude calls, and the approvals |
-| 8 | `LocalImages`, then `MermaidDiagrams` | The pictures and diagrams of previews |
-| 9 | `DbRouter` | Your connections, over `DbAdapter` and `CdbAdapter` |
-| 10 | `StateLoop` | The reducer and its thread |
-| 11 | `IntentLog`, when recording | After the loop, so the last intents are on record |
-| 12 | `App`'s errands | The checks made at start |
-| 13 | `Store` | The stored files; it writes what is pending |
-| 14 | `KitGit` | The git runs on the kit root |
-| 15 | The kit root | The root named before is named again |
-| 16 | `MachineCdb` | Its errands stop; the server keeps running |
-| 17 | `ComandoUi` | The window, greyed and titled "closing…" until then |
+| 2 | `FileViewReloads` | The re-reads of files open in views |
+| 3 | `Searcher` | The Search view's searches |
+| 4 | `ClaudeTopics` | The short asks behind the tabs' cards |
+| 5 | `ToolsAdapter` | Repositories, folders and runs |
+| 6 | `CodexAdapter` | The Codex sessions and their servers |
+| 7 | The metrics log | What the sessions measure |
+| 8 | `ClaudeAdapter` | The Claude Code sessions and their processes |
+| 9 | `McpServer` | The tools the sessions call, and the approvals |
+| 10 | `LocalImages`, then `MermaidDiagrams` | The pictures and diagrams of previews |
+| 11 | `DbRouter` | Your connections, over `DbAdapter` and `CdbAdapter` |
+| 12 | `StateLoop` | The reducer and its thread |
+| 13 | `IntentLog`, when recording | After the loop, so the last intents are on record |
+| 14 | `App`'s errands | The checks made at start |
+| 15 | `Store` | The stored files; it writes what is pending |
+| 16 | `KitGit` | The git runs on the kit root |
+| 17 | The kit root | The root named before is named again |
+| 18 | `MachineCdb` | Its errands stop; the server keeps running |
+| 19 | `ComandoUi` | The window, greyed and titled "closing…" until then |
 
 The last two parts are built earlier and kept until the other parts have closed.
 
@@ -109,6 +112,7 @@ The rules of closing:
 |---|---|
 | At once | The reducer, then the window |
 | At once | A watch on the git repository of every folder |
+| Every 250 ms | A look at each file open in a view; a changed file is read again |
 | Every 5 s | A read of the folders open in the folder tabs |
 | Every 12 min | The plans' usage |
 | Every 6 h | The kit's version, on a kit root |
@@ -190,7 +194,7 @@ The first line is the starting state. Each later line is one intent, in the orde
 observes the `StateLoop` on the reducer thread, so the order is exact.
 
 `IntentLog.read(file)` gives a `Replay`: the first state and the list of intents. `Replay.loop(clock, effects)` builds
-a real `StateLoop` from it. The window test `UiReplayTest` plays a recording this way: see [tests](#9-tests).
+a real `StateLoop` from it. The window test `UiReplayTest` plays a recording this way: see [tests](#8-tests).
 
 > **Learn: the append-only log and replay.** A bank does not store only your balance. It stores every deposit and
 > withdrawal, in order, and never erases a line. The balance is what you get when you add them up. A program that
@@ -229,12 +233,12 @@ The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/
 |---|---|
 | `core` | The state loop, the reducer, the ports, the kit root (`KitRoot`) |
 | `db` | `DbRouter`; `app` reaches `cdb` only through it |
-| `claude` | `ClaudeAdapter`, `ClaudeTopics`, the metrics log |
+| `claude` | `ClaudeAdapter`, `CodexAdapter`, `ClaudeTopics`, the metrics log |
 | `mcp` | `McpServer`, `McpTools` |
 | `tools` | `ToolsAdapter`, `KitGit` |
 | `ui` | `ComandoUi` |
 
-No module depends on `app`. The module is one package, `dev.marregui.comando.app`, of sixteen classes:
+No module depends on `app`. The module is one package, `dev.marregui.comando.app`, of fourteen classes:
 
 | Class | Job |
 |---|---|
@@ -248,6 +252,7 @@ No module depends on `app`. The module is one package, `dev.marregui.comando.app
 | `RootSetup` | `ui`'s `Setup`: the kit root, its version and its jobs |
 | `Searcher` | `SearchPort`: one search at a time, at most 1 000 hits |
 | `Welcome` | The text of the first panel on a fresh data root |
+| `FileViewReloads` | A view read from a file follows it: a changed file is read again, looked at every 250 ms |
 
 ## 8. Tests
 
@@ -255,7 +260,7 @@ No module depends on `app`. The module is one package, `dev.marregui.comando.app
 
 ### Window tests: `./gradlew :app:uiTest`
 
-The task runs 37 test classes against the real Swing window.
+The task runs 43 test classes against the real Swing window.
 
 | Rule of the task | Why |
 |---|---|
@@ -290,6 +295,12 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `IntentLogTest`, `LoggingTest`, `MainTest`, `AppConfigTest` | The intent log, logging, the lock, the data root |
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
 | `MachineCdbTest` | The machine cdb server and its registry |
+| `AppMetricsLogTest` | The metrics log chosen: none when the machine's cdb is left out, and no metrics folder in the data root |
+| `StoreSaveNowTest`, `FileViewReloadsTest` | ⌘S puts the panels on disk before it completes; a file view follows its file |
+| `SearcherTest` | A search's sources run in turn, a new search silences the old, at most 1 000 hits |
+| `ApprovalTimeoutTest` | A card waits 24 h, and Claude Code is told to wait longer, so comando answers first |
+| `UiTestLockTest`, `NativeThreadsTest` | The `uiTest` lock between JVMs; naming the threads the JVM did not start, for `ThreadBudgetTest` |
+| `AdrIndexTest` | The decision records' index repeats each record's title, date, deciders and status |
 
 Six rule tests read the classes or the sources of every module, because only `app` sees every module:
 

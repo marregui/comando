@@ -5,8 +5,8 @@
 **A desktop harness for working with AI agents: organised, predictable, improvable and measurable, in one window.**
 
 <!-- Screenshot to be added at docs/images/screenshot.png: the window with several sessions side by side, a
-transcript, an approval card and the status bar. Once the file exists, show it here:
-![comando's window: sessions side by side, a transcript, an approval card and the status bar](docs/images/screenshot.png) -->
+transcript, an approval card and the status bar. Once the file exists, show it here as an image with that
+sentence as its alternative text. -->
 
 
 [![build](https://github.com/marregui/comando/actions/workflows/build.yml/badge.svg)](https://github.com/marregui/comando/actions/workflows/build.yml)

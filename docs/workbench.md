@@ -4,11 +4,15 @@
 
 ## In one paragraph
 
-The workbench is comando's one window. It is for you, sitting at the keyboard with a database and Claude Code
-sessions at work. A panel is an editor bound to at most one database connection and one session. SQL you run goes to
-the connection; anything else goes to the session. Everything else in the window serves that idea: lists of what you
-have, views of what came back, and cards for what a session must ask you. This page is the reference, feature by
-feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as macOS writes them ([§2.3](#23-keys)).
+The workbench is comando's one window, the one client from which you work with agents. It is for you, at the keyboard
+while several sessions work at once. It keeps that work organised: each session has its own panel, an editor to
+write to it and a transcript of what it does, and the sidebar groups the sessions by what each asks of you. It keeps
+it predictable: what a session may not do alone becomes a card you answer here. And it keeps it measurable: the
+session bar and the status bar show context, plan usage, an ETA per run, and who works and who waits. Everything
+else gathers around that: the views a session opens, a terminal, Gradle runs, the kit and the brain as folders, git
+changes. The same editor runs SQL too, a bonus described in [Databases](databases.md). This page is the reference,
+feature by feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as macOS writes them
+([§2.3](#23-keys)).
 
 1. [The window](#1-the-window)
 2. [Running text](#2-running-text)
@@ -290,7 +294,7 @@ The lower panel follows the focused panel. Four tabs are always there; view tabs
 | Session | ⌃1 | the transcript of the focused panel's session |
 | Approvals | ⌃2 | every session's requests ([§1.6](#16-approvals)) |
 | Terminal | ⌃3 | the focused panel's shell ([§5.1](#51-terminal)) |
-| Results | ⌃4 | the focused panel's last SQL run ([§3.2](#32-results)) |
+| Results | ⌃4 | the focused panel's last SQL run ([Databases](databases.md#3-results)) |
 
 ⌃Tab and ⌃⇧Tab go to the next and the previous tab. ⌘⇧W closes the view in front. A request selects Approvals on
 the panel in front and on the asking session's panels, nowhere else.
@@ -306,7 +310,7 @@ opens the row ([why](adr/0137-a-turn-reads-as-its-report.md)). Home, End, ⌥↑
 | View | Shows |
 |---|---|
 | Table | rows: a kept result, or rows a session shows |
-| Plot | series over shared axes ([§3.2](#32-results)) |
+| Plot | series over shared axes ([Databases](databases.md#3-results)) |
 | Diff | two versions of a text |
 | Markdown | a rendered page: the tutorial, a task, a help sheet |
 | Text | a text or file, read-only, at a line |
@@ -409,11 +413,11 @@ first, then a word that starts with it, then a name that contains it. The arrows
 or a click elsewhere closes. Commands sit under areas: Panels, Run, Session, Connection, Results, Edit, Files, Kit,
 Window, comando and Theme. Every command and its key is in [§2.3](#23-keys).
 
-**The menu bar** has three menus: Edit, Find and Help. Help holds Command palette (⌘⇧P), Tutorial, Keyboard shortcuts
-(⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
+**The menu bar** has three menus: Edit, Find and Help. Help holds Command palette (⌘⇧P), Manage connections… (⌘⇧O),
+Tutorial, Keyboard shortcuts (⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
 
 **The corner** has two buttons left of the theme button: Stop refreshing plots, the machine's cdb
-([§3.4](#34-the-machines-cdb)). Each shows what a click does
+([Databases](databases.md#5-the-machines-cdb)). Each shows what a click does
 now, and is off when it cannot run.
 
 A session reaches the same commands through its tools: an agent has every action you have
@@ -445,8 +449,8 @@ Nothing is indexed and nothing is saved. A binary file is passed over.
 
 ![How a block of text becomes SQL for the connection or a prompt for the session, and the five keys that run it](images/wb-run.svg)
 
-One editor holds SQL and prompts. SQL goes to the panel's connection; anything else goes to the panel's session.
-Running SQL opens a closed connection, and a prompt starts a stopped session.
+One editor holds prompts and SQL. A prompt goes to the panel's session; SQL goes to the panel's connection
+([Databases](databases.md)). A prompt starts a stopped session, and running SQL opens a closed connection.
 
 ### 2.1 What runs
 
@@ -558,87 +562,9 @@ or more ends with a desktop notification while the window is not active.
 
 ## 3. The database
 
-![A result as a grid and as a plot, with the keys that act on it](images/wb-results.svg)
-
-comando talks to PostgreSQL, QuestDB and its own [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) over the PostgreSQL wire protocol, through the
-PostgreSQL JDBC driver. The grid and the plot are comando's own ([why](adr/0010-own-table-and-plot-on-java2d.md)).
-
-### 3.1 Lanes
-
-Each connection has a lane: one database connection and one thread. Opens, closes, statements and health checks run
-on it in order. Your runs and Claude's `db_run_sql` queue on the same lane.
-
-| Property | Value |
-|---|---|
-| URL | `jdbc:postgresql://<host>:<port>/<database>` |
-| Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
-| TLS mode | `prefer` by default; or `disable`, `allow`, `require`, `verify-ca`, `verify-full` |
-| Autocommit | on |
-| Fetch | 5,000 rows per round trip; at most 5,000,000 rows kept, then the run is marked truncated |
-| Health check | `isValid(5)` every 60 s, skipped while a statement runs; a failure closes the connection and reports it lost |
-
-**Cancel.** ⌘. cancels the panel's run, queued or running. A statement still running 2 s after its cancel has its
-connection aborted; the lane reconnects on the next run. How lanes are built is in
-[Architecture](architecture.md).
-
-> **Learn: a serial queue.** Picture one cashier and a line of customers. Nobody is served twice, nobody is served
-> at the same time, and the order is the order of arrival. A serial queue gives a program that same calm: tasks
-> wait in line and one worker takes them one by one. Things that must not overlap then never do. A database
-> connection is such a thing, since it can run one statement at a time. So comando gives each connection a lane,
-> and your query and Claude's wait in the same line.
-
-### 3.2 Results
-
-The grid and the plot read the rows while the fetch continues.
-
-**The grid** fills the Results tab. A header click sorts (up to 5,000,000 rows; on a larger result it says why not)
-off the event thread, so the window stays live while it runs; a second click before it ends wins, and new rows drop
-the sort. Columns drag. ⌘F finds in the cells.
-A SQL NULL reads `null` in muted italics, told apart from the text `null`. A one-column `EXPLAIN` result shows as a
-tree, with a toggle back to rows.
-
-**The plot** is a view. A drag zooms; a double click resets.
-
-| Key | Command | Does |
-|---|---|---|
-| ⌘J | Plot | Plots the last result. x is the first time column, else the first numeric one. Up to eight more numeric columns are series. At most 2,000,000 points. |
-| ⌘⇧J | Plot, refreshing… | The same, re-running the query each period: 5 s by default, 1 to 86,400. Running another statement in the panel, a failure or closing the tab stops it. The corner's **Stop refreshing plots** stops them all. |
-| ⌘⇧R | Keep in a tab | Keeps the result in a tab of its own, at most 100,000 rows. The next run spares it. |
-| ⌘⇧I | Attach to the editor | Appends rows to the editor ([§2.4](#24-where-things-land)). |
-| ⌘⇧S | Export view… | The grid as CSV in the order shown; a plot as PNG. NULL is an empty field, empty text is `""`. |
-
-> **Learn: drawing a million points on a thousand pixels.** A screen is perhaps a thousand pixels wide. A series of
-> a million points puts a thousand points on each pixel column. Drawing them all is slow and changes nothing you
-> can see. One trick: for each column, keep only the lowest and the highest point, and draw one vertical stroke
-> between them. The picture is the same, peaks included, at a thousandth of the work. comando's plot does exactly
-> this for the visible range, so zooming into two million points stays quick.
-
-### 3.3 Schema
-
-When a connection opens, its schema loads in the background. A `CREATE`, `ALTER`, `DROP`, `TRUNCATE` or `RENAME`
-from the editor or from Claude reloads it. The schema feeds two things:
-
-- **Completion** (⌃Space or ⌥Esc): keywords, then the tables and columns of the bound connection.
-- **The explorer** (⌘⇧E): a tree in the side pane. A table's menu inserts `SELECT * FROM <table> LIMIT 100;`.
-
-### 3.4 The machine's cdb
-
-[cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) is comando's own time-series database, and this machine runs one server of it
-([why](adr/0180-cdb-is-the-machine-server.md)). Every comando instance and every kit share it. The database button
-in the corner starts and stops it; so do Start and Stop the machine's cdb in the palette.
-
-| Fact | Value |
-|---|---|
-| Listeners | PG wire 8812 and HTTP 9000, both on `127.0.0.1` |
-| Data and files | `~/.comando-cdb/` |
-| Log | Help ▸ **Show cdb's log** |
-| Starts | at the button, or when an instance or a kit first writes a metric |
-| Stops | only from the comando that started it; the tooltip elsewhere says who that is |
-| Holds | every instance's metrics and the kit's measurements |
-| Restarts | when it dies, or hangs if this comando started it, unless stopped here; one warning if it cannot |
-
-It keeps running when the comando that started it quits. A new data root comes with a connection named **local cdb**
-to it. Its SQL, its access secrets, backup and restore are in [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) and [cdb SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md).
+The same editor runs SQL: a block the classifier reads as SQL goes to the panel's connection, and its result lands
+in the Results tab ([§2](#2-running-text)). Connections, lanes, cancel, results, plots, the schema explorer and the
+machine's cdb are a bonus with a page of their own: [Databases](databases.md).
 
 ## 4. Running an instance
 
@@ -858,6 +784,6 @@ in git.
 
 - [Tutorial](tutorial.md): the same window as a guided first hour.
 - [Claude Code in comando](claude-code.md): what a session may do in the window, its tools, and what it must ask.
-- [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md): the database behind the **local cdb** connection.
+- [Databases](databases.md): the bonus: connections, results, plots and the machine's cdb.
 - [The kit and the brain](kit-and-brain.md): what the Kit and Brain tabs show, and why.
 - [The `ui` module](modules/ui.md): how the window is built, for the reader who wants to change it.

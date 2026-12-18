@@ -2,7 +2,8 @@
 
 ![core's database ports lead to DbRouter, which sends each connection to a JDBC lane or to an in-process cdb strand](../images/mod-db-map.svg)
 
-**In one paragraph.** `db` is the adapter that runs your SQL. It opens connections, runs statements, cancels them,
+**In one paragraph.** `db` is the adapter that runs your SQL, for the database feature comando adds on top of its
+agent harness; [Databases](../databases.md) shows it from your side. It opens connections, runs statements, cancels them,
 reads schemas, and keeps the answers in memory in a compact form. It talks to servers such as QuestDB and
 PostgreSQL through JDBC, and to comando's own database, [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), inside the same process. Every call returns
 at once; the answer arrives later as an intent. This page is for anyone who wants to know what happens between
@@ -103,7 +104,9 @@ a separate virtual thread, because it can block on the network.
 ![A result is kept column by column in chunks of 16 384 values; readers stop at the published row count](../images/mod-db-columns.svg)
 
 A grid shows rows, but `ColumnarResult` stores columns. Each column is a list of arrays, 16 384 values to an array.
-A new array is added when the last one fills, so a growing result never copies the values it already holds.
+Only the first array starts small: 64 values, doubled, by copying, until it holds 16 384, so a short result does not
+reserve 16 384 values per column. After that a new array is added when the last one fills, and the values already
+held are never copied again.
 
 | Column kind | Stored as |
 |---|---|

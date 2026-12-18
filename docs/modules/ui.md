@@ -100,7 +100,7 @@ Why the reducer gets the same watchdog as the EDT:
 
 ## 4. Layers and the kit of widgets
 
-![The kit of widgets: the state names a view by type, the WidgetRegistry maps eleven types to the widget classes that draw them](../images/mod-ui-widgets.svg)
+![The kit of widgets: the state names a view by type, the WidgetRegistry maps twelve types to the widget classes that draw them](../images/mod-ui-widgets.svg)
 
 The module is six layers of packages. A layer uses only the layers below it, as the first picture shows.
 
@@ -111,7 +111,7 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 | panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `ThemeChooser` |
 | widgets | `ui.widgets.*` | One folder per widget |
 | widget | `ui.widget` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
-| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `resource`, `vcs` |
+| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `resource`, `vcs`, `fx`, `web`, `media` |
 
 ### The contract
 
@@ -129,7 +129,7 @@ A widget keeps no state beyond Swing's own. It calls no adapter, starts no threa
 receives a `WidgetContext`: an `IntentSink` to speak with, and an `ActionRegistry` to offer commands through.
 
 A view in the state is a `ViewSpec` record of `core`. `ComandoUi` registers one factory per type in `WidgetRegistry`,
-and the picture lists all eleven. Panels place five more parts themselves, and the registry never looks them up:
+and the picture lists all twelve. Panels place five more parts themselves, and the registry never looks them up:
 
 | Part | Where you meet it | Built on | Implements `Widget<V>` |
 |---|---|---|---|

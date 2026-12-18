@@ -113,7 +113,7 @@ final class Menus {
             Map.entry("run.plotStop", "Stop every refreshing plot; the plots stay as they are"),
             Map.entry("server.start", "Start the cdb every instance shares: PostgreSQL wire 8812, HTTP 9000"),
             Map.entry("server.stop", "Stop the machine's cdb this comando started; its data stays"),
-            Map.entry("help.tutorial", "A hands-on tour of comando and its database, as a document"),
+            Map.entry("help.tutorial", "A hands-on first hour with agents in comando, as a document"),
             Map.entry("help.keys", "Every key, in the side pane"),
             Map.entry("help.markdown", "What a panel's Markdown may hold and how its preview shows it"),
             Map.entry("help.log", "comando's log, read-only, following its end"),

@@ -4,8 +4,9 @@
 
 ## In one paragraph
 
-`claude` is the module that runs Claude Code for comando. It starts one `claude -p` process per session, writes
-your prompts to it, and turns what it prints into transcript blocks and intents. The rest of comando never sees
+`claude` is the module that runs the agent sessions at the core of comando's harness. For a Claude Code session it
+starts one `claude -p` process, writes your prompts to it, and turns what it prints into transcript blocks and
+intents; a Codex session gets the same treatment from one `codex app-server` process. The rest of comando never sees
 a process or a line of JSON. This page is for engineers who change that adapter. To use sessions, read
 [Claude Code in comando](../claude-code.md).
 
@@ -39,7 +40,10 @@ One public door: `ClaudeAdapter`, the implementation of `core`'s `ClaudePort`. `
 
 Every method returns at once. The work runs on the session's strand.
 
-The module is one package, `dev.marregui.comando.claude`:
+A second door, `CodexAdapter`, implements the same port for Codex sessions. `app` puts both behind `core`'s
+`EnginePort`, which sends each session's calls to the adapter of the engine its model names.
+
+The module is two packages. `dev.marregui.comando.claude` holds the Claude Code side and what both share:
 
 | Group | Classes | Role |
 |---|---|---|
@@ -50,6 +54,15 @@ The module is one package, `dev.marregui.comando.claude`:
 | Stored conversations | `SessionCatalogue`, `TranscriptSearch` | List them for import; search them. |
 | Side readings | `PlanUsageReader`, `CodexUsageReader`, `ClaudeTopics`, `GitBranch`, `SessionSubjects` | Plan usage, a panel's topic, a session's branch, the repositories it writes to. |
 | The launch | `RootLaunch`, `KitJson`, `KitJobsCli`, `ClaudeSettings`, `UiInstructions` | The environment and settings a process starts with. |
+| Delivered prompts | `DeliveredPrompts` | The prompts comando delivered to a session from another session, kept in the data root's `delivered/` so a reloaded transcript names their sender. |
+
+`dev.marregui.comando.claude.codex` holds the Codex side:
+
+| Group | Classes | Role |
+|---|---|---|
+| The session | `CodexAdapter`, `CodexRpc`, `CodexEvents`, `CodexMapper`, `CodexHistory` | Start one `codex app-server` per session, speak its JSON-RPC over the pipes, turn its items into blocks, replay a stored thread. |
+| The launch | `CodexSettings`, `CodexConfig`, `CodexInstructions` | The command, the thread's configuration with the user's MCP servers turned off, the instructions a session starts with. |
+| Effort | `TurnEffortEndpoint` | A loopback listener through which a running turn asks to raise its own effort to high. |
 
 ## 3. How a session runs
 
@@ -123,6 +136,8 @@ The mapper also dispatches `SessionContext` with the tokens used and the window'
 | `claude-timer` | timed strand | The SIGTERM and SIGKILL delays. |
 | `subagent-tail` | timed strand | Follows sub-agent files. |
 | `plan-usage`, `topic-reader` | strands | The side readings. |
+| `codex-strand-<session>` | strand | Everything that touches a Codex session's state. |
+| `codex-out-<session>`, `codex-exit-<session>` | virtual | Read a Codex server's output; wait for its exit. |
 
 `close()` sends SIGTERM to every process, SIGKILL after the grace, and deletes the MCP config files it wrote.
 
@@ -145,6 +160,10 @@ Run them with `./gradlew :claude:test`. No test starts the real Claude Code.
 | `SubagentFilesTest`, `SubagentFollowTest`, `SubagentTailEdgesTest`, `SubagentViewTest` | Finding, following and showing sub-agent conversations. |
 | `SessionCatalogueTest`, `TranscriptSearchTest` | Listing and searching stored conversations. |
 | `RootLaunchTest`, `KitJsonTest`, `KitJobsCliTest` | The launch environment, the kit's manifest and its jobs. |
+| `RunSettingsTest`, `ClaudeVersionTest`, `MetricsTest` | The model and effort of each message; the version range; live turns' metrics kept, replayed history's not. |
+| `PlanUsageReaderTest`, `CodexUsageReaderTest`, `ClaudeTopicsTest`, `GitBranchTest`, `SessionSubjectsTest` | The side readings. |
+| `UiInstructionsTest`, `SkillInstructionsTest`, `DeliveredPromptsTest`, `SubagentFilesProbeTest` | The instructions a session starts with, the kit's skills among them; delivered prompts; sub-agent files read from generated input. |
+| `CodexAdapterTest`, `CodexRpcTest`, `CodexMapperTest`, `CodexConfigTest`, `CodexInstructionsTest`, `TurnEffortEndpointTest` | Codex sessions against a fake `codex app-server` script, the JSON-RPC, the mapping, the launch, the effort listener. |
 
 ## Where next
 

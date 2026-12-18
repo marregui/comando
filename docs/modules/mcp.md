@@ -4,7 +4,8 @@
 
 ## In one paragraph
 
-`mcp` is a small server inside comando that gives Claude Code tools. Through it a session shows you a table or a
+`mcp` is a small server inside comando that gives the agent sessions tools; with the sessions and the approvals it
+is the core of comando's harness. Through it a session shows you a table or a
 plot, queries a database, asks your permission, talks to another local session, and drives the workbench.
 The server listens on this machine only. Every call names its session, passes the same checks and leaves a line
 in an audit log. This page is for engineers who add or change a tool. For what the tools do for you, read
@@ -26,7 +27,7 @@ Protocol, is the agreed way for a program to offer such tools. comando is that p
 
 ## 2. What it offers
 
-`app` constructs one `McpServer` and hands it to the Claude adapter as `core`'s `McpGateway`.
+`app` constructs one `McpServer` and hands it to the Claude Code and Codex adapters as `core`'s `McpGateway`.
 `register(session)` returns a URL and a fresh token for that session's process; `unregister` revokes the token.
 `McpServer` is also the `ApprovalPort`: your answer to a card reaches the waiting call through it.
 
@@ -38,6 +39,8 @@ The module is one package, `dev.marregui.comando.mcp`:
 | `McpTools` | The approval tool, the view tools, SQL, held results and local sessions. |
 | `ActionTools` | The workbench's own actions as tools, from `core`'s `Actions.ALL`. |
 | `TerminalTools` | Read and type in a panel's terminal. |
+| `PageTools` | List, read and snapshot the HTML pages the panels show. |
+| `SlackThreadRead` | One `slack_read_thread` request: its arguments, and the wait for the answer. |
 | `ViewSpecs` | Checks a view's data before it becomes a `ViewSpec`. |
 | `SqlPolicy` | Decides whether a statement only reads. |
 | `TranscriptText`, `Turns`, `Summaries` | A transcript as text; waiting for a turn's end; a card's one line. |
@@ -52,6 +55,7 @@ The tools, by family:
 | Query | `db_run_sql`, `db_describe` | `QueryPort`, read-only. |
 | Held results | `result_list`, `result_read`, `result_stats` | The results a panel holds. |
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
+| Slack | `slack_read_thread` | A running Claude session with the Slack connector, given the thread to read as a prompt; the call waits for its answer. |
 | Actions | `panel_*`, `session_*`, `server_start`, `server_stop` and more | The same actions you run by hand. |
 | Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_start`, `terminal_stop`, `terminal_interrupt` | `TerminalPort`. |
 | Pages | `page_list`, `page_snapshot`, `page_read` | `PageTools`, over `PagePort`: the HTML pages the panels render ([record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)). |
@@ -154,6 +158,8 @@ Run them with `./gradlew :mcp:test`.
 | `McpServerTest` | The protocol, every check at the door, the bounds, approvals and their withdrawal. |
 | `ActionToolsTest`, `ActionParityTest` | The two rules; every action you have in the window is offered as a tool. |
 | `TerminalToolsTest` | The card on a send, the grants, a read cut at its budget. |
+| `PageToolsTest` | The page tools over a fake port: the list, a snapshot's path or the port's refusal, a page read. |
+| `McpToolsFormatTest` | Query rows as bounded tab-separated text. |
 | `SqlPolicyTest` | What counts as read-only. |
 | `ViewSpecsPlotTest`, `ViewSpecsDeliverablesTest` | Valid and invalid view data. |
 | `McpToolsAuditTest`, `AuditLogTest` | Credentials written as `***`; the folder and files are your user's alone. |

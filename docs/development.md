@@ -80,7 +80,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 
 ### 2.1 The window tests
 
-`:app:uiTest` runs the 37 test classes that open the real window. Each is skipped outside that task
+`:app:uiTest` runs the 43 test classes that open the real window. Each is skipped outside that task
 (`comando.uiTests`).
 
 **The harness and the budget**
@@ -137,6 +137,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `OneIconSetUiTest` | one icon set: the theme chooser offers none to choose and the palette no `icons.*` command; the palette's Reflect, Compact the conversation and Clear the conversation send their commands to a stand-in for `claude -p`; the panel tab menu has an icon on each item, under a dark and a light theme ([record 156](adr/0156-one-icon-set-and-a-split-checkpoint.md)) |
 | `PanelMenusIconsUiTest` | every item of the panels' context menus (connection, notices) has an icon, and each popup paints from a dark and a light theme |
 | `WidgetMenusIconsUiTest` | the tree, console, Changes, Search and jobs editor right-click menus: their items, each with an icon, under a dark and a light theme |
+| `JobsEditorThemeUiTest` | the kit's jobs editor under a dark and a light theme: its opaque parts paint the theme's background, and ⓘ opens the explanation card |
 
 **Layout, files and search**
 
@@ -150,6 +151,15 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `OutlineUiTest` | a Markdown document's outline at the panel's right; a double click on a heading scrolls the page to it ([record 113](adr/0113-a-documents-outline-at-the-panels-right.md)) |
 | `LinksUiTest` | a memory file's front matter shown as facts; a double click on a `[[name]]` link opens the named file, on a web address goes to the browser ([record 94](adr/0094-links-in-both-styles-everywhere.md)); an HTML page a session names opens in the browser, not a panel ([record 154](adr/0154-a-link-to-a-page-opens-the-browser.md)) |
 | `SearchUiTest` | ⌘⇧F opens the Search view in the side pane with the keyboard in its field, and typing lists a hit under its folder, file and heading; ↓ shows the hit in the preview tab, every hit marked, the keyboard kept in the rows, and F7 walks the hits; ⏎ keeps the preview tab; the selection fills the field; the toggles decide what is searched; the Find menu and the palette hold the command; a conversation a session holds opens there with the transcript's Find on the query, another offers Import ([record 139](adr/0139-one-window-finds-in-files-and-conversations.md), [record 141](adr/0141-the-right-side-is-a-partition-of-the-workspace.md)) |
+
+**Pages and media**
+
+| Class | Checks |
+|---|---|
+| `FxNodeInitUiTest` | starting JavaFX initializes its `Node` class on the starting thread before it returns, so no two threads wait on each other's class initialization |
+| `WebPageViewUiTest` | an HTML page a panel shows through JavaFX's WebView: its title and text read back, a snapshot, a reload at the same scroll position, web links handed to the browser, anchors scroll, the theme's colour, the arrow keys |
+| `StoredPageUiTest` | a page that keeps data in its `localStorage` finds it again in a later run, two child JVMs over one data folder |
+| `VideoPlayerUiTest` | an MP4 file through JavaFX's media player: ready, play, pause, end, one video playing at a time; a file that is no video fails with its reason |
 
 ## 3. Continuous integration
 
@@ -387,13 +397,13 @@ A picture's prefix names the page that owns it:
 | Prefix | Page |
 |---|---|
 | `arch-` | [Architecture](architecture.md), and the hub [docs/README.md](README.md) |
-| `wb-` | [Workbench](workbench.md) |
+| `wb-` | [Workbench](workbench.md); [Databases](databases.md) reuses its pictures and owns no prefix |
 | `tut-` | [Tutorial](tutorial.md) |
 | `cc-` | [Claude Code](claude-code.md) |
 | `kb-`, `kit-`, `brain-` | [Kit and brain](kit-and-brain.md), [The kit](kit.md), [The brain](brain.md) |
 | `mod-<module>-` | the module's page in `modules/` |
 | `dev-` | this page |
-| none | shared: `comando.svg` (the icon, a copy of `app/src/main/icon/comando.svg`) and `glance.svg` in the [README](../README.md); `command-flow.svg`, `approval.svg` |
+| none | shared: `comando.svg` (the icon, a copy of `app/src/main/icon/comando.svg`) in the [README](../README.md); `command-flow.svg`, `approval.svg` |
 
 ### 7.2 Where each concept lives
 
@@ -408,7 +418,7 @@ becomes a link. A page that is not the owner keeps only what its reader needs to
 | a first walk through the window | [Tutorial](tutorial.md), which repeats on purpose |
 | the window, panels, themes and their file format, the sidebar and its tabs, the lower panel and views, the session bar and status bar, the palette, Find | [Workbench](workbench.md) §1 |
 | how a block is classified and where it goes, keys on every desktop, where results land | [Workbench](workbench.md) §2 |
-| what you do with a database: connections, lanes, cancel, results, plots, the schema explorer | [Workbench](workbench.md) §3 |
+| what you do with a database: connections, lanes, cancel, results, plots, the schema explorer, the machine's cdb | [Databases](databases.md) |
 | the instance data root and lock | [Workbench](workbench.md) §4 |
 | the terminal and Gradle runs | [Workbench](workbench.md) §5 |
 | the Kit and Brain tabs and git changes | [Workbench](workbench.md) §6 |

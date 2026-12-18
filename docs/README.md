@@ -1,49 +1,52 @@
 # comando's documentation
 
-![The comando universe: you and the window in the centre; around it the workbench, Claude Code, the kit, the database cdb, the brain, and the code, each with the pages that explain it](images/arch-universe.svg)
+![The comando universe: you and the window at the centre; around it sessions, agents, the kit, the brain, gates and measures, and the code, each with the pages that explain it; databases and cdb small, marked as a bonus](images/arch-universe.svg)
 
 ## In one paragraph
 
-This is the map of comando's documentation. comando is a desktop workbench: one editor that sends SQL to your databases
-and prompts to Claude Code. Around it sit a database and a kit and a brain that give an agent tools
-and memory. Every page here starts with a picture and one paragraph, so you can stop early and still know the idea.
-Boxes marked **Learn** explain the computer science behind a design, in plain words. Pick a path below, or jump
-to any page from the table.
+This is the map of comando's documentation. comando is a desktop harness for working with AI agents: many sessions
+at once, organised by topic, predictable because their actions pass rules and your approval, improvable because what
+they learn is kept, measurable because their context, usage and time are on screen, and all of it in one window.
+The pages follow that frame: the window and its sessions first, then the kit and the brain that make agents better
+over time, then the code. Databases are a bonus the same editor carries, on a page of their own. Every page starts
+with a picture and one paragraph, so you can stop early and still know the idea. Boxes marked **Learn** explain the
+computer science behind a design, in plain words. Pick a path below, or jump to any page from the table.
 
 ## Three reading paths
 
-![Three reading paths: a newcomer goes from INSTALL to the tutorial, the workbench and Claude Code; a learner goes from kit and brain to the kit, the brain, cdb's SQL, and cdb; a developer goes from the architecture to the module pages, development and the decision records](images/arch-paths.svg)
+![Three reading paths: a newcomer goes from INSTALL to the tutorial, the workbench and Claude Code; someone who wants agents that learn goes from kit and brain to the kit and the brain; a developer goes from the architecture to the module pages, development and the decision records; databases, cdb's SQL and cdb are a bonus, read at any time](images/arch-paths.svg)
 
 | You are | You want | Read, in this order |
 |---|---|---|
-| **A newcomer** | to use comando today | [INSTALL](../INSTALL.md) → [Tutorial](tutorial.md) → [Workbench](workbench.md) → [Claude Code in comando](claude-code.md) |
-| **A learner** | to understand how agents and databases work | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) → [cdb's SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md) → [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
+| **A newcomer** | to work with agents in comando today | [INSTALL](../INSTALL.md) → [Tutorial](tutorial.md) → [Workbench](workbench.md) → [Claude Code in comando](claude-code.md) |
+| **Building agents that learn** | rules, tools and a memory that make agents better from one session to the next | [Kit and brain](kit-and-brain.md) → [The kit](kit.md) → [The brain](brain.md) |
 | **A developer** | to read or change the code | [Architecture](architecture.md) → [the module pages](#the-code) → [Development](development.md) → [the decision records](adr/README.md) |
 
 ## Every page
 
-### Use comando
+### Work with agents
 
 | Page | What it explains |
 |---|---|
 | [INSTALL](../INSTALL.md) | how Claude Code installs comando for you |
-| [Tutorial](tutorial.md) | a guided first session: a query, a prompt, an answer |
-| [Workbench](workbench.md) | the window: panels, running text, databases and tools |
-| [Claude Code in comando](claude-code.md) | sessions, the tools Claude has in comando, approvals |
+| [Tutorial](tutorial.md) | a guided first session: a prompt, a transcript, an approval card, a second session, the checkpoint |
+| [Workbench](workbench.md) | the window as the one client for agents: panels, the sidebar, views, approvals, the session bar and status bar |
+| [Claude Code in comando](claude-code.md) | sessions, the checkpoint, the tools an agent has in comando, approvals and safety |
 
-### Give an agent tools and a memory
+### Make agents better over time
 
 | Page | What it explains |
 |---|---|
 | [Kit and brain](kit-and-brain.md) | the two ideas together, and how comando shows them |
-| [The kit](kit.md) | the tools, rules and checks an agent works with |
+| [The kit](kit.md) | the rules, tools and checks an agent works with |
 | [The brain](brain.md) | what an agent remembers between sessions, and how it stays true |
 
-### The engines comando wrote for itself
+### A bonus: databases
 
 | Page | What it explains |
 |---|---|
-| [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) | a database for time series: how it stores, writes and queries |
+| [Databases](databases.md) | the same editor runs SQL: connections, results, plots, the schema, the machine's cdb, and agents' queries |
+| [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) | comando's own time-series database: how it stores, writes and queries |
 | [cdb's SQL](https://github.com/marregui/cdb/blob/main/docs/cdb-sql.md) | the SQL cdb speaks |
 
 ### The code
@@ -89,6 +92,6 @@ Colours mean the same in every picture.
 
 ## Where next
 
-- [Tutorial](tutorial.md): start using comando.
-- [Kit and brain](kit-and-brain.md): start learning how an agent works.
+- [Tutorial](tutorial.md): start working with agents in comando.
+- [Kit and brain](kit-and-brain.md): start making agents that learn.
 - [Architecture](architecture.md): start reading the code.

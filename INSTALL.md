@@ -1,7 +1,9 @@
 # Installing comando
 
-The recipe a Claude Code agent follows when a user asks it to "install comando" (from a release link, or with no link
-for the newest release). Run each step, report what it printed when it fails, and stop there; a failure in
+comando is a desktop harness for working with AI agents: their sessions, approvals, measures, kit and brain in one
+window. This page is the recipe a Claude Code agent follows when a user asks it to "install comando" (from a release
+link, or with no link for the newest release): the window first, then the kit and the brain that make its sessions
+improve over time. Run each step, report what it printed when it fails, and stop there; a failure in
 [§5](#5-the-kit) is reported and the recipe goes on at [§6](#6-start-comando).
 
 1. [Prerequisites](#1-prerequisites)
@@ -167,7 +169,8 @@ then show the folders the manifest lists, the KIT and the BRAIN row with that se
 
 ## 6. Start comando
 
-Tell the user how to start it, and that **Help ▸ Tutorial** inside comando is a hands-on tour of comando and its database:
+Tell the user how to start it, and that **Help ▸ Tutorial** inside comando is a hands-on first session with agents in
+the window:
 
 | System | Start |
 |---|---|

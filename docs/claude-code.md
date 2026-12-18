@@ -6,9 +6,12 @@
 
 comando does not imitate Claude Code. It runs it. Every session is a real `claude -p` process with your own Claude
 Code setup loaded: your login, your rules, your hooks and your skills. comando is the window where the session's work
-lands, and the place where the session asks you before it acts. This page is for you if you want to know what a
-session may do without asking, or if you work on the `claude` and `mcp` modules. It covers the process, the stream
-comando reads, the checkpoint, the tools comando gives Claude, and the approval cards.
+lands, and the place where the session asks you before it acts. This page holds the mechanisms that make work with
+many agents organised, predictable, improvable and measurable: one process per session and a tab per subagent
+([§1](#1-the-claude-bridge)), the checkpoint that saves what a session learned ([§2](#2-the-checkpoint)), the tools
+through which agents drive the window and each other, the audit log and the metrics ([§3](#3-mcp-tools)), and the
+approval cards that decide what runs without you ([§4](#4-approvals-and-safety)). It is for you if you want to know
+what a session may do without asking, or if you work on the `claude` and `mcp` modules.
 
 > **Learn: an LLM agent.** A language model does one thing: it reads text and writes the text that comes next. An
 > agent is a loop around that. A program shows the model a task and a list of tools. The model answers with words, or
@@ -334,7 +337,7 @@ scratchpad's `INDEX.md`, which gathers them under **Needs you**. Reflect and a t
 | `ui_show_view` | `type`, `title`, `data`, `placement` | a `markdown`, `diff`, `text`, `tree`, `table` or `plot` view; `deliverables` shows the Files written view ([record 143](adr/0143-a-session-lists-the-files-it-wrote.md)) |
 | `ui_set_editor` | `text`, `panel`, `force` | replaces a panel's text, as one step your ⌘Z undoes |
 | `ui_insert` | `text`, `panel`, `mode`, `force` | adds text as its own block, at the end (`append`) or after the block that ran last (`insert`); your caret and selection stay put |
-| `ui_open_file` | `path`, `line` | shows a file in the side pane: Markdown rendered when no `line` is given, other text read-only at the line; at most 4 MB. An HTML page with no `line`, at most 2 MB, opens rendered in a panel instead. An MP4 video plays in the lower panel, at any size ([record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)). The view follows its file: changed on disk, it is read again. The `INDEX.md` of the kit's newest scratchpad day folder is regenerated first, any other opens as it is; when that fails the file opens as it is and the result says why ([workbench §6](workbench.md#6-the-kit-and-brain-tabs)) |
+| `ui_open_file` | `path`, `line` | shows a file in the side pane: Markdown rendered when no `line` is given, other text read-only at the line; at most 4 MB. An HTML page with no `line`, at most 2 MB, opens rendered in a panel instead. An MP4 video plays in the lower panel, at any size ([record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)). The view follows its file: changed on disk, it is read again. The scratchpad's task index is regenerated first ([The brain §4](brain.md#4-the-scratchpad)), any other file opens as it is; when that fails the file opens as it is and the result says why |
 | `ui_notify` | `text`, `level` | a status-bar message, and a desktop notification while the window is not active |
 | `ui_get_state` | none | what the window holds: panels with bindings and last run, connections, sessions with model, effort and creator, open views, pending cards, the folder tabs' folders, the local cdb server |
 | `ui_set_layout` | `panel`, `lower_tab`, `sidebar`, `side_pane`, `lower_share`, `transcript_above` | arranges the window for this session's panel; panes and shares change once you have not typed for 2 s; "Restore layout" in the palette undoes it |
@@ -403,10 +406,9 @@ Rules the `ui_` and `db_` tools follow:
 | Limits | 100 000 table rows; 2 000 000 plot points; 200 SQL rows to Claude by default, up to 10 000 with `max_rows`; 64 kB of text to Claude. |
 | Placement | A session's view replaces its own unpinned view with the same title and placement, without moving you to it. A pinned view is never replaced. Titles are clipped to 80 characters. |
 
-A prompt relayed by another session carries `isSynthetic: true` on its stream-JSON user message.
-Claude Code 2.1.332 uses that marker to exclude the relay from human attribution at its trust checks.
-Prompts entered directly in comando keep their normal attribution. Claude Code still runs the relay's turn and its
-`UserPromptSubmit` hooks. A relay that starts a turn is stored as a meta line headed
+A prompt relayed by another session carries `isSynthetic: true` on its stream-JSON user message, so Claude Code can
+tell it from a prompt you typed. Prompts entered directly in comando carry no marker. Claude Code still runs the
+relay's turn and its `UserPromptSubmit` hooks. A relay that starts a turn is stored as a meta line headed
 `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]`: a reloaded transcript shows it without that line, as a delivered
 prompt, and the transcript search finds it. Claude Code can store a prompt sent during a turn as a queued-command
 attachment. Replay and search read typed prompts and relays from these attachments too.
@@ -415,7 +417,8 @@ attachment. Replay and search read typed prompts and relays from these attachmen
 data root: time, session, event, tool, the arguments clipped to 2 000 characters, the outcome. It never reads the
 log back.
 
-**Metrics.** What sessions spend and how their work ends goes to the machine's cdb, and to no file
+**Metrics.** These rows make the work measurable: how long turns take, what they cost in context, how subagents
+end, how long cards wait on you. What sessions spend and how their work ends goes to the machine's cdb, and to no file
 ([record 146](adr/0146-every-metric-goes-to-the-machine-questdb.md),
 [record 180](adr/0180-cdb-is-the-machine-server.md)). Each row carries the data root as `instance`.
 
@@ -498,6 +501,10 @@ A card appears only when a session cannot go on without you
 `**Needs you:**` line in its task instead ([§2](#2-the-checkpoint)).
 
 ### 4.2 SQL from Claude
+
+Databases are a bonus of comando, described in [Databases](databases.md). For an agent they are one more set of
+tools, `db_run_sql`, `db_describe` and the `result_` tools ([§3.2](#32-the-tools)), and the same rule holds as for
+every other tool: what can change something passes a gate first. This section is that gate.
 
 `db_run_sql` runs on the connection's lane, behind your own runs. It waits at most 90 s: a statement still queued
 is then withdrawn, and a running one ends at its 60 s statement timeout. Your ⌘. does not stop it.

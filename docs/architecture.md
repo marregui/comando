@@ -4,11 +4,14 @@
 
 ## In one paragraph
 
-comando is a desktop program: one Java process with a window, written in Java 25 with Swing. It sends SQL to your
-databases and prompts to Claude Code, and it shows what comes back. This page is for you if you want to change comando,
-or to learn how a program of this size stays understandable. It shows the pieces, how one command travels through them,
-which threads do the work, and what lands on disk. Each module has a page of its own under `modules/`; this page shows
-how they fit.
+comando is a harness: a place where you work with agents in a way that is organised, predictable, improvable and
+measurable, with every view in one client. It is one Java process with a window, written in Java 25 with Swing. The
+core is the agent sessions it runs (Claude Code, and Codex), the MCP server those sessions call back into, the
+approvals you answer, and the measures it keeps of every run. Connecting to databases is a bonus on top: the `db`
+module serves it, and [Databases](databases.md) shows it from your side. This page is for you if you want to change
+comando, or to learn how a program of this size stays understandable. It shows the pieces, how one command travels
+through them, which threads do the work, and what lands on disk. Each module has a page of its own under `modules/`;
+this page shows how they fit.
 
 ## 1. What runs on your machine
 
@@ -17,7 +20,7 @@ Look at the picture above. It holds four kinds of process.
 | Thing | What it is | How comando talks to it |
 |---|---|---|
 | comando | one JVM: the window, the state, the adapters, an MCP server, an in-process database | — |
-| A session | one `claude -p` process per running session: Claude Code without its own screen | two pipes, and HTTP back to comando |
+| A session | one `claude -p` process per running Claude session (Claude Code without its own screen), or one `codex app-server` process per Codex session | two pipes, and HTTP back to comando |
 | The machine's cdb | comando's own database as a server; one per machine, it outlives comando | the PG wire protocol, on `127.0.0.1` |
 | Your databases | PostgreSQL or QuestDB servers you connect to | the PG wire protocol (JDBC) |
 
@@ -39,8 +42,8 @@ cycles.
 |---|---|---|---|
 | `core` | the state, the intents, the reducer, the effects, the ports, the thread kit, JSON | the JDK | [core](modules/core.md) |
 | `testkit` | fakes for the ports, fixtures; used by tests only | `core` | [testkit](modules/testkit.md) |
-| `db` | one lane per connection, results, schema reads | `core`, cdb (the released `dev.marregui:cdb` jar, [marregui/cdb](https://github.com/marregui/cdb)), the PostgreSQL JDBC driver | [db](modules/db.md) |
-| `claude` | one `claude -p` process per session, its stream turned into transcript blocks | `core` | [claude](modules/claude.md) |
+| `db` | the bonus database feature: one lane per connection, results, schema reads | `core`, cdb (the released `dev.marregui:cdb` jar, [marregui/cdb](https://github.com/marregui/cdb)), the PostgreSQL JDBC driver | [db](modules/db.md) |
+| `claude` | one `claude -p` or `codex app-server` process per session, its stream turned into transcript blocks | `core` | [claude](modules/claude.md) |
 | `mcp` | the MCP server: the tools Claude calls and approvals | `core` | [mcp](modules/mcp.md) |
 | `tools` | Gradle runs, folder reads, git | `core` | [tools](modules/tools.md) |
 | `ui` | the Swing window: panels, widgets, themes, the terminal | `core`, and the UI libraries | [ui](modules/ui.md) |
@@ -121,7 +124,7 @@ one, and publishes it for every thread to read.
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They
 live in *stores*, each written by one owner and referenced from the state by id. A copy of the state stays cheap.
 
-- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface of 95
+- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface of 94
   records.
 - **An effect** is something to do: open a connection, send a prompt, save a file. `Effect` is a sealed interface of 42
   records.
@@ -154,7 +157,7 @@ A *port* is a Java interface in `core.port`. It says what `core` needs from the 
 | Port | An effect asks it to | Adapter | Module |
 |---|---|---|---|
 | `DatabasePort` | open, run, cancel, close | `DbRouter`, over `DbAdapter` and `CdbAdapter` | [db](modules/db.md) |
-| `ClaudePort` | start a session, send a prompt, interrupt, stop | `ClaudeAdapter` | [claude](modules/claude.md) |
+| `ClaudePort` | start a session, send a prompt, interrupt, stop | `EnginePort`, over `ClaudeAdapter` and `CodexAdapter`: each call goes to the adapter of the session's engine | [claude](modules/claude.md) |
 | `ApprovalPort` | hand your answer to a waiting card | `McpServer` | [mcp](modules/mcp.md) |
 | `UiPort` | do what only the window can | `ComandoUi` | [ui](modules/ui.md) |
 | `PersistencePort` | save specs and panels | `Store` | [app](modules/app.md) |
@@ -169,6 +172,7 @@ over by `app`.
 | `QueryPort` | the MCP tools run SQL for Claude | `DbRouter` |
 | `McpGateway` | a session's process get its MCP address and token | `McpServer` |
 | `TerminalPort` | the MCP tools reach a panel's terminal | `TerminalAccess` in `ui` |
+| `PagePort` | the MCP tools read the HTML pages panels show | `PageAccess` in `ui` |
 | `SearchPort` | the window search files and conversations | `Searcher` in `app` |
 | `TopicPort` | the window ask for a panel's topic line | `ClaudeTopics` in `claude` |
 | `ServerSwitch` | the MCP tools start or stop a local server, as your button does | `MachineCdb` in `app` |
@@ -247,7 +251,8 @@ A cdb file force or a CPU-bound query holds an operating-system thread.
 | `ClaudeProcess` | K3 | `claude-out-<session>` |
 | `ClaudeAdapter` | K4 | `claude-strand-<session>`: owns a session's process and writes its transcript |
 | `db`'s `Lane` | K4 | one per connection; it ends when it has no connection and no work |
-| `Errands` of `App`, `MachineCdb`, `MetricsSink`, `ClaudeAdapter`, `DbAdapter`, `ToolsAdapter`, `UiErrands` | K5 | one virtual thread per call |
+| `CodexAdapter` | K4 | `codex-strand-<session>`: owns a Codex session's server and writes its transcript |
+| `Errands` of `App`, `MachineCdb`, `MetricsSink`, `ClaudeAdapter`, `CodexAdapter`, `CodexRpc`, `TurnEffortEndpoint`, `DbAdapter`, `ToolsAdapter`, `UiErrands` | K5 | one virtual thread per call; `CodexRpc`'s include `codex-out-<session>`, the reader of a Codex server's output |
 
 Each module's page lists its own threads and what stops each.
 
@@ -308,6 +313,11 @@ mcp__comando__approve`. When Claude Code wants to use a tool that needs your con
 waits while a card shows in the Approvals tab. Your answer returns as the call's result. Every tool call and every
 decision is appended to `audit/` in the data root.
 
+**A Codex session has the same two channels.** It is one `codex app-server` process, started and owned by
+`CodexAdapter`. The pipes carry JSON-RPC, one message per line; `CodexRpc` speaks it and `CodexMapper` turns the
+events into the same transcript blocks. The process gets its own bearer token for the MCP server, like a `claude -p`
+process. The reasons: [Codex sessions over the app server](adr/0197-codex-sessions-over-app-server.md).
+
 What a session can do, and every tool it has: [Claude Code in comando](claude-code.md). The process side:
 [claude](modules/claude.md). The server side: [mcp](modules/mcp.md).
 
@@ -343,8 +353,9 @@ Everything an instance keeps is under one folder, the *data root*: `-Dcomando.ho
 
 Two things live outside it.
 
-- **`~/.comando-cdb/`**: the machine's cdb, one server for every instance. Its registry `server.json` holds the pid,
-  the ports and the token.
+- **`~/.comando-cdb/`**: the machine's cdb, one server for every instance, where comando's measures go. Its registry
+  `server.json` holds the pid, the ports and the token. An instance started with `-Dcomando.metrics=false`, as every
+  test run is, keeps no metrics and uses a `machine-cdb/` folder in its data root instead.
 - **Claude Code's own root**: the kit and each session's conversation. comando reads them; Claude Code writes them.
   See [Kit and brain](kit-and-brain.md).
 

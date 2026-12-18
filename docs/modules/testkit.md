@@ -47,7 +47,7 @@ time is up.
 
 ## 3. What is in the box
 
-One package, `dev.marregui.comando.testkit`, eight classes.
+One package, `dev.marregui.comando.testkit`, ten classes.
 
 | Class | What it stands in for | What a test does with it |
 |---|---|---|
@@ -59,6 +59,8 @@ One package, `dev.marregui.comando.testkit`, eight classes.
 | `MemoryPreferences` | Java's preferences store | Settings tests never touch your real preferences |
 | `Fixtures` | Claude Code's output stream | `Fixtures.stream(name)` returns the recorded lines |
 | `SyntheticSession` | A long conversation | `steps(deltaChars)` replays it as a stream would arrive |
+| `Specs` | A session spec as a test sets it up | `Specs.withCheckpoint(spec, prompt)`: the prompt Reflect sends; empty hides Reflect |
+| `ThrownExceptions` | A count of thrown exceptions, caught or not | `count(type, dump, action)` reads a JFR recording of `jdk.JavaExceptionThrow`, so a test shows a common path uses no exception for control flow |
 
 Two of these carry data rather than behaviour.
 
@@ -88,16 +90,18 @@ Counts are test files that import the class.
 
 | Class | core | db | claude | mcp | tools | ui | app |
 |---|---|---|---|---|---|---|---|
-| `RecordingSink` | | 6 | 9 | 5 | 3 | 5 | 4 |
-| `States` | 10 | | | 7 | | 10 | 2 |
-| `FakeClock` | 10 | | | 7 | | 2 | |
+| `RecordingSink` | | 6 | 11 | 5 | 2 | 6 | 2 |
+| `States` | 10 | | | 7 | | 7 | 3 |
+| `FakeClock` | 10 | | | 7 | | 2 | 1 |
 | `FakeResult` | 2 | | | 1 | | 3 | |
 | `SyntheticSession` | | | | | | 7 | 1 |
-| `RecordingPorts` | 1 | | | | | | 2 |
+| `RecordingPorts` | 2 | | | | | | 2 |
 | `Fixtures` | | | 1 | | | | |
 | `MemoryPreferences` | | | | | | 1 | |
+| `Specs` | 2 | | | | | 2 | |
+| `ThrownExceptions` | 2 | | 2 | | | | |
 
-The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need only `RecordingSink`. Modules
+The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need little beyond `RecordingSink`. Modules
 that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded session
 through the real loop, router and window, with `RecordingPorts` behind the other five ports.
 

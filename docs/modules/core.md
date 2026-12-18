@@ -20,15 +20,16 @@ the window. They report back by telling `core` what happened.
 
 | Word | Type | Meaning | Size |
 |---|---|---|---|
-| State | `state.AppState` | Everything the app knows, as one immutable record | 16 fields |
-| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 95 records |
+| State | `state.AppState` | Everything the app knows, as one immutable record | 14 fields |
+| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 94 records |
 | Effect | `effect.Effect` | One thing to do in the outside world | 42 records |
 
 > **Learn: ports and adapters.** Picture a wall socket. The wall does not care whether you plug in a lamp or a
 > charger; it only fixes the shape of the plug. A *port* is that socket: an interface that says what can be asked. An
 > *adapter* is the thing you plug in: the code that really does it. The middle of the program depends only on sockets,
 > never on lamps, so you can swap a real database for a fake one in a test. comando's `core.port` package holds 16
-> sockets; `db`, `claude`, `mcp`, `tools`, `ui` and `app` are the lamps, and [testkit](testkit.md) is the box of test
+> sockets, and one power strip, `EnginePort`, that passes each session's calls to the Claude Code or the Codex
+> adapter; `db`, `claude`, `mcp`, `tools`, `ui` and `app` are the lamps, and [testkit](testkit.md) is the box of test
 > plugs.
 
 ## 2. The loop
@@ -185,13 +186,14 @@ Run them with `./gradlew :core:test`. They need no display, no network and no da
 |---|---|
 | The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest` |
 | The loop and threads | `StateLoopTest`, `ThreadKitTest`, `ExecutorStopTest`, `WatchdogTest`, `ProcessesTest`, `QueuesTest`, `NotifyLoggedTest` |
-| Routing | `EffectRouterTest` |
+| Routing | `EffectRouterTest`, `EnginePortTest` |
+| Intents and specs | `FromAgentTest`, `SessionSpecTest` |
 | SQL or a prompt | `ClassifierTest`, `BlocksTest`, `StatementsTest` |
 | JSON | `JsonParserTest`, `JsonWriterTest`, `JsonNodeTest`, `JsonContainerTest`, `JsonGoldenTest`, `BinderTest` |
 | Files | `AtomicFilesTest`, `MappedTest`, `MappedCutTest`, `ByteScanTest`, `OwnerOnlyTest` |
 | Results, transcripts, consoles | `FormatsTest`, `ResultTextTest`, `ResultStatsTest`, `TranscriptTest`, `TopicSourceTest`, `ConsoleTest` |
 | Kit and model | `KitRootTest`, `KitVersionTest`, `KitFoldersTest`, `KitJobTest`, `HomeDirTest`, `InstanceNameTest`, `LinearTicketsTest` |
-| State, views | `AttentionTest`, `ReflectionTest`, `SessionEtaTest`, `ResourceKindTest`, `FileViewTest`, `ClipTest` |
+| State, views | `AttentionTest`, `ReflectionTest`, `SessionEtaTest`, `ResourceKindTest`, `FileViewTest`, `ClipTest`, `DayIndexTest` |
 
 ## Where next
 
