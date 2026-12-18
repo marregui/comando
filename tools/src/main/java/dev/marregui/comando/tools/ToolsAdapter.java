@@ -333,6 +333,16 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     private record Sent(long ticket, ViewSpec.TreeNode tree) {
     }
 
+    /** When a folder's read sends its tree. */
+    private enum Send {
+        /** Whatever it holds. */
+        ALWAYS,
+        /** When it differs from the tree sent last. */
+        CHANGED,
+        /** When it differs from the tree sent last and the folder is still watched: a poll's read. */
+        CHANGED_WHILE_WATCHED
+    }
+
     /** Orders reads of the same folder: a read finishing after a newer one has sent never sends. */
     private final AtomicLong readTickets = new AtomicLong();
     /**
@@ -351,11 +361,18 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     private final ScheduledExecutorService folderPoll =
             Threads.timedStrand("folder-poll");
 
-    /** Reads {@code folders} now, off the caller's thread, and sends each tree even when it did not change. */
+    /**
+     * Reads {@code folders} now, off the caller's thread, and sends each tree even when it did not change: at once
+     * leaving out what the last status of its repositories ignored, without waiting for git, then again when git
+     * ignores other entries now.
+     */
     @Override
     public void readFolders(final List<FolderRoot> folders) {
         final List<FolderRoot> copy = List.copyOf(folders);
-        errands.start("folder-read", () -> copy.forEach(f -> readFolder(f, true, FolderTree.WHOLE)));
+        errands.start("folder-read", () -> {
+            copy.forEach(f -> readFolder(f, Send.ALWAYS, FolderTree.WHOLE, () -> ignoredAsLastRead(f)));
+            copy.forEach(f -> readFolder(f, Send.CHANGED, FolderTree.WHOLE));
+        });
     }
 
     /** From now on the poll reads {@code folders} only, each whole; a folder newly watched is read at once. */
@@ -366,7 +383,9 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
 
     /**
      * From now on the poll reads {@code folders} only, one with an entry in {@code open} as deep as the folder tabs
-     * show it; a folder newly watched, or one whose open subfolders changed, is read at once.
+     * show it; a folder newly watched, or one whose open subfolders changed, is read at once. That first read does not
+     * wait for git: it leaves out what the last status of its repositories ignored, and a read after the status is
+     * taken sends the tree again when it differs.
      */
     @Override
     public void watchFolders(final List<FolderRoot> folders, final Map<String, List<String>> open) {
@@ -385,10 +404,13 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         final List<FolderRoot> added = folders.stream()
                 .filter(f -> !before.contains(f) || !Objects.equals(openBefore.get(f.name()), opened.get(f.name()))).toList();
         if (!added.isEmpty()) {
-            // the repositories first: the new folders' trees leave out what git ignores and come with their colours
             errands.start("folder-read", () -> {
+                // the trees first: a status of a large repository takes seconds, and the folder opens meanwhile
+                added.forEach(f -> readFolder(f, Send.ALWAYS, scope(f), () -> ignoredAsLastRead(f)));
+                // then the repositories, for the colours, and the trees again: sent when git ignores other entries,
+                // to a folder closed meanwhile too, whose tree the filter still searches
                 readRepos(false, false);
-                added.forEach(f -> readFolder(f, true, scope(f)));
+                added.forEach(f -> readFolder(f, Send.CHANGED, scope(f)));
             });
         }
     }
@@ -402,7 +424,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         folderPoll.scheduleWithFixedDelay(() -> {
             try {
                 readRepos(false, polls++ % COLD_POLLS == 0);
-                watchedFolders.forEach(f -> readFolder(f, false, scope(f)));
+                watchedFolders.forEach(f -> readFolder(f, Send.CHANGED_WHILE_WATCHED, scope(f)));
             } catch (final RuntimeException e) {
                 // a task that throws is never run again: log and keep polling
                 LOG.log(System.Logger.Level.WARNING, "cannot poll the folders [folders=" + watchedFolders.size() + ']', e);
@@ -417,16 +439,29 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     }
 
     /**
-     * Reads {@code folder}, as deep as {@code open} asks, and sends its tree when it changed since the last send, or
-     * always when {@code force}. A folder that cannot be read becomes a tree that says so, logged once per change
-     * rather than at every read. The read takes a ticket first: when a newer read of the same folder has already
-     * sent, this one sends nothing; nor does a poll's read of a folder closed or edited since the poll began.
+     * Reads {@code folder}, as deep as {@code open} asks, and sends its tree as {@code send} says. A folder that cannot
+     * be read becomes a tree that says so, logged once per change rather than at every read. The read takes a ticket
+     * first: when a newer read of the same folder has already sent, this one sends nothing; nor does a poll's read of
+     * a folder closed or edited since the poll began.
      */
-    private void readFolder(final FolderRoot folder, final boolean force, final Predicate<Path> open) {
+    private void readFolder(final FolderRoot folder, final Send send, final Predicate<Path> open) {
+        readFolder(folder, send, open, () -> ignoredIn(folder));
+    }
+
+    /**
+     * {@link #readFolder(FolderRoot, Send, Predicate)} leaving out the entries the predicate {@code ignored} gives
+     * accepts; it is asked for after the ticket is taken.
+     */
+    private void readFolder(
+            final FolderRoot folder,
+            final Send send,
+            final Predicate<Path> open,
+            final Supplier<Predicate<Path>> ignored
+    ) {
         final long ticket = readTickets.incrementAndGet();
         ViewSpec.TreeNode tree;
         try {
-            tree = FolderTree.tree(folder, Files::list, ignoredIn(folder), open);
+            tree = FolderTree.tree(folder, Files::list, ignored.get(), open);
         } catch (final IOException | RuntimeException e) {
             tree = FolderTree.unreadable(folder, e);
         }
@@ -435,12 +470,12 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             if (before != null && before.ticket() > ticket) {
                 return;
             }
-            if (!force && !watchedFolders.contains(folder)) {
+            if (send == Send.CHANGED_WHILE_WATCHED && !watchedFolders.contains(folder)) {
                 // a poll that began before the folder was closed or edited: what it read is no longer asked for
                 return;
             }
             sentFolders.put(folder, new Sent(ticket, tree));
-            if (!force && before != null && before.tree().equals(tree)) {
+            if (send != Send.ALWAYS && before != null && before.tree().equals(tree)) {
                 return;
             }
             if (FolderTree.isUnreadable(tree) && (before == null || !before.tree().equals(tree))) {
@@ -461,8 +496,11 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     /** A status read this recently serves a folder read instead of running git again. */
     static final long REPO_FRESH_MILLIS = 30_000;
 
-    /** The latest read of each repository by its root. Guarded by {@link #repoReading}. */
-    private final Map<Path, RepoRead> repoReads = new HashMap<>();
+    /**
+     * The latest read of each repository by its root. Written under {@link #repoReading}; read under it, and without
+     * it by {@link #ignoredAsLastRead}, which must not wait for a status under way.
+     */
+    private final Map<Path, RepoRead> repoReads = new ConcurrentHashMap<>();
     /** The repositories as last sent, null before the first send. Guarded by {@link #repoReading}. */
     private List<RepoStatus> sentRepos;
     /** One status read at a time: the poll's, a newly watched folder's, a folder read for the filter. */
@@ -564,6 +602,27 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         } finally {
             repoReading.unlock();
         }
+        return leftOut(top, ignored);
+    }
+
+    /**
+     * {@link #ignoredIn} from the reads there are, however old, running no git and waiting for none: nothing is left
+     * out of a repository never read.
+     */
+    private Predicate<Path> ignoredAsLastRead(final FolderRoot folder) {
+        final Path top = Path.of(folder.path()).toAbsolutePath().normalize();
+        final Set<Path> ignored = new HashSet<>();
+        for (final Path r : Git.repos(top)) {
+            final RepoRead read = repoReads.get(r);
+            if (read != null) {
+                ignored.addAll(read.read().ignored());
+            }
+        }
+        return leftOut(top, ignored);
+    }
+
+    /** Whether an entry under {@code top} is one of {@code ignored}; none is when {@code top} itself is ignored. */
+    private static Predicate<Path> leftOut(final Path top, final Set<Path> ignored) {
         for (Path p = top; p != null; p = p.getParent()) {
             if (ignored.contains(p)) {
                 return x -> false;
@@ -782,7 +841,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
                 trashing.unlock();
             }
             // the tab shows the change now rather than at the next poll
-            watchedFolders.forEach(f -> readFolder(f, true, scope(f)));
+            watchedFolders.forEach(f -> readFolder(f, Send.ALWAYS, scope(f)));
         });
     }
 

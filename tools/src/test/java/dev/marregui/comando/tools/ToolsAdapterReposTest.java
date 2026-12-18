@@ -1,5 +1,6 @@
 package dev.marregui.comando.tools;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -23,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [ToolsAdapter] watches folders and git repositories and reads, sends, rolls back and removes changes in them.
 /// - The Changes view's repositories are read at once, every kind of change listed.
 /// - A watched folder in a repository leaves out what git ignores, and brings its repository's status for the colours.
+/// - A watched folder opens before its repository's status is read, and is sent again once git says what it ignores;
+///   so is a folder read whole, and one closed again before the status ends.
 /// - A folder that is a repository's top is read beside the repository that ignores it.
 /// - A folder git ignores as a whole shows all it holds; a folder outside any repository is read whole.
 /// - A change is read with its before and after texts.
@@ -44,6 +47,11 @@ class ToolsAdapterReposTest {
         return new FolderRoot(name, path.toString(), "", List.of());
     }
 
+    /** The names of the entries at the top of a folder's tree as sent. */
+    private static List<String> labels(final Intent.FolderLoaded loaded) {
+        return loaded.tree().children().stream().map(ViewSpec.TreeNode::label).toList();
+    }
+
     /// Watching a folder inside a test repository with changes sends one ReposLoaded for the repository's top, listing
     /// the added, deleted, renamed, untracked-in-a-subfolder and modified files in path order.
     @Test
@@ -59,21 +67,106 @@ class ToolsAdapterReposTest {
         }
     }
 
-    /// The tree of a watched repository folder holds its tracked and untracked entries but not the ignored `dist`, and
-    /// the repository's status follows for the folder tabs' colours.
+    /// The tree of a watched repository folder, once its repository's status is read, holds its tracked and untracked
+    /// entries but not the ignored `dist`, and the repository's status follows for the folder tabs' colours.
     @Test
     void aWatchedFolderInARepositoryLeavesOutWhatGitIgnores(@TempDir final Path dir) throws Exception {
         final Path root = GitTest.repo(dir.toRealPath());
         final FolderRoot f = folder("repo", root);
         try (final ToolsAdapter tools = adapter()) {
             tools.watchFolders(List.of(f));
-            final Intent.FolderLoaded loaded = sink.await(Intent.FolderLoaded.class, WAIT);
-            assertThat(loaded.tree().children()).extracting(ViewSpec.TreeNode::label)
-                    .contains("src", "notes", "added.txt").doesNotContain("dist");
+            final Intent.FolderLoaded loaded =
+                    sink.await(Intent.FolderLoaded.class, l -> !labels(l).contains("dist"), WAIT);
+            assertThat(labels(loaded)).contains("src", "notes", "added.txt");
             // the open folder's repository comes with it, for the tab's colours
             final Intent.ReposLoaded repos = sink.await(Intent.ReposLoaded.class, r -> !r.repos().isEmpty(), WAIT);
             assertThat(repos.repos()).extracting(RepoStatus::root).containsExactly(root.toString());
         }
+    }
+
+    /// With a git that answers `status` only once the test lets it, the watched folder's tree arrives while the status
+    /// is still being read, the ignored `dist` in it as nothing is known of the repository yet; once the status ends
+    /// the tree is sent again without `dist`.
+    @Test
+    void aWatchedFolderOpensBeforeItsRepositorysStatusIsRead(@TempDir final Path dir) throws Exception {
+        final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
+        final Path go = dir.resolve("go");
+        try (final ToolsAdapter tools = adapter(gatedGit(dir, go))) {
+            tools.watchFolders(List.of(folder("repo", root)));
+            // well inside the time after which a status that does not end is given up
+            final Intent.FolderLoaded first =
+                    sink.await(Intent.FolderLoaded.class, Duration.ofMillis(Git.TIMEOUT_MILLIS / 2));
+            assertThat(labels(first)).contains("src", "notes", "added.txt", "dist");
+            assertThat(sink.of(Intent.ReposLoaded.class)).as("the status is still being read").isEmpty();
+
+            Files.createFile(go);
+
+            final Intent.FolderLoaded second =
+                    sink.await(Intent.FolderLoaded.class, l -> !labels(l).contains("dist"), WAIT);
+            assertThat(labels(second)).contains("src", "notes", "added.txt");
+            sink.await(Intent.ReposLoaded.class, r -> !r.repos().isEmpty(), WAIT);
+        }
+        // the adapter closed: nothing more is sent
+        assertThat(labels(sink.of(Intent.FolderLoaded.class).getLast())).as("the last tree").doesNotContain("dist");
+    }
+
+    /// A folder opened and closed again while the status is held back still gets its tree without the ignored `dist`
+    /// once the status ends: the filter searches the trees of closed folders.
+    @Test
+    void aFolderClosedBeforeTheStatusEndsGetsItsTreeWithoutWhatGitIgnores(@TempDir final Path dir) throws Exception {
+        final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
+        final Path go = dir.resolve("go");
+        try (final ToolsAdapter tools = adapter(gatedGit(dir, go))) {
+            tools.watchFolders(List.of(folder("repo", root)));
+            final Intent.FolderLoaded first =
+                    sink.await(Intent.FolderLoaded.class, Duration.ofMillis(Git.TIMEOUT_MILLIS / 2));
+            assertThat(labels(first)).contains("src", "dist");
+            tools.watchFolders(List.of());
+
+            Files.createFile(go);
+
+            sink.await(Intent.FolderLoaded.class, l -> !labels(l).contains("dist"), WAIT);
+        }
+        assertThat(labels(sink.of(Intent.FolderLoaded.class).getLast())).as("the last tree").doesNotContain("dist");
+    }
+
+    /// The same for a folder read whole, as the filter reads a closed one: with the status held back its tree arrives
+    /// with the ignored `dist`, and once the status ends it is sent again without it.
+    @Test
+    void aFolderReadWholeIsSentBeforeItsRepositorysStatusIsRead(@TempDir final Path dir) throws Exception {
+        final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
+        final Path go = dir.resolve("go");
+        try (final ToolsAdapter tools = adapter(gatedGit(dir, go))) {
+            tools.readFolders(List.of(folder("repo", root)));
+            final Intent.FolderLoaded first =
+                    sink.await(Intent.FolderLoaded.class, Duration.ofMillis(Git.TIMEOUT_MILLIS / 2));
+            assertThat(labels(first)).contains("src", "dist");
+
+            Files.createFile(go);
+
+            sink.await(Intent.FolderLoaded.class, l -> !labels(l).contains("dist"), WAIT);
+        }
+        assertThat(labels(sink.of(Intent.FolderLoaded.class).getLast())).as("the last tree").doesNotContain("dist");
+    }
+
+    /** A git that answers {@code status} only once the file {@code go} exists, and anything else at once. */
+    private static Git gatedGit(final Path dir, final Path go) throws IOException {
+        final Path fake = dir.resolve("gated-git.sh");
+        Files.writeString(fake, """
+                #!/bin/sh
+                case "$*" in
+                  *status*) while [ ! -e '%s' ]; do sleep 0.05; done ;;
+                esac
+                exec git "$@"
+                """.formatted(go));
+        assertThat(fake.toFile().setExecutable(true)).isTrue();
+        return new Git(fake.toString());
+    }
+
+    private ToolsAdapter adapter(final Git git) {
+        return new ToolsAdapter(sink, new ConsoleRegistry(),
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")),
+                ToolsAdapter.Trash.NONE, git);
     }
 
     /// A nested repository (the brain inside the kit, ignored by the kit) is read as a repository of its own, each
