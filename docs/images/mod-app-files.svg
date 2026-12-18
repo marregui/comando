@@ -56,7 +56,7 @@
     <text x="492" y="208">one instance</text>
     <text x="492" y="232">its name</text>
     <text x="492" y="256">session configs</text>
-    <text x="492" y="280">local cdb data</text>
+    <text x="492" y="280">host cdb connections</text>
     <text x="70" y="458">ten files of 1 MiB, in rotation</text>
     <text x="70" y="502">the intent log, when recording</text>
     <text x="70" y="546">each tool call and approval, a file a day</text>
