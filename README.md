@@ -1,39 +1,61 @@
 # <img src="docs/images/comando.svg" width="44" alt="comando's icon: three chevrons, grey, gold and orange, on a graphite tile"> comando
 
-![Where a block goes: SQL to the panel's database, a prompt or a slash command to the panel's claude -p session; back come results, plots and EXPLAIN trees from the database, and from the session a transcript, tables, plots, diffs and approval cards](docs/images/glance.svg)
+![A mind map: comando at the centre, with its branches kit, brain, sessions, agents and gates](docs/images/kb-map.svg)
 
-**One editor for SQL, Claude Code and Codex, built around the way I work.**
+**A desktop harness for working with AI agents: organised, predictable, improvable and measurable, in one window.**
 
-<!-- Screenshot to be added at docs/images/screenshot.png: the window with a panel's editor, its session's transcript
-and a query result. Once the file exists, show it here:
-![comando's window: a panel's editor, its session's transcript and a query result](docs/images/screenshot.png) -->
+<!-- Screenshot to be added at docs/images/screenshot.png: the window with several sessions side by side, a
+transcript, an approval card and the status bar. Once the file exists, show it here:
+![comando's window: sessions side by side, a transcript, an approval card and the status bar](docs/images/screenshot.png) -->
 
 
 [![build](https://github.com/marregui/comando/actions/workflows/build.yml/badge.svg)](https://github.com/marregui/comando/actions/workflows/build.yml)
 ![Java 25](https://img.shields.io/badge/Java-25-E76F00?logo=openjdk&logoColor=white)
 ![macOS and Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Linux-desktop%20app-000000)
 ![Claude Code 2.1](https://img.shields.io/badge/Claude%20Code-2.1-D97757?logo=anthropic&logoColor=white)
-![QuestDB and PostgreSQL](https://img.shields.io/badge/QuestDB%20%C2%B7%20PostgreSQL-PG%20wire-336791?logo=postgresql&logoColor=white)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 ## In one paragraph
 
-comando is a desktop workbench for people who work with databases and with Claude Code or Codex. You write in one
-editor. A block of text runs as SQL on the panel's database, or goes as a prompt to the panel's Claude Code or Codex
-session. The agent answers in the same window, with tables, plots, diffs and approval cards. Around that editor sit a database and a way to give
-an agent a memory. Both are written for comando, and its documentation explains each.
+comando is where you work with agents. It runs real Claude Code and Codex sessions, several side by side, and gives
+each one a panel: an editor to write to it, a transcript of what it does, and the tables, plots, diffs and approval
+cards it produces. Around the sessions sit a kit, the rules and tools that say how agents behave, and a brain, what
+they remember from one session to the next. comando hosts both, measures the work, and keeps every view you need
+in one client, so many agents can work at once and you still know who does what, what waits on you, and whether
+the work is getting better.
 
-## What you get
+## Why a harness
+
+An agent in a terminal is one conversation you watch scroll by. Real work runs several at once, on different
+topics, over days. comando is built for that.
+
+| | What comando does | Read |
+|---|---|---|
+| **Organised** | one session per panel and per topic; sub-agents open as tabs you can read; sessions hand work to each other; the status bar lists who works, who has finished and who waits for you | [Workbench](docs/workbench.md) |
+| **Predictable** | an agent's tool calls pass the kit's permission rules and hooks, and a call left to ask becomes an approval card you answer in the window; an append-only audit log records every tool call comando serves and every decision | [Claude Code in comando](docs/claude-code.md#4-approvals-and-safety) |
+| **Improvable** | a checkpoint writes what a session learned into the brain before its context is compacted; the next session starts from it | [The brain](docs/brain.md) |
+| **Measurable** | context use, plan usage and an ETA per run on screen; every instance's metrics and the kit's measurements in one time-series database you can query | [Workbench](docs/workbench.md#17-the-session-bar-and-the-status-bar) |
+| **Centralised** | transcripts, results, plots, diffs, a terminal, Gradle runs, files and git changes in one window, which agents can drive through comando's MCP server | [Workbench](docs/workbench.md) |
+
+## The agents
 
 | | | Read |
 |---|---|---|
-| **One editor, two targets** | SQL and prompts in one Markdown file per panel; each block goes where it belongs | [Workbench](docs/workbench.md) |
-| **Claude Code, headless** | one `claude -p` process per session, with your own Claude Code setup | [Claude Code in comando](docs/claude-code.md) |
+| **Claude Code, as it is** | each session is a real `claude -p` process with your own login, rules, hooks and skills | [Claude Code in comando](docs/claude-code.md) |
 | **Codex too** | a Codex session runs over `codex app-server` when the Codex CLI is installed | [Record 197](docs/adr/0197-codex-sessions-over-app-server.md) |
-| **Claude drives the window** | an MCP server inside the app; approvals are cards you answer | [Claude Code in comando](docs/claude-code.md) |
-| **Databases** | PostgreSQL and QuestDB over the PG wire protocol, and comando's own database, cdb | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
-| **A kit and a brain** | the tools, rules and memory an agent works with | [Kit and brain](docs/kit-and-brain.md) |
+| **A kit** | the agents' habits, written down: instructions, permission rules, hooks, skills, agent types, tools | [The kit](docs/kit.md) |
+| **A brain** | memory, a knowledge base and a scratchpad, kept true by a reflect cycle | [The brain](docs/brain.md) |
 | **Isolated instances** | several comandos on one machine, each with its own kit, brain and data | [Architecture](docs/architecture.md) |
+
+No kit ships with comando: you bring one or make one ([Make a minimal kit](docs/kit.md#make-a-minimal-kit)).
+Without a kit comando still runs, on your own Claude Code setup.
+
+## A bonus: databases
+
+The same editor runs SQL. A block of text goes to the panel's session as a prompt, or to the panel's database as a
+query, and results come back as tables, plots and `EXPLAIN` trees. comando connects to PostgreSQL and QuestDB over
+the PG wire protocol, and runs its own time-series database, [cdb](https://github.com/marregui/cdb), which also
+holds its metrics. Agents can query the same connections, with your approval for anything that writes.
 
 ## Install
 
@@ -75,9 +97,9 @@ Start at [docs/README.md](docs/README.md). It is a map with three reading paths.
 | You want to | Start with |
 |---|---|
 | use comando | [Tutorial](docs/tutorial.md) |
-| learn how an agent gets tools and a memory | [Kit and brain](docs/kit-and-brain.md) |
-| learn how the database works inside | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
+| learn how agents get rules, tools and a memory | [Kit and brain](docs/kit-and-brain.md) |
 | read or change the code | [Architecture](docs/architecture.md) |
+| learn how the database works inside | [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) |
 
 ## Built with
 
