@@ -149,21 +149,21 @@ curl -fsSL "https://raw.githubusercontent.com/marregui/comando/$TAG/docs/brain.m
 ```
 
 A kit needs Python 3.9 or later (`python3 --version`; `python` on Windows): comando calls the kit's `install/kit.py`
-with it ([The kit](docs/kit.md#scheduled-jobs)), and a kit's hooks and tools may need it. When it is missing, ask the
+with it ([The kit](docs/kit.md#7-scheduled-jobs)), and a kit's hooks and tools may need it. When it is missing, ask the
 user to install it before creating the kit; comando itself runs without it.
 
 Ask the user: "comando is installed. Create a kit and a brain for it now? They go in `~/comando-kit` and
 `~/comando-brain` and leave your own `~/.claude` alone." When the user already has a kit (a folder with a
 `comando-kit.json`), a brain, or both, ask where; check what they bring against
-[The manifest](docs/kit.md#the-manifest) and [How comando finds a kit](docs/kit.md#how-comando-finds-a-kit), and report
+[The manifest](docs/kit.md#5-the-manifest) and [How comando finds a kit](docs/kit.md#3-how-comando-finds-a-kit), and report
 each gap with its fix. On no, go to
 [§6](#6-start-comando); the user can ask for a kit later, and this section applies then.
 
-On yes, follow [Make a minimal kit](docs/kit.md#make-a-minimal-kit): show the plan as one table
+On yes, follow [Make a minimal kit](docs/kit.md#9-make-a-minimal-kit): show the plan as one table
 and ask once; create the kit in `~/comando-kit` and the brain in `~/comando-brain`, each a git repository of its own,
 with the files that section lists and the brain [The brain](docs/brain.md) describes; commit. Then ask the user to sign
 the kit's folder in, once, in their own terminal, with the commands of
-[How comando hosts a kit](docs/kit.md#how-comando-hosts-a-kit), *Signing in*. When
+[How comando hosts a kit](docs/kit.md#4-how-comando-hosts-a-kit), *Signing in*. When
 comando runs, quit it and start it again, so its sessions use the kit: the Kit and Brain tabs
 then show the folders the manifest lists, the KIT and the BRAIN row with that section's manifest.
 
@@ -188,8 +188,8 @@ the window:
 4. Check that it starts, as in [§4](#4-check-that-it-starts).
 
 The data in `~/.comando` is kept and read by the new version. The kit and the brain are not touched. When the new
-release's [The kit](docs/kit.md) changes what comando reads from a kit ([The manifest](docs/kit.md#the-manifest),
-[How comando hosts a kit](docs/kit.md#how-comando-hosts-a-kit)), ask a session to bring the kit in line with
+release's [The kit](docs/kit.md) changes what comando reads from a kit ([The manifest](docs/kit.md#5-the-manifest),
+[How comando hosts a kit](docs/kit.md#4-how-comando-hosts-a-kit)), ask a session to bring the kit in line with
 it. A kit kept on a remote with tags also gets **Upgrade the
 kit…** on the KIT row when a newer tag of the form `vN.N.N` is out.
 

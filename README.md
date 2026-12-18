@@ -47,7 +47,7 @@ topics, over days. comando is built for that.
 | **A brain** | memory, a knowledge base and a scratchpad, kept true by a reflect cycle | [The brain](docs/brain.md) |
 | **Isolated instances** | several comandos on one machine, each with its own kit, brain and data | [Architecture](docs/architecture.md) |
 
-No kit ships with comando: you bring one or make one ([Make a minimal kit](docs/kit.md#make-a-minimal-kit)).
+No kit ships with comando: you bring one or make one ([Make a minimal kit](docs/kit.md#9-make-a-minimal-kit)).
 Without a kit comando still runs, on your own Claude Code setup.
 
 ## A bonus: databases

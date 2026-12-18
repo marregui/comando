@@ -34,5 +34,5 @@ This supersedes the Scratchpad tab of [record 152](0152-the-files-tab-splits-int
 "the tabs" and "which tab holds a folder" for the scratchpad, and `scratchpad` among the names the sidebar keeps.
 Record 152's rule that a group's row holds only what `folders.json` configures, the Jobs row and the menus stand. The
 sidebar's tab row shrinks from five tabs to four, and the tab menus offer the folders window on Kit and Brain only.
-[Workbench §6](../workbench.md#6-the-kit-and-brain-tabs), [the kit](../kit.md#what-comando-shows-and-does),
+[Workbench §6](../workbench.md#6-the-kit-and-brain-tabs), [the kit](../kit.md#6-what-comando-shows-and-does),
 [the brain](../brain.md), the tutorial's sidebar table and the window pictures no longer show the tab.

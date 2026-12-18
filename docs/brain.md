@@ -330,11 +330,8 @@ Search covers the same folders, with no index to maintain. The open tasks live i
 (**Needs you**, **Moved today**, then one card per task); its SCRATCHPAD row in the Brain tab opens it.
 The tab only shows and opens files; [the workbench](workbench.md#6-the-kit-and-brain-tabs) describes it.
 
-One file is regenerated when it opens: the task index under `<kit>/BRAIN/SCRATCHPAD`, the newest dated folder's
-`INDEX.md` while dated folders remain, else the one at the top. comando first runs the kit's
-`tools/task-index/task-index snapshot`, with `CLAUDE_CONFIG_DIR` naming the kit, for at most 10 seconds. When the
-kit has no such program, or it fails, the file opens as it is and a notice says why. Every other file, and a brain
-outside the kit, opens as it is.
+One file is regenerated when it opens: the task index in the brain's `SCRATCHPAD`, wherever the brain lives
+([the workbench](workbench.md#6-the-kit-and-brain-tabs) says how). Every other file opens as it is.
 
 ### It backs the brain up
 

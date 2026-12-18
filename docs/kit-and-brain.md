@@ -20,9 +20,9 @@ Each branch answers one question.
 | [Brain](#4-the-brain) | What do sessions remember and know? | A second folder, in git | [The brain](brain.md) |
 | [Sessions](#5-sessions) | Who does the work? | One Claude Code or Codex process per session | [Claude Code in comando](claude-code.md) |
 | [Agents](#6-agents) | Who helps, on what? | Sub-agents and other sessions in this window | [Claude Code in comando](claude-code.md) |
-| [Gates](#7-gates) | What may stop an action? | The kit's rules and hooks, comando's approval card | [The kit](kit.md#agents-and-gates) |
+| [Gates](#7-gates) | What may stop an action? | The kit's rules and hooks, comando's approval card | [The kit](kit.md#8-agents-and-gates) |
 
-No kit ships with comando. You bring one or make one: [Make a minimal kit](kit.md#make-a-minimal-kit).
+No kit ships with comando. You bring one or make one: [Make a minimal kit](kit.md#9-make-a-minimal-kit).
 Without a kit comando still works, on your own Claude Code setup. It then has no brain.
 
 > **Learn: an LLM agent.** A large language model reads text and writes the text that should come next. On its own
@@ -38,7 +38,7 @@ agents at once. Each comes from a mechanism, and each mechanism has one page tha
 | Quality | The mechanism | Owned by |
 |---|---|---|
 | **Organised** | one session per topic, each in its panel; a sub-agent opens as a tab you can read; a session prompts another with `session_send` and reads its answer with `session_read` | [Sessions](claude-code.md#1-the-claude-bridge), [subagents](claude-code.md#16-subagents), [the tools](claude-code.md#32-the-tools) |
-| **Predictable** | the kit's permission rules and guard hooks; an approval card for every call they leave to ask; an append-only audit log; agent specs that end in a check that runs | [Approvals](claude-code.md#4-approvals-and-safety), [agents and gates](kit.md#agents-and-gates) |
+| **Predictable** | the kit's permission rules and guard hooks; an approval card for every call they leave to ask; an append-only audit log; agent specs that end in a check that runs | [Approvals](claude-code.md#4-approvals-and-safety), [agents and gates](kit.md#8-agents-and-gates) |
 | **Improvable** | the checkpoint writes what a session learned before its context shrinks; reflect keeps memory and the knowledge base true; the next session starts from them | [The checkpoint](claude-code.md#2-the-checkpoint), [the reflect cycle](brain.md#6-the-reflect-cycle) |
 | **Measurable** | context, plan usage and an ETA per run on screen; a row per turn, sub-agent, card and usage read in the machine's cdb; the kit's jobs that score recall and corrections | [The status bar](workbench.md#17-the-session-bar-and-the-status-bar), [metrics](claude-code.md#3-mcp-tools), [the learning loop](brain.md#8-the-learning-loop) |
 
@@ -100,7 +100,7 @@ One session can hand narrow tasks to two kinds of helper.
 | Sub-agent | A helper a session starts, with a context of its own and a type from the kit's `agents/` | A tab you can read ([ADR 0109](adr/0109-a-sub-agent-is-a-session-tab.md)) |
 | Another session | A peer with its own topic | Sessions prompt each other ([ADR 0041](adr/0041-a-session-can-prompt-another.md)) |
 
-The kit says how helpers are briefed. See [Agents and gates](kit.md#agents-and-gates).
+The kit says how helpers are briefed. See [Agents and gates](kit.md#8-agents-and-gates).
 
 ## 7. Gates
 
@@ -108,7 +108,7 @@ An agent acts through tools, and a tool can delete a file or send a message. A g
 can be stopped. The kit and comando stack several: permission rules, guard hooks, the approval card you answer,
 and acceptance checks on finished work. comando also keeps an audit log of what passed.
 
-Read [Agents and gates](kit.md#agents-and-gates) for the table of gates and who owns each.
+Read [Agents and gates](kit.md#8-agents-and-gates) for the table of gates and who owns each.
 
 > **Learn: human in the loop.** An automatic system is fast, and it can be wrong at full speed. One fix is to put
 > a person at the few steps that cannot be undone. The machine does the routine work and stops to ask before the
