@@ -56,7 +56,7 @@
 </g>
 <g font-size="13" fill="#E8E8E8" font-family="Menlo, Consolas, monospace">
 <text x="554" y="470">cdb-notes</text>
-<text x="554" y="512">cdb-metrics</text>
+<text x="554" y="512">cdb-scratch</text>
 </g>
 <g font-size="13" fill="#9AA0A6">
 <text x="690" y="470">runs one statement at a time</text>

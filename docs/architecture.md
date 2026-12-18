@@ -1,6 +1,6 @@
 # Architecture
 
-![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server and an in-process cdb; each running session is a claude -p process; beside them run the machine's cdb server, and your own database servers](images/arch-processes.svg)
+![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server, and a cdb in this JVM only for a connection whose host is cdb; each running session is a claude -p process; beside them run the machine's cdb server, and your own database servers](images/arch-processes.svg)
 
 ## In one paragraph
 
@@ -19,9 +19,9 @@ Look at the picture above. It holds four kinds of process.
 
 | Thing | What it is | How comando talks to it |
 |---|---|---|
-| comando | one JVM: the window, the state, the adapters, an MCP server, an in-process database | — |
+| comando | one JVM: the window, the state, the adapters, an MCP server; a connection whose host is `cdb` opens a cdb inside it ([db](modules/db.md#5-cdb-without-a-network)) | — |
 | A session | one `claude -p` process per running Claude session (Claude Code without its own screen), or one `codex app-server` process per Codex session | two pipes, and HTTP back to comando |
-| The machine's cdb | comando's own database as a server; one per machine, it outlives comando | the PG wire protocol, on `127.0.0.1` |
+| The machine's cdb | comando's own database as a server process of its own; one per machine, it outlives comando, and holds the metrics and the **local cdb** connection's tables | the PG wire protocol, on `127.0.0.1` |
 | Your databases | PostgreSQL or QuestDB servers you connect to | the PG wire protocol (JDBC) |
 
 Nothing here listens on the network: every server comando starts binds `127.0.0.1`.
@@ -333,7 +333,7 @@ for how to choose the root and kit.
 
 ## 9. Data on disk
 
-![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the local cdb and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
+![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
 
 Everything an instance keeps is under one folder, the *data root*: `-Dcomando.home`, else `COMANDO_HOME`, else
 `~/.comando`.
@@ -348,7 +348,7 @@ Everything an instance keeps is under one folder, the *data root*: `-Dcomando.ho
 | `logs/` | `comando-<n>.log`, and the intent log when recording |
 | `audit/` | every MCP tool call and approval decision, one file per day |
 | `cache/` | drawn diagrams and pictures; safe to delete |
-| `cdb/` | the local cdb data |
+| `cdb/` | the data of connections whose host is `cdb`, opened inside comando; the **local cdb** connection's data is the machine's cdb's, in `~/.comando-cdb/` |
 | `instance.json`, `comando.lock`, `agents.json` | the local instance identity, lock and grants |
 
 Two things live outside it.

@@ -5,7 +5,7 @@
 **In one paragraph.** `db` is the adapter that runs your SQL, for the database feature comando adds on top of its
 agent harness; [Databases](../databases.md) shows it from your side. It opens connections, runs statements, cancels them,
 reads schemas, and keeps the answers in memory in a compact form. It talks to servers such as QuestDB and
-PostgreSQL through JDBC, and to comando's own database, [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), inside the same process. Every call returns
+PostgreSQL through JDBC, the machine's cdb included, and to a [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) inside the same process only for a connection whose host is `cdb`. Every call returns
 at once; the answer arrives later as an intent. This page is for anyone who wants to know what happens between
 pressing Run and seeing rows.
 
@@ -136,7 +136,7 @@ raises `rowCount`. Readers ask for `rowCount` and never look past it.
 
 ## 5. cdb, without a network
 
-`CdbAdapter` gives the same service for [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md), which runs inside comando. There is no socket and no driver.
+`CdbAdapter` gives the same service for a connection whose host is `cdb` or `cdb:<folder>`: it opens [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) inside comando, with no socket and no driver. This is opt-in. The machine's cdb is a server process of its own, and the **local cdb** connection, like any other host, reaches it over the PG wire through `DbAdapter`.
 Each connection name gets a strand, `cdb-<name>`, which calls the engine directly.
 
 | Topic | How `CdbAdapter` does it |

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the local cdb and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations</title>
+  <title>comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
   </defs>
@@ -21,7 +21,7 @@
   <g font-size="13" letter-spacing="2.5">
     <text x="76" y="178" fill="#E7C55A">WHAT YOU MADE</text>
     <text x="366" y="178" fill="#6FAEE8">WHAT A RUN LEAVES</text>
-    <text x="76" y="350" fill="#6FAEE8">THE LOCAL DATABASE</text>
+    <text x="76" y="350" fill="#6FAEE8">CDB CONNECTIONS</text>
     <text x="366" y="350" fill="#AEB6C1">WHO THIS INSTANCE IS</text>
   </g>
   <g font-family="Menlo, Consolas, monospace" font-size="13" fill="#E8E8E8">
@@ -45,7 +45,7 @@
     <text x="420" y="244">tool calls and approvals</text>
     <text x="420" y="264">drawn pictures</text>
     <text x="366" y="292">safe to lose between runs</text>
-    <text x="140" y="376">the local cdb's tables</text>
+    <text x="140" y="376">host cdb connections' tables</text>
     <text x="366" y="464">name, lock and grants</text>
   </g>
 
