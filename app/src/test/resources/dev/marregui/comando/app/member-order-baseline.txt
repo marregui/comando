@@ -163,7 +163,6 @@ db/src/test/java/dev/marregui/comando/db/CdbAdapterIntegrationTest.java
 db/src/test/java/dev/marregui/comando/db/CdbAdapterTest.java
 db/src/test/java/dev/marregui/comando/db/CdbRoutingTest.java
 db/src/test/java/dev/marregui/comando/db/DbAdapterPostgresTest.java
-db/src/test/java/dev/marregui/comando/db/EmbeddedQuestDb.java
 db/src/test/java/dev/marregui/comando/db/LaneTest.java
 mcp/src/main/java/dev/marregui/comando/mcp/ActionTools.java
 mcp/src/main/java/dev/marregui/comando/mcp/McpServer.java

@@ -274,7 +274,7 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 | 9. Nullability annotations | None; from `org.jetbrains:annotations`, declared `compileOnly`, only `@TestOnly` is used (G-13.5) |
 | 10. Licence header | None; G-10.8's header clause is not checked |
 | 11. Logging | `System.Logger` (G-6.5), JUL behind it; no hot-path logger |
-| 12. Test framework | JUnit Jupiter 6.1.3, AssertJ, Awaitility. Lifecycle: `@BeforeEach`/`@AfterEach`; `@BeforeAll`/`@AfterAll` for a fixture shared by a class (the embedded QuestDB, a Postgres container), closed in `@AfterAll`; `@TempDir` for scratch folders; `@ExtendWith(OnEdt.class)` runs a test on the EDT; `@ParameterizedTest` for tables of cases |
+| 12. Test framework | JUnit Jupiter 6.1.3, AssertJ, Awaitility. Lifecycle: `@BeforeEach`/`@AfterEach`; `@BeforeAll`/`@AfterAll` for a fixture shared by a class (the embedded cdb, a Postgres container), closed in `@AfterAll`; `@TempDir` for scratch folders; `@ExtendWith(OnEdt.class)` runs a test on the EDT; `@ParameterizedTest` for tables of cases |
 | 13. Entry points, configuration, latency budgets | The `core.port` interfaces; configuration as records, no interface; budgets: the EDT and one intent 200 ms ([Architecture](architecture.md) §6); a frame of the transcript, the plot and the grid p99 16 ms ([§6](#6-quality)) |
 | 14. Line limit | 120 characters (the default) |
 
@@ -311,7 +311,7 @@ tool commit that added `final` and ordered the imports.
 
 | What is tested | Against |
 |---|---|
-| the database adapters | an embedded QuestDB, and PostgreSQL through Testcontainers when Docker is there |
+| the database adapters | an embedded cdb on the Postgres wire, and PostgreSQL through Testcontainers when Docker is there |
 | the Claude adapter | fake CLI scripts and recorded streams |
 | the MCP server | real requests over HTTP |
 | the reducer and the loop | the recording fakes of [testkit](modules/testkit.md) |

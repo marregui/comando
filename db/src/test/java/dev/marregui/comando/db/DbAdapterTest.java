@@ -32,7 +32,7 @@ import dev.marregui.comando.testkit.RecordingSink;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/// [DbAdapter] runs SQL against an embedded QuestDB over the Postgres wire protocol, one lane per connection.
+/// [DbAdapter] runs SQL against an embedded cdb over the Postgres wire protocol, one lane per connection.
 /// - A query's rows are stored by column with their kinds and nulls, capped at the row limit.
 /// - DDL reports no rows; errors carry the server's message; a block of several statements says only the first result
 ///   shows.
@@ -45,10 +45,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DbAdapterTest {
 
     private static final Duration WAIT = Duration.ofSeconds(30);
+    /**
+     * How long the proxy holds a cancel: well past the 500 ms bound a cancel call must return in, and under pgjdbc's
+     * cancel signal timeout (10 s), after which the driver would give the cancel up.
+     */
+    private static final Duration CANCEL_HOLD = Duration.ofMillis(1_500);
 
     @TempDir
     static Path root;
-    private static EmbeddedQuestDb questDb;
+    private static EmbeddedCdb cdb;
     private static ConnectionSpec spec;
 
     private final RecordingSink sink = new RecordingSink();
@@ -56,14 +61,14 @@ class DbAdapterTest {
     private DbAdapter db;
 
     @BeforeAll
-    static void startQuestDb() throws Exception {
-        questDb = new EmbeddedQuestDb(root);
-        spec = new ConnectionSpec("local", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "quest", false);
+    static void startCdb() throws Exception {
+        cdb = new EmbeddedCdb(root);
+        spec = local("local", cdb.pgPort());
     }
 
     @AfterAll
-    static void stopQuestDb() {
-        questDb.close();
+    static void stopCdb() {
+        cdb.close();
     }
 
     @BeforeEach
@@ -132,7 +137,7 @@ class DbAdapterTest {
     @Test
     void runsAQueryAndStoresRowsByColumn() {
         db.execute(1L, spec, "SELECT x, x * 1.5 d, x % 2 = 0 even, cast(x AS STRING) s, "
-                + "timestamp_sequence(to_timestamp('2024-01-01T00:00:00', 'yyyy-MM-ddTHH:mm:ss'), 1000000) ts "
+                + "timestamp_sequence(cast('2024-01-01T00:00:00.000000Z' AS TIMESTAMP), 1000000) ts "
                 + "FROM long_sequence(3)");
 
         final Intent.SqlCompleted done = sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
@@ -202,33 +207,39 @@ class DbAdapterTest {
     }
 
     /// Cancel returns to its caller, the reducer thread, at once: in under 500 ms, or in under half of what the cancel
-    /// took to land, so a runner slowed by load stretches the bound with the work. The long query is cancelled within
-    /// 10 s, and the connection then runs the next statement.
+    /// took to land, so a runner slowed by load stretches the bound with the work. The cancel goes through a proxy that
+    /// holds it 1.5 s, as a remote server's takes time, so a cancel made on the caller's thread would fail the bound.
+    /// The long query is cancelled within 10 s, and the connection then runs the next statement.
     @Test
-    void cancelOfALongQueryReturnsQuickly() {
-        db.execute(6L, spec, "SELECT sum(x) FROM long_sequence(100_000_000_000)");
-        sink.await(Intent.SqlStarted.class, s -> s.requestId() == 6L, WAIT);
-        sleep(300);
-        final long start = System.nanoTime();
-        db.cancel(6L);
-        final long callMillis = (System.nanoTime() - start) / 1_000_000L;
-        sink.await(Intent.SqlCancelled.class, c -> c.requestId() == 6L, Duration.ofSeconds(15));
-        final long tookMillis = (System.nanoTime() - start) / 1_000_000L;
-        // a cancel made on the caller's thread waits for QuestDB's answer, about 1 000 ms, as long as the cancel takes
-        // to land; handed off it returns at once, though a loaded CI runner, its cores busy with the query, took 125 ms
-        assertThat(callMillis).as("cancel() must not block its caller, the reducer thread; took %d ms of %d", callMillis, tookMillis)
-                .isLessThan(Math.max(500L, tookMillis / 2));
-        assertThat(tookMillis).as("cancel took %d ms", tookMillis).isLessThan(10_000L);
+    void cancelOfALongQueryReturnsQuickly() throws Exception {
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(cdb.pgPort(), CANCEL_HOLD)) {
+            final ConnectionSpec slow = local("slow", proxy.port());
+            db.execute(6L, slow, "SELECT sum(x) FROM long_sequence(100000000000)");
+            sink.await(Intent.SqlStarted.class, s -> s.requestId() == 6L, WAIT);
+            sleep(300);
+            final long start = System.nanoTime();
+            db.cancel(6L);
+            final long callMillis = (System.nanoTime() - start) / 1_000_000L;
+            sink.await(Intent.SqlCancelled.class, c -> c.requestId() == 6L, Duration.ofSeconds(15));
+            final long tookMillis = (System.nanoTime() - start) / 1_000_000L;
+            assertThat(proxy.cancels()).as("the cancel went through the proxy").isEqualTo(1);
+            assertThat(tookMillis).as("the cancel was held").isGreaterThanOrEqualTo(CANCEL_HOLD.toMillis());
+            // a cancel made on the caller's thread waits as long as the cancel takes to land, the proxy's hold; handed
+            // off it returns at once, though a loaded CI runner, its cores busy with the query, took 125 ms
+            assertThat(callMillis).as("cancel() must not block its caller, the reducer thread; took %d ms of %d",
+                    callMillis, tookMillis).isLessThan(Math.max(500L, tookMillis / 2));
+            assertThat(tookMillis).as("cancel took %d ms", tookMillis).isLessThan(10_000L);
 
-        // the lane keeps working afterwards
-        db.execute(7L, spec, "SELECT 1");
-        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 7L, WAIT);
+            // the lane keeps working afterwards
+            db.execute(7L, slow, "SELECT 1");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 7L, WAIT);
+        }
     }
 
     /// A run queued behind a running one and cancelled before it starts reports cancelled and never starts.
     @Test
     void aQueuedRunCancelledBeforeItStartsNeverRuns() {
-        db.execute(8L, spec, "SELECT sum(x) FROM long_sequence(100_000_000_000)");
+        db.execute(8L, spec, "SELECT sum(x) FROM long_sequence(100000000000)");
         sink.await(Intent.SqlStarted.class, s -> s.requestId() == 8L, WAIT);
         db.execute(9L, spec, "SELECT 1");
         db.cancel(9L);
@@ -243,8 +254,8 @@ class DbAdapterTest {
     void aStatementQueuedWhenComandoQuitsDoesNotRun() throws Exception {
         // the lane is held by a connect to a server that accepts and never answers; behind it, a write to the real one
         try (final ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-            final ConnectionSpec stuck = new ConnectionSpec("probe", "127.0.0.1", silent.getLocalPort(), "qdb", "admin", "quest", false);
-            final ConnectionSpec real = new ConnectionSpec("probe", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "quest", false);
+            final ConnectionSpec stuck = local("probe", silent.getLocalPort());
+            final ConnectionSpec real = local("probe", cdb.pgPort());
             db.execute(10L, stuck, "SELECT 1");
             final CompletableFuture<QueryPort.Rows> queued = db.query(real, "CREATE TABLE closing_probe (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1);
             db.close();
@@ -266,15 +277,16 @@ class DbAdapterTest {
     @Test
     void theCredentialsFillThePasswordAtConnect() {
         final ConnectionSpec blank =
-                new ConnectionSpec("blank", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "", false);
+                new ConnectionSpec("blank", "127.0.0.1", cdb.pgPort(), "cdb", "admin", "", false);
         db.test(blank);
         assertThat(sink.await(Intent.ConnectionTested.class, t -> t.name().equals("blank"), WAIT).ok())
                 .as("the server refuses an empty password").isFalse();
 
         final ConnectionSpec filled =
-                new ConnectionSpec("filled", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "", false);
+                new ConnectionSpec("filled", "127.0.0.1", cdb.pgPort(), "cdb", "admin", "", false);
         final DbAdapter withCredentials = new DbAdapter(sink, results, new SchemaRegistry(),
-                new DbSettings(0, 1_000, 500, 60, 1_000L), s -> s.password().isEmpty() ? s.withPassword("quest") : s);
+                new DbSettings(0, 1_000, 500, 60, 1_000L),
+                s -> s.password().isEmpty() ? s.withPassword(cdb.password()) : s);
         try {
             withCredentials.test(filled);
             assertThat(sink.await(Intent.ConnectionTested.class, t -> t.name().equals("filled"), WAIT).ok()).isTrue();
@@ -288,7 +300,7 @@ class DbAdapterTest {
     /// A run on an unreachable connection reports the connection failed and the run failed.
     @Test
     void connectFailureIsReported() {
-        final ConnectionSpec nowhere = new ConnectionSpec("nowhere", "127.0.0.1", 1, "qdb", "admin", "quest", false);
+        final ConnectionSpec nowhere = local("nowhere", 1);
         db.execute(10L, nowhere, "SELECT 1");
         sink.await(Intent.ConnectionFailed.class, f -> f.name().equals("nowhere"), WAIT);
         sink.await(Intent.SqlFailed.class, f -> f.requestId() == 10L, WAIT);
@@ -321,7 +333,7 @@ class DbAdapterTest {
         final Intent.ShowView view = sink.await(Intent.ShowView.class, WAIT);
         final Schema.Table probe = schemas.of("local").tables().stream().filter(t -> t.name().equals("schema_probe")).findFirst().orElseThrow();
         assertThat(probe.columns()).extracting(Schema.Column::name).containsExactly("ts", "Mixed Case", "v");
-        // QuestDB's own type names, not the PostgreSQL names its information schema maps them to
+        // the catalogue's own type names, not the PostgreSQL names its information schema maps them to
         assertThat(probe.columns()).extracting(Schema.Column::type).containsExactly("TIMESTAMP", "SYMBOL", "DOUBLE");
         final ViewSpec.TreeNode table = ((ViewSpec.Tree) view.spec()).root().children().stream()
                 .filter(n -> n.label().equals("schema_probe")).findFirst().orElseThrow();
@@ -329,10 +341,10 @@ class DbAdapterTest {
         assertThat(table.children().get(1).link()).isEqualTo("comando-insert:\"Mixed Case\"");
     }
 
-    /// Past the table limit the schema comes from the information schema, which names the columns but reports no
-    /// `SYMBOL` type.
+    /// Past the table limit the schema comes from the information schema, which names the columns with PostgreSQL's
+    /// type names.
     @Test
-    void aQuestDbWithMoreTablesThanTheLimitReadsTheInformationSchemaInstead() throws Exception {
+    void aDatabaseWithMoreTablesThanTheLimitReadsTheInformationSchemaInstead() throws Exception {
         final SchemaRegistry schemas = new SchemaRegistry();
         db.close();
         db = new DbAdapter(sink, results, schemas, new DbSettings(0, 1_000, 500, 60, 1_000L), 0);
@@ -343,7 +355,8 @@ class DbAdapterTest {
         final Schema.Table probe = schemas.of("local").tables().stream().filter(t -> t.name().equals("wide_probe")).findFirst().orElseThrow();
         assertThat(probe.columns()).extracting(Schema.Column::name).containsExactly("ts", "s");
         // the information schema's PostgreSQL names: one query, not one per table
-        assertThat(probe.columns()).extracting(Schema.Column::type).doesNotContain("SYMBOL");
+        assertThat(probe.columns()).extracting(Schema.Column::type)
+                .containsExactly("timestamp without time zone", "character varying");
     }
 
     /// Testing a reachable connection reports it ok.
@@ -366,7 +379,8 @@ class DbAdapterTest {
     /// The embedded server has no TLS: a connection that requires it fails both when opened and when tested.
     @Test
     void testAndOpenAgreeOnTheConnectionsTlsMode() {
-        final ConnectionSpec tls = new ConnectionSpec("tls", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "quest", false, "require");
+        final ConnectionSpec tls =
+                new ConnectionSpec("tls", "127.0.0.1", cdb.pgPort(), "cdb", "admin", cdb.password(), false, "require");
         db.open(tls);
         final Intent.ConnectionFailed failed = sink.await(Intent.ConnectionFailed.class, f -> f.name().equals("tls"), WAIT);
 
@@ -379,7 +393,7 @@ class DbAdapterTest {
     /// working connection that answers a query.
     @Test
     void closingAConnectionStopsItsLaneAndTheNameOpensAgain() throws Exception {
-        final ConnectionSpec released = new ConnectionSpec("released", "127.0.0.1", questDb.pgPort(), "qdb", "admin", "quest", false);
+        final ConnectionSpec released = local("released", cdb.pgPort());
         db.open(released);
         sink.await(Intent.ConnectionOpened.class, o -> o.name().equals("released"), WAIT);
         final Thread lane = laneThread("released").orElseThrow();
@@ -414,7 +428,7 @@ class DbAdapterTest {
     /// later close still reports it closed.
     @Test
     void aConnectionThatFailsToOpenKeepsNoLaneAndStillReportsItsClose() throws Exception {
-        final ConnectionSpec nowhere = new ConnectionSpec("unreachable", "127.0.0.1", 1, "qdb", "admin", "quest", false);
+        final ConnectionSpec nowhere = local("unreachable", 1);
         db.open(nowhere);
         sink.await(Intent.ConnectionFailed.class, f -> f.name().equals("unreachable"), WAIT);
         final Optional<Thread> lane = laneThread("unreachable");
@@ -425,6 +439,11 @@ class DbAdapterTest {
 
         db.close("unreachable");
         sink.await(Intent.ConnectionClosed.class, c -> c.name().equals("unreachable"), WAIT);
+    }
+
+    /** A connection to {@code port} on this machine, with the embedded server's secret as its password. */
+    private static ConnectionSpec local(final String name, final int port) {
+        return new ConnectionSpec(name, "127.0.0.1", port, "cdb", "admin", cdb.password(), false);
     }
 
     private static Optional<Thread> laneThread(final String connection) {

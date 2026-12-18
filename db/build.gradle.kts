@@ -7,7 +7,6 @@ dependencies {
     testImplementation(project(":testkit"))
     testImplementation(libs.archunit)
     testImplementation(libs.awaitility)
-    testImplementation(libs.questdb)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit)
     testRuntimeOnly(libs.slf4j.jdk14)
