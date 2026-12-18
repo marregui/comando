@@ -93,11 +93,16 @@ final class Git implements AutoCloseable {
         }
     }
 
-    /** The repository at {@code root} as {@code git status} reads it; a failure is a status that says why. */
+    /**
+     * The repository at {@code root} as {@code git status} reads it; a failure is a status that says why. A folder git
+     * does not track is one change, not a change per file in it: 10,672 untracked files gave 1.2 MB of output per
+     * read, against 5 KB this way, for the same 0.36 s of git's own time (2026-12-18).
+     */
     Read status(final Path root) {
         Run r;
         try {
-            r = run(root, List.of("status", "--porcelain=v2", "-z", "--branch", "--ignored=matching", "--untracked-files=all"));
+            r = run(root, List.of("status", "--porcelain=v2", "-z", "--branch", "--ignored=matching",
+                    "--untracked-files=normal"));
         } catch (final IOException e) {
             return new Read(RepoStatus.failed(root.toString(), e.getMessage() == null ? "git cannot be run" : e.getMessage()), Set.of());
         }
@@ -111,7 +116,8 @@ final class Git implements AutoCloseable {
 
     /**
      * {@code git status --porcelain=v2 -z --branch --ignored=matching} output as a status: the changes ordered by
-     * path and cut at {@link RepoStatus#MAX_CHANGES}, and the ignored entries as absolute paths. {@code cut} says the
+     * path and cut at {@link RepoStatus#MAX_CHANGES}, and the ignored entries as absolute paths. An untracked folder
+     * is one {@link RepoStatus.Kind#UNTRACKED} change whose path keeps git's trailing {@code /}. {@code cut} says the
      * output itself was cut, so the changes are not all there.
      */
     static Read parse(final Path root, final byte[] out, final boolean cut) {
@@ -237,7 +243,9 @@ final class Git implements AutoCloseable {
                     // git stores a link as the path it points to, and so it is compared
                     after = Files.readSymbolicLink(file).toString().getBytes(StandardCharsets.UTF_8);
                 } else if (Files.isDirectory(file)) {
-                    return ChangeTexts.noted(rootName, change, "a folder, such as a submodule: not compared");
+                    return ChangeTexts.noted(rootName, change, change.kind() == RepoStatus.Kind.UNTRACKED
+                            ? "a folder git does not track: not compared"
+                            : "a folder, such as a submodule: not compared");
                 } else if (Files.size(file) > MAX_FILE_BYTES) {
                     return ChangeTexts.noted(rootName, change, "larger than " + MAX_FILE_BYTES / (1024 * 1024) + " MB: not compared");
                 } else {

@@ -20,7 +20,7 @@ class TabCardTest {
     /// panel's card shown next in the same card has its "Summary" and its button to read it again back.
     @Test
     void anExplanationIsItsTitleWhatItIsAndTheTextWithTheCloseButtonAlone() throws Exception {
-        final TabCard card = new TabCard();
+        final TabCard card = built();
         final JLabel anchor = anchored();
         SwingUtilities.invokeAndWait(() -> card.explain("name", anchor, new Rectangle(0, 0, 40, 16), "Name", "A session is one line of work."));
         assertThat(card.shown()).isEqualTo("name");
@@ -42,7 +42,7 @@ class TabCardTest {
     /// card or came back.
     @Test
     void leftWithoutReachingItTheCardClosesAfterTheGrace() throws Exception {
-        final TabCard card = new TabCard();
+        final TabCard card = built();
         final JLabel anchor = anchored();
         final Rectangle at = new Rectangle(0, 0, 40, 16);
         SwingUtilities.invokeAndWait(() -> {
@@ -78,6 +78,14 @@ class TabCardTest {
         final String[] out = new String[1];
         SwingUtilities.invokeAndWait(() -> out[0] = card.shown());
         return out[0];
+    }
+
+    /// A card built on the event thread, as Swing requires: built on the test's thread, its parts raced the event
+    /// thread's first layout of them and read a maximum size half set.
+    private static TabCard built() throws Exception {
+        final TabCard[] c = new TabCard[1];
+        SwingUtilities.invokeAndWait(() -> c[0] = new TabCard());
+        return c[0];
     }
 
     /// A label in a root pane, laid out, for a card to hang under.

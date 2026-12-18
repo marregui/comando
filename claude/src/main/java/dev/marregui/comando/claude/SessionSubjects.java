@@ -1,6 +1,7 @@
 package dev.marregui.comando.claude;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -115,6 +116,9 @@ final class SessionSubjects {
     /** {@code folder} as written and as it really lies: a link's target is what a session's paths name. */
     private static List<Path> forms(final Path folder) {
         final Path written = folder.toAbsolutePath().normalize();
+        if (!Files.exists(written)) {
+            return List.of(written); // read on every pass: an absent folder must not cost a thrown exception
+        }
         try {
             return List.of(written, written.toRealPath());
         } catch (final IOException _) {

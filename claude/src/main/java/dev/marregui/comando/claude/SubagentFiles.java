@@ -172,6 +172,9 @@ final class SubagentFiles {
 
     /** The size of {@code file}; 0 when it does not exist yet. */
     static long size(final Path file) {
+        if (!Files.exists(file)) {
+            return 0L; // read every tail period: a file not written yet must not cost a thrown exception
+        }
         try {
             return Files.size(file);
         } catch (final IOException _) {

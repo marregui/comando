@@ -489,12 +489,26 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
 
     // ---- git repositories
 
-    /** A status read, and when it was read. */
-    private record RepoRead(Git.Read read, long at) {
+    /** A status read, when it ended and how long it took, both from {@link System#nanoTime()}. */
+    private record RepoRead(Git.Read read, long endedNanos, long tookNanos) {
+
+        /**
+         * Whether this read still serves at {@code nowNanos} instead of running git again: for {@code freshMillis}, and
+         * for {@link #BACKOFF} times as long as it took.
+         */
+        boolean serves(final long nowNanos, final long freshMillis) {
+            return nowNanos - endedNanos < Math.max(TimeUnit.MILLISECONDS.toNanos(freshMillis), BACKOFF * tookNanos);
+        }
     }
 
     /** A status read this recently serves a folder read instead of running git again. */
     static final long REPO_FRESH_MILLIS = 30_000;
+    /**
+     * A repository's status is not read again by the poll before this many times as long as its last read took, so a
+     * slow repository holds at most about a tenth of the poll thread: 90,493 untracked files made one read take
+     * 3.2 s against a poll every 5 s (a 40-minute soak of comando, 2026-12-18).
+     */
+    static final long BACKOFF = 10;
 
     /**
      * The latest read of each repository by its root. Written under {@link #repoReading}; read under it, and without
@@ -531,7 +545,8 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     /**
      * Reads the repositories of every configured folder and sends them when any changed since the last send, or always
      * when {@code force}. Those of the watched folders, and every one while the Changes view is open, are read now; the
-     * others when {@code all}, or when never read, else they keep their last read.
+     * others when {@code all}, or when never read, else they keep their last read. Unless {@code force}, a repository
+     * also keeps its last read for {@link #BACKOFF} times as long as that read took.
      */
     private void readRepos(final boolean force, final boolean all) {
         repoReading.lock();
@@ -558,8 +573,8 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             final List<RepoStatus> statuses = new ArrayList<>(roots.size());
             for (final Path r : roots) {
                 RepoRead read = repoReads.get(r);
-                if (read == null || all || hot.contains(r)) {
-                    read = new RepoRead(git.status(r), System.currentTimeMillis());
+                if (read == null || (all || hot.contains(r)) && (force || !read.serves(System.nanoTime(), 0))) {
+                    read = readStatus(r);
                     repoReads.put(r, read);
                 }
                 statuses.add(read.read().status());
@@ -574,10 +589,18 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         }
     }
 
+    /** Reads the status of the repository at {@code root}, timing it. Under {@link #repoReading}. */
+    private RepoRead readStatus(final Path root) {
+        final long start = System.nanoTime();
+        final Git.Read read = git.status(root);
+        final long end = System.nanoTime();
+        return new RepoRead(read, end, end - start);
+    }
+
     /**
      * The entries git ignores in the repositories {@code folder} belongs to, which its tree leaves out: from a read of
-     * the last {@link #REPO_FRESH_MILLIS}, else from one made now. A folder git ignores as a whole (one inside a build
-     * folder, say) leaves nothing out: the user asked for it.
+     * the last {@link #REPO_FRESH_MILLIS}, or of {@link #BACKOFF} times as long as it took, else from one made now. A
+     * folder git ignores as a whole (one inside a build folder, say) leaves nothing out: the user asked for it.
      */
     private Predicate<Path> ignoredIn(final FolderRoot folder) {
         final Path top = Path.of(folder.path()).toAbsolutePath().normalize();
@@ -590,11 +613,11 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         try {
             for (final Path r : roots) {
                 RepoRead read = repoReads.get(r);
-                if (read == null || System.currentTimeMillis() - read.at() > REPO_FRESH_MILLIS) {
+                if (read == null || !read.serves(System.nanoTime(), REPO_FRESH_MILLIS)) {
                     if (closed) {
                         break;
                     }
-                    read = new RepoRead(git.status(r), System.currentTimeMillis());
+                    read = readStatus(r);
                     repoReads.put(r, read);
                 }
                 ignored.addAll(read.read().ignored());
@@ -730,8 +753,9 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             }
             try {
                 final boolean there = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
+                int moved = there ? 1 : 0;
                 switch (c.kind()) {
-                    case UNTRACKED -> toTrash(file);
+                    case UNTRACKED -> moved = trashUntracked(root, c.path());
                     case ADDED, COPIED -> {
                         if (there) {
                             toTrash(file);
@@ -752,7 +776,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
                         git(root, List.of("restore", "--source=HEAD", "--staged", "--worktree", "--", c.path()));
                     }
                 }
-                trashed += there ? 1 : 0;
+                trashed += moved;
                 done++;
                 last = name;
             } catch (final IOException e) {
@@ -781,7 +805,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
                 continue;
             }
             try {
-                toTrash(file);
+                trashUntracked(root, p);
                 if (git.run(root, List.of("cat-file", "-e", "HEAD:" + p)).exit() != 0) {
                     git(root, List.of("rm", "--cached", "-q", "--ignore-unmatch", "--", p));
                 }
@@ -795,6 +819,44 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
                 : "Moved " + (done == 1 ? last : done + " files") + " to the Trash");
         failed.forEach(f -> text.append("; ").append(f));
         return new Intent.Notify(failed.isEmpty() ? Notice.Level.INFO : Notice.Level.WARN, text.toString(), false);
+    }
+
+    /**
+     * What goes to the Trash for {@code relative}: itself, or for a folder git does not track ({@code notes/}, as
+     * the status lists it) the files git lists as untracked inside it, so the ignored files it holds
+     * ({@code .env}, {@code .venv/}) stay where they are. Throws when git cannot list them.
+     */
+    private List<Path> untrackedFiles(final Path root, final String relative) throws IOException {
+        if (!relative.endsWith("/")) {
+            return List.of(root.resolve(relative).normalize());
+        }
+        final Git.Run r = git.run(root, List.of("ls-files", "--others", "--exclude-standard", "-z", "--", relative));
+        if (r.exit() != 0 || r.cut()) {
+            throw new IOException("cannot list the untracked files [folder=" + relative + ", exit=" + r.exit() + ']');
+        }
+        final List<Path> files = new ArrayList<>();
+        for (final String f : new String(r.out(), StandardCharsets.UTF_8).split("\0")) {
+            final Path p = f.isEmpty() ? null : inside(root, f);
+            if (p != null) {
+                files.add(p);
+            }
+        }
+        return files;
+    }
+
+    /**
+     * Moves {@link #untrackedFiles} of {@code relative} to the Trash and answers how many went; throws when there
+     * was none to move (a folder whose untracked files went meanwhile), so no notice says a move happened.
+     */
+    private int trashUntracked(final Path root, final String relative) throws IOException {
+        final List<Path> files = untrackedFiles(root, relative);
+        if (files.isEmpty()) {
+            throw new IOException("nothing untracked is left in it");
+        }
+        for (final Path f : files) {
+            toTrash(f);
+        }
+        return files.size();
     }
 
     /** {@code relative} under {@code root}, or null when it is the root itself or leaves it. */

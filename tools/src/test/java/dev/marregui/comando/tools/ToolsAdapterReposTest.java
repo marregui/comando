@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// [ToolsAdapter] watches folders and git repositories and reads, sends, rolls back and removes changes in them.
 /// - The Changes view's repositories are read at once, every kind of change listed.
+/// - The poll leaves a slow repository alone for ten times as long as its last read took; a forced read does not wait.
 /// - A watched folder in a repository leaves out what git ignores, and brings its repository's status for the colours.
 /// - A watched folder opens before its repository's status is read, and is sent again once git says what it ignores;
 ///   so is a folder read whole, and one closed again before the status ends.
@@ -53,7 +54,7 @@ class ToolsAdapterReposTest {
     }
 
     /// Watching a folder inside a test repository with changes sends one ReposLoaded for the repository's top, listing
-    /// the added, deleted, renamed, untracked-in-a-subfolder and modified files in path order.
+    /// the added, deleted, renamed and modified files and the untracked folder in path order.
     @Test
     void theChangesViewsRepositoriesAreReadAtOnce(@TempDir final Path dir) throws Exception {
         final Path root = GitTest.repo(dir.toRealPath());
@@ -63,7 +64,7 @@ class ToolsAdapterReposTest {
             final RepoStatus s = loaded.repos().getFirst();
             assertThat(s.root()).isEqualTo(root.toString());
             assertThat(s.changes()).extracting(RepoStatus.FileChange::path)
-                    .containsExactly("added.txt", "gone.txt", "new name.txt", "notes/deep/n.md", "src/main/A.java");
+                    .containsExactly("added.txt", "gone.txt", "new name.txt", "notes/", "src/main/A.java");
         }
     }
 
@@ -161,6 +162,47 @@ class ToolsAdapterReposTest {
                 """.formatted(go));
         assertThat(fake.toFile().setExecutable(true)).isTrue();
         return new Git(fake.toString());
+    }
+
+    /// With a git whose status takes 0.5 s and leaves one more untracked file each run, the poll every 20 ms reads the
+    /// repository once, then not again for ten times as long as that read took; a forced read (the Changes view
+    /// watching again) still reads at once, and the poll reads again once the back-off has passed.
+    @Test
+    void aSlowRepositoryIsNotReadAgainByThePollUntilItsBackOffHasPassed(@TempDir final Path dir) throws Exception {
+        final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
+        final Path log = dir.resolve("status.log");
+        final Path fake = dir.resolve("slow-git.sh");
+        Files.writeString(fake, """
+                #!/bin/sh
+                case "$*" in
+                  *status*) echo x >> '%1$s'; n=$(wc -l < '%1$s' | tr -d ' '); touch '%2$s/u'$n; sleep 0.5 ;;
+                esac
+                exec git "$@"
+                """.formatted(log, root));
+        assertThat(fake.toFile().setExecutable(true)).isTrue();
+        final List<FolderRoot> folders = List.of(folder("repo", root));
+        try (final ToolsAdapter tools = adapter(new Git(fake.toString()))) {
+            tools.watchRepos(folders, true);
+            sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u1"), WAIT);
+            final long firstRead = System.nanoTime();
+            tools.pollFolders(Duration.ofMillis(20));
+            // a fixed wait that checks nothing happens: without the back-off the poll runs status about three times
+            Thread.sleep(1_500);
+            assertThat(Files.readAllLines(log)).as("status runs while backing off").hasSize(1);
+
+            tools.watchRepos(folders, true);
+
+            sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u2"), WAIT);
+            assertThat(System.nanoTime() - firstRead).as("the forced read came inside the back-off")
+                    .isLessThan(Duration.ofSeconds(5).toNanos());
+            sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u3"), WAIT);
+        }
+    }
+
+    /** The paths of the untracked changes of the one repository sent. */
+    private static List<String> untracked(final Intent.ReposLoaded loaded) {
+        return loaded.repos().stream().flatMap(r -> r.changes().stream())
+                .filter(c -> c.kind() == RepoStatus.Kind.UNTRACKED).map(RepoStatus.FileChange::path).toList();
     }
 
     private ToolsAdapter adapter(final Git git) {
@@ -275,6 +317,32 @@ class ToolsAdapterReposTest {
         assertThat(Files.readString(root.resolve("old.txt"))).isEqualTo("same\n");
         assertThat(moved).extracting(p -> root.relativize(p).toString())
                 .containsExactlyInAnyOrder("added.txt", "new name.txt", "notes/deep/n.md", "src/main/A.java");
+    }
+
+    /// Rolling back a folder git does not track moves the files it lists as untracked to the Trash and leaves the
+    /// ignored ones inside it (`.env`) where they are.
+    @Test
+    void rollingBackAnUntrackedFolderKeepsItsIgnoredFiles(@TempDir final Path dir) throws Exception {
+        final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
+        Files.createDirectories(root.resolve("tmp"));
+        Files.writeString(root.resolve("tmp/.env"), "SECRET=1\n");
+        Files.writeString(root.resolve("tmp/plan.md"), "# plan\n");
+        Files.createDirectories(root.resolve(".git/info"));
+        Files.writeString(root.resolve(".git/info/exclude"), ".env\n");
+        final List<Path> moved = new CopyOnWriteArrayList<>();
+        try (final ToolsAdapter tools = adapter(binIn(dir.resolve("bin"), moved))) {
+            tools.rollBack(root.toString(), List.of(new RepoStatus.FileChange("tmp/", "", RepoStatus.Kind.UNTRACKED)));
+            sink.await(Intent.Notify.class, WAIT);
+        }
+        assertThat(moved).extracting(p -> root.relativize(p).toString()).containsExactly("tmp/plan.md");
+        assertThat(root.resolve("tmp/.env")).as("ignored: never listed, never trashed").exists();
+        sink.clear();
+        try (final ToolsAdapter tools = adapter(binIn(dir.resolve("bin"), moved))) {
+            tools.rollBack(root.toString(), List.of(new RepoStatus.FileChange("tmp/", "", RepoStatus.Kind.UNTRACKED)));
+            final Intent.Notify n = sink.await(Intent.Notify.class, WAIT);
+            assertThat(n.text()).as("only the ignored file is left: nothing moved, and the notice says so")
+                    .isEqualTo("Nothing rolled back; tmp: nothing untracked is left in it");
+        }
     }
 
     /// On a desktop without a Trash the roll back is refused per file with a notice, and the modified file keeps its

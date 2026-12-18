@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -213,7 +214,8 @@ final class AgentStrip extends JPanel {
         timer.want(isVisible() && !chips.isEmpty());
     }
 
-    private void tick() {
+    /** The timer's step: the spinner advances and only the spinning icons repaint; the elapsed times once a second. */
+    void tick() {
         if (chips.isEmpty()) {
             return;
         }
@@ -221,7 +223,7 @@ final class AgentStrip extends JPanel {
             spinner.advance();
             for (final Chip c : chips) {
                 if (c.getIcon() == spinner) {
-                    c.repaint();
+                    c.repaintIcon();
                 }
             }
         }
@@ -255,6 +257,18 @@ final class AgentStrip extends JPanel {
             setIconTextGap(Theme.SPACE_XS);
             setBorder(BorderFactory.createEmptyBorder(2, Theme.SPACE_S, 2, Theme.SPACE_S));
             setOpaque(false);
+        }
+
+        /** Repaints only where the icon is: its text and fill stay as painted. */
+        void repaintIcon() {
+            final Insets in = getInsets();
+            final Rectangle view = new Rectangle(in.left, in.top, getWidth() - in.left - in.right,
+                    getHeight() - in.top - in.bottom);
+            final Rectangle iconAt = new Rectangle();
+            SwingUtilities.layoutCompoundLabel(this, getFontMetrics(getFont()), getText(), getIcon(),
+                    getVerticalAlignment(), getHorizontalAlignment(), getVerticalTextPosition(),
+                    getHorizontalTextPosition(), view, iconAt, new Rectangle(), getIconTextGap());
+            repaint(iconAt);
         }
 
         void relabel(final long now) {

@@ -208,7 +208,6 @@ ui/src/main/java/dev/marregui/comando/ui/kit/desktop/Platform.java
 ui/src/main/java/dev/marregui/comando/ui/kit/format/KeyText.java
 ui/src/main/java/dev/marregui/comando/ui/kit/format/Labels.java
 ui/src/main/java/dev/marregui/comando/ui/kit/icon/Icons.java
-ui/src/main/java/dev/marregui/comando/ui/kit/icon/SpinnerIcon.java
 ui/src/main/java/dev/marregui/comando/ui/kit/layout/ShrinkingRow.java
 ui/src/main/java/dev/marregui/comando/ui/kit/overlay/Flash.java
 ui/src/main/java/dev/marregui/comando/ui/kit/overlay/Overlay.java

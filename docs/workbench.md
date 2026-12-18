@@ -732,7 +732,7 @@ file as any other does.
 | Mark | Means | Clears when |
 |---|---|---|
 | ↗ | The file differs from `HEAD`. Every folder on the way down to it carries the mark too. | a commit or a roll back |
-| • | A new, untracked file you have not opened. Its folders carry the mark too. | you open the file |
+| • | A new, untracked file you have not opened. Its folders carry the mark too, and so does a folder git does not track, with everything inside it. | you open the file, or it is added |
 
 Hovering a repository's top folder says its branch and what it holds uncommitted, by kind.
 

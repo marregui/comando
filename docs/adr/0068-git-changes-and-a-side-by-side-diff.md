@@ -25,10 +25,10 @@ This record raises record 49's bound.
 
 | Question | Rule | Why |
 |---|---|---|
-| git | the `git` command line, read only: `status --porcelain=v2 -z --branch --ignored=matching --untracked-files=all` and `cat-file -p HEAD:<path>`; `--no-optional-locks`, no prompt, 10 s and 32 MB per run, killed at quit | the user's own git and configuration; never holds up the user's git commands |
+| git | the `git` command line, read only: `status --porcelain=v2 -z --branch --ignored=matching --untracked-files=normal` and `cat-file -p HEAD:<path>`; `--no-optional-locks`, no prompt, 10 s and 32 MB per run, killed at quit | the user's own git and configuration; never holds up the user's git commands |
 | which repositories | the one holding a Files tab folder, else those directly inside it (at most 20); one entry per repository, however many folders share it | per repository, the whole repository, as the author asked |
-| what counts | the working tree and the index together against `HEAD`; untracked files in a group of their own; at most 2 000 changes per repository, the rest counted | against `HEAD`, as IntelliJ's commit view |
-| when read | with the Files tab's poll, every 5 s: the repositories of its open folders, and of every folder while the Changes view is open; the other folders' every 30 s; at once when the folders change or either opens; sent only when something changed | a closed folder's row still says whether its repository has changes; a closed folder costs one `git status` per 30 s |
+| what counts | the working tree and the index together against `HEAD`; untracked files in a group of their own, a folder git does not track as one entry (`notes/`) that marks everything inside it; at most 2 000 changes per repository, the rest counted | against `HEAD`, as IntelliJ's commit view |
+| when read | with the Files tab's poll, every 5 s: the repositories of its open folders, and of every folder while the Changes view is open; the other folders' every 30 s; at once when the folders change or either opens; a repository is not read again before ten times its last read's duration has passed, so a slow one costs at most a tenth of the poll; sent only when something changed | a closed folder's row still says whether its repository has changes; a closed folder costs one `git status` per 30 s |
 | a repository's row | a folder row or subfolder that is a repository's top folder has the git icon, and a flag after its name while the repository has changes; a double click opens the Changes view (bringing it forward when open) and neither opens nor closes the row; with nothing to see, a balloon beside the row says so | the repository's state on its row, and one gesture to its changes |
 | the Files tab | in a repository, git's ignored entries are left out; a folder git ignores as a whole shows all it holds; a changed file's name takes git's colour (changed blue, added green, untracked red), and so does a folder holding a change; the bound is 20 000 entries | the tree of a codebase is whole, and says what changed |
 | the Changes view | a view in the side pane (⌘K opens and closes it; a focused terminal keeps ⌘K, its Clear Buffer, on macOS): a row per repository with its branch and count, then Changes and Not tracked, each by folder, a chain of single folders in one row; new rows come open, the user's closes stay | the commit view's list, read only: comando never stages, commits or reverts |
@@ -52,8 +52,8 @@ intents and effects and are kept on the EDT, as folder trees are, not in `AppSta
 was asked (`ChangeAsk`: opened, followed, read again). Change reads run one at a time in the order asked, so the window
 ends on the file the selection ends on.
 
-A repository whose untracked files are not ignored (an untracked dependency folder) lists them all at each read, up to
-the run's bounds. Unstaged renames show as a deletion and an untracked file, as `git status` reports them.
+A repository whose untracked files are not ignored (an untracked dependency folder) lists the folder as one entry, not
+each file in it: on a repository with 10 672 untracked files the read went from 1 188 540 bytes to 5 060 (2026-12-18). Unstaged renames show as a deletion and an untracked file, as `git status` reports them.
 
 ## 4. Alternatives
 
