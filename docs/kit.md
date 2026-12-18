@@ -5,9 +5,13 @@
 ## In one paragraph
 
 A kit is a folder that tells Claude Code how to work: its instructions, rules, hooks, skills, helper types and
-programs. comando runs every session on that folder. This page says what is in a kit, how comando finds it, and
-what comando does with it. The kit holds behaviour. What sessions remember lives in the [brain](brain.md). The
-map of both is [The kit and the brain](kit-and-brain.md).
+programs. comando runs every session on that folder, so every agent in the window works by the same written
+habits. That is what makes their work predictable: permission rules and guard hooks decide what an agent may do,
+and agent specs end in a check that runs ([Agents and gates](#agents-and-gates)). It also makes it improvable and
+measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#scheduled-jobs) can
+measure how well the sessions recall and follow it ([the learning loop](brain.md#8-the-learning-loop)). This page says what is in a kit, how comando finds it, and what comando does
+with it. The kit holds behaviour. What sessions remember lives in the [brain](brain.md). The map of both is
+[The kit and the brain](kit-and-brain.md).
 
 ## What a kit is
 

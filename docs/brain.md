@@ -2,11 +2,15 @@
 
 ![The brain as a mind map: three stores on the left, recall, reflect and budgets on the right, comando as the host below](images/brain-overview.svg)
 
-**In one paragraph.** A brain is a folder of plain files that holds what your AI sessions know: their memory, their
-checked knowledge and today's work. It exists because a language model forgets everything when a session ends. The
-sessions write the brain as they work, under the rules of a [kit](kit.md). comando finds the brain, hands it to every
-session it starts, shows it in three tabs and backs it up. This page is for anyone who wants an assistant that
-gets better with use, and wants to know how that works.
+## In one paragraph
+
+A brain is a folder of plain files that holds what your AI sessions know: their memory, their checked knowledge and
+today's work. It is what makes work with agents improvable: a language model forgets everything when a session
+ends, and the brain is where the lesson survives, so the next session starts from it. Its learning loop makes the
+improvement measurable: recall is scored, corrections are traced to their cause. The sessions write the brain as
+they work, under the rules of a [kit](kit.md). comando finds the brain, hands it to every session it starts, shows it
+in the **Brain** tab and backs it up. This page is for anyone who wants an assistant that gets better with use, and
+wants to know how that works.
 
 The map at the top is this page: the left branches are sections 1 to 4, the right ones 5 to 7, the host is section 9.
 
@@ -126,7 +130,7 @@ Nothing in it is trusted until it is checked.
 | Part | Role |
 |---|---|
 | topic folders | at the top, one per subject: numbered documents (`NN-<what>.md`) and `work/` for raw material |
-| `INDEX.md` | a view of the kit's cdb task index: each open task's **State**, **Next** and where to resume |
+| `INDEX.md` | the task index: each open task's **State**, **Next** and where to resume; a kit may keep the tasks elsewhere and write this file as a view of them ([section 9](#it-shows-the-brain)) |
 | the collector | trashes a topic no task sits in after 3 quiet days; asks about tasks that stopped moving |
 | a `**Needs you:**` line | a decision that waits on you, written into its task |
 | agents' reports | stamped `generated` when they land, `verified` once a session has checked them |
@@ -247,7 +251,7 @@ one starts from the result.
 | Station | What happens |
 |---|---|
 | 1. Use | the session loads the index, opens memory on cue, reads knowledge-base documents by title |
-| 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls |
+| 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls ([Claude Code §3](claude-code.md#3-mcp-tools)) |
 | 3. Measure | the kit's scheduled jobs score recall, corrections and knowledge-base drift |
 | 4. Report | findings wait as tasks in the scratchpad; decisions wait on you |
 | 5. Reflect | `/reflect` turns findings and the session into memory, knowledge and confirmed kit changes |
@@ -324,11 +328,17 @@ comando watches each session's context. A turn that ends at or above the thresho
 
 Search covers the same folders, with no index to maintain. The open tasks live in the scratchpad's `INDEX.md`
 (**Needs you**, **Moved today**, then one card per task); its SCRATCHPAD row in the Brain tab opens it.
-The tabs only show and open files; [the workbench](workbench.md) describes them.
+The tab only shows and opens files; [the workbench](workbench.md#6-the-kit-and-brain-tabs) describes it.
+
+One file is regenerated when it opens: the task index under `<kit>/BRAIN/SCRATCHPAD`, the newest dated folder's
+`INDEX.md` while dated folders remain, else the one at the top. comando first runs the kit's
+`tools/task-index/task-index snapshot`, with `CLAUDE_CONFIG_DIR` naming the kit, for at most 10 seconds. When the
+kit has no such program, or it fails, the file opens as it is and a notice says why. Every other file, and a brain
+outside the kit, opens as it is.
 
 ### It backs the brain up
 
-**Back up the brain** is in the **Kit** menu, the command palette and the menu of a brain folder's row. It runs
+**Back up the brain** is in the command palette and in the menu of the BRAIN row or a brain folder's row. It runs
 only when you click it, and only when the brain is the top folder of a git repository with a remote.
 
 | Step | What runs |

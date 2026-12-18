@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="510" viewBox="0 0 1000 510" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>Ports and adapters: core declares six ports its effects go to; in the app each port is implemented by an adapter of another module; in a test one fake from testkit, RecordingPorts, implements all six and records each call</title>
+  <title>Ports and adapters: core declares six ports its effects go to; in the app each port is implemented by an adapter of another module, ClaudePort by core's EnginePort, which hands each session's call to the claude module's Claude Code or Codex adapter; in a test one fake from testkit, RecordingPorts, implements all six and records each call</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -28,7 +28,7 @@
   </g>
   <g font-family="Menlo, Consolas, monospace" font-size="14">
     <g fill="#6FAEE8">
-      <text x="56" y="177">DbRouter</text><text x="56" y="227">ClaudeAdapter</text><text x="56" y="277">McpServer</text>
+      <text x="56" y="177">DbRouter</text><text x="56" y="227">EnginePort</text><text x="56" y="277">McpServer</text>
       <text x="56" y="327">ComandoUi</text><text x="56" y="377">Store</text><text x="56" y="427">ToolsAdapter</text>
       <text x="706" y="182">RecordingPorts</text>
     </g>
@@ -38,7 +38,7 @@
     </g>
   </g>
   <g font-size="13" fill="#9AA0A6" text-anchor="end">
-    <text x="294" y="177">module db</text><text x="294" y="227">module claude</text><text x="294" y="277">module mcp</text>
+    <text x="294" y="177">module db</text><text x="294" y="227">to claude's adapters</text><text x="294" y="277">module mcp</text>
     <text x="294" y="327">module ui</text><text x="294" y="377">module app</text><text x="294" y="427">module tools</text>
   </g>
   <g font-size="13" fill="#9AA0A6">
