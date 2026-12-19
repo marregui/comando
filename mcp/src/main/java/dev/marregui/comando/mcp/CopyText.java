@@ -5,8 +5,8 @@ import java.util.List;
 import dev.marregui.comando.core.port.QueryPort;
 
 /**
- * Rows as PostgreSQL COPY text within {@link McpTools#MAX_RESULT_CHARS}: the form every database and result tool
- * answers in.
+ * Rows as PostgreSQL COPY text within {@link McpTools#MAX_RESULT_CHARS}: the form the database tools and
+ * {@code result_read} and {@code result_stats} answer in.
  */
 final class CopyText {
 

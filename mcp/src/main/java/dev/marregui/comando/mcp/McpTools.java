@@ -243,6 +243,7 @@ public final class McpTools {
     }
 
     /** How long a card waited, as its denial says it: whole hours in h, else whole minutes in min, else in ms. */
+    @TestOnly
     static String waited(final Duration d) {
         return ApprovalCards.waited(d);
     }
@@ -281,13 +282,6 @@ public final class McpTools {
     }
 
     /**
-     * The first line of a prompt one session sends another: the receiving session and the user both see who sent it.
-     */
-    static String fromLine(final String session) {
-        return SessionTools.fromLine(session);
-    }
-
-    /**
      * Every panel's held result: its id, panel, connection, SQL, state, rows and columns with their types, as many as
      * fit in {@link #MAX_RESULT_CHARS}; {@code omitted} counts those left out.
      */
@@ -296,21 +290,19 @@ public final class McpTools {
     }
 
     /** {@code stats} as COPY text within {@link #MAX_RESULT_CHARS}, the closing line saying what the scan covered. */
+    @TestOnly
     static String statsText(final ResultStats stats, final boolean fetching) {
         return ResultTools.statsText(stats, fetching);
     }
 
     /** Rows as COPY text with a header, clipped to {@link #MAX_RESULT_CHARS}: {@link CopyText#format}. */
+    @TestOnly
     static String format(final QueryPort.Rows rows) {
         return CopyText.format(rows);
     }
 
-    /** One line of COPY text: {@link CopyText#copyLine}. */
-    static String copyLine(final List<String> cells) {
-        return CopyText.copyLine(cells);
-    }
-
     /** {@code line} of COPY text cut to {@code max}, never inside an escape: {@link CopyText#copyClip}. */
+    @TestOnly
     static String copyClip(final String line, final int max) {
         return CopyText.copyClip(line, max);
     }

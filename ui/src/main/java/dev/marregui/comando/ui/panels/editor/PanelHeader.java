@@ -1,7 +1,6 @@
 package dev.marregui.comando.ui.panels.editor;
 
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.FlowLayout;
 import java.util.Optional;
 import javax.swing.BorderFactory;
@@ -185,15 +184,6 @@ final class PanelHeader {
             case CLOSING -> "disconnecting";
             case FAILED -> "failed";
             case CLOSED -> "disconnected";
-        };
-    }
-
-    static Color color(final Status s) {
-        return switch (s) {
-            case OPEN -> Theme.OK;
-            case OPENING, CLOSING -> Theme.ATTENTION;
-            case FAILED -> Theme.DANGER;
-            case CLOSED -> Theme.MUTED;
         };
     }
 }

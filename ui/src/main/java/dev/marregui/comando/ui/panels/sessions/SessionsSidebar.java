@@ -30,6 +30,8 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.KitJobs;
@@ -495,6 +497,7 @@ public final class SessionsSidebar {
     }
 
     /** {@code rows} group by group, their order kept within each. */
+    @TestOnly
     static List<SessionState> grouped(final List<SessionState> rows, final Map<String, Attention> groups) {
         return SessionGroups.grouped(rows, groups);
     }
@@ -503,6 +506,7 @@ public final class SessionsSidebar {
      * {@code stored} in the order of {@code shown}, the rows as they are: each kept session where it is, with its new
      * state; a new session last; a removed one gone.
      */
+    @TestOnly
     static List<SessionState> held(final List<SessionState> shown, final List<SessionState> stored) {
         return SessionGroups.held(shown, stored);
     }
@@ -543,6 +547,7 @@ public final class SessionsSidebar {
     }
 
     /** Where a row's control is, in the list's coordinates; for tests. */
+    @TestOnly
     Rectangle controlBounds(final int index, final SessionRow.Control control) {
         return sessions.layOut(sessionModel.get(index), index).bounds(sessions.getCellBounds(index, index), control);
     }
@@ -596,11 +601,13 @@ public final class SessionsSidebar {
     }
 
     /** The name of the session row whose card waits or shows; for tests. */
+    @TestOnly
     String cardRow() {
         return card.cardRow();
     }
 
     /** Whether the card follows the pointer onto other rows' names; for tests. */
+    @TestOnly
     boolean following() {
         return card.following();
     }

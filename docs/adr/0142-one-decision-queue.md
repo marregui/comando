@@ -29,7 +29,7 @@ accepted one queue on 2026-11-08.
 `Decision` gains `options`, `DecisionHeldBack` takes them, and `DecisionsAnswered` is added; it is not offered to
 agents, since a session holds decisions for the user and does not answer its own. A decision leaves the group only once
 its prompt went out; with no session to take it, it stays and a notice says so. `decision_hold` takes `options`.
-`ApprovalCards.ask` holds a timed-out question back. Tested in the reducer, store and tool tests, `ApprovalInboxAnswersTest`,
+`McpTools.ask` holds a timed-out question back. Tested in the reducer, store and tool tests, `ApprovalInboxAnswersTest`,
 and `LaterDecisionsUiTest` and `QuestionLaterUiTest` on `:app:uiTest`.
 
 An older comando reading `decisions.json` ignores `options` and shows the decisions as before.

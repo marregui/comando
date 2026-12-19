@@ -103,7 +103,6 @@ public final class Workspace {
     private PanelId focusedBefore;
     private final Map<PanelId, EditorPanel> panels = new LinkedHashMap<>();
     private final Deque<ClosedPanel> closed = new ArrayDeque<>();
-    private final LongSupplier clock;
     /** The theme chosen, beside New panel (record 104). */
     private final ThemeButton theme = new ThemeButton();
     /** The tab row's right end: the corner's command buttons, the theme's swatch, New panel. */
@@ -141,7 +140,6 @@ public final class Workspace {
 
     /** With the clock the tab statuses read; tests set it. */
     Workspace(final IntentSink intents, final PanelTexts texts, final SchemaRegistry schemas, final LongSupplier clock) {
-        this.clock = clock;
         this.intents = intents;
         this.texts = texts;
         this.schemas = schemas;
