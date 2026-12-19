@@ -326,7 +326,9 @@ public final class McpTools {
                 case "session_send" -> sessions.sessionSend(session, args);
                 case "session_read" -> sessions.sessionRead(args);
                 case "slack_read_thread" -> sessions.slackReadThread(session, args);
-                default -> ActionTools.handles(name, builtIn) ? actions.run(session, name, args) : Outcome.fail("unknown tool " + name);
+                default -> ActionTools.handles(name, builtIn)
+                        ? actions.run(session, name, args)
+                        : Outcome.fail("unknown tool " + name);
             };
         } catch (final IllegalArgumentException e) {
             out = Outcome.fail(e.getMessage());

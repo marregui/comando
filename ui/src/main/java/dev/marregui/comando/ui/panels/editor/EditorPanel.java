@@ -69,7 +69,8 @@ import dev.marregui.comando.ui.widgets.editor.CommandEditor;
 public final class EditorPanel extends JPanel {
 
     /** The tooltip of the sessions sidebar's menu item that has a session rewrite its panel. */
-    public static final String POLISH_TIP = "Have the session rewrite the panel's text as a professional Markdown document";
+    public static final String POLISH_TIP =
+            "Have the session rewrite the panel's text as a professional Markdown document";
 
     /** What the Outline button says while it is on and the text has no headings for the pane to show. */
     static final String NO_HEADINGS = "No headings yet: the outline shows with the first; click to turn it off";
