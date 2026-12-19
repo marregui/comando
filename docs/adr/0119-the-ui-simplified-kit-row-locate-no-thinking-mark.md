@@ -28,7 +28,8 @@ that is no file, the button shows the Sessions tab with the panel's session sele
 
 `RepoStatus` gains `head` and `shortHead()` (a five-field constructor keeps the others); `Git.parse` reads `branch.oid`.
 `FilesTab` gains `GROUP_LINK`, `isGroupRow`, `groupDetail`, `groupTip`, `kitRelease` and `reveal`; it rebuilds when a
-repository's commit changes. `TreeView.NO_ICON`. `StatusBar` loses the kit label and `onKitMenu`; `KitActions` sends
+repository's commit changes (since the class was split, `isGroupRow` and `groupDetail` live in
+`FolderRows` and `groupTip` in `RepoMarks`). `TreeView.NO_ICON`. `StatusBar` loses the kit label and `onKitMenu`; `KitActions` sends
 the newer release to `SessionsSidebar.kitRelease` and loses `tip`. `EditorPanel` gains the Locate button and
 `onLocate`, `Workspace.onLocate`, `SessionsSidebar.revealFile` and `revealSession`. `Items` paints no thinking icon.
 Tested in `FilesTabGroupsTest` (no icon, the commits, the release, the tooltip; reveal through a closed, unread folder,

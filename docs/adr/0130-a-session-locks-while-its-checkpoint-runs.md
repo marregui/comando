@@ -91,7 +91,7 @@ request for another is dropped, not queued: a prompt another session (`session_s
 (`instance_ask`) sends whose text, below the `[from …]` lines that head it, is the session's checkpoint command or
 `/reflect`, alone or with arguments (`TurnRules.asksCheckpoint`); the checkpoint command sent as a session command; the
 checkpoint itself (`session_checkpoint`). A warning notice names the sender wherever the refusal is decided; when it
-is decided before the intent is sent (`ActionTools.send`, `McpTools.sessionSend`, `Peers`) the sender is also answered
+is decided before the intent is sent (`ActionTools.send`, `SessionTools.sessionSend`, `Peers`) the sender is also answered
 "refused". A checkpoint that begins between that check and the reducer is refused by the reducer
 (`TurnRules.checkpointRefusal`) with the notice alone: the sender was answered "sent", and an `instance_ask` waits out
 its answer window. The window's own gesture stays without a notice, as §4 decided. A checkpoint command relayed by
