@@ -77,13 +77,6 @@ import dev.marregui.comando.ui.panels.views.TabLook;
  */
 public final class Workspace {
 
-    /**
-     * A tab as it closed: a panel of comando's own by its id, a document by its file; {@code side} when it closed in
-     * the right-hand partition, where it reopens (record 141).
-     */
-    public record ClosedPanel(PanelId id, String title, boolean document, Path file, boolean side) {
-    }
-
     static final int CLOSED_KEPT = 10;
     static final int TITLE_CHARS = 32;
     /** How much of the end of a panel's text its topic and tickets are read from. */
@@ -92,15 +85,18 @@ public final class Workspace {
     static final int MAX_TICKETS = 3;
     /** How far back a session's conversation is read for Linear's links, which teach the tickets' addresses. */
     static final int LINK_BLOCKS = 300;
+    /** The key of a headless session's card: the session's name after it; a panel's card is keyed by the panel's id. */
+    static final String SESSION_KEY = "session:";
+    /**
+     * A card of facts not this window's own (record 124), an instance's or one of its sessions': its owner keeps it
+     * current.
+     */
+    static final String OTHER_KEY = "other:";
 
     private final IntentSink intents;
     private final PanelTexts texts;
     private final SchemaRegistry schemas;
     private final MovableTabs tabs = named(new MovableTabs(), "workspace");
-    /** The right-hand partition's strip, where the side panels go; null until {@link #partition} hands it over. */
-    private JTabbedPane side;
-    /** The focused panel at the last render: the partition brings a side panel forward when the focus moves to it. */
-    private PanelId focusedBefore;
     private final Map<PanelId, EditorPanel> panels = new LinkedHashMap<>();
     private final Deque<ClosedPanel> closed = new ArrayDeque<>();
     /** The theme chosen, beside New panel (record 104). */
@@ -117,6 +113,11 @@ public final class Workspace {
     private final WhenShown asks;
     /** What a panel does when its file changes or goes outside comando. */
     private final OutsideChanges outside;
+
+    /** The right-hand partition's strip, where the side panels go; null until {@link #partition} hands it over. */
+    private JTabbedPane side;
+    /** The focused panel at the last render: the partition brings a side panel forward when the focus moves to it. */
+    private PanelId focusedBefore;
     private Consumer<PanelId> closer;
     /** Whether a panel's shell runs a program, which closing the panel would end; the shell tells. */
     private Predicate<PanelId> runsProgram = id -> false;
@@ -126,13 +127,14 @@ public final class Workspace {
     private boolean rendering;
     /** The state last rendered, for a deleted file of a closed panel, which has no tab. EDT only. */
     private AppState shown;
-    /** The key of a headless session's card: the session's name after it; a panel's card is keyed by the panel's id. */
-    static final String SESSION_KEY = "session:";
-    /**
-     * A card of facts not this window's own (record 124), an instance's or one of its sessions': its owner keeps it
-     * current.
-     */
-    static final String OTHER_KEY = "other:";
+
+    /** Where a panel's Locate button shows its file, or its session, in the sidebar. */
+    private BiConsumer<Path, String> locator = (f, session) -> {
+    };
+
+    /** Whether a panel opens with its document's outline (record 113): the user's last choice. */
+    private boolean outlineWanted;
+    private Consumer<Boolean> outlineKept = on -> { };
 
     public Workspace(final IntentSink intents, final PanelTexts texts, final SchemaRegistry schemas) {
         this(intents, texts, schemas, System::currentTimeMillis);
@@ -258,61 +260,6 @@ public final class Workspace {
         });
     }
 
-    /** The menu of the main tab at {@code index}; see {@link #tabMenu(JTabbedPane, int)}. */
-    JPopupMenu tabMenu(final int index) {
-        return tabMenu(tabs, index);
-    }
-
-    /**
-     * The menu of the panel's tab at {@code index} of {@code strip}: close it, the strip's other panels, or those to
-     * its right or its left, in the order shown; then its move to the other strip, once there is a partition. The tabs
-     * each item closes are taken as the menu opens, so a tab that closes while it is open changes nothing. The last
-     * panel of the main tabs does not move: the main tabs keep one.
-     */
-    JPopupMenu tabMenu(final JTabbedPane strip, final int index) {
-        return menu.menu(strip, index, side, id -> closer.accept(id), this::closeTabs);
-    }
-
-    /** A press on a panel's tab focuses its panel, also when the tab is in front already and so selects nothing new. */
-    private void focusOnPress(final JTabbedPane strip, final MouseEvent e) {
-        final int i = strip.indexAtLocation(e.getX(), e.getY());
-        if (!e.isPopupTrigger() && SwingUtilities.isLeftMouseButton(e) && i >= 0 && shown != null
-                && strip.getComponentAt(i) instanceof EditorPanel v && !v.panel().id().equals(shown.focused())) {
-            intents.dispatch(new Intent.FocusPanel(v.panel().id()));
-        }
-    }
-
-    /** A double click on a panel's tab pins it when it is the preview tab, else asks for its new name. */
-    private void pinOrRename(final JTabbedPane strip, final MouseEvent e) {
-        final int i = strip.indexAtLocation(e.getX(), e.getY());
-        if (i >= 0 && e.getClickCount() == 2 && strip.getComponentAt(i) instanceof EditorPanel v) {
-            if (v.panel().preview()) {
-                intents.dispatch(new Intent.PinPanel(v.panel().id()));
-            } else {
-                rename(v);
-            }
-        }
-    }
-
-    /** Where among all panels the main tab at {@code tab} sits: side panels take places in the state's order too. */
-    private int listIndex(final int tab) {
-        final int n = tabs.getTabCount();
-        if (shown == null || n == 0 || !(tabs.getComponentAt(Math.clamp(tab, 0, n - 1)) instanceof EditorPanel at)) {
-            return tab;
-        }
-        final List<PanelId> ids = shown.panels().stream().map(PanelState::id).toList();
-        return ids.indexOf(at.panel().id());
-    }
-
-    /**
-     * Closes {@code ids} with {@code keep} in front, as their close buttons would, but without asking: a tab waiting
-     * for the user stays, so no question is hidden, and so does a tab whose shell runs a program, which closing would
-     * end. One notice, once the tabs are gone, says how many closed and what stayed, in place of a notice per tab.
-     */
-    void closeTabs(final PanelId keep, final List<PanelId> ids) {
-        menu.close(keep, ids, panels::containsKey, marks::status, runsProgram);
-    }
-
     public JComponent component() {
         return tabs;
     }
@@ -323,22 +270,6 @@ public final class Workspace {
         if (p != null) {
             p.clearText();
         }
-    }
-
-    /**
-     * A panel's file changed outside comando (another editor, Claude's Edit tool): the panel shows the new text,
-     * unless it has edits not yet saved, whose save keeps the outside version next to the file.
-     */
-    void takeOutside(final PanelTexts.Outside change) {
-        outside.takeOutside(change);
-    }
-
-    /**
-     * A panel's file was deleted outside comando: the panel, open or closed, is removed, and leaves nothing for ⌘⇧T;
-     * unless edits were typed since the store saw it gone, whose save writes the file again.
-     */
-    void closeDeleted(final PanelTexts.Deleted deleted) {
-        outside.closeDeleted(deleted);
     }
 
     /** {@code buttons} sit left of the theme's swatch, in their order: the shell, the plots, the embedded server. */
@@ -367,10 +298,6 @@ public final class Workspace {
         runsProgram = runs;
     }
 
-    /** Where a panel's Locate button shows its file, or its session, in the sidebar. */
-    private BiConsumer<Path, String> locator = (f, session) -> {
-    };
-
     /** Where a panel's Locate button shows its file, or its session, in the sidebar (record 119). */
     public void onLocate(final BiConsumer<Path, String> locate) {
         locator = locate;
@@ -380,10 +307,6 @@ public final class Workspace {
     public void onOpenFile(final Consumer<Path> open) {
         opener = open;
     }
-
-    /** Whether a panel opens with its document's outline (record 113): the user's last choice. */
-    private boolean outlineWanted;
-    private Consumer<Boolean> outlineKept = on -> { };
 
     /** Panels open with the outline when {@code wanted}; {@code keep} hears each choice the user makes in a panel. */
     public void outline(final boolean wanted, final Consumer<Boolean> keep) {
@@ -411,15 +334,6 @@ public final class Workspace {
     }
 
     /**
-     * Shows the card of the tab at {@code index}, replacing any card shown; and reads the panel's topic when it has
-     * none yet or what it is read from changed. Not over the tab's close button, whose own tooltip shows there: the
-     * look puts it on the tab while the pointer is over the button.
-     */
-    void showCard(final int index) {
-        cards.showCard(index);
-    }
-
-    /**
      * The sidebar's session rows show the same card as the tabs: the card of the session's panel (the focused one when
      * it is the session's, else its first), or, for a headless session, a card of its own, read from the end of its
      * conversation. A connection's row shows a card of its facts, without a summary. Shown under {@code row}, a
@@ -429,33 +343,14 @@ public final class Workspace {
         return cards.rowCards();
     }
 
-    /** {@code session}'s card under {@code row}, or beside the rows from {@code beside} when it is not negative. */
-    void showSessionCard(final String session, final JComponent over, final Rectangle row, final int beside) {
-        cards.showSessionCard(session, over, row, beside);
-    }
-
     /** Where Linear's tickets are found: learnt so far, kept by {@code keep} as more is learnt. */
     public void linear(final LinearTickets.Site known, final Consumer<LinearTickets.Site> keep) {
         cards.linear(known, keep);
     }
 
-    /** The panel whose card shows, null when none or a headless session's; for tests. */
-    PanelId cardShown() {
-        return cards.cardShown();
-    }
-
-    TabCard card() {
-        return cards.card();
-    }
-
     /** Closes the tabs' and the session rows' card, when one shows. */
     public void hideCard() {
         cards.hide();
-    }
-
-    /** Whether a card waits for the pointer to rest; for tests. */
-    boolean hoverWaiting() {
-        return cards.hoverWaiting();
     }
 
     /**
@@ -476,20 +371,6 @@ public final class Workspace {
         // a session's uptime and its working time move on
         cards.updateShown();
         marks.spinWhileWorking();
-    }
-
-    /** The status each open tab shows, by panel; for tests. */
-    Map<PanelId, TabStatus> statuses() {
-        return marks.statuses();
-    }
-
-    boolean spinning() {
-        return marks.spinning();
-    }
-
-    /** For tests: whether a working tab wants the spinner turned, shown or not. */
-    boolean spinWanted() {
-        return marks.spinWanted();
     }
 
     /**
@@ -702,6 +583,129 @@ public final class Workspace {
         }
     }
 
+    /** The menu of the main tab at {@code index}; see {@link #tabMenu(JTabbedPane, int)}. */
+    JPopupMenu tabMenu(final int index) {
+        return tabMenu(tabs, index);
+    }
+
+    /**
+     * The menu of the panel's tab at {@code index} of {@code strip}: close it, the strip's other panels, or those to
+     * its right or its left, in the order shown; then its move to the other strip, once there is a partition. The tabs
+     * each item closes are taken as the menu opens, so a tab that closes while it is open changes nothing. The last
+     * panel of the main tabs does not move: the main tabs keep one.
+     */
+    JPopupMenu tabMenu(final JTabbedPane strip, final int index) {
+        return menu.menu(strip, index, side, id -> closer.accept(id), this::closeTabs);
+    }
+
+    /**
+     * Closes {@code ids} with {@code keep} in front, as their close buttons would, but without asking: a tab waiting
+     * for the user stays, so no question is hidden, and so does a tab whose shell runs a program, which closing would
+     * end. One notice, once the tabs are gone, says how many closed and what stayed, in place of a notice per tab.
+     */
+    void closeTabs(final PanelId keep, final List<PanelId> ids) {
+        menu.close(keep, ids, panels::containsKey, marks::status, runsProgram);
+    }
+
+    /**
+     * A panel's file changed outside comando (another editor, Claude's Edit tool): the panel shows the new text,
+     * unless it has edits not yet saved, whose save keeps the outside version next to the file.
+     */
+    void takeOutside(final PanelTexts.Outside change) {
+        outside.takeOutside(change);
+    }
+
+    /**
+     * A panel's file was deleted outside comando: the panel, open or closed, is removed, and leaves nothing for ⌘⇧T;
+     * unless edits were typed since the store saw it gone, whose save writes the file again.
+     */
+    void closeDeleted(final PanelTexts.Deleted deleted) {
+        outside.closeDeleted(deleted);
+    }
+
+    /**
+     * Shows the card of the tab at {@code index}, replacing any card shown; and reads the panel's topic when it has
+     * none yet or what it is read from changed. Not over the tab's close button, whose own tooltip shows there: the
+     * look puts it on the tab while the pointer is over the button.
+     */
+    void showCard(final int index) {
+        cards.showCard(index);
+    }
+
+    /** {@code session}'s card under {@code row}, or beside the rows from {@code beside} when it is not negative. */
+    void showSessionCard(final String session, final JComponent over, final Rectangle row, final int beside) {
+        cards.showSessionCard(session, over, row, beside);
+    }
+
+    /** The panel whose card shows, null when none or a headless session's; for tests. */
+    PanelId cardShown() {
+        return cards.cardShown();
+    }
+
+    TabCard card() {
+        return cards.card();
+    }
+
+    /** Whether a card waits for the pointer to rest; for tests. */
+    boolean hoverWaiting() {
+        return cards.hoverWaiting();
+    }
+
+    /** The status each open tab shows, by panel; for tests. */
+    Map<PanelId, TabStatus> statuses() {
+        return marks.statuses();
+    }
+
+    boolean spinning() {
+        return marks.spinning();
+    }
+
+    /** For tests: whether a working tab wants the spinner turned, shown or not. */
+    boolean spinWanted() {
+        return marks.spinWanted();
+    }
+
+    /** The tab's title: plain and clipped; the icon alone carries the status. */
+    static String title(final PanelState p) {
+        return Plain.text(Clip.keepStart(p.title(), TITLE_CHARS));
+    }
+
+    private static MovableTabs named(final MovableTabs tabs, final String name) {
+        tabs.setName(name);
+        return tabs;
+    }
+
+    /** A press on a panel's tab focuses its panel, also when the tab is in front already and so selects nothing new. */
+    private void focusOnPress(final JTabbedPane strip, final MouseEvent e) {
+        final int i = strip.indexAtLocation(e.getX(), e.getY());
+        if (!e.isPopupTrigger() && SwingUtilities.isLeftMouseButton(e) && i >= 0 && shown != null
+                && strip.getComponentAt(i) instanceof EditorPanel v && !v.panel().id().equals(shown.focused())) {
+            intents.dispatch(new Intent.FocusPanel(v.panel().id()));
+        }
+    }
+
+    /** A double click on a panel's tab pins it when it is the preview tab, else asks for its new name. */
+    private void pinOrRename(final JTabbedPane strip, final MouseEvent e) {
+        final int i = strip.indexAtLocation(e.getX(), e.getY());
+        if (i >= 0 && e.getClickCount() == 2 && strip.getComponentAt(i) instanceof EditorPanel v) {
+            if (v.panel().preview()) {
+                intents.dispatch(new Intent.PinPanel(v.panel().id()));
+            } else {
+                rename(v);
+            }
+        }
+    }
+
+    /** Where among all panels the main tab at {@code tab} sits: side panels take places in the state's order too. */
+    private int listIndex(final int tab) {
+        final int n = tabs.getTabCount();
+        if (shown == null || n == 0 || !(tabs.getComponentAt(Math.clamp(tab, 0, n - 1)) instanceof EditorPanel at)) {
+            return tab;
+        }
+        final List<PanelId> ids = shown.panels().stream().map(PanelState::id).toList();
+        return ids.indexOf(at.panel().id());
+    }
+
     /** The strip whose tab holds {@code view}, the main tabs or the partition's; null when neither does. */
     private JTabbedPane holder(final EditorPanel view) {
         if (tabs.indexOfComponent(view) >= 0) {
@@ -717,13 +721,10 @@ public final class Workspace {
         }
     }
 
-    /** The tab's title: plain and clipped; the icon alone carries the status. */
-    static String title(final PanelState p) {
-        return Plain.text(Clip.keepStart(p.title(), TITLE_CHARS));
-    }
-
-    private static MovableTabs named(final MovableTabs tabs, final String name) {
-        tabs.setName(name);
-        return tabs;
+    /**
+     * A tab as it closed: a panel of comando's own by its id, a document by its file; {@code side} when it closed in
+     * the right-hand partition, where it reopens (record 141).
+     */
+    public record ClosedPanel(PanelId id, String title, boolean document, Path file, boolean side) {
     }
 }

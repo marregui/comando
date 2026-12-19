@@ -68,16 +68,30 @@ import dev.marregui.comando.ui.widgets.editor.CommandEditor;
  */
 public final class EditorPanel extends JPanel {
 
+    /** The tooltip of the sessions sidebar's menu item that has a session rewrite its panel. */
+    public static final String POLISH_TIP = "Have the session rewrite the panel's text as a professional Markdown document";
+
+    /** What the Outline button says while it is on and the text has no headings for the pane to show. */
+    static final String NO_HEADINGS = "No headings yet: the outline shows with the first; click to turn it off";
+    static final int OUTLINE_WAIT_MILLIS = 250;
+    static final int OUTLINE_WIDTH = 220;
+    /** How long a log entry asked for waits for the text to hold it and the panel to be laid out. */
+    static final long ENTRY_WAIT_MILLIS = 5_000;
+
+    private static final System.Logger LOG = System.getLogger(EditorPanel.class.getName());
+
+    private static final String EDIT = "edit";
+    private static final String PREVIEW = "preview";
+
+    /** The log said once that HTML files show as text for want of a renderer. EDT only. */
+    private static boolean noRendererTold;
+
     private final IntentSink intents;
     private final CommandEditor editor = new CommandEditor();
     /** Binds, connects and disconnects the panel's connection. */
     private final ConnectionMenu connections;
     /** Follows the links of the text, the preview and the page (record 94). */
     private final PanelLinks links;
-    private BiConsumer<Path, String> locator = (file, session) -> {
-    };
-    /** What the Outline button says while it is on and the text has no headings for the pane to show. */
-    static final String NO_HEADINGS = "No headings yet: the outline shows with the first; click to turn it off";
     /** The rendered Markdown, as the comparison window renders it too. */
     private final RenderedMarkdown preview = new RenderedMarkdown();
     private final HtmlPane rendered = preview.pane();
@@ -87,38 +101,39 @@ public final class EditorPanel extends JPanel {
     private final PanelHeader header = new PanelHeader(outlines.button());
     /** Greys the text, the preview and the outline while the panel's session runs its checkpoint (record 130). */
     private final LockVeil veil = new LockVeil(outlines.body());
+    private final SchemaRegistry schemas;
+    private final JScrollPane renderedScroll = preview.scroll();
+    /** A log's view: it follows the log's end, and brings an entry asked for into view. */
+    private final LogView log = new LogView(editor, this::isLog);
+    /** The search's hits marked in the text (record 141). */
+    private final TextHits hits = new TextHits(editor);
+    /** The view an HTML file renders in, made the first time the panel shows it rendered. */
+    private final HtmlPage pages;
+
+    /** Underlines where a failed run's error points, once per run. */
+    private final ErrorMark errors = new ErrorMark(editor);
+
+    private boolean previewing;
+
+    /** Takes the panel to a heading, in the preview or in the text. */
+    private final PanelHeadings headings = new PanelHeadings(editor, rendered, renderedScroll, () -> previewing);
+
+    private BiConsumer<Path, String> locator = (file, session) -> {
+    };
     /** The panel's session runs its checkpoint: the text reads only and nothing runs from it; Stop interrupts it. */
     private boolean locked;
-    static final int OUTLINE_WAIT_MILLIS = 250;
-    static final int OUTLINE_WIDTH = 220;
-    private boolean previewing;
     /** Whether the panel has a connection, whose name shows beside the toggle on the text. */
     private boolean connectionNamed;
     /** Whether the panel's query or its session's turn is active: the one thing a rendered page keeps Stop for. */
     private boolean running;
     private Path file;
     private boolean document;
-    private final SchemaRegistry schemas;
     private PanelState panel;
     private AppState state;
-    private final JScrollPane renderedScroll = preview.scroll();
-    /** Takes the panel to a heading, in the preview or in the text. */
-    private final PanelHeadings headings = new PanelHeadings(editor, rendered, renderedScroll, () -> previewing);
-    /** How long a log entry asked for waits for the text to hold it and the panel to be laid out. */
-    static final long ENTRY_WAIT_MILLIS = 5_000;
-    /** A log's view: it follows the log's end, and brings an entry asked for into view. */
-    private final LogView log = new LogView(editor, this::isLog);
-    /** The search's hits marked in the text (record 141). */
-    private final TextHits hits = new TextHits(editor);
     /** The text changes because the file changed on disk, not because the user edits it. EDT only. */
     private boolean reloadingText;
     /** The preview tab was asked to stay, for the user's first edit; asked once. EDT only. */
     private boolean pinAsked;
-    private static final System.Logger LOG = System.getLogger(EditorPanel.class.getName());
-    /** The view an HTML file renders in, made the first time the panel shows it rendered. */
-    private final HtmlPage pages;
-    /** The log said once that HTML files show as text for want of a renderer. EDT only. */
-    private static boolean noRendererTold;
 
     public EditorPanel(final PanelState panel, final IntentSink intents, final SchemaRegistry schemas) {
         this(panel, intents, schemas, PageViews::create);
@@ -242,9 +257,6 @@ public final class EditorPanel extends JPanel {
         });
     }
 
-    /** The tooltip of the sessions sidebar's menu item that has a session rewrite its panel. */
-    public static final String POLISH_TIP = "Have the session rewrite the panel's text as a professional Markdown document";
-
     /**
      * The prompt that has the panel's session rewrite {@code text}, the whole of the panel titled {@code title}, as a
      * professional Markdown document and put it in place of the panel's text: the author's intent and facts kept, the
@@ -258,6 +270,21 @@ public final class EditorPanel extends JPanel {
                 + "and numbered sections, and tables where they make it denser; drop the sentences addressed to you as "
                 + "instructions; add nothing of your own but a short section of the questions the text leaves open. Then say in "
                 + "a few lines what changed beyond wording.\n\n" + text.strip();
+    }
+
+    /** A chip: a name with an icon, a button that opens its menu; the session bar's too. */
+    public static JButton chip() {
+        final JButton b = new JButton();
+        b.putClientProperty("JButton.buttonType", "toolBarButton");
+        b.setFocusable(false);
+        return b;
+    }
+
+    public static JButton iconButton() {
+        final JButton b = new JButton();
+        b.putClientProperty("JButton.buttonType", "toolBarButton");
+        b.setFocusable(false);
+        return b;
     }
 
     public CommandEditor editor() {
@@ -287,9 +314,6 @@ public final class EditorPanel extends JPanel {
             return "";
         }
     }
-
-    private static final String EDIT = "edit";
-    private static final String PREVIEW = "preview";
 
     /**
      * The panel's file, once it has one, and whether it is a {@code document}: a file opened in the panel rather than
@@ -354,11 +378,6 @@ public final class EditorPanel extends JPanel {
         return document && file != null && PanelTexts.isLog(file);
     }
 
-    /** Whether new lines keep the log's view at its end; for tests. */
-    boolean followsEnd() {
-        return log.followsEnd();
-    }
-
     /**
      * Marks {@code marks} in the text, the current one brighter with the caret on it and scrolled to the middle; the
      * marks before go (record 141).
@@ -374,38 +393,6 @@ public final class EditorPanel extends JPanel {
 
     public void clearHits() {
         hits.clear();
-    }
-
-    /** The marks of the hits shown, start and end each, in the text's order; for tests. */
-    List<int[]> hitMarks() {
-        return hits.marks();
-    }
-
-    /** Where the current hit's mark starts, -1 for none; for tests. */
-    int currentHit() {
-        return hits.current();
-    }
-
-    /**
-     * The text changed: the hits' marks no longer sit on them, and a preview tab the user edits stays (record 141); a
-     * reload of the file from disk is not the user's edit.
-     */
-    private void textChanged() {
-        clearHits();
-        if (!reloadingText && isHtml()) {
-            pages.behind(true);
-        }
-        if (panel.preview() && !pinAsked && !reloadingText) {
-            Edt.later(this::pinIfEdited);
-        }
-    }
-
-    private void pinIfEdited() {
-        // a file loaded into the panel leaves nothing to undo; the user's edit does
-        if (!pinAsked && panel.preview() && editor.area().canUndo()) {
-            pinAsked = true;
-            intents.dispatch(new Intent.PinPanel(panel.id()));
-        }
     }
 
     /**
@@ -425,37 +412,6 @@ public final class EditorPanel extends JPanel {
             return editor.area();
         }
         return isHtml() && pages.view() != null ? pages.view().component() : rendered;
-    }
-
-    /** Whether the outline shows: wanted, the text renders as a page, and it has headings. */
-    boolean outlineShows() {
-        return outlines.shows();
-    }
-
-    /** The outline; for tests. */
-    OutlinePane outlinePane() {
-        return outlines.pane();
-    }
-
-    /**
-     * Goes to {@code section}: the preview scrolls its heading to the top, the text puts its line at the top with the
-     * caret at its start; the keyboard goes there.
-     */
-    void goTo(final MarkdownHtml.Section section) {
-        headings.goTo(section);
-    }
-
-    /**
-     * A panel's own text, a Markdown file and an HTML file show rendered, and switch to the text to edit; an HTML file
-     * shows as its text when no page can be rendered here.
-     */
-    private boolean rendersAsPage() {
-        return rendersMarkdown() || isHtml() && !pages.noRenderer();
-    }
-
-    /** A panel's own text and a Markdown file render as Markdown, with an outline of their headings. */
-    private boolean rendersMarkdown() {
-        return file == null || markdownName(file);
     }
 
     /** Whether the panel's file is an HTML page, which renders in a page view. */
@@ -481,36 +437,6 @@ public final class EditorPanel extends JPanel {
         pages.onSaveNow(save);
     }
 
-    /** No page view can be made here: HTML files show as their text, the switch hidden, and the log says so once. */
-    private void noRenderer(final UnsupportedOperationException e) {
-        header.mode().setVisible(false);
-        if (!noRendererTold) {
-            noRendererTold = true;
-            LOG.log(System.Logger.Level.WARNING, "cannot render HTML pages, they show as their text [file="
-                    + file + ", reason=" + e.getMessage() + ']');
-        }
-    }
-
-    /**
-     * Whether {@code file} is a page comando's own work made or keeps: in a folder the Files tab lists (the kit's,
-     * the brain's, the user's own), in a session's working directory, or in Claude Code's temporary folder of this
-     * user. Only such pages run their scripts, since a script on a {@code file:} page can read any file on this
-     * machine (record 190).
-     */
-    private boolean trusted(final Path file) {
-        return state != null && PageTrust.trusted(file, state);
-    }
-
-    private static boolean markdownName(final Path file) {
-        final String n = lowerName(file);
-        return n.endsWith(".md") || n.endsWith(".markdown");
-    }
-
-    private static String lowerName(final Path file) {
-        final Path name = file.getFileName();
-        return name == null ? "" : name.toString().toLowerCase(Locale.ROOT);
-    }
-
     /**
      * How a followed link opens its file: the shell opens it in a panel, or brings forward the panel that has it; with
      * the heading the link names after {@code #}, or null.
@@ -527,39 +453,10 @@ public final class EditorPanel extends JPanel {
         headings.show(fragment);
     }
 
-    /**
-     * Where the panel's links are read from: its file's folder; for the panel's own text, its session's working
-     * directory; else none.
-     */
-    Path linkFolder() {
-        final Path folder = folder();
-        if (folder != null || state == null) {
-            return folder;
-        }
-        return state.session(panel.session()).map(x -> Path.of(x.spec().workDir())).orElse(null);
-    }
-
-    /**
-     * Follows the link in the text at {@code offset}, if there is one there: a web address, a {@code [[name]]} note, a
-     * Markdown link or a {@code path:line} reference, as the transcript finds them. Reads only the line it is on.
-     */
-    boolean followLinkAt(final int offset) {
-        return links.followAt(offset, linkFolder(), panel.session());
-    }
-
     /** The rendered view; for tests. */
     @TestOnly
     public HtmlPane rendered() {
         return rendered;
-    }
-
-    boolean previewOffered() {
-        return header.mode().isVisible();
-    }
-
-    /** The mode button's name: the view a click switches to; for tests. */
-    String modeLabel() {
-        return header.mode().getAccessibleContext().getAccessibleName();
     }
 
     public boolean previewing() {
@@ -580,79 +477,15 @@ public final class EditorPanel extends JPanel {
         }
     }
 
-    private void showPreview(final boolean on) {
-        switchView(on);
-        if (!on) {
-            editor.requestFocus();
-        }
-    }
-
-    /**
-     * Shows the rendered page when {@code wanted}, else the text, the keyboard left where it is. An HTML file stays as
-     * its text when no page view can be made.
-     */
-    private void switchView(final boolean wanted) {
-        final boolean html = isHtml();
-        final boolean on = wanted && (!html || pages.ready());
-        previewing = on;
-        showMode();
-        if (on && html) {
-            pages.show();
-        } else if (on) {
-            preview.show(editor.text(), folder());
-        } else {
-            headings.forget();
-        }
-        ((CardLayout) center.getLayout()).show(center, !on ? EDIT : html ? HtmlPage.CARD : PREVIEW);
-        showClear();
-        showTextTools();
-    }
-
-    /** The folder of the panel's file, which its Markdown's relative image links resolve against; null before one. */
-    private Path folder() {
-        return file == null ? null : file.toAbsolutePath().getParent();
-    }
-
-    /** For tests. */
-    boolean browserOffered() {
-        return header.browser().isVisible();
-    }
-
-    private void showClear() {
-        header.showClear(document, previewing, locked, editor.area().getDocument().getLength() > 0);
-    }
-
-    private void showTextTools() {
-        header.showTextTools(previewing, connectionNamed, running);
-    }
-
-    private void showLocate() {
-        header.showLocate(document && file != null, panel != null && !panel.session().isEmpty());
-    }
-
     /** Where the Locate button shows a document's file, or the panel's session, in the sidebar. */
     public void onLocate(final BiConsumer<Path, String> locate) {
         locator = locate;
-    }
-
-    /** For tests: the Locate button. */
-    JButton locateButton() {
-        return header.locate();
     }
 
     /** For tests. */
     @TestOnly
     public boolean clearOffered() {
         return header.clear().isVisible() && header.clear().isEnabled();
-    }
-
-    /** For tests: the Clear button's click. */
-    void clickClear() {
-        header.clear().doClick();
-    }
-
-    private void showMode() {
-        header.showMode(previewing, isHtml());
     }
 
     /**
@@ -690,9 +523,6 @@ public final class EditorPanel extends JPanel {
         log.showEntry(atMillis, System.currentTimeMillis() + ENTRY_WAIT_MILLIS);
     }
 
-    /** Underlines where a failed run's error points, once per run. */
-    private final ErrorMark errors = new ErrorMark(editor);
-
     public PanelState panel() {
         return panel;
     }
@@ -706,12 +536,6 @@ public final class EditorPanel extends JPanel {
     public void runSelection(final Target target) {
         if (!previewing) {
             run(editor.runText(), target);
-        }
-    }
-
-    private void run(final String text, final Target target) {
-        if (!text.isBlank() && !locked) {
-            intents.dispatch(new Intent.RunText(panel.id(), text, target));
         }
     }
 
@@ -737,6 +561,218 @@ public final class EditorPanel extends JPanel {
         pages.reloadWhenTrustChanged();
     }
 
+    /** Whether the veil greys the panel; for tests. */
+    @TestOnly
+    public boolean veiled() {
+        return veil.shown();
+    }
+
+    public JPopupMenu connectionMenu() {
+        return connections.menu(state, panel);
+    }
+
+    /** Whether new lines keep the log's view at its end; for tests. */
+    boolean followsEnd() {
+        return log.followsEnd();
+    }
+
+    /** The marks of the hits shown, start and end each, in the text's order; for tests. */
+    List<int[]> hitMarks() {
+        return hits.marks();
+    }
+
+    /** Where the current hit's mark starts, -1 for none; for tests. */
+    int currentHit() {
+        return hits.current();
+    }
+
+    /** Whether the outline shows: wanted, the text renders as a page, and it has headings. */
+    boolean outlineShows() {
+        return outlines.shows();
+    }
+
+    /** The outline; for tests. */
+    OutlinePane outlinePane() {
+        return outlines.pane();
+    }
+
+    /**
+     * Goes to {@code section}: the preview scrolls its heading to the top, the text puts its line at the top with the
+     * caret at its start; the keyboard goes there.
+     */
+    void goTo(final MarkdownHtml.Section section) {
+        headings.goTo(section);
+    }
+
+    /**
+     * Where the panel's links are read from: its file's folder; for the panel's own text, its session's working
+     * directory; else none.
+     */
+    Path linkFolder() {
+        final Path folder = folder();
+        if (folder != null || state == null) {
+            return folder;
+        }
+        return state.session(panel.session()).map(x -> Path.of(x.spec().workDir())).orElse(null);
+    }
+
+    /**
+     * Follows the link in the text at {@code offset}, if there is one there: a web address, a {@code [[name]]} note, a
+     * Markdown link or a {@code path:line} reference, as the transcript finds them. Reads only the line it is on.
+     */
+    boolean followLinkAt(final int offset) {
+        return links.followAt(offset, linkFolder(), panel.session());
+    }
+
+    boolean previewOffered() {
+        return header.mode().isVisible();
+    }
+
+    /** The mode button's name: the view a click switches to; for tests. */
+    String modeLabel() {
+        return header.mode().getAccessibleContext().getAccessibleName();
+    }
+
+    /** For tests. */
+    boolean browserOffered() {
+        return header.browser().isVisible();
+    }
+
+    /** For tests: the Locate button. */
+    JButton locateButton() {
+        return header.locate();
+    }
+
+    /** For tests: the Clear button's click. */
+    void clickClear() {
+        header.clear().doClick();
+    }
+
+    /** The 1-based position a database error names ("Position: 38"), or 0. */
+    static int errorPosition(final String error) {
+        return ErrorMark.position(error);
+    }
+
+    private static boolean markdownName(final Path file) {
+        final String n = lowerName(file);
+        return n.endsWith(".md") || n.endsWith(".markdown");
+    }
+
+    private static String lowerName(final Path file) {
+        final Path name = file.getFileName();
+        return name == null ? "" : name.toString().toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * The text changed: the hits' marks no longer sit on them, and a preview tab the user edits stays (record 141); a
+     * reload of the file from disk is not the user's edit.
+     */
+    private void textChanged() {
+        clearHits();
+        if (!reloadingText && isHtml()) {
+            pages.behind(true);
+        }
+        if (panel.preview() && !pinAsked && !reloadingText) {
+            Edt.later(this::pinIfEdited);
+        }
+    }
+
+    private void pinIfEdited() {
+        // a file loaded into the panel leaves nothing to undo; the user's edit does
+        if (!pinAsked && panel.preview() && editor.area().canUndo()) {
+            pinAsked = true;
+            intents.dispatch(new Intent.PinPanel(panel.id()));
+        }
+    }
+
+    /**
+     * A panel's own text, a Markdown file and an HTML file show rendered, and switch to the text to edit; an HTML file
+     * shows as its text when no page can be rendered here.
+     */
+    private boolean rendersAsPage() {
+        return rendersMarkdown() || isHtml() && !pages.noRenderer();
+    }
+
+    /** A panel's own text and a Markdown file render as Markdown, with an outline of their headings. */
+    private boolean rendersMarkdown() {
+        return file == null || markdownName(file);
+    }
+
+    /** No page view can be made here: HTML files show as their text, the switch hidden, and the log says so once. */
+    private void noRenderer(final UnsupportedOperationException e) {
+        header.mode().setVisible(false);
+        if (!noRendererTold) {
+            noRendererTold = true;
+            LOG.log(System.Logger.Level.WARNING, "cannot render HTML pages, they show as their text [file="
+                    + file + ", reason=" + e.getMessage() + ']');
+        }
+    }
+
+    /**
+     * Whether {@code file} is a page comando's own work made or keeps: in a folder the Files tab lists (the kit's,
+     * the brain's, the user's own), in a session's working directory, or in Claude Code's temporary folder of this
+     * user. Only such pages run their scripts, since a script on a {@code file:} page can read any file on this
+     * machine (record 190).
+     */
+    private boolean trusted(final Path file) {
+        return state != null && PageTrust.trusted(file, state);
+    }
+
+    private void showPreview(final boolean on) {
+        switchView(on);
+        if (!on) {
+            editor.requestFocus();
+        }
+    }
+
+    /**
+     * Shows the rendered page when {@code wanted}, else the text, the keyboard left where it is. An HTML file stays as
+     * its text when no page view can be made.
+     */
+    private void switchView(final boolean wanted) {
+        final boolean html = isHtml();
+        final boolean on = wanted && (!html || pages.ready());
+        previewing = on;
+        showMode();
+        if (on && html) {
+            pages.show();
+        } else if (on) {
+            preview.show(editor.text(), folder());
+        } else {
+            headings.forget();
+        }
+        ((CardLayout) center.getLayout()).show(center, !on ? EDIT : html ? HtmlPage.CARD : PREVIEW);
+        showClear();
+        showTextTools();
+    }
+
+    /** The folder of the panel's file, which its Markdown's relative image links resolve against; null before one. */
+    private Path folder() {
+        return file == null ? null : file.toAbsolutePath().getParent();
+    }
+
+    private void showClear() {
+        header.showClear(document, previewing, locked, editor.area().getDocument().getLength() > 0);
+    }
+
+    private void showTextTools() {
+        header.showTextTools(previewing, connectionNamed, running);
+    }
+
+    private void showLocate() {
+        header.showLocate(document && file != null, panel != null && !panel.session().isEmpty());
+    }
+
+    private void showMode() {
+        header.showMode(previewing, isHtml());
+    }
+
+    private void run(final String text, final Target target) {
+        if (!text.isBlank() && !locked) {
+            intents.dispatch(new Intent.RunText(panel.id(), text, target));
+        }
+    }
+
     /**
      * Locks the panel while its session runs its checkpoint, or unlocks it (record 130): the text reads only and the
      * view greys with the session's other views; Run and Clear are off, Stop stays on and interrupts the checkpoint.
@@ -750,35 +786,5 @@ public final class EditorPanel extends JPanel {
         header.run().setEnabled(!on);
         veil.show(on);
         showClear();
-    }
-
-    /** Whether the veil greys the panel; for tests. */
-    @TestOnly
-    public boolean veiled() {
-        return veil.shown();
-    }
-
-    /** The 1-based position a database error names ("Position: 38"), or 0. */
-    static int errorPosition(final String error) {
-        return ErrorMark.position(error);
-    }
-
-    public JPopupMenu connectionMenu() {
-        return connections.menu(state, panel);
-    }
-
-    /** A chip: a name with an icon, a button that opens its menu; the session bar's too. */
-    public static JButton chip() {
-        final JButton b = new JButton();
-        b.putClientProperty("JButton.buttonType", "toolBarButton");
-        b.setFocusable(false);
-        return b;
-    }
-
-    public static JButton iconButton() {
-        final JButton b = new JButton();
-        b.putClientProperty("JButton.buttonType", "toolBarButton");
-        b.setFocusable(false);
-        return b;
     }
 }

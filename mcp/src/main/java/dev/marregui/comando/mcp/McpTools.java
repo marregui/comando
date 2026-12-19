@@ -49,7 +49,6 @@ import dev.marregui.comando.core.view.DayIndex;
  */
 public final class McpTools {
 
-    private static final System.Logger LOG = System.getLogger(McpTools.class.getName());
     static final String APPROVE = "approve";
     /** What the audit log says of a call comando allowed itself. */
     static final String SELF_ALLOWED = "Allow[self: session in bypass]";
@@ -77,20 +76,11 @@ public final class McpTools {
     /** Blocks {@code session_read} shows without a cursor: the end of the transcript. */
     static final int READ_TAIL = 40;
     static final int MAX_WAIT_SECONDS = 600;
-    /** A field whose name says it holds a credential; the audit log writes its value as {@link #REDACTED}. */
-    private static final Pattern SECRET_KEY = Pattern.compile("(?i)(password|secret|token|api[_-]?key)");
     static final String REDACTED = "***";
 
-    /** A tool's outcome: text for Claude, and whether it is an error. */
-    record Outcome(String text, boolean error) {
-        static Outcome ok(final String text) {
-            return new Outcome(text, false);
-        }
-
-        static Outcome fail(final String text) {
-            return new Outcome(text == null || text.isBlank() ? "failed without a message" : text, true);
-        }
-    }
+    private static final System.Logger LOG = System.getLogger(McpTools.class.getName());
+    /** A field whose name says it holds a credential; the audit log writes its value as {@link #REDACTED}. */
+    private static final Pattern SECRET_KEY = Pattern.compile("(?i)(password|secret|token|api[_-]?key)");
 
     private final AuditLog audit;
     private final ArrayNode definitions;
@@ -103,6 +93,7 @@ public final class McpTools {
     private final SqlTools sql;
     private final ResultTools resultTools;
     private final SessionTools sessions;
+
     /**
      * The rows of the panels' runs (record 145), written once by the application thread before the server starts and
      * read by the request threads; null until then.
@@ -132,15 +123,6 @@ public final class McpTools {
             throw new UncheckedIOException("cannot read the tool definitions", e);
         }
         ui = new UiTools(sink, state, panel -> readOnly.test(panel), () -> results, actions::servers);
-    }
-
-    /** The first tools' names, from {@code tools.json}; every other action of the registry is {@link ActionTools}'. */
-    Set<String> builtIn() {
-        return builtIn;
-    }
-
-    ArrayNode definitions() {
-        return definitions;
     }
 
     /** The data root's {@code agents.json}, where the user grants callers destructive actions (record 121, rule 2). */
@@ -178,6 +160,20 @@ public final class McpTools {
         ui.dayIndex(dayIndex);
     }
 
+    /** Tells the tools which panels take no text (a log); the application calls it once, with the store's view. */
+    public void readOnly(final Predicate<PanelId> readOnly) {
+        this.readOnly = readOnly;
+    }
+
+    /** The first tools' names, from {@code tools.json}; every other action of the registry is {@link ActionTools}'. */
+    Set<String> builtIn() {
+        return builtIn;
+    }
+
+    ArrayNode definitions() {
+        return definitions;
+    }
+
     /** Runs tool {@code name} for {@code session}; never throws for bad input, which becomes an error outcome. */
     Outcome call(final String session, final String name, final JsonNode args) {
         return call(session, name, args, null);
@@ -199,58 +195,10 @@ public final class McpTools {
         cards.cancelled(callKey);
     }
 
-    private Outcome invoke(final String session, final String name, final JsonNode args) {
-        Outcome out;
-        try {
-            out = switch (name) {
-                case APPROVE -> approvals.approve(session, args);
-                case ApprovalKind.ASK_USER -> approvals.askUser(session, args);
-                case "ui_show_table" -> ui.show(session, args.path("title").asString("table"),
-                        ViewSpecs.table(args.path("columns"), args.path("rows")), args);
-                case "ui_plot" -> ui.show(session, args.path("title").asString("plot"), ViewSpecs.plot(args), args);
-                case "ui_show_view" -> ui.show(session, args.path("title").asString(args.path("type").asString("view")),
-                        ViewSpecs.parse(args.path("type").asString(""), args.path("data")), args);
-                case "ui_set_editor" -> ui.edit(session, args, EditMode.REPLACE);
-                // neither lands inside the user's text: append at the end, insert after the block the user ran last
-                case "ui_insert" -> ui.edit(session, args,
-                        "insert".equals(args.path("mode").asString("append")) ? EditMode.INSERT : EditMode.APPEND);
-                case "ui_open_file" -> ui.openFile(session, args);
-                case "ui_notify" -> ui.notify(args);
-                case "ui_get_state" -> Outcome.ok(stateJson());
-                case "ui_set_layout" -> ui.layout(session, args);
-                case "ui_close_view" -> ui.closeView(session, args);
-                case "db_run_sql" -> sql.runSql(session, args);
-                case "db_describe" -> sql.describe(session, args);
-                case "result_list" -> Outcome.ok(resultList());
-                case "result_read" -> resultTools.resultRead(args);
-                case "result_stats" -> resultTools.resultStats(args);
-                case "session_send" -> sessions.sessionSend(session, args);
-                case "session_read" -> sessions.sessionRead(args);
-                case "slack_read_thread" -> sessions.slackReadThread(session, args);
-                default -> ActionTools.handles(name, builtIn) ? actions.run(session, name, args) : Outcome.fail("unknown tool " + name);
-            };
-        } catch (final IllegalArgumentException e) {
-            out = Outcome.fail(e.getMessage());
-        } catch (final RuntimeException e) {
-            // every call gets an answer: an unexpected failure is a tool error, not a dropped request
-            LOG.log(System.Logger.Level.WARNING, "tool failed [tool=" + name + ", session=" + session + ']', e);
-            out = Outcome.fail(name + " failed: " + e);
-        }
-        if (!name.equals(APPROVE)) {
-            audit.record(session, "tool", name, redacted(args), out.error() ? "error: " + clip(out.text(), 200) : "ok");
-        }
-        return out;
-    }
-
     /** How long a card waited, as its denial says it: whole hours in h, else whole minutes in min, else in ms. */
     @TestOnly
     static String waited(final Duration d) {
         return ApprovalCards.waited(d);
-    }
-
-    /** Tells the tools which panels take no text (a log); the application calls it once, with the store's view. */
-    public void readOnly(final Predicate<PanelId> readOnly) {
-        this.readOnly = readOnly;
     }
 
     /** Tells the tools which sessions still run; the server calls it once, with its view of the tickets. */
@@ -330,6 +278,12 @@ public final class McpTools {
         return copy.toString();
     }
 
+    /** For tests: approvals waiting for an answer. */
+    @TestOnly
+    Map<Long, CompletableFuture<ApprovalDecision>> pending() {
+        return cards.pending();
+    }
+
     private static void blankSecrets(final JsonNode node) {
         if (node instanceof final ObjectNode o) {
             for (final String key : List.copyOf(o.propertyNames())) {
@@ -344,9 +298,57 @@ public final class McpTools {
         }
     }
 
-    /** For tests: approvals waiting for an answer. */
-    @TestOnly
-    Map<Long, CompletableFuture<ApprovalDecision>> pending() {
-        return cards.pending();
+    private Outcome invoke(final String session, final String name, final JsonNode args) {
+        Outcome out;
+        try {
+            out = switch (name) {
+                case APPROVE -> approvals.approve(session, args);
+                case ApprovalKind.ASK_USER -> approvals.askUser(session, args);
+                case "ui_show_table" -> ui.show(session, args.path("title").asString("table"),
+                        ViewSpecs.table(args.path("columns"), args.path("rows")), args);
+                case "ui_plot" -> ui.show(session, args.path("title").asString("plot"), ViewSpecs.plot(args), args);
+                case "ui_show_view" -> ui.show(session, args.path("title").asString(args.path("type").asString("view")),
+                        ViewSpecs.parse(args.path("type").asString(""), args.path("data")), args);
+                case "ui_set_editor" -> ui.edit(session, args, EditMode.REPLACE);
+                // neither lands inside the user's text: append at the end, insert after the block the user ran last
+                case "ui_insert" -> ui.edit(session, args,
+                        "insert".equals(args.path("mode").asString("append")) ? EditMode.INSERT : EditMode.APPEND);
+                case "ui_open_file" -> ui.openFile(session, args);
+                case "ui_notify" -> ui.notify(args);
+                case "ui_get_state" -> Outcome.ok(stateJson());
+                case "ui_set_layout" -> ui.layout(session, args);
+                case "ui_close_view" -> ui.closeView(session, args);
+                case "db_run_sql" -> sql.runSql(session, args);
+                case "db_describe" -> sql.describe(session, args);
+                case "result_list" -> Outcome.ok(resultList());
+                case "result_read" -> resultTools.resultRead(args);
+                case "result_stats" -> resultTools.resultStats(args);
+                case "session_send" -> sessions.sessionSend(session, args);
+                case "session_read" -> sessions.sessionRead(args);
+                case "slack_read_thread" -> sessions.slackReadThread(session, args);
+                default -> ActionTools.handles(name, builtIn) ? actions.run(session, name, args) : Outcome.fail("unknown tool " + name);
+            };
+        } catch (final IllegalArgumentException e) {
+            out = Outcome.fail(e.getMessage());
+        } catch (final RuntimeException e) {
+            // every call gets an answer: an unexpected failure is a tool error, not a dropped request
+            LOG.log(System.Logger.Level.WARNING, "tool failed [tool=" + name + ", session=" + session + ']', e);
+            out = Outcome.fail(name + " failed: " + e);
+        }
+        if (!name.equals(APPROVE)) {
+            audit.record(session, "tool", name, redacted(args), out.error() ? "error: " + clip(out.text(), 200) : "ok");
+        }
+        return out;
+    }
+
+    /** A tool's outcome: text for Claude, and whether it is an error. */
+    record Outcome(String text, boolean error) {
+        static Outcome ok(final String text) {
+            return new Outcome(text, false);
+        }
+
+        static Outcome fail(final String text) {
+            return new Outcome(text == null || text.isBlank() ? "failed without a message" : text, true);
+        }
     }
 }
