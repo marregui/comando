@@ -36,7 +36,12 @@ The module is one package, `dev.marregui.comando.mcp`:
 | Class | Role |
 |---|---|
 | `McpServer` | The HTTP endpoint, its checks and its bounds. |
-| `McpTools` | The approval tool, the view tools, SQL, held results and local sessions. |
+| `McpTools` | Dispatches each tool call to its family, audits it, and holds the result bounds. |
+| `ApprovalTools`, `ApprovalCards` | The approval tool and Claude Code's permission prompt; the cards that wait for your answer. |
+| `UiTools` | The view tools: tables, plots, views, the editor, the layout and the window's state. |
+| `SqlTools` | `db_run_sql` and `db_describe`. |
+| `ResultTools`, `CopyText` | The held results; rows as PostgreSQL COPY text within the bounds. |
+| `SessionTools` | `session_send` and `session_read`. |
 | `ActionTools` | The workbench's own actions as tools, from `core`'s `Actions.ALL`. |
 | `TerminalTools` | Read and type in a panel's terminal. |
 | `PageTools` | List, read and snapshot the HTML pages the panels show. |
@@ -117,7 +122,7 @@ card. The exception is a `Bash` command that contains the word `rm` or `rmdir`, 
 | A destructive action needs a grant in `agents.json`, or a session the caller created. | `ActionTools` | An agent removing another's work. |
 | Typing into a terminal raises a card, unless `agents.json` grants it. | `TerminalTools` | Commands you never saw. |
 | `db_run_sql` runs only statements that read. | `SqlPolicy` | A write through the query tool. |
-| A result is bounded: 200 rows by default, 10,000 a page, 64 KiB of text. | `McpTools` | A reply that floods the model's context. |
+| A result is bounded: 200 rows by default, 10,000 a page, 64 KiB of text. | `McpTools` (the bounds), `ResultTools`, `CopyText` | A reply that floods the model's context. |
 | A wait is bounded: 600 s for a session, 120 s for a terminal. | `McpTools`, `TerminalTools` | A call that never returns. |
 
 `SqlPolicy` reads only words. A statement passes when it starts with `SELECT`, `WITH`, `SHOW`, `EXPLAIN`,

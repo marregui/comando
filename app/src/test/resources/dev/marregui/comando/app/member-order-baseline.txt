@@ -166,7 +166,6 @@ db/src/test/java/dev/marregui/comando/db/DbAdapterPostgresTest.java
 db/src/test/java/dev/marregui/comando/db/LaneTest.java
 mcp/src/main/java/dev/marregui/comando/mcp/ActionTools.java
 mcp/src/main/java/dev/marregui/comando/mcp/McpServer.java
-mcp/src/main/java/dev/marregui/comando/mcp/McpTools.java
 mcp/src/main/java/dev/marregui/comando/mcp/TranscriptText.java
 mcp/src/main/java/dev/marregui/comando/mcp/ViewSpecs.java
 mcp/src/test/java/dev/marregui/comando/mcp/ActionToolsTest.java
@@ -243,7 +242,6 @@ ui/src/main/java/dev/marregui/comando/ui/kit/vcs/RepoChanges.java
 ui/src/main/java/dev/marregui/comando/ui/kit/web/WebPageView.java
 ui/src/main/java/dev/marregui/comando/ui/panels/sessions/CardFacts.java
 ui/src/main/java/dev/marregui/comando/ui/panels/sessions/Delegation.java
-ui/src/main/java/dev/marregui/comando/ui/panels/editor/EditorPanel.java
 ui/src/main/java/dev/marregui/comando/ui/panels/sessions/IconRow.java
 ui/src/main/java/dev/marregui/comando/ui/panels/lower/LowerPanel.java
 ui/src/main/java/dev/marregui/comando/ui/panels/theme/ModeSwitch.java
@@ -259,7 +257,6 @@ ui/src/main/java/dev/marregui/comando/ui/panels/lower/TerminalAccess.java
 ui/src/main/java/dev/marregui/comando/ui/panels/lower/TerminalTabs.java
 ui/src/main/java/dev/marregui/comando/ui/panels/theme/ThemeChooser.java
 ui/src/main/java/dev/marregui/comando/ui/panels/views/ViewTabs.java
-ui/src/main/java/dev/marregui/comando/ui/panels/Workspace.java
 ui/src/main/java/dev/marregui/comando/ui/shell/About.java
 ui/src/main/java/dev/marregui/comando/ui/shell/ComandoUi.java
 ui/src/main/java/dev/marregui/comando/ui/shell/Commands.java
