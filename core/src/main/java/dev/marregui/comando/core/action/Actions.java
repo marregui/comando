@@ -75,10 +75,10 @@ public final class Actions {
             new Action("session_effort", Kind.ACT, "Sets a session's effort, as its effort chip does.",
                     List.of(SESSION, Arg.required("effort", Type.STRING, "").among(withDefault(SessionSpec.EFFORTS))), Set.of(Intent.SetSessionEffort.class)),
             new Action("session_eta", Kind.ACT,
-                    "Sets when a session's work ends, shown on its session bar with the time left and in its card: the step under way and the "
-                            + "task's goal (its end state), each in minutes from now, the timebox the user gave with when it was given, and how far the task is "
-                            + "in percent. Call it when a step or the plan starts, whenever an estimate changes and as the task advances; "
-                            + "0 minutes or an empty text clears that part.",
+                    "Updates the delivery estimate shown on the session bar. Give the step under way and the task's "
+                            + "goal, each in minutes from now, and the user's timebox with when it was given. "
+                            + "Call it when a step or plan starts and whenever the estimate changes. "
+                            + "Zero minutes or empty text clears that part. A percentage of 100 ends the run.",
                     List.of(SESSION, Arg.optional("step", Type.STRING, "the step under way, a few words"),
                             Arg.optional("step_minutes", Type.INTEGER, "minutes until the step ends; 0 clears it"),
                             Arg.optional("goal", Type.STRING, "the task's end state, a few words"),

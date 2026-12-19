@@ -90,8 +90,7 @@ public record SessionEta(String step, long stepAtMillis, String goal, long goalA
     }
 
     /**
-     * What the session bar shows: one run of work, from when it started to its deadline, with how far the session says
-     * it is.
+     * One run of work, including the times shown on the session bar and the session's progress reports.
      *
      * @param startedMillis   when it started: the user's go (the timebox's time) for a task, the prompt's send for a turn; 0 for {@link #NONE}
      * @param deadlineMillis  when it is due: the timebox's end, else the goal's ETA, else the turn's default

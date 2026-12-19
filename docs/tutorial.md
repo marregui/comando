@@ -194,11 +194,11 @@ Each session bar carries three measures. Click the **tutor** tab and look along 
 | You see | Where | What it tells you |
 |---|---|---|
 | `ctx 41k (4%)`, numbers of your own | session bar, right | how much of the model's context window the conversation fills |
-| a line of times, or "no run yet" | session bar, after the plug | the running turn's ETA: when it started, how long it has run, and when it is due |
+| a line of times, or "no run yet" | session bar, after the plug | the UTC start, estimated delivery in UTC and elapsed time |
 | `Claude Session 5% (resets …) · Week 43% (resets …)` | status bar | how much of your plan's allowance is spent, in this session window and this week |
 
-Rest the pointer on the ETA line: a card explains each part. Once a turn runs longer than its due time, the line says
-how late it is. The plan usage is read every few minutes, so it trails your work a little.
+Rest the pointer on the ETA line to see the run's details. Once a run passes the displayed time, the line turns gold and
+the card shows how late it is. The plan usage is read every few minutes, so it trails your work a little.
 
 > **Learn: the context window.** A model reads the whole conversation again at every turn, and it can read only so
 > much: that limit is its context window. As the conversation grows, each turn costs more and the model attends less

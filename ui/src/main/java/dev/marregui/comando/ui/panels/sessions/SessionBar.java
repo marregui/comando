@@ -9,10 +9,12 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -57,7 +59,7 @@ import dev.marregui.comando.ui.panels.editor.EditorPanel;
 /**
  * The focused panel's session, under the lower panel (record 105). On the left its chip, the session's state icon, name
  * and branch, whose menu binds, attaches or detaches it; the plug that starts or stops it; the new conversation; then
- * its run's ETA ("16:02 UTC ▸ 12 min 00 s ▸ due 16:30 UTC ▸ 60%"), always shown, last, so that its changing width
+ * its run's ETA ("Started 16:02 UTC ▸ ETA 16:30 UTC ▸ Elapsed 12 min 00 s"), shown last, so its changing width
  * moves nothing. On the right its model and effort, each a menu that changes it, then its context and, beside it,
  * Reflect, Compact and Clear: Reflect sends the session's checkpoint command alone, its bookmark turning from grey to
  * purple as the context fills towards the checkpoint threshold and blinking from two points below it until the command
@@ -69,13 +71,13 @@ public final class SessionBar {
 
     /** How a session whose checkpoint runs is left: the panel's Stop, which interrupts it (record 130). */
     public static final String LOCKED_HINT = "Stop to carry on";
-    /** The ETA's times, in UTC: the clock the status bar shows. */
-    private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.UTC);
     private static final long MINUTE_MILLIS = 60_000L;
     /** Between the parts of the ETA's line. */
     private static final String HUD_SEPARATOR = " ▸ ";
     /** The cards' times, in UTC to the second. */
     private static final DateTimeFormatter UTC_SECONDS = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter UTC_DATED_SECONDS = DateTimeFormatter
+            .ofPattern("MMM d HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC);
     private final IntentSink intents;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JButton session = EditorPanel.chip();
@@ -86,15 +88,12 @@ public final class SessionBar {
     private final JButton fresh = EditorPanel.iconButton();
     /**
      * The ETA's widest, in widths of the digit zero. Set 2026-11-15 from Miguel's screenshot, where a whole estimate
-     * filled the bar and cut the session's name; raised the same day to 80 with the always-on line, which took the
-     * activity's place: a late default run with an aged report, "16:02 UTC ▸ 1 h 12 min ▸ due ~16:30 UTC (+42 min)
-     * ▸ 60% (14 min ago)", is 66 characters, most narrower than a digit, so it reads whole; a longer one, the
-     * checkpoint's hint after it, ends in an ellipsis and reads whole in the card.
+     * filled the bar and cut the session's name. Raised to 80 for the always-on line, which took the activity's place.
+     * A longer line ends in an ellipsis and reads whole in the card.
      */
     static final int ETA_COLUMNS = 80;
     /**
-     * The run's line: when it started, for how long, when it is due and how far the session says it is, in UTC; muted,
-     * attention once late, purple while the checkpoint runs.
+     * The run's start and ETA in UTC, then elapsed time. Attention once late, purple while the checkpoint runs.
      */
     private final JLabel eta = new JLabel() {
         @Override
@@ -575,8 +574,8 @@ public final class SessionBar {
     }
 
     /**
-     * The ETA's card: the run, where its deadline came from, when it started, for how long, when it is due and the
-     * session's last report; the step, the goal and the timebox the session set; what the session does now (the turn,
+     * The ETA's card shows the run's start, delivery time, elapsed time and timing source.
+     * It also shows the run's step, goal and timebox, and what the session does now (the turn,
      * its queue, the background work it waits on, how to leave its checkpoint); the time now. All in UTC.
      */
     static CardText etaCard(final SessionState ss, final long nowMillis) {
@@ -585,33 +584,33 @@ public final class SessionBar {
         final List<CardFacts.Fact> facts = new ArrayList<>();
         if (r.exists()) {
             facts.add(new CardFacts.Fact("Run", r.source() == SessionEta.Run.Source.DEFAULT ? "turn" : "task"));
-            facts.add(new CardFacts.Fact("Deadline from", deadlineFrom(e)));
-            facts.add(new CardFacts.Fact("Started", utcTime(r.startedMillis()) + " UTC"));
-            if (r.running()) {
-                facts.add(new CardFacts.Fact("Running for", Labels.elapsed(nowMillis - r.startedMillis())));
-            } else {
-                facts.add(new CardFacts.Fact("Took", Labels.elapsed(r.endedMillis() - r.startedMillis())));
+            facts.add(new CardFacts.Fact("Started", utcTime(r.startedMillis(), nowMillis)));
+            final long deliveryMillis = deliveryMillis(e);
+            if (deliveryMillis > 0L) {
+                final String label = deliverySource(e) == SessionEta.Run.Source.BOX ? "Due" : "ETA";
+                facts.add(new CardFacts.Fact(label, r.running() ? due(deliveryMillis, nowMillis)
+                        : utcTime(deliveryMillis, nowMillis) + ", " + doneText(r.endedMillis(), deliveryMillis)));
             }
-            if (r.deadlineMillis() > 0L) {
-                facts.add(new CardFacts.Fact("Due", r.running() ? due(r.deadlineMillis(), nowMillis)
-                        : utcTime(r.deadlineMillis()) + " UTC, " + doneText(r)));
-            }
-            facts.add(new CardFacts.Fact("Progress", r.percent() < 0 ? "not reported"
-                    : r.percent() + "%, said " + utcTime(r.percentAtMillis()) + " UTC, "
-                            + Labels.elapsed(nowMillis - r.percentAtMillis()) + " ago"));
+            facts.add(new CardFacts.Fact(r.running() ? "Elapsed" : "Took", elapsed(r, nowMillis)));
+            facts.add(new CardFacts.Fact("Timing from", deliveryFrom(e)));
         } else {
             facts.add(new CardFacts.Fact("Run", "none yet"));
         }
-        if (e.stepAtMillis() > 0L) {
-            facts.add(new CardFacts.Fact("Step", e.step() + " · due " + due(e.stepAtMillis(), nowMillis)));
-        }
-        if (e.goalAtMillis() > 0L) {
-            facts.add(new CardFacts.Fact("Goal", e.goal() + " · due " + due(e.goalAtMillis(), nowMillis)));
-        }
-        if (e.boxMinutes() > 0) {
-            final long endsMillis = e.boxGivenAtMillis() + e.boxMinutes() * MINUTE_MILLIS;
-            facts.add(new CardFacts.Fact("Timebox", e.boxMinutes() + " min, given at " + utcTime(e.boxGivenAtMillis())
-                    + " UTC · ends " + due(endsMillis, nowMillis)));
+        // A default turn can report its own step, but a retained goal or timebox belongs to the previous task.
+        if (!r.exists() || r.source() != SessionEta.Run.Source.DEFAULT
+                || (!e.hasTask() && e.setAtMillis() >= r.startedMillis())) {
+            if (e.stepAtMillis() > 0L) {
+                facts.add(new CardFacts.Fact("Step", e.step() + " · due " + due(e.stepAtMillis(), nowMillis)));
+            }
+            if (e.goalAtMillis() > 0L) {
+                facts.add(new CardFacts.Fact("Goal", e.goal()));
+            }
+            if (e.boxMinutes() > 0) {
+                final long endsMillis = e.boxGivenAtMillis() + e.boxMinutes() * MINUTE_MILLIS;
+                final String end = r.running() ? due(endsMillis, nowMillis) : utcTime(endsMillis, nowMillis);
+                facts.add(new CardFacts.Fact("Timebox", e.boxMinutes() + " min, given at "
+                        + utcTime(e.boxGivenAtMillis(), nowMillis) + " · ends " + end));
+            }
         }
         if (ss.isCheckpointing()) {
             facts.add(new CardFacts.Fact("Doing", "checkpoint · " + TabStatus.working(ss)));
@@ -619,7 +618,7 @@ public final class SessionBar {
         } else if (ss.isBusy()) {
             facts.add(new CardFacts.Fact("Doing", TabStatus.working(ss)));
             if (ss.turnStartedMillis() > 0L) {
-                facts.add(new CardFacts.Fact("Turn started", utcTime(ss.turnStartedMillis()) + " UTC, "
+                facts.add(new CardFacts.Fact("Turn started", utcTime(ss.turnStartedMillis(), nowMillis) + ", "
                         + Labels.elapsed(nowMillis - ss.turnStartedMillis()) + " ago"));
             }
             if (ss.pendingTurns() > 1) {
@@ -628,25 +627,22 @@ public final class SessionBar {
         } else if (ss.isWaiting()) {
             facts.add(new CardFacts.Fact("Waiting on", ss.waitingFor()));
             if (ss.waitingSinceMillis() > 0L) {
-                facts.add(new CardFacts.Fact("Since", utcTime(ss.waitingSinceMillis()) + " UTC, "
+                facts.add(new CardFacts.Fact("Since", utcTime(ss.waitingSinceMillis(), nowMillis) + ", "
                         + Labels.elapsed(nowMillis - ss.waitingSinceMillis()) + " ago"));
             }
         }
-        facts.add(new CardFacts.Fact("Now", utcTime(nowMillis) + " UTC"));
+        facts.add(new CardFacts.Fact("Now", utcTime(nowMillis, nowMillis)));
         return new CardText(new CardFacts("ETA · " + ss.name(), facts), "What it means",
-                "The run is the task the session declared, else the turn under way, else the last one. Its deadline "
-                        + "is the timebox you gave, else the session's estimate, else comando's default for a turn, "
-                        + "marked ~ on the bar: the median of the session's last turns. Progress is the session's own "
-                        + "report. Times are in UTC; a run past its deadline turns the bar's text gold, a checkpoint "
-                        + "purple.");
+                "The run is the task the session declared, else the turn under way, else the last one. The bar shows "
+                        + "the latest delivery estimate or the timebox when that is all the session has. The default "
+                        + "estimate (~) uses the median of the session's last turns. When a timeboxed run ends, "
+                        + "the bar shows its recorded deadline. Times are in UTC. The line turns gold past the time "
+                        + "it shows and purple during a checkpoint.");
     }
 
-    /** "timebox 45 min", "session estimate", "default: median of last 7 turns" or "default: 5 min, no turns yet". */
-    private static String deadlineFrom(final SessionEta e) {
-        // the run's own span, not the estimate's: the estimate may have moved on since the run began
-        final SessionEta.Run r = e.run();
-        final long spanMinutes = minutesUp(r.deadlineMillis() - r.startedMillis());
-        return switch (r.source()) {
+    private static String deliveryFrom(final SessionEta e) {
+        final long spanMinutes = minutesUp(deliveryMillis(e) - e.run().startedMillis());
+        return switch (deliverySource(e)) {
             case BOX -> "timebox " + spanMinutes + " min";
             case ESTIMATE -> "session estimate, " + spanMinutes + " min";
             case DEFAULT -> "default " + spanMinutes + " min: the median of the session's last turns, 5 min before any";
@@ -656,34 +652,36 @@ public final class SessionBar {
     /** "12:40:00 UTC, 8 min left", or "12:40:00 UTC, 3 min late" once it has passed. */
     private static String due(final long atMillis, final long nowMillis) {
         final long leftMillis = atMillis - nowMillis;
-        return utcTime(atMillis) + " UTC, " + minutesUp(Math.abs(leftMillis)) + " min "
+        return utcTime(atMillis, nowMillis) + ", " + minutesUp(Math.abs(leftMillis)) + " min "
                 + (leftMillis < 0L ? "late" : "left");
     }
 
-    private static String utcTime(final long millis) {
-        return UTC_SECONDS.format(Instant.ofEpochMilli(millis));
+    private static String utcTime(final long millis, final long nowMillis) {
+        final Instant at = Instant.ofEpochMilli(millis);
+        final LocalDate today = LocalDate.ofInstant(Instant.ofEpochMilli(nowMillis), ZoneOffset.UTC);
+        final DateTimeFormatter format = LocalDate.ofInstant(at, ZoneOffset.UTC).equals(today)
+                ? UTC_SECONDS : UTC_DATED_SECONDS;
+        return format.format(at) + " UTC";
     }
 
     /**
-     * The run's line, HH:mm in UTC. Running: "16:02 UTC ▸ 12 min 00 s ▸ due 16:30 UTC ▸ 60% (4 min ago)", the
-     * deadline marked "~" when it is comando's default, "(+6 min)" after it once late, rounded up; the percent "–%"
-     * before the session reports one and without its age while the report is under a minute old. Ended: "15:30 UTC ▸
-     * 27 min 00 s ▸ due 15:58 UTC ▸ done, 1 min early". Before any run: "no run yet".
+     * The UTC start, latest delivery estimate and elapsed time. In a timebox the goal supplies the delivery
+     * estimate while the run is active. After the run ends, elapsed time freezes.
      */
     static String hudText(final SessionEta e, final long nowMillis) {
         final SessionEta.Run r = e.run();
         if (!r.exists()) {
             return "no run yet";
         }
-        final String deadline = "due " + (r.source() == SessionEta.Run.Source.DEFAULT ? "~" : "")
-                + (r.deadlineMillis() > 0L ? hhmm(r.deadlineMillis()) : "–");
-        if (!r.running()) {
-            return hhmm(r.startedMillis()) + HUD_SEPARATOR + Labels.elapsed(r.endedMillis() - r.startedMillis())
-                    + HUD_SEPARATOR + deadline + HUD_SEPARATOR + doneText(r);
-        }
-        final String late = late(r, nowMillis) ? " (+" + minutesUp(nowMillis - r.deadlineMillis()) + " min)" : "";
-        return hhmm(r.startedMillis()) + HUD_SEPARATOR + Labels.elapsed(nowMillis - r.startedMillis())
-                + HUD_SEPARATOR + deadline + late + HUD_SEPARATOR + percentText(r, nowMillis);
+        final long deliveryMillis = deliveryMillis(e);
+        final String deliveryLabel = switch (deliverySource(e)) {
+            case BOX -> "Due ";
+            case ESTIMATE -> "ETA ";
+            case DEFAULT -> "ETA ~";
+        };
+        return "Started " + utcMinute(r.startedMillis(), nowMillis)
+                + HUD_SEPARATOR + deliveryLabel + (deliveryMillis > 0L ? utcMinute(deliveryMillis, nowMillis) : "–")
+                + HUD_SEPARATOR + (r.running() ? "Elapsed " : "Took ") + elapsed(r, nowMillis);
     }
 
     /** The bar's line: {@link #hudText}, then, while the checkpoint runs, "▸ checkpoint · Stop to carry on". */
@@ -697,41 +695,41 @@ public final class SessionBar {
         if (ss.isCheckpointing()) {
             return Theme.THINKING;
         }
-        return late(ss.eta().run(), nowMillis) ? Theme.ATTENTION : Theme.MUTED;
+        final long deliveryMillis = deliveryMillis(ss.eta());
+        return ss.eta().run().running() && deliveryMillis > 0L && nowMillis > deliveryMillis
+                ? Theme.ATTENTION : Theme.MUTED;
     }
 
-    /** Whether the run runs past its deadline. */
-    static boolean late(final SessionEta.Run r, final long nowMillis) {
-        return r.running() && r.deadlineMillis() > 0L && nowMillis > r.deadlineMillis();
+    private static long deliveryMillis(final SessionEta e) {
+        return deliverySource(e) == e.run().source() ? e.run().deadlineMillis() : e.goalAtMillis();
     }
 
-    /** "–%" before a report, "60%" while it is under a minute old, "60% (4 min ago)" after, to the minute. */
-    private static String percentText(final SessionEta.Run r, final long nowMillis) {
-        if (r.percent() < 0) {
-            return "–%";
-        }
-        final long ageMillis = nowMillis - r.percentAtMillis();
-        return r.percent() + "%" + (ageMillis < MINUTE_MILLIS ? "" : " (" + Labels.uptime(ageMillis) + " ago)");
+    /** The goal supplies the live forecast while a timebox runs. Its recorded deadline stands at completion. */
+    private static SessionEta.Run.Source deliverySource(final SessionEta e) {
+        final SessionEta.Run run = e.run();
+        return run.source() == SessionEta.Run.Source.BOX && run.running() && e.goalAtMillis() > 0L
+                ? SessionEta.Run.Source.ESTIMATE : run.source();
+    }
+
+    private static String elapsed(final SessionEta.Run r, final long nowMillis) {
+        return Labels.elapsed((r.running() ? nowMillis : r.endedMillis()) - r.startedMillis());
     }
 
     /**
      * How an ended run met its deadline: "done, on time" within a minute either way, else "done, 3 min late" or "done,
      * 1 min early", in whole minutes, so the minute after "on time" reads 1.
      */
-    private static String doneText(final SessionEta.Run r) {
-        if (r.deadlineMillis() <= 0L) {
-            return "done";
-        }
-        final long overMillis = r.endedMillis() - r.deadlineMillis();
+    private static String doneText(final long endedMillis, final long deliveryMillis) {
+        final long overMillis = endedMillis - deliveryMillis;
         if (Math.abs(overMillis) < MINUTE_MILLIS) {
             return "done, on time";
         }
         return "done, " + Math.abs(overMillis) / MINUTE_MILLIS + " min " + (overMillis < 0L ? "early" : "late");
     }
 
-    /** "16:02 UTC". */
-    private static String hhmm(final long millis) {
-        return UTC_TIME.format(Instant.ofEpochMilli(millis)) + " UTC";
+    /** "16:02 UTC", including the date when the time falls on a different UTC day. */
+    private static String utcMinute(final long millis, final long nowMillis) {
+        return Labels.startedAt(millis, nowMillis, ZoneOffset.UTC) + " UTC";
     }
 
     /** Whole minutes in {@code millis}, rounded up. */
