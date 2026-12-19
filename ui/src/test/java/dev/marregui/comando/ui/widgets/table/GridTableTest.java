@@ -19,8 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.view.ViewSpec;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;

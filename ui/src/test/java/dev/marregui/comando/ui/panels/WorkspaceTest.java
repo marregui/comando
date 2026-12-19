@@ -69,6 +69,10 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.TabCard;
+import dev.marregui.comando.ui.panels.sessions.TabStatus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

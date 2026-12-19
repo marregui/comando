@@ -25,10 +25,10 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ChangeAsk;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.async.OnEdt;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
-import dev.marregui.comando.ui.widget.WidgetContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

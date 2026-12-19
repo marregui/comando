@@ -28,8 +28,8 @@ window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showCha
 
 ![The window as its classes: sidebar, workspace, side pane, lower panel and three bars, divided by three split panes](../images/mod-ui-window.svg)
 
-`ComandoUi` builds one `JFrame` from parts. Each part is a class in `ui.panels`, except `FindBar`, which lives in
-`ui.widget.capability`.
+`ComandoUi` builds one `JFrame` from parts. Each part is a class in `ui.panels` or one of its subpackages, except
+`FindBar`, which lives in `ui.contract.capability`.
 
 | Region | Class | What it holds |
 |---|---|---|
@@ -108,10 +108,10 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 |---|---|---|
 | shell | `ui.shell` | `ComandoUi`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
 | dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections), `FoldersDialog`, `JobsDialog`, `ImportSessionsDialog` |
-| panels | `ui.panels` | The regions of section 2, plus `TerminalTabs`, `FilesTab`, `ThemeChooser` |
+| panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
 | widgets | `ui.widgets.*` | One folder per widget |
-| widget | `ui.widget` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
-| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `resource`, `vcs`, `fx`, `web`, `media` |
+| contract | `ui.contract` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
+| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media` |
 
 ### The contract
 
@@ -141,7 +141,7 @@ and the picture lists all twelve. Panels place five more parts themselves, and t
 
 ### Capabilities
 
-A part adds a capability by implementing an interface of `ui.widget.capability`. The command acts on the part that
+A part adds a capability by implementing an interface of `ui.contract.capability`. The command acts on the part that
 holds the focus, and stays disabled when that part lacks the capability.
 
 | Capability | Key | Offered by |
@@ -299,7 +299,7 @@ The reasons: [a theme is four tiers of tokens](../adr/0100-a-theme-is-four-tiers
 | RSyntaxTextArea | The editor |
 | commonmark, with tables | Markdown to HTML |
 | JediTerm, pty4j | The terminal |
-| OpenJFX 25 (`javafx-web`, `javafx-media`, `javafx-swing`), per platform | HTML pages in a panel (`kit.web`, [record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)); MP4 videos in the lower panel, one playing at a time (`kit.media`, [record 196](../adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)); JavaFX started once by `kit.fx.FxToolkit` |
+| OpenJFX 25 (`javafx-web`, `javafx-media`, `javafx-swing`), per platform | HTML pages in a panel (`kit.web`, [record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)); MP4 videos in the lower panel, one playing at a time (`kit.media`, [record 196](../adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)); JavaFX started once by `kit.web.FxToolkit` |
 
 `ui` sees no adapter module and no JDBC. Where the window needs something from outside, it declares an interface and
 [`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over `SearchPort`

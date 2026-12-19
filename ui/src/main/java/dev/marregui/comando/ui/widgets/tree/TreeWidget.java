@@ -6,13 +6,13 @@ import javax.swing.JPopupMenu;
 import dev.marregui.comando.core.intent.EditMode;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
 import dev.marregui.comando.ui.kit.icon.IconMenus;
 import dev.marregui.comando.ui.kit.text.SourceLinks;
 import dev.marregui.comando.ui.kit.tree.TreeView;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
 
 /** A labelled tree: test results, a schema, a folder. A node with a file link opens the file. */
 public final class TreeWidget implements Widget<ViewSpec.Tree>, Copyable {

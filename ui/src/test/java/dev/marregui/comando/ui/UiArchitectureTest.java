@@ -12,11 +12,12 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 /// The UI's package rules (architecture §8), checked on its main classes: each layer uses only those
-/// above it (kit, widget, widgets, panels, dialogs, shell), so widgets do not duplicate each other.
+/// above it (kit, contract, widgets, panels, dialogs, shell), so widgets do not duplicate each other.
 /// - No widget imports another widget.
 /// - Widgets use only the kit, the contract and core.
 /// - The kit depends on no layer below it, the contract depends on no widget, panel, dialog or shell.
 /// - Panels depend on no dialog or shell, dialogs on no shell.
+/// - The panel subpackages form no cycle, and none depends on the panels package's own classes.
 /// - The UI calls no adapter module and no JDBC.
 class UiArchitectureTest {
 
@@ -48,19 +49,21 @@ class UiArchitectureTest {
                 .check(ui);
     }
 
-    /// No class in `ui.kit` depends on `ui.widget`, `ui.widgets`, `ui.panels`, `ui.dialogs`, `ui.shell` or `PanelTexts`.
+    /// No class in `ui.kit` depends on `ui.contract`, `ui.widgets`, `ui.panels`, `ui.dialogs`, `ui.shell` or
+    /// `PanelTexts`.
     @Test
     void theKitDependsOnNoWidget() {
         noClasses().that().resideInAPackage("..ui.kit..")
-                .should().dependOnClassesThat().resideInAnyPackage("..ui.widgets..", "..ui.widget..", "..ui.panels..", "..ui.dialogs..", "..ui.shell..")
+                .should().dependOnClassesThat().resideInAnyPackage("..ui.widgets..", "..ui.contract..",
+                        "..ui.panels..", "..ui.dialogs..", "..ui.shell..")
                 .orShould().dependOnClassesThat().haveFullyQualifiedName(PANEL_TEXTS)
                 .check(ui);
     }
 
-    /// No class in `ui.widget`, the contract, depends on `ui.widgets`, `ui.panels`, `ui.dialogs`, `ui.shell` or `PanelTexts`.
+    /// No class in `ui.contract` depends on `ui.widgets`, `ui.panels`, `ui.dialogs`, `ui.shell` or `PanelTexts`.
     @Test
     void theContractDependsOnNoWidget() {
-        noClasses().that().resideInAPackage("..ui.widget..")
+        noClasses().that().resideInAPackage("..ui.contract..")
                 .should().dependOnClassesThat().resideInAnyPackage("..ui.widgets..", "..ui.panels..", "..ui.dialogs..", "..ui.shell..")
                 .orShould().dependOnClassesThat().haveFullyQualifiedName(PANEL_TEXTS)
                 .check(ui);
@@ -74,6 +77,16 @@ class UiArchitectureTest {
                 .check(ui);
         noClasses().that().resideInAPackage("..ui.dialogs..")
                 .should().dependOnClassesThat().resideInAPackage("..ui.shell..")
+                .check(ui);
+    }
+
+    /// The slices under `ui.panels` (files, editor, lower, views, theme, sessions) form no cycle, and no class in them
+    /// depends on a class of `ui.panels` itself, which composes them.
+    @Test
+    void panelSubpackagesFormNoCycleAndUseNotTheirComposer() {
+        slices().matching("dev.marregui.comando.ui.panels.(*)..").should().beFreeOfCycles().check(ui);
+        noClasses().that().resideInAPackage("dev.marregui.comando.ui.panels.*..")
+                .should().dependOnClassesThat().resideInAPackage("dev.marregui.comando.ui.panels")
                 .check(ui);
     }
 

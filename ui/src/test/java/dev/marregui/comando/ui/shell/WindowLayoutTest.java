@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

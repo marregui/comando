@@ -27,11 +27,16 @@ import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.ui.PanelTexts;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.WidgetRegistry;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
-import dev.marregui.comando.ui.kit.resource.ResourceActions;
+import dev.marregui.comando.ui.kit.action.ResourceActions;
+import dev.marregui.comando.ui.kit.overlay.LockVeil;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.WidgetRegistry;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.lower.LowerPanel;
+import dev.marregui.comando.ui.panels.sessions.SessionBar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

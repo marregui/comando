@@ -31,6 +31,7 @@ import dev.marregui.comando.testkit.States;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -2,7 +2,7 @@
 # path:check:message line each (the message's whitespace collapsed, no line number). A fixed site
 # leaves this file in the same change; a new site is fixed, not added here.
 app/src/main/java/dev/marregui/comando/app/Logging.java:shape:"uncaught in thread " + t.getName()
-app/src/main/java/dev/marregui/comando/app/MachineCdb.java:shape:"cdb did not stop within " + STOP_WAIT.toSeconds() + " s; killing it [pid=" + h.pid() + ']'
+app/src/main/java/dev/marregui/comando/app/cdb/MachineCdb.java:shape:"cdb did not stop within " + STOP_WAIT.toSeconds() + " s; killing it [pid=" + h.pid() + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain did not answer within " + TIMEOUT_SECONDS + " s [command=" + cmd.get(1) + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain did not delete the password of " + name + " [exit=" + r.exit() + ']'
 app/src/main/java/dev/marregui/comando/app/Secrets.java:shape:"the keychain refused the password of " + name + " [exit=" + r.exit() + ']'

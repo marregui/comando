@@ -22,8 +22,8 @@ import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 
 import dev.marregui.comando.ui.kit.async.Edt;
-import dev.marregui.comando.ui.kit.fx.FxToolkit;
 import dev.marregui.comando.ui.kit.theme.Theme;
+
 
 /**
  * A page rendered by JavaFX's {@link WebView} inside a {@link JFXPanel}. The view, its engine and the page's address

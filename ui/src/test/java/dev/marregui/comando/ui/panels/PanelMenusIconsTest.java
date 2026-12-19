@@ -21,6 +21,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.testkit.States;
 import dev.marregui.comando.ui.kit.async.OnEdt;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

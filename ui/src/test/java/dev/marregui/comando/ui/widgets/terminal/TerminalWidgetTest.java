@@ -29,9 +29,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.port.TerminalPort;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.KeyText;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

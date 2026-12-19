@@ -12,7 +12,7 @@ import javax.swing.JDialog;
 import dev.marregui.comando.core.model.KitJob;
 import dev.marregui.comando.core.model.KitJobs;
 import dev.marregui.comando.ui.dialogs.FormRows;
-import dev.marregui.comando.ui.kit.resource.ResourceActions;
+import dev.marregui.comando.ui.kit.action.ResourceActions;
 
 /**
  * The kit's scheduled jobs in a window over comando's (record 117): the {@link JobsEditor}, Cancel and Save. Save hands

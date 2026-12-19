@@ -2,7 +2,7 @@ package dev.marregui.comando.app;
 
 import javax.swing.SwingUtilities;
 
-import dev.marregui.comando.ui.kit.fx.FxToolkit;
+import dev.marregui.comando.ui.kit.web.FxToolkit;
 
 /**
  * A child JVM of {@code FxNodeInitUiTest}: starts JavaFX on the EDT as comando's page and video views do, prints the

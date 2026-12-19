@@ -37,7 +37,7 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.ui.kit.icon.BlendIcon;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

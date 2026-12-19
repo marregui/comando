@@ -20,6 +20,9 @@ import dev.marregui.comando.core.model.HomeDir;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
 import dev.marregui.comando.ui.kit.async.Coalescer;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
@@ -32,9 +35,6 @@ import dev.marregui.comando.ui.kit.text.Tooltips;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
 
 /**
  * The files the session with the keyboard wrote (record 143), as a view of the side pane: one row per file its Write,

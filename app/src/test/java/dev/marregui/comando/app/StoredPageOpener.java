@@ -14,7 +14,7 @@ import javafx.embed.swing.JFXPanel;
 import javafx.scene.Scene;
 import javafx.scene.web.WebView;
 
-import dev.marregui.comando.ui.kit.fx.FxToolkit;
+import dev.marregui.comando.ui.kit.web.FxToolkit;
 
 /**
  * A child JVM of {@code StoredPageUiTest}: starts JavaFX on the EDT as comando's page view does, opens the page it is

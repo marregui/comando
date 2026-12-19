@@ -23,6 +23,11 @@ import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Searchable;
 import dev.marregui.comando.ui.kit.async.Coalescer;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Editors;
@@ -30,11 +35,6 @@ import dev.marregui.comando.ui.kit.text.SourceLinks;
 import dev.marregui.comando.ui.kit.text.TextSearch;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.tree.TreeView;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Searchable;
 
 /**
  * A command run: its output as it arrives, a header with the state and a stop button, and, after a

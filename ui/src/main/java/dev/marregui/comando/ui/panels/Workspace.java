@@ -1,6 +1,5 @@
 package dev.marregui.comando.ui.panels;
 
-import java.awt.Component;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -37,7 +36,6 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
@@ -62,6 +60,7 @@ import dev.marregui.comando.core.transcript.TopicSource;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.view.Clip;
 import dev.marregui.comando.ui.PanelTexts;
+import dev.marregui.comando.ui.kit.action.PanelNames;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
 import dev.marregui.comando.ui.kit.format.KeyText;
@@ -69,11 +68,25 @@ import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.icon.IconMenus;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.icon.SpinnerIcon;
+import dev.marregui.comando.ui.kit.overlay.LockVeil;
 import dev.marregui.comando.ui.kit.tabs.MovableTabs;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.BracketBorder;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.sessions.CardFacts;
+import dev.marregui.comando.ui.panels.sessions.Delegation;
+import dev.marregui.comando.ui.panels.sessions.SessionIcons;
+import dev.marregui.comando.ui.panels.sessions.SessionRow;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.TabCard;
+import dev.marregui.comando.ui.panels.sessions.TabStatus;
+import dev.marregui.comando.ui.panels.theme.ThemeButton;
+import dev.marregui.comando.ui.panels.views.TabLook;
+
+
+
 
 /**
  * The open panels as tabs, in state order; the selected tab is the focused panel, and a tab dragged along the row moves
@@ -1184,16 +1197,7 @@ public final class Workspace {
     }
 
     public void rename(final EditorPanel p) {
-        rename(p.panel(), tabs, intents);
-    }
-
-    /** Asks for a panel's new name over {@code owner}; the panel tabs and the sidebar's panel rows rename this way. */
-    static void rename(final PanelState panel, final Component owner, final IntentSink intents) {
-        final String title = (String) JOptionPane.showInputDialog(owner, "Panel name", "Rename panel", JOptionPane.PLAIN_MESSAGE, null, null,
-                panel.title());
-        if (title != null && !title.isBlank()) {
-            intents.dispatch(new Intent.RenamePanel(panel.id(), title));
-        }
+        PanelNames.rename(p.panel(), tabs, intents);
     }
 
     /** The state's focused panel, in the main tabs or the partition; before a render, the main tab in front. */

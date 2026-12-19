@@ -47,7 +47,7 @@ import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;

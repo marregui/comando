@@ -16,7 +16,7 @@ import dev.marregui.comando.ui.kit.action.MenuEntry;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.GroundIcon;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

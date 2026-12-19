@@ -23,7 +23,7 @@ import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.FileChoosers;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 /**
  * The kit's scheduled jobs in the window (record 117): read through {@link Setup#jobs} at start, after each change

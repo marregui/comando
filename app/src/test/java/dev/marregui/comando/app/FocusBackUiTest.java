@@ -24,7 +24,7 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.transcript.Block;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
 import static org.assertj.core.api.Assertions.assertThat;

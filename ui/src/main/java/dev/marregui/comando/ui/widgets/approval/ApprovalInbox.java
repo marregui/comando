@@ -65,6 +65,8 @@ import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ApprovalKind;
 import dev.marregui.comando.core.model.PermissionRules;
 import dev.marregui.comando.core.view.Clip;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
 import dev.marregui.comando.ui.kit.desktop.Platform;
@@ -81,8 +83,6 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.WidgetContext;
 
 /**
  * Every pending approval of every session as a card. The keys act while the focus is anywhere in a card: Enter or A

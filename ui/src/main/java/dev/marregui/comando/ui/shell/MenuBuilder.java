@@ -13,7 +13,7 @@ import dev.marregui.comando.core.model.KitRoot;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.panels.CommandButton;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 /**
  * The window's menu bar, its corner buttons and the commands the sidebar's menus gain, from the registered commands.

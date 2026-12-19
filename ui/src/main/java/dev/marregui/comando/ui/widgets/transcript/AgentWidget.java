@@ -9,13 +9,13 @@ import javax.swing.JPanel;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Searchable;
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.async.Coalescer;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Searchable;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 
 /**
  * A sub-agent's tab (record 109): its conversation as a session's transcript, the same cards, links and strip, read

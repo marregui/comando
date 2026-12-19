@@ -5,13 +5,13 @@ import javax.imageio.ImageIO;
 import javax.swing.JComponent;
 
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Exportable;
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.overlay.Overlay;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Exportable;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 
 /** Series plotted over shared axes; drag to zoom, double-click to reset, export as PNG. */
 public final class PlotWidget implements Widget<ViewSpec.Plot>, Zoomable, Exportable {

@@ -12,7 +12,7 @@ import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.GroundIcon;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 
 import static dev.marregui.comando.ui.kit.action.MenuEntry.SEPARATOR;

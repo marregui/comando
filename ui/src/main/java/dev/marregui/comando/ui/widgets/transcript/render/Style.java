@@ -6,9 +6,9 @@ import java.awt.font.FontRenderContext;
 import java.awt.font.LineMetrics;
 import javax.swing.UIManager;
 
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 import dev.marregui.comando.ui.widgets.transcript.doc.Span;
 
 /**

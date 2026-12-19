@@ -65,6 +65,8 @@ import dev.marregui.comando.ui.kit.theme.Gauge;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
+import dev.marregui.comando.ui.panels.sessions.SessionBar;
+
 
 /**
  * The window's status: the standing notice on the left, which takes the user to what it is about when clicked and opens

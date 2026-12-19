@@ -15,8 +15,8 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.ui.dialogs.FormRows;
+import dev.marregui.comando.ui.kit.action.ResourceActions;
 import dev.marregui.comando.ui.kit.desktop.FileChoosers;
-import dev.marregui.comando.ui.kit.resource.ResourceActions;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
 /**

@@ -26,16 +26,16 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableColumn;
 
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Exportable;
+import dev.marregui.comando.ui.contract.capability.Searchable;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.overlay.Balloon;
 import dev.marregui.comando.ui.kit.text.CaseFold;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Exportable;
-import dev.marregui.comando.ui.widget.capability.Searchable;
 
 /**
  * A grid over a {@link TableSource}. JTable paints only the visible rows; cells format into one reused buffer. Sorting

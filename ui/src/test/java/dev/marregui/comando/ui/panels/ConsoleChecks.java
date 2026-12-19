@@ -13,13 +13,13 @@ import dev.marregui.comando.ui.kit.theme.Tint;
 
 /// What the panels' tests of the console style (record 151) share: a theme chosen for a body and put back after it,
 /// and a tabbed pane laid out at one size.
-final class ConsoleChecks {
+public final class ConsoleChecks {
 
     private ConsoleChecks() {
     }
 
     /// Runs `body` under `theme`, then chooses the theme found again, so no other test inherits it. EDT only.
-    static void inTheme(final NamedTheme theme, final Runnable body) {
+    public static void inTheme(final NamedTheme theme, final Runnable body) {
         final Ground ground = Theme.groundChosen();
         final Tint tint = Theme.tint();
         try {
@@ -31,7 +31,7 @@ final class ConsoleChecks {
     }
 
     /// The bounds of the children of `tabs` once it is laid out at 400 by 300.
-    static List<Rectangle> laidOut(final JTabbedPane tabs) {
+    public static List<Rectangle> laidOut(final JTabbedPane tabs) {
         tabs.setSize(400, 300);
         tabs.doLayout();
         return Arrays.stream(tabs.getComponents()).map(Component::getBounds).toList();

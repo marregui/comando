@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import dev.marregui.comando.app.cdb.MachineCdb;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ApprovalKind;
@@ -32,6 +33,7 @@ import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
+
 
 /// The values the JSON goldens under `json-golden/` were written from, by the mappers comando used before its own
 /// binder: an [AppState] with every component set, the four store lists with every field set, the machine cdb's
