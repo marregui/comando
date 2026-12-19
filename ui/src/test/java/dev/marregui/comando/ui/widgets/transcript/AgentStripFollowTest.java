@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
+import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
-import dev.marregui.comando.ui.widget.WidgetContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -10,9 +10,9 @@ import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
 import dev.marregui.comando.ui.kit.media.VideoPlayer;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Widget;
 
 /**
  * A video file played in the view, its path above the picture. Where no player can be made (no display, JavaFX does

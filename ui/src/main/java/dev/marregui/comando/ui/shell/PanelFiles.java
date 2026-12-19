@@ -20,6 +20,8 @@ import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.view.FileView;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.ui.PanelTexts;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Exportable;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.FileChoosers;
@@ -27,10 +29,8 @@ import dev.marregui.comando.ui.kit.desktop.FileSearch;
 import dev.marregui.comando.ui.kit.text.HitMarks;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
-import dev.marregui.comando.ui.panels.EditorPanel;
 import dev.marregui.comando.ui.panels.Workspace;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Exportable;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
 /**

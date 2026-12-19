@@ -18,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
+import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.async.OnEdt;
 import dev.marregui.comando.ui.kit.theme.Ground;
@@ -25,7 +26,6 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.widget.WidgetContext;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas.RunningAgent;
 
 import static org.assertj.core.api.Assertions.assertThat;

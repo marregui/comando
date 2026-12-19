@@ -57,6 +57,9 @@ import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.port.TerminalPort;
 import dev.marregui.comando.core.view.Clip;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Searchable;
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Platform;
@@ -66,9 +69,6 @@ import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Searchable;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 
 /**
  * A terminal: the user's login shell on a pseudo-terminal, shown by JediTerm. For what Claude does not

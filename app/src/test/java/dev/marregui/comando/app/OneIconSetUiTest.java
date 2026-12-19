@@ -42,7 +42,7 @@ import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.panels.ThemeChooser;
+import dev.marregui.comando.ui.panels.theme.ThemeChooser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;

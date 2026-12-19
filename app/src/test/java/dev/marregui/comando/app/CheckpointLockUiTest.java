@@ -26,7 +26,7 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.action.Command;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

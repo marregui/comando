@@ -23,12 +23,12 @@ import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.testkit.RecordingSink;
 import dev.marregui.comando.testkit.SyntheticSession;
+import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.desktop.Browser;
 import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.WidgetContext;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
 import static org.assertj.core.api.Assertions.assertThat;

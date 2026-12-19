@@ -31,15 +31,15 @@ import dev.marregui.comando.core.dispatch.Classifier;
 import dev.marregui.comando.core.dispatch.Statements;
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.schema.Schema;
+import dev.marregui.comando.ui.contract.Unmountable;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Searchable;
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.async.Debouncer;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Editors;
 import dev.marregui.comando.ui.kit.text.TextSearch;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Unmountable;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Searchable;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 
 /**
  * The command editor: SQL and prompts in one document. The gutter marks each block with where it goes when run, a

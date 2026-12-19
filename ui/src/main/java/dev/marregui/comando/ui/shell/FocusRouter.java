@@ -11,10 +11,10 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.view.Placement;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
 import dev.marregui.comando.ui.kit.async.Edt;
-import dev.marregui.comando.ui.panels.EditorPanel;
-import dev.marregui.comando.ui.panels.LowerPanel;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.lower.LowerPanel;
 
 /**
  * Where the keyboard is and where it goes: the view a command means, and the keyboard given back to where it was when

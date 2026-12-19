@@ -15,6 +15,7 @@ import java.util.function.IntSupplier;
 
 import org.jetbrains.annotations.TestOnly;
 
+import dev.marregui.comando.app.cdb.MachineCdb;
 import dev.marregui.comando.claude.ClaudeAdapter;
 import dev.marregui.comando.claude.ClaudeSettings;
 import dev.marregui.comando.claude.ClaudeTopics;
@@ -80,6 +81,7 @@ import dev.marregui.comando.ui.kit.text.LocalImages;
 import dev.marregui.comando.ui.kit.text.MermaidDiagrams;
 import dev.marregui.comando.ui.shell.ComandoUi;
 import dev.marregui.comando.ui.shell.Setup;
+
 
 /**
  * The ownership tree. Builds each component in dependency order and closes it once. The window stays up, greyed,

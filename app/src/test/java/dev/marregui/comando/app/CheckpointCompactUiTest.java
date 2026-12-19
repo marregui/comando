@@ -29,7 +29,7 @@ import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
 import static org.assertj.core.api.Assertions.assertThat;

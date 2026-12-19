@@ -42,7 +42,7 @@ import javax.swing.text.JTextComponent;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.panels.TabCard;
+import dev.marregui.comando.ui.panels.sessions.TabCard;
 
 /**
  * The form the folder tabs' folders window and the kit jobs window share: a list beside labelled fields, each field

@@ -4,13 +4,13 @@ import java.nio.file.Files;
 import javax.swing.JComponent;
 
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Exportable;
+import dev.marregui.comando.ui.contract.capability.Searchable;
 import dev.marregui.comando.ui.kit.text.DiffPane;
 import dev.marregui.comando.ui.kit.text.TextSearch;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Exportable;
-import dev.marregui.comando.ui.widget.capability.Searchable;
 
 /** A unified diff of two versions of a text. */
 public final class DiffWidget implements Widget<ViewSpec.Diff>, Searchable, Copyable, Exportable {

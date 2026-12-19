@@ -26,7 +26,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.web.PageView;
-import dev.marregui.comando.ui.panels.EditorPanel;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 /**
  * The editor panels' HTML pages as agents reach them. Which panel shows which page is read on the EDT, bounded by

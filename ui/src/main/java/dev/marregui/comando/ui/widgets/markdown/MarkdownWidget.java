@@ -9,13 +9,13 @@ import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Exportable;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Exportable;
 
 /** A Markdown view, rendered: a document or notes Claude places. */
 public final class MarkdownWidget implements Widget<ViewSpec.Markdown>, Copyable, Exportable {

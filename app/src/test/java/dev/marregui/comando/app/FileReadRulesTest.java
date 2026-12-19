@@ -13,6 +13,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 
+import dev.marregui.comando.app.cdb.MachineCdb;
 import dev.marregui.comando.core.files.Mapped;
 
 import static com.tngtech.archunit.core.domain.JavaCall.Predicates.target;

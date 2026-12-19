@@ -31,6 +31,9 @@ import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.PanelTexts;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.WidgetRegistry;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.theme.BracketBorder;
 import dev.marregui.comando.ui.kit.theme.Ground;
@@ -38,9 +41,9 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.WidgetRegistry;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.views.TabLook;
+import dev.marregui.comando.ui.panels.views.ViewTabs;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

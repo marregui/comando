@@ -36,6 +36,9 @@ import dev.marregui.comando.core.model.SearchHit;
 import dev.marregui.comando.core.model.SearchQuery;
 import dev.marregui.comando.core.port.SearchPort;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
 import dev.marregui.comando.ui.kit.async.Debouncer;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.icon.IconMenus;
@@ -44,9 +47,6 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.text.Tooltips;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.tree.TreeView;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
 
 /**
  * Find in files and conversations (record 139), as a view of the side pane: a field, then the hits by where they are,

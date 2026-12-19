@@ -14,7 +14,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.ViewSpec;
-import dev.marregui.comando.ui.panels.TerminalTabs;
+import dev.marregui.comando.ui.panels.lower.TerminalTabs;
 
 /**
  * Quitting: what it would stop, the question asked when it would stop work, and the closing window that stays until

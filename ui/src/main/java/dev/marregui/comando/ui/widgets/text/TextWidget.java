@@ -17,16 +17,16 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.ui.contract.Widget;
+import dev.marregui.comando.ui.contract.capability.Capabilities;
+import dev.marregui.comando.ui.contract.capability.Copyable;
+import dev.marregui.comando.ui.contract.capability.Searchable;
+import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.kit.action.ToolButton;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.Editors;
 import dev.marregui.comando.ui.kit.text.TextSearch;
 import dev.marregui.comando.ui.kit.theme.Theme;
-import dev.marregui.comando.ui.widget.Widget;
-import dev.marregui.comando.ui.widget.capability.Capabilities;
-import dev.marregui.comando.ui.widget.capability.Copyable;
-import dev.marregui.comando.ui.widget.capability.Searchable;
-import dev.marregui.comando.ui.widget.capability.Zoomable;
 
 /** A file or text, read-only, highlighted by type, scrolled to a line. */
 public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copyable, Zoomable {

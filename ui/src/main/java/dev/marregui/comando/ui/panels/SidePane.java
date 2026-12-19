@@ -10,9 +10,14 @@ import javax.swing.SwingUtilities;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
+import dev.marregui.comando.ui.contract.WidgetContext;
+import dev.marregui.comando.ui.contract.WidgetRegistry;
 import dev.marregui.comando.ui.kit.theme.BracketBorder;
-import dev.marregui.comando.ui.widget.WidgetContext;
-import dev.marregui.comando.ui.widget.WidgetRegistry;
+import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.views.TabLook;
+import dev.marregui.comando.ui.panels.views.ViewTabs;
+
+
 
 /**
  * The workspace's right-hand partition: one strip, in the main tabs' look, holding the side panels the workspace hands

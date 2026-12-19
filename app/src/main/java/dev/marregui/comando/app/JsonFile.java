@@ -29,7 +29,7 @@ import dev.marregui.comando.core.model.AtomicFiles;
  * open files, no permission) is kept as it is and refused, like one of a later version, so the next save does not
  * replace the good content with an empty list.
  */
-final class JsonFile<T> {
+public final class JsonFile<T> {
 
     private static final System.Logger LOG = System.getLogger(JsonFile.class.getName());
     /**
@@ -37,7 +37,7 @@ final class JsonFile<T> {
      * declaration order, a null primitive read as its default, enums by name, unknown properties ignored; a stored
      * panel leaves its null components out.
      */
-    static final Binder BINDER = Binder.builder().omitNulls(Store.StoredPanel.class).build();
+    public static final Binder BINDER = Binder.builder().omitNulls(Store.StoredPanel.class).build();
     /** The field every store file names its schema's version in. */
     static final String VERSION = "version";
 
@@ -166,7 +166,7 @@ final class JsonFile<T> {
     }
 
     /** The UTF-8 bytes of {@code node} as comando writes its files: indented two spaces, no line feed at the end. */
-    static byte[] pretty(final JsonNode node) {
+    public static byte[] pretty(final JsonNode node) {
         return Json.prettyBytes(node);
     }
 

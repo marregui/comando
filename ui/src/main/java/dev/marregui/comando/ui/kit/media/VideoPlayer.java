@@ -27,9 +27,9 @@ import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.action.ToolButton;
 import dev.marregui.comando.ui.kit.async.Edt;
-import dev.marregui.comando.ui.kit.fx.FxToolkit;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.Theme;
+import dev.marregui.comando.ui.kit.web.FxToolkit;
 
 /**
  * A video file played by JavaFX's {@link MediaPlayer} inside a Swing panel, with a play/pause button, a seek bar and

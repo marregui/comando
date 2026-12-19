@@ -20,7 +20,7 @@ import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Tint;
-import dev.marregui.comando.ui.panels.SessionsSidebar;
+import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
 
 /**
  * What the window keeps across restarts, in comando's {@link Settings} ({@code settings.json} in the data root,
