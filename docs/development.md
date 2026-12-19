@@ -340,7 +340,7 @@ tool commit that added `final` and ordered the imports.
 | reducer responsiveness | always on: `StateLoop` and its watchdog look | each intent applied within 200 ms |
 | threads | `ThreadRulesTest`, `ThreadBudgetTest` | every thread of a known kind, within its budget, none alive after close ([Architecture](architecture.md)) |
 | file reads | `FileReadRulesTest` | every read through `Mapped`, but for the sites the test names (rule 16) |
-| layers | `UiArchitectureTest`, `CdbFacadeRulesTest` | `ui` calls no adapter and no widget imports another (rule 4); cdb, a library of its own, is reached through its facade package `dev.marregui.cdb` only, by the `Cdb*` classes of `db` only |
+| layers | `UiArchitectureTest`, `CdbFacadeRulesTest` | `ui` calls no adapter and no widget imports another (rule 4); the `ui.panels` subpackages form no cycle and never use `ui.panels` itself; cdb, a library of its own, is reached through its facade package `dev.marregui.cdb` only, by the `Cdb*` classes of `db` only |
 | tools and gestures | `ActionParityTest` | every intent the window sends has an action an agent can call ([Claude Code](claude-code.md)) |
 
 **Profiling.** comando has no JFR code and imports no `jdk.jfr`. You profile it from outside like any JVM, with the
