@@ -1,9 +1,11 @@
 package dev.marregui.comando.app;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
@@ -25,6 +27,12 @@ import static org.awaitility.Awaitility.await;
 ///   the page
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
 class StoredPageUiTest {
+
+    /**
+     * How long a child must stay settled before it is ended: the row shows in the write-ahead log's first frame, and
+     * its commit is the last one, microseconds later; three polls of Awaitility's 100 ms, chosen, not measured.
+     */
+    private static final Duration HELD = Duration.ofMillis(300);
 
     /**
      * The bound on one child's start and page load: the first page of a JVM, which starts WebKit, took 4.2 s on the
@@ -52,12 +60,26 @@ class StoredPageUiTest {
                 """);
         final Path data = Files.createDirectories(dir.resolve("webview"));
 
-        // WebKit writes the storage on a timer after the page has set it: the first child lives until the file is there
+        // WebKit writes the storage on a timer after the page has set it: the first child lives until the row is there
         final Path stored = data.resolve("localstorage").resolve("file__0.localstorage");
-        assertThat(open(data, page, "first", () -> Files.isRegularFile(stored) && Files.size(stored) > 0))
-                .isEqualTo("run 1");
+        assertThat(open(data, page, "first", () -> holdsTheRow(stored))).isEqualTo("run 1");
         assertThat(open(data, page, "second", () -> true)).as("the second run read the first run's storage")
                 .isEqualTo("run 2");
+    }
+
+    /**
+     * The page's row, its key {@code runs}, is written in the SQLite file {@code stored} or its write-ahead log. The
+     * file alone is not enough: SQLite makes its table first, and a child ended then leaves no count. A rollback
+     * journal there after the row was read is a commit still under way.
+     */
+    private static boolean holdsTheRow(final Path stored) throws IOException {
+        for (final Path file : List.of(stored, stored.resolveSibling(stored.getFileName() + "-wal"))) {
+            if (Files.isRegularFile(file)
+                    && new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains("runs")) {
+                return !Files.exists(stored.resolveSibling(stored.getFileName() + "-journal"));
+            }
+        }
+        return false;
     }
 
     /**
@@ -78,7 +100,7 @@ class StoredPageUiTest {
                 fail("the " + run + " run's page did not load [exited=" + !child.isAlive() + ", output="
                         + Files.readString(log) + ']');
             }
-            await().atMost(LOAD).until(settled);
+            await().during(HELD).atMost(LOAD).until(settled);
             return Files.readString(loaded);
         } catch (final ConditionTimeoutException _) {
             return fail("the " + run + " run did not load and settle within " + LOAD + " [output="
