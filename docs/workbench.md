@@ -381,16 +381,18 @@ Which actions need a card, and how rules are stored, is in [Claude Code](claude-
 | Chip | the state icon, the name, ⎇ the branch | opens the chip's menu ([§1.2](#12-panels)) |
 | Plug | green while running | starts or stops the session |
 | Fresh start | once the session has a conversation | the next start is a new conversation |
-| ETA | started ▸ ran for ▸ deadline ▸ progress | hover for the card of the run |
+| ETA | UTC start ▸ UTC delivery estimate ▸ elapsed time | hover for the card of the run |
 | Model, effort | what the session runs at | a menu that changes it now and keeps it |
 | Context | tokens in use and their share of the window, "ctx 412k (41%)" | none |
 | Reflect | purple as the checkpoint nears | sends the checkpoint command (`/reflect` by default) |
 | Compact | | sends `/compact` |
 | Clear | | sends `/clear`: a new conversation, the old one importable |
 
-The ETA reads like "16:02 UTC ▸ 12 min 05 s ▸ due 16:30 UTC ▸ 60% (4 min ago)". The run is the task the session
-declared, else the turn under way, due at the median of its last 20 turns. A late run turns gold: "due 16:30 UTC (+6
-min)". An idle session shows its last run, muted ([why](adr/0159-a-utc-clock-and-session-etas.md)).
+The ETA reads like "Started 16:02 UTC ▸ ETA 16:30 UTC ▸ Elapsed 12 min 05 s". The delivery time moves when the session
+revises its estimate. Without a declared task, the estimate uses the median of the session's last 20 turns and shows
+a ~. A timebox shows its end as "Due" when it has no estimate or the run has finished. A running task past the displayed
+time turns gold, and the card says by how much. An idle session shows its last run, muted
+([why](adr/0159-a-utc-clock-and-session-etas.md)).
 
 A stopped session starts to run any of the three buttons. The checkpoint threshold is 40% of the context window;
 **Checkpoint threshold…** sets it from 10 to 100. Reflect blinks from two points below the threshold. At the

@@ -198,8 +198,8 @@ class SessionBarTest {
             bar[0].render(AppState.initial(List.of(own), List.of(), List.of(busy)));
             after.addAll(places(bar[0]));
         });
-        assertThat(label(bar[0], "ETA").getText()).as("the busy stretch runs to its default deadline, no percent yet")
-                .contains(" ▸ due ~").endsWith(" ▸ –%");
+        assertThat(label(bar[0], "ETA").getText()).as("the busy stretch shows its default ETA and elapsed time")
+                .startsWith("Started ").contains(" ▸ ETA ~", " ▸ Elapsed ").doesNotContain("%");
         assertThat(after).as("the chip, plug, new conversation, model, effort, Reflect, Compact and Clear stay put")
                 .isEqualTo(before);
         assertThat(button(bar[0], "Start a new conversation").isVisible()).as("it has a conversation").isTrue();

@@ -50,6 +50,13 @@ and Reflect already did so.
    user gave no timebox for with the kit's `measure eta "<task>"`, which ranks past tasks of `kit_eval_plan_eta` by
    likeness and suggests the median minutes they took.
 
+6. Amended 2026-12-19: the session bar shows the UTC start, the latest UTC delivery estimate and elapsed time,
+   for example "Started 16:02 UTC ▸ ETA 16:30 UTC ▸ Elapsed 12 min 05 s". A timebox supplies the displayed deadline
+   when no delivery estimate is available or the run has finished. The card shows the timebox separately when the
+   session gives both.
+   The line turns gold once it passes the displayed time. Percentages can still end a run through
+   `session_eta`, and the line and card show its timing without a progress figure.
+
 ## 3. Consequences
 
 - A turn always has an ETA; a task has one only if the session calls `session_eta`. A task the session never ends

@@ -379,7 +379,7 @@ Tools marked \* are destructive. Notes on single tools:
 - `session_new` takes a name, a working folder, a model, an effort, a checkpoint command and an optional first
   `prompt`, which starts the session. It takes no permission mode ([§1.1](#11-the-process)).
 - `session_eta` reports the step under way and the task's goal in minutes from now, the timebox you gave, and a
-  percentage from 0 to 100. The session bar shows the run.
+  percentage from 0 to 100. The [session bar](workbench.md#17-the-session-bar-and-the-status-bar) shows the timing.
 - `terminal_read` returns numbered lines of plain text, at most 64 kB, and can wait up to 120 s. `terminal_send`
   raises a card ([§4.1](#41-approval-cards)).
 - `page_snapshot` draws the page a panel shows into a PNG and answers its path, for the Read tool; `page_read`
