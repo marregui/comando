@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.TestOnly;
 
@@ -78,6 +79,11 @@ import dev.marregui.comando.ui.shell.ServerToggle;
  * owner, once per table: still suspended after it, the table is told as a warning and left. One restart at a time,
  * after a backoff that doubles per failure; the first failure is told as a warning, and the recovery after it. A stop
  * on purpose holds until a start is asked for: {@link #ensureUp} starts nothing meanwhile.
+ * <p>
+ * The server outlives comando, so a comando built with another cdb finds the former one running (record 203): the
+ * watchdog stops a live server of its own that runs another copy of the jar and starts this comando's, so restarting
+ * comando is all an upgrade takes. A move refused before the stop is tried again; a cdb that exits at its start is
+ * replaced by the former copy, with a warning. Another owner's server is left on its version.
  */
 public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndpoint, AutoCloseable {
 
@@ -126,6 +132,8 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      * How long {@link #isRunning} trusts its last live check: each costs an HTTP request; the window asks every second.
      */
     private static final Duration CHECK_EVERY = Duration.ofSeconds(2);
+    /** A name {@link #jarName} gives: the registry's {@code jar} then tells one build of cdb from another. */
+    private static final Pattern COPY_NAME = Pattern.compile("cdb-[0-9a-f]{12}\\.jar");
     /**
      * Live checks in a row that this instance's server, alive, does not answer before the watchdog stops and starts it:
      * 6 s, past a long GC pause (Miguel, 2026-12-11).
@@ -138,8 +146,11 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     private static final Duration KILL_WAIT = Duration.ofSeconds(5);
     /** The token's answer counts only within this (record 146, liveness). */
     private static final Duration LIVE_WITHIN = Duration.ofSeconds(2);
-    /** How long a start waits for another writer's start to release {@code start.lock}, then refuses (record 146). */
-    private static final Duration LOCK_WITHIN = Duration.ofSeconds(90);
+    /**
+     * How long a start waits for another writer to release {@code start.lock}, then refuses: past the slowest hold, a
+     * move to another cdb that goes back (record 203): 25 s to stop, 70 s for a start that exits, 190 s for the former.
+     */
+    private static final Duration LOCK_WITHIN = Duration.ofSeconds(300);
     /**
      * One holder of each machine folder's {@code start.lock} at a time in this JVM: a POSIX lock is the process's, and
      * closing any channel on the file drops it, also while another thread of this JVM still works under it.
@@ -212,13 +223,34 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      */
     private volatile int failures;
     /**
+     * The copy in {@code lib} this comando's starts run since its own cdb did not start, null while they run its own:
+     * a later restart does not try the one that failed again; written and read under {@code start.lock}, and read by
+     * the live checks' errands.
+     */
+    private volatile String formerJar;
+    /**
+     * The watchdog need not compare the live server's jar with this comando's again: they are the same, or a move ended
+     * on either; written by the live checks' errands and the move's, read by the live checks'.
+     */
+    private volatile boolean jarSettled;
+    /**
+     * The server this instance launched that is not in {@code server.json} yet, null when there is none: the next start
+     * goes on with it while it lives; written and read under {@code start.lock}, by any errand that starts.
+     */
+    private volatile Launched launching;
+    /**
      * The pid {@code start.sh} printed at this instance's last launch, 0 before one; written by a start's errand, read
      * by tests.
      */
     private volatile long launchedPid;
+    /**
+     * When the watchdog may next try a move to this comando's cdb, by {@link System#nanoTime}; written by the move's
+     * errand, read by the live checks'.
+     */
+    private volatile long nextMoveNanos = System.nanoTime();
     /** When the watchdog may next try a restart, by {@link System#nanoTime}; written and read as {@link #failures}. */
     private volatile long nextRestartNanos = System.nanoTime();
-    /** The watchdog's restarts tried, failed or not; written by the restart's errand, read by tests. */
+    /** The watchdog's restarts and moves tried, failed or not; written by their errands, read by tests. */
     private volatile int restarts;
     /**
      * The table the watchdog last restarted the server for, empty once a check finds none suspended: it is not
@@ -426,6 +458,10 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      */
     @Override
     public String want(final boolean up) {
+        if (!up && busy.get()) {
+            // a restart or a move has no registry for a while: the stop is not answered as if cdb were down
+            return busyNow();
+        }
         final Entry e = readQuietly();
         final boolean alive = e != null && ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false);
         if (up && alive && running) {
@@ -442,7 +478,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             return "refused: " + refusal(e);
         }
         if (!busy.compareAndSet(false, true)) {
-            return "cdb is " + (doing.isEmpty() ? "busy" : doing) + "; try again when that ends";
+            return busyNow();
         }
         final Thread t = errands.start(up ? "machine-cdb-start" : "machine-cdb-stop", () -> {
             try {
@@ -483,7 +519,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         return launchedPid;
     }
 
-    /** The watchdog's restarts tried so far, failed or not. */
+    /** The watchdog's restarts and moves tried so far, failed or not. */
     @TestOnly
     int restarts() {
         return restarts;
@@ -656,8 +692,8 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
 
     /**
      * Asks the new server {@code SELECT 1} every {@link #POLL_EVERY} until it answers 200: empty then, else why the
-     * start failed. Past {@link #UP_WITHIN} the server is left running (it may still come up); one that exited is
-     * reported at once.
+     * start failed. Past {@link #UP_WITHIN} the server is left running, and this instance's next start goes on waiting
+     * for it; one that exited is reported at once.
      */
     private String awaitUp(final long pid) throws InterruptedException {
         final long deadline = System.nanoTime() + UP_WITHIN.toNanos();
@@ -672,6 +708,11 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         }
         return "cdb [pid=" + pid + "] was not up within " + UP_WITHIN.toSeconds() + " s and is left running; see "
                 + stdout();
+    }
+
+    /** The answer to an agent's start or stop while another, a restart or a move is under way. */
+    private String busyNow() {
+        return "cdb is " + (doing.isEmpty() ? "busy" : doing) + "; try again when that ends";
     }
 
     /**
@@ -871,6 +912,123 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     }
 
     /**
+     * Moves {@code former}'s server to this comando's cdb on an errand of its own, under {@link #busy}; nothing when a
+     * start or stop is under way, so that a later live check tries again.
+     */
+    private void move(final Entry former) {
+        if (!busy.compareAndSet(false, true)) {
+            return;
+        }
+        final Thread t = errands.start("machine-cdb-move", () -> {
+            try {
+                if (!STOPPED.containsKey(folder)) {
+                    doing = "updating";
+                    moved(former, moveLocked(former));
+                }
+            } finally {
+                doing = "";
+                busy.set(false);
+            }
+        });
+        if (t == null) {
+            busy.set(false);
+        }
+    }
+
+    /**
+     * The move itself, the stop and the start under one hold of {@code start.lock}, so no other instance's watchdog
+     * starts its own cdb in between. Refused, the server left as it is, when it does not answer its token or does not
+     * stop. When this comando's cdb exits before it is up, the former copy is started again.
+     */
+    private Outcome moveLocked(final Entry former) {
+        try {
+            return underLock(() -> {
+                final Entry now = read();
+                if (now == null || now.pid() != former.pid()) {
+                    return Outcome.refused("another server took its place");
+                }
+                final Optional<ProcessHandle> h = live(now);
+                if (h.isEmpty()) {
+                    return Outcome.refused("the running cdb [pid=" + now.pid() + "] does not answer");
+                }
+                final Outcome stopped = stop(now, h.get());
+                if (stopped.entry() == null) {
+                    return stopped;
+                }
+                final Outcome started = startedElseRefused();
+                final Launched begun = launching;
+                if (started.entry() != null || Thread.currentThread().isInterrupted()
+                        || begun != null && begun.process().isAlive()) {
+                    return started;
+                }
+                LOG.log(System.Logger.Level.WARNING, "this comando's cdb did not start; going back to the former"
+                        + " [jar=" + former.jar() + ", why=" + started.refusal() + ']');
+                formerJar = former.jar();
+                return startedElseRefused();
+            });
+        } catch (final IOException ex) {
+            LOG.log(System.Logger.Level.WARNING, "cannot move the machine's cdb [pid=" + former.pid() + ']', ex);
+            return Outcome.refused("cannot move it: " + ex.getMessage());
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return Outcome.refused("its move was interrupted");
+        }
+    }
+
+    /** {@link #startLocked}, a failure to prepare or launch (a full disk) refused: the former server is stopped. */
+    private Outcome startedElseRefused() throws InterruptedException {
+        try {
+            return startLocked();
+        } catch (final IOException ex) {
+            LOG.log(System.Logger.Level.WARNING, "cannot start the machine's cdb [folder=" + folder + ']', ex);
+            return Outcome.refused("cannot start it: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * The bookkeeping after a move: one that ended on a live server is told and not tried again, as a warning when that
+     * server is the former copy; a refused one is logged and tried again after {@link #walEvery}. Where it left no
+     * server, the watchdog's next check starts one. A move cut off by comando's close is neither.
+     */
+    private void moved(final Entry former, final Outcome o) {
+        if (Thread.currentThread().isInterrupted()) {
+            return;
+        }
+        restarts++;
+        if (o.entry() == null) {
+            nextMoveNanos = System.nanoTime() + walEvery.toNanos();
+            LOG.log(System.Logger.Level.WARNING, "cdb was not moved to this comando's version; trying again [why="
+                    + o.refusal() + ']');
+        } else if (former.jar().equals(o.entry().jar())) {
+            jarSettled = true;
+            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "This comando's cdb did not start, so the"
+                    + " former one runs again; see " + stdout(), null));
+        } else {
+            jarSettled = true;
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb restarted on this comando's version: "
+                    + where(o.entry()), false));
+        }
+    }
+
+    /**
+     * {@code e}'s server is this instance's and runs another copy of cdb's jar than this comando's starts run; false
+     * when the registry's {@code jar} is no name {@link #jarName} gives, or comando's own jar cannot be read.
+     */
+    private boolean outdated(final Entry e) {
+        if (!mine(e) || e.jar() == null || !COPY_NAME.matcher(e.jar()).matches()) {
+            return false;
+        }
+        try {
+            final String former = formerJar;
+            return !e.jar().equals(former == null ? jarName(cdbJar()) : former);
+        } catch (final IOException ex) {
+            LOG.log(System.Logger.Level.WARNING, "cannot compare the running cdb with comando's; leaving it [jar="
+                    + e.jar() + ']', ex);
+            return false;
+        }
+    }
+
+    /**
      * What a start needs in the machine folder: cdb's jar copied to {@code lib/} when absent (a build or
      * {@code :app:run} deletes the copy comando runs from), the data folder, the stdout log made owner-only, and
      * {@code start.sh} written whole; returns the script and the jar's name.
@@ -919,16 +1077,20 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         if (newest == null) {
             throw why;
         }
-        final Path javaHome = Path.of(System.getProperty("java.home"));
-        final String name = newest.getFileName().toString();
-        final String text = script(folder, ports, javaHome, name);
+        final Prepared prepared = onCopy(newest.getFileName().toString());
+        LOG.log(System.Logger.Level.WARNING, "cdb's jar is gone; the server starts from its copy [copy=" + newest
+                + ']', why);
+        return prepared;
+    }
+
+    /** {@link #prepare} for the copy {@code name} already in {@code lib}. */
+    private Prepared onCopy(final String name) throws IOException {
+        final String text = script(folder, ports, Path.of(System.getProperty("java.home")), name);
         OwnerOnly.folder(root);
         ownerOnlyFile(stdout());
         final Path script = OwnerOnly.folder(folder.resolve("bin")).resolve("start.sh");
         AtomicFiles.writeString(script, text);
         OwnerOnly.executable(script);
-        LOG.log(System.Logger.Level.WARNING, "cdb's jar is gone; the server starts from its copy [copy=" + newest
-                + ']', why);
         return new Prepared(script, name);
     }
 
@@ -976,7 +1138,11 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         }
     }
 
-    /** Record 146's steps 2 to 6, the lock held. */
+    /**
+     * Record 146's steps 2 to 6, the lock held, on comando's own jar, or on {@link #formerJar} once that one did not
+     * start. A server this instance launched before that still lives is gone on with, not launched again. One
+     * whose start is cut off by comando's close is stopped: no registry names it, so no later start could use it.
+     */
     private Outcome startLocked() throws IOException, InterruptedException {
         final Entry e = read();
         if (e != null && live(e).isPresent()) {
@@ -985,6 +1151,38 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         if (e != null && e.version() > REGISTRY_VERSION) {
             return Outcome.refused(refusal(e) + "; its server is not live, and only a later comando or kit starts it");
         }
+        Launched begun = launching;
+        if (begun == null || !begun.process().isAlive()) {
+            final Outcome refused = portHeld(e);
+            if (refused != null) {
+                return refused;
+            }
+            final String former = formerJar;
+            final Prepared prepared = former == null ? prepare() : onCopy(former);
+            final long pid = launch(prepared.script());
+            launchedPid = pid;
+            LOG.log(System.Logger.Level.INFO, "cdb starting [pid=" + pid + ", folder=" + folder + ']');
+            final Optional<ProcessHandle> process = ProcessHandle.of(pid);
+            if (process.isEmpty()) {
+                return Outcome.refused("cdb [pid=" + pid + "] exited before it was up; see " + stdout());
+            }
+            begun = new Launched(process.get(), prepared.jar());
+            launching = begun;
+        }
+        boolean cut = true;
+        try {
+            final Outcome o = register(begun);
+            cut = o.entry() == null && Thread.currentThread().isInterrupted();
+            return o;
+        } finally {
+            if (cut) {
+                begun.process().destroy();
+            }
+        }
+    }
+
+    /** Why no server can start on the HTTP port, held by another process, {@code e} the registry's entry; else null. */
+    private Outcome portHeld(final Entry e) {
         if (answers(ports.http())) {
             // the registry's own server, alive on this port but not answering its token, is no stranger
             return Outcome.refused(e != null && e.pid() > 0 && e.ports().http() == ports.http()
@@ -993,10 +1191,12 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                             + " which does not answer its token"
                     : "port " + ports.http() + " is held by a process that is not this machine's comando cdb");
         }
-        final Prepared prepared = prepare();
-        final long pid = launch(prepared.script());
-        launchedPid = pid;
-        LOG.log(System.Logger.Level.INFO, "cdb starting [pid=" + pid + ", folder=" + folder + ']');
+        return null;
+    }
+
+    /** Waits for {@code begun} to be up, gives it its token and writes {@code server.json}: record 146's last steps. */
+    private Outcome register(final Launched begun) throws IOException, InterruptedException {
+        final long pid = begun.process().pid();
         final String failure = awaitUp(pid);
         if (!failure.isEmpty()) {
             return Outcome.refused(failure);
@@ -1012,9 +1212,10 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                     + "] did not record its token in cdb_server and is left running; see " + stdout());
         }
         final Entry entry = new Entry(REGISTRY_VERSION, pid, owner, name,
-                Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), ports, token, prepared.jar());
+                Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(), ports, token, begun.jar());
         AtomicFiles.write(registry, JsonFile.pretty(JsonFile.BINDER.toTree(entry)));
         OwnerOnly.narrow(registry);
+        launching = null;
         LOG.log(System.Logger.Level.INFO, "cdb up [pid=" + pid + ", ports=" + ports + ", owner=" + owner + ']');
         return Outcome.of(entry);
     }
@@ -1153,6 +1354,10 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                 : "cdb restarted to resume table " + table + ": ";
         final Thread t = errands.start("machine-cdb-restart", () -> {
             try {
+                if (STOPPED.containsKey(folder)) {
+                    // stopped on purpose since the check that asked for this restart
+                    return;
+                }
                 doing = "restarting";
                 restarted(stale == null ? up() : stopThenUp(stale, hung), table, told);
             } finally {
@@ -1251,7 +1456,8 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      * The watchdog's step after a live check, on that check's errand; nothing while a start, stop or restart is under
      * way. A server seen live once that is gone, and not stopped on purpose in this JVM, is started again after the
      * backoff, and this instance's, alive but unanswered {@link #HUNG_AFTER} checks in a row, is stopped and started; a
-     * live one is asked for suspended tables at most every {@link #walEvery}.
+     * live one is moved to this comando's cdb when it is {@link #outdated}, and asked for suspended tables at most
+     * every {@link #walEvery}.
      */
     private void watch(final Entry live) {
         if (!watchdog || busy.get()) {
@@ -1267,6 +1473,13 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                 failures = 0;
                 warned = false;
                 intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up again: " + where(live), false));
+            }
+            if (!jarSettled && now - nextMoveNanos >= 0 && !STOPPED.containsKey(folder)) {
+                if (outdated(live)) {
+                    move(live);
+                    return;
+                }
+                jarSettled = true;
             }
             if (now - walDueNanos >= 0) {
                 walDueNanos = now + walEvery.toNanos();
@@ -1360,6 +1573,10 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             // a registry without a version is one of the first schema, which every comando before record 180 wrote
             version = version <= 0 ? 1 : version;
         }
+    }
+
+    /** A server launched and not yet in {@code server.json}: its process and the name of the cdb jar it runs. */
+    private record Launched(ProcessHandle process, String jar) {
     }
 
     /** What a start prepared: {@code start.sh} and the name of the cdb jar it runs. */

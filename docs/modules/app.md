@@ -213,6 +213,7 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 | Registry | `server.json`, in its folder |
 | Who stops it | Only the instance that started it |
 | When comando quits | The server keeps running |
+| A comando with another cdb | Its first live check stops its own server and starts its copy of the jar; refused, again after a minute; if that cdb exits, the former copy runs again, with a warning; another owner's server stays on its version |
 | When it dies | The watchdog on the live check starts it again, unless this JVM stopped it; backoff 1 s to 60 s |
 | When it hangs | Its owner stops and starts it after 3 live checks its alive process does not answer |
 | A suspended table | Seen in `wal_tables()` at most once a minute; the owner restarts the server once per table |
