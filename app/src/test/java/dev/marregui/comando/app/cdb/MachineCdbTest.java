@@ -64,12 +64,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ///   stopped on purpose down, also against a check its stopping server still answers and against `ensureUp`, until a
 ///   start is asked for; it warns once across failing restarts and tells the recovery, restarts a server with a
 ///   suspended table once, and warns once when that table is still suspended after it
+/// - a comando that finds its own server on another cdb jar moves it to its own, its data kept, also after a first try
+///   the server did not answer; it goes back to the former jar when its own does not start; another owner's server
+///   stays on its version
+/// - a start cut off by comando's close leaves no server a later start cannot use
 ///
 /// Every server runs in a `@TempDir` machine folder on free loopback ports, never the defaults, and is stopped in
 /// a `finally` through its owner's stop; one a start left without a `server.json` is ended by the pid `start.sh`
 /// printed to the instance that launched it, while that process still names the test's machine folder.
 class MachineCdbTest {
 
+    /// The name of a copy of cdb's jar that is not this build's.
+    private static final String FORMER_JAR = "cdb-000000000001.jar";
     /// The machine server's default ports, which no test binds: a developer's machine server may hold them.
     private static final List<Integer> DEFAULT_PORTS = List.of(8812, 9000, 9003, 9009);
     /// A start copies the jar and waits up to 60 s for the server; a stop waits up to 25 s.
@@ -948,6 +954,220 @@ class MachineCdbTest {
         }
     }
 
+    /// A live server of this instance whose registry names another copy of cdb's jar, as after an upgrade, is stopped
+    /// and started on this comando's jar at the first live check: a new process of the same owner, the registry naming
+    /// that jar, the rows written before still there, one restart with its notice and no warning, and none after it. An
+    /// instance on another data root leaves the same server alone, and its watchdog, checking all through the move,
+    /// does not start a server of its own in between.
+    @Test
+    void aComandoWithAnotherCdbMovesItsServerToItsOwn(@TempDir final Path dir) throws Exception {
+        final Path machine = dir.resolve("machine");
+        final MachineCdb.Ports ports = freePorts();
+        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final RecordingSink sink = new RecordingSink();
+        final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
+        final MachineCdb other = new MachineCdb(machine, dir.resolve("b"), "b", new RecordingSink(), ports, WAL_EVERY);
+        final MachineCdb after = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
+        try {
+            assertThat(before.ensureUp()).isPresent();
+            before.close();
+            final long old = registry(machine).path("pid").asLong();
+            renameJar(machine, jar);
+
+            nothingRestarts(other);
+            assertThat(ProcessHandle.of(old).map(ProcessHandle::isAlive)).as("another owner's").contains(true);
+
+            checkUntil(after, "the move", START_WITHIN, () -> {
+                other.isRunning();
+                return after.restarts() > 0 && !after.busy();
+            });
+            final Intent.Notify told = sink.await(Intent.Notify.class, n -> n.text().startsWith("cdb restarted"),
+                    Duration.ofSeconds(1));
+            assertThat(told.text()).isEqualTo("cdb restarted on this comando's version: PG wire on 127.0.0.1:"
+                    + ports.pg() + ", HTTP on http://localhost:" + ports.http());
+            assertThat(ProcessHandle.of(old).map(ProcessHandle::isAlive).orElse(false)).as("the former").isFalse();
+            assertThat(registry(machine).path("jar").asString()).isEqualTo(jar);
+            assertThat(registry(machine).path("pid").asLong()).isNotEqualTo(old);
+            assertThat(registry(machine).path("owner").asString())
+                    .isEqualTo(dir.resolve("a").toAbsolutePath().normalize().toString());
+            assertThat(query(machine, ports, "SELECT count() FROM cdb_server").path("dataset").path(0).path(0).asLong())
+                    .as("the former start's row and the new one's").isEqualTo(2);
+            restartsStay(after, 1);
+            assertThat(warnings(sink)).isEmpty();
+        } finally {
+            before.close();
+            other.close();
+            after.close();
+            try {
+                stopThroughOwner(machine, ports);
+            } finally {
+                endLaunched(machine, before, other, after);
+            }
+        }
+    }
+
+    /// When this comando's cdb exits at its start, here a copy of its jar that is no jar, the former copy is started
+    /// again: the server is up on it with its data, one warning says so, and the move is not tried again. Killed after
+    /// that, it is started again on the former copy, not on the one that failed.
+    @Test
+    void aCdbThatDoesNotStartGivesWayToTheFormerOne(@TempDir final Path dir) throws Exception {
+        final Path machine = dir.resolve("machine");
+        final MachineCdb.Ports ports = freePorts();
+        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final RecordingSink sink = new RecordingSink();
+        final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
+        final MachineCdb after = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
+        try {
+            assertThat(before.ensureUp()).isPresent();
+            before.close();
+            final long old = registry(machine).path("pid").asLong();
+            final String former = renameJar(machine, jar);
+            final Path own = machine.resolve("lib").resolve(jar);
+            Files.copy(own, machine.resolve("lib").resolve(former));
+            Files.delete(own);
+            Files.writeString(own, "no jar");
+
+            checkUntil(after, "the way back", START_WITHIN, () -> after.restarts() > 0 && !after.busy());
+            assertThat(warnings(sink)).singleElement().satisfies(n -> assertThat(n.text())
+                    .startsWith("This comando's cdb did not start, so the former one runs again; see "));
+            assertThat(registry(machine).path("jar").asString()).isEqualTo(former);
+            assertThat(registry(machine).path("pid").asLong()).isNotEqualTo(old);
+            assertThat(query(machine, ports, "SELECT count() FROM cdb_server").path("dataset").path(0).path(0).asLong())
+                    .as("both starts' rows").isEqualTo(2);
+            restartsStay(after, 1);
+
+            final ProcessHandle killed = ProcessHandle.of(registry(machine).path("pid").asLong()).orElseThrow();
+            killed.destroyForcibly();
+            killed.onExit().get(STOP_WITHIN.toSeconds(), TimeUnit.SECONDS);
+            checkUntil(after, "the restart", START_WITHIN, () -> after.restarts() > 1 && !after.busy());
+            assertThat(registry(machine).path("jar").asString()).isEqualTo(former);
+            assertThat(after.live()).isPresent();
+            assertThat(after.restarts()).isEqualTo(2);
+        } finally {
+            before.close();
+            after.close();
+            try {
+                stopThroughOwner(machine, ports);
+            } finally {
+                endLaunched(machine, before, after);
+            }
+        }
+    }
+
+    /// When this comando's jar cannot be copied, here as a folder has its name, the server stopped for the move is
+    /// started again from the former copy, with the warning.
+    @Test
+    void aJarThatCannotBeCopiedGivesWayToTheFormerOne(@TempDir final Path dir) throws Exception {
+        final Path machine = dir.resolve("machine");
+        final Path lib = machine.resolve("lib");
+        final MachineCdb.Ports ports = freePorts();
+        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final RecordingSink sink = new RecordingSink();
+        final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
+        final MachineCdb after = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
+        try {
+            assertThat(before.ensureUp()).isPresent();
+            before.close();
+            final String former = renameJar(machine, jar);
+            Files.move(lib.resolve(jar), lib.resolve(former));
+            // a folder under the copy's name: no regular file is there, and the copy cannot be moved over it
+            Files.createDirectories(lib.resolve(jar).resolve("taken"));
+
+            checkUntil(after, "the way back", START_WITHIN, () -> after.restarts() > 0 && !after.busy());
+            assertThat(warnings(sink)).singleElement().satisfies(n -> assertThat(n.text())
+                    .startsWith("This comando's cdb did not start, so the former one runs again; see "));
+            assertThat(registry(machine).path("jar").asString()).isEqualTo(former);
+            assertThat(after.live()).isPresent();
+        } finally {
+            before.close();
+            after.close();
+            try {
+                stopThroughOwner(machine, ports);
+            } finally {
+                endLaunched(machine, before, after);
+            }
+        }
+    }
+
+    /// A move whose server does not answer its token when it is about to be stopped leaves it running and is tried
+    /// again: the second try ends on this comando's jar, with one notice. The former server is a fake whose registry
+    /// names a `sleep` this test started; it misses every token query after the first until the first try ended.
+    @Test
+    void aMoveTheServerDidNotAnswerIsTriedAgain(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final AtomicInteger asked = new AtomicInteger();
+        final MachineCdb.Ports ports = freePorts();
+        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final RecordingSink sink = new RecordingSink();
+        final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
+        final HttpServer front = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        front.createContext("/exec", exchange -> {
+            final boolean miss = String.valueOf(exchange.getRequestURI().getQuery()).contains("cdb_server")
+                    && asked.incrementAndGet() > 1 && db.restarts() == 0;
+            final byte[] body = "{\"dataset\":[[\"tok\"]]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(miss ? 503 : 200, body.length);
+            try (final OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        front.start();
+        final Process stand = new ProcessBuilder("sleep", "600").start();
+        try {
+            Files.writeString(machine.resolve("server.json"), registryJson(stand.pid(), dir.resolve("data"),
+                    front.getAddress().getPort()).replace("cdb.jar", FORMER_JAR));
+
+            checkUntil(db, "the refused try", START_WITHIN, () -> db.restarts() == 1 && !db.busy());
+            assertThat(stand.isAlive()).as("the server that did not answer").isTrue();
+            assertThat(sink.of(Intent.Notify.class)).isEmpty();
+
+            checkUntil(db, "the second try", START_WITHIN, () -> db.restarts() == 2 && !db.busy());
+            assertThat(stand.isAlive()).isFalse();
+            assertThat(registry(machine).path("jar").asString()).isEqualTo(jar);
+            assertThat(sink.of(Intent.Notify.class)).singleElement().satisfies(n -> assertThat(n.text())
+                    .startsWith("cdb restarted on this comando's version: "));
+        } finally {
+            db.close();
+            stand.destroyForcibly();
+            front.stop(0);
+            try {
+                stopThroughOwner(machine, ports);
+            } finally {
+                endLaunched(machine, db);
+            }
+        }
+    }
+
+    /// A comando closed right after its start launched the server leaves one the registry names, or none: the next
+    /// comando's `ensureUp` has a server, and is not refused a port an unknown process holds.
+    @Test
+    void aStartCutOffByTheCloseLeavesNoUnknownServer(@TempDir final Path dir) throws Exception {
+        final Path machine = dir.resolve("machine");
+        final MachineCdb.Ports ports = freePorts();
+        final MachineCdb cut = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
+        final MachineCdb next = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
+        try {
+            assertThat(cut.want(true)).startsWith("starting cdb");
+            Awaitility.await("the launch").atMost(START_WITHIN).pollInterval(Duration.ofMillis(5))
+                    .until(() -> cut.launchedPid() > 0);
+            cut.close();
+            final long pid = cut.launchedPid();
+            if (!Files.exists(machine.resolve("server.json"))) {
+                Awaitility.await("the cut off server's end").atMost(STOP_WITHIN).pollInterval(Duration.ofMillis(50))
+                        .until(() -> !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
+            }
+
+            assertThat(next.ensureUp()).contains(URI.create("http://127.0.0.1:" + ports.http()));
+        } finally {
+            cut.close();
+            next.close();
+            try {
+                stopThroughOwner(machine, ports);
+            } finally {
+                endLaunched(machine, cut, next);
+            }
+        }
+    }
+
     private static Optional<URI> afterBarrier(final CyclicBarrier start, final MachineCdb db) {
         try {
             start.await(10, TimeUnit.SECONDS);
@@ -1036,6 +1256,24 @@ class MachineCdbTest {
     /// The notices `sink` got at the warning level.
     private static List<Intent.Notify> warnings(final RecordingSink sink) {
         return sink.of(Intent.Notify.class).stream().filter(n -> n.level() == Notice.Level.WARN).toList();
+    }
+
+    /// Makes `server.json` name another copy than `jar`, as a server of a comando with another cdb has it; its name.
+    private static String renameJar(final Path machine, final String jar) throws IOException {
+        final Path file = machine.resolve("server.json");
+        Files.writeString(file, Files.readString(file).replace(jar, FORMER_JAR));
+        assertThat(registry(machine).path("jar").asString()).isEqualTo(FORMER_JAR);
+        return FORMER_JAR;
+    }
+
+    /// Calls `db.isRunning()` every 100 ms for 4 s, several times the wait before another try, and fails if `db` tried
+    /// more restarts or moves than `tried`.
+    private static void restartsStay(final MachineCdb db, final int tried) {
+        Awaitility.await("no other restart").during(Duration.ofSeconds(4)).atMost(Duration.ofSeconds(6))
+                .pollInterval(Duration.ofMillis(100)).until(() -> {
+                    db.isRunning();
+                    return db.restarts() == tried;
+                });
     }
 
     /// `request` with the owner secret in `machine` as its bearer; the server made the file at its start.

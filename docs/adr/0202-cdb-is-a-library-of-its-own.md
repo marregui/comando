@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-12-11 | accepted; built; supersedes the "where" row of [record 158](0158-cdb-comandos-own-database.md) | Miguel and Claude |
+| 2026-12-11 | accepted; built; supersedes the "where" row of [record 158](0158-cdb-comandos-own-database.md); its "launch" row amended by [record 203](0203-a-comando-restart-moves-the-server-to-its-cdb.md) | Miguel and Claude |
 
 ## 1. Context
 
