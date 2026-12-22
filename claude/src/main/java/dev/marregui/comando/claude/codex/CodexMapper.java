@@ -26,6 +26,8 @@ public final class CodexMapper implements CodexEvents {
      * ends the turn in the transcript without a turn event or an intent, as the turn ended long ago.
      */
     static final String HISTORY_TURN_ENDED = "comando/historyTurnEnded";
+    /** Not Codex's: the prompts waiting behind the turn, which the adapter adds to {@code turn/completed}'s params. */
+    static final String QUEUED_TURNS = "comandoQueuedTurns";
     private static final String CYBER_POLICY = "cyberPolicy";
     private static final System.Logger LOG = System.getLogger(CodexMapper.class.getName());
     /** A tool's result is clipped where a Claude session's is. */
@@ -495,15 +497,16 @@ public final class CodexMapper implements CodexEvents {
                     .asString(status.isEmpty() ? "failed" : status)), 500);
         };
         final long durationMs = turn.path("durationMs").asLong(0);
+        final int queued = params.path(QUEUED_TURNS).asInt(0);
         turnRunning = false;
         items.clear();
         // a completed turn made at least one model call, though no token report came for it
         final int turns = error ? turnModelCalls : Math.max(1, turnModelCalls);
         final String summary = policy ? CYBER_POLICY : error ? message : status;
         transcript.append(new Block.TurnEnd(0, durationMs, turns, error, summary).at(atMillis));
-        sink.dispatch(new Intent.SessionTurnEnded(session, 0, 0, contextTokens, contextWindow, error, message,
+        sink.dispatch(new Intent.SessionTurnEnded(session, queued, 0, contextTokens, contextWindow, error, message,
                 error ? "" : lastAnswer, contextEstimated));
-        turnMetric(durationMs, error, status);
+        turnMetric(durationMs, queued, error, status);
     }
 
     private void policyNote(
@@ -525,7 +528,7 @@ public final class CodexMapper implements CodexEvents {
      * input inside the input; the event keeps Claude's split, the input read fresh apart from the input read from the
      * cache. A subscription turn has no price, so its cost is 0.
      */
-    private void turnMetric(final long durationMs, final boolean error, final String status) {
+    private void turnMetric(final long durationMs, final int queued, final boolean error, final String status) {
         final ObjectNode m = Json.object();
         m.put("session", session);
         m.put("conversation", conversation);
@@ -534,6 +537,7 @@ public final class CodexMapper implements CodexEvents {
         m.put("duration_ms", durationMs);
         m.put("context", contextTokens);
         m.put("window", contextWindow);
+        m.put("queued", queued);
         m.put("error", error);
         m.put("subtype", status);
         final ObjectNode usage = m.putObject("usage");

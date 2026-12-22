@@ -19,6 +19,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -108,6 +109,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
      * once by the app's start; read on the session strands.
      */
     private volatile IntSupplier checkpointPercent = () -> Reflection.DEFAULT_PERCENT;
+    /**
+     * Whether a session's turn that ends at the threshold is followed by its checkpoint. Written once by the app's
+     * start; read on the session strands.
+     */
+    private volatile Predicate<String> awaitsCheckpoint = _ -> true;
 
     public CodexAdapter(
             final IntentSink sink,
@@ -144,8 +150,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /**
      * Reads the checkpoint threshold from {@code percent}: a running turn whose context reaches it is asked once to
      * end, so the checkpoint runs at the turn's end as the kit's watermark hook makes a Claude session do.
+     * {@code awaits} tells, by the session's name, whether a checkpoint would follow; it is asked on session strands.
      */
-    public void checkpointThreshold(final IntSupplier percent) {
+    public void checkpointThreshold(final IntSupplier percent, final Predicate<String> awaits) {
+        awaitsCheckpoint = awaits;
         checkpointPercent = percent;
     }
 
@@ -1140,6 +1148,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 return;
             }
             s.completedTurnId = completedId;
+            params.put(CodexMapper.QUEUED_TURNS, s.queued.size());
         }
         trackSubagent(s, method, params.path("item"), true);
         s.events.notification(method, params);
@@ -1169,14 +1178,15 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /**
      * Steers the running turn to its end once its context reaches the checkpoint threshold: Codex runs no kit hook
      * that reads the context, and comando's checkpoint waits for the turn's end. A context estimate (no input tokens)
-     * is not a model call and steers nothing.
+     * is not a model call and steers nothing. Nor is a turn steered when no checkpoint would follow it, as after one
+     * that did not get below the threshold (record 129): each such turn would stop after one step, for nothing.
      */
     private void watermark(final Session s, final Run run, final JsonNode usage) {
         final long tokens = usage.path("last").path("inputTokens").asLong(0);
         final long window = usage.path("modelContextWindow").asLong(0);
         final int percent = checkpointPercent.getAsInt();
         if (s.watermarkSent || !s.turnRunning || s.turnId.isEmpty() || tokens <= 0
-                || !Reflection.above(tokens, window, percent)) {
+                || !Reflection.above(tokens, window, percent) || !awaitsCheckpoint.test(s.name)) {
             return;
         }
         s.watermarkSent = true;

@@ -203,6 +203,22 @@ class CodexMapperTest {
         assertThat(sink.of(Intent.SessionTurnEnded.class)).isEmpty();
     }
 
+    /// A turn's end carries the prompts the adapter counts behind it to the session, as Claude Code's own count does;
+    /// without a count there are none.
+    @Test
+    void aTurnEndCarriesThePromptsWaitingBehindIt() {
+        mapper.metrics(events::add);
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("turn/completed",
+                params("{\"" + CodexMapper.QUEUED_TURNS + "\":2,\"turn\":{\"status\":\"completed\"}}"));
+        mapper.notification("turn/started", params("{}"));
+        mapper.notification("turn/completed", params("{\"turn\":{\"status\":\"completed\"}}"));
+
+        assertThat(sink.of(Intent.SessionTurnEnded.class)).extracting(Intent.SessionTurnEnded::queued)
+                .containsExactly(2, 0);
+        assertThat(events).extracting(m -> m.path("queued").asInt(-1)).containsExactly(2, 0);
+    }
+
     /// A completed turn with no token report counts one model call; the next turn counts its own calls only.
     @Test
     void aCompletedTurnWithoutATokenReportCountsOneModelCall() {

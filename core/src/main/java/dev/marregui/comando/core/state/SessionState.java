@@ -118,6 +118,16 @@ public record SessionState(
         return isBusy() && (checkpointTurns > 0 || checkpointCompacts);
     }
 
+    /**
+     * A checkpoint follows the running turn, or the next one, once it ends at or above the threshold: one already waits
+     * behind the running turn, or the automatic one is to run, as the session is armed, has a checkpoint command, and
+     * no carry-on or checkpoint of this crossing stands in the way (record 129).
+     */
+    public boolean awaitsCheckpoint() {
+        return checkpointTurns > 1
+                || checkpointArmed && !carriedOn && !isCheckpointing() && !spec.checkpoint().isBlank();
+    }
+
     /** No turn runs, but background work the session started has not ended: its answer is still to come. */
     public boolean isWaiting() {
         return pendingTurns == 0 && !tasks.isEmpty();

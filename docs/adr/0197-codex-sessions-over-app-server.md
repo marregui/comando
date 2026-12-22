@@ -66,8 +66,11 @@ from other sessions, comando's MCP tools and metrics. Since 2026-11-29 it holds 
 - A session's engine is fixed by the model it starts with: `/model` of a Claude model on a Codex session is refused
   with a note. Changing the model to another engine's in the session's dialog leaves a conversation id of the other
   engine, and the next start fails; make a new session instead.
-- Known limits: the turn end reports no queued prompts; an interrupt asked before a turn's id arrives is sent once it
-  arrives.
+- A turn's end reports the prompts that wait behind it (amended 2026-12-22: it reported none, so a prompt queued
+  behind the turn that crossed the checkpoint threshold ran as the reflect in comando's count, `/compact` came while the
+  reflect ran and was refused, and the carry-on followed with nothing compacted). A turn is steered to its end at the
+  threshold only while a checkpoint is to follow it (`SessionState.awaitsCheckpoint`, the reducer's own condition).
+- Known limit: an interrupt asked before a turn's id arrives is sent once it arrives.
 
 ## 4. Amendment: Codex as a peer (2026-11-29)
 
