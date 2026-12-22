@@ -2,6 +2,7 @@ package dev.marregui.comando.core.reduce;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -1100,6 +1101,70 @@ class ReducerTest {
             apply(new Intent.SessionContext("work", 35_000L, 1_000_000L));
             apply(new Intent.SessionContext("work", 410_000L, 1_000_000L));
         }
+    }
+
+    /// A session awaits its checkpoint until one is sent, by hand or below another session's header, and again once a
+    /// model call of later work reads the context below the threshold; the checkpoint's own low reading does not count,
+    /// and a session with no checkpoint command never awaits one.
+    @Test
+    void aSessionAwaitsItsCheckpointUntilOneIsSent() {
+        for (final String reflect : List.of("/reflect", "[from session foreman]\n/reflect")) {
+            reducer = new Reducer(clock, () -> 40);
+            state = States.twoPanels();
+            apply(new Intent.StartSession("work"));
+            apply(new Intent.SessionStarted("work"));
+            assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("fresh").isTrue();
+
+            apply(new Intent.RunText(P1, reflect, Target.CLAUDE));
+            apply(new Intent.SessionContext("work", 390_000L, 1_000_000L));
+            apply(new Intent.SessionContext("work", 410_000L, 1_000_000L));
+            assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("during " + reflect).isFalse();
+            apply(new Intent.PromptSession("work", "queued work", "foreman", Optional.empty()));
+            apply(new Intent.SessionTurnEnded("work", 1, 0.1, 410_000L, 1_000_000L, false, "", "## Reflected"));
+            assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("after " + reflect).isFalse();
+            apply(new Intent.SessionContext("work", 30_000L, 1_000_000L));
+            assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("below again").isTrue();
+        }
+        final SessionSpec silent = new SessionSpec("work", "/w", "", "", 0.0, "", StartMode.NEW, "", "");
+        assertThat(state.session("work").orElseThrow().withSpec(silent).awaitsCheckpoint()).as("no command").isFalse();
+    }
+
+    /// A reflect sent while a turn runs follows that turn, so the turn awaits it; the reflect's own turn awaits none,
+    /// though the turn before it ended below the threshold and armed the session.
+    @Test
+    void aTurnAwaitsTheReflectQueuedBehindItAndTheReflectAwaitsNone() {
+        reducer = new Reducer(clock, () -> 40);
+        state = States.twoPanels();
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.RunText(P1, "a long task", Target.CLAUDE));
+        apply(new Intent.RunText(P1, "/reflect", Target.CLAUDE));
+        assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("the running turn").isTrue();
+
+        apply(new Intent.SessionTurnEnded("work", 1, 0.1, 390_000L, 1_000_000L, false, "", "done"));
+        assertThat(state.session("work").orElseThrow().checkpointArmed()).isTrue();
+        assertThat(state.session("work").orElseThrow().awaitsCheckpoint()).as("the reflect's own turn").isFalse();
+    }
+
+    /// A prompt queued behind the turn that crosses the threshold runs first: the checkpoint waits for the queue to
+    /// empty, then reflect, compaction and carry-on follow one another.
+    @Test
+    void theCheckpointWaitsForAQueuedPromptThenRunsInOrder() {
+        reducer = new Reducer(clock, () -> 40);
+        state = States.twoPanels();
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.RunText(P1, "a long task", Target.CLAUDE));
+        apply(new Intent.RunText(P1, "one more thing", Target.CLAUDE));
+        apply(new Intent.SessionTurnEnded("work", 1, 0.1, 420_000L, 1_000_000L, false, "", "done"));
+        assertThat(sent("/reflect --auto")).as("a prompt still waits").isZero();
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 425_000L, 1_000_000L, false, "", "done too"));
+        assertThat(sent("/reflect --auto")).isEqualTo(1);
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 430_000L, 1_000_000L, false, "", "## Reflected"));
+        assertThat(sent(SessionSpec.COMPACT_COMMAND)).isEqualTo(1);
+        assertThat(sent(Reducer.CONTINUE_PROMPT)).isZero();
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 30_000L, 1_000_000L, false, "", "", true));
+        assertThat(sent(Reducer.CONTINUE_PROMPT)).isEqualTo(1);
     }
 
     /// A reflect typed below the threshold whose own calls cross it is that crossing's checkpoint: its end sends

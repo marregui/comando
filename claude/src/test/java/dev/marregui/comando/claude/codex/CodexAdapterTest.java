@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -724,7 +725,7 @@ class CodexAdapterTest {
     @Test
     void aTurnPastTheThresholdIsSteeredToItsEndOnce() throws IOException {
         start("watermark", null);
-        adapter.checkpointThreshold(() -> 40);
+        adapter.checkpointThreshold(() -> 40, _ -> true);
         adapter.start(SessionSpec.fresh("s", work.toString()));
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.send("s", "work on", "user", "");
@@ -741,11 +742,55 @@ class CodexAdapterTest {
                 .startsWith("Context reached 200k tokens").contains("threshold of 190k");
     }
 
+    /// A turn above the threshold that no checkpoint would follow runs on, asked by the session's name; once one
+    /// would, the next turn is steered.
+    @Test
+    void aTurnNoCheckpointFollowsIsNotSteered() throws IOException {
+        final AtomicBoolean awaits = new AtomicBoolean();
+        start("watermark", null);
+        adapter.checkpointThreshold(() -> 40, name -> name.equals("s") && awaits.get());
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "work on", "user", "");
+        Awaitility.await().atMost(WAIT).until(() -> events.lines().stream()
+                .filter("notification thread/tokenUsage/updated"::equals).count() == 2);
+        adapter.interrupt("s");
+        awaitTurnEnds(1);
+        assertThat(received("turn/steer")).isEmpty();
+
+        awaits.set(true);
+        adapter.send("s", "and on", "user", "");
+        awaitTurnEnds(2);
+        assertThat(received("turn/steer")).singleElement()
+                .satisfies(p -> assertThat(p.path("expectedTurnId").asString()).isEqualTo("turn-2"));
+    }
+
+    /// A turn's end tells the mapper how many prompts wait behind it, so the session stays busy until the last has run
+    /// and no checkpoint takes a waiting prompt's turn for its own.
+    @Test
+    void aTurnEndCountsThePromptsWaitingBehindIt() throws IOException {
+        start("hold", null);
+        adapter.start(SessionSpec.fresh("s", work.toString()));
+        sink.await(Intent.SessionInit.class, WAIT);
+        adapter.send("s", "first", "user", "");
+        adapter.send("s", "second", "user", "");
+        adapter.send("s", "third", "user", "");
+
+        for (int turn = 1; turn <= 3; turn++) {
+            final int started = turn;
+            Awaitility.await().atMost(WAIT).until(() -> events.lines().stream()
+                    .filter("notification turn/started"::equals).count() == started);
+            adapter.interrupt("s");
+            awaitTurnEnds(turn);
+        }
+        assertThat(events.queuedAtTurnEnds()).containsExactly(2, 1, 0);
+    }
+
     /// A running turn's usage below the threshold sends no steer before the turn is interrupted.
     @Test
     void aTurnBelowTheThresholdIsNotSteered() throws IOException {
         start("watermark", null);
-        adapter.checkpointThreshold(() -> 50);
+        adapter.checkpointThreshold(() -> 50, _ -> true);
         adapter.start(SessionSpec.fresh("s", work.toString()));
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.send("s", "work on", "user", "");
@@ -1162,7 +1207,7 @@ class CodexAdapterTest {
     @ValueSource(strings = {"skills/extraRoots/set", "turn/steer", "turn/settings/update"})
     void anUnansweredRunningRequestFailsTheRun(final String method) throws Exception {
         start("turn/steer".equals(method) ? "watermark" : "hold", null, method, SHORT_ANSWER_WAIT_MILLIS);
-        adapter.checkpointThreshold(() -> 40);
+        adapter.checkpointThreshold(() -> 40, _ -> true);
         if ("turn/settings/update".equals(method)) {
             Files.createDirectories(kit.resolve("skills/deep"));
             Files.writeString(kit.resolve("skills/deep/SKILL.md"), """
@@ -1284,6 +1329,10 @@ class CodexAdapterTest {
         Awaitility.await().atMost(WAIT).until(() -> events.lines().contains(line));
     }
 
+    private void awaitTurnEnds(final int count) {
+        Awaitility.await().atMost(WAIT).until(() -> events.queuedAtTurnEnds().size() == count);
+    }
+
     /// A stopped session that resumes {@code threadId} when it starts.
     private SessionSpec resumed(final String threadId) {
         return new SessionSpec("s", work.toString(), "sol", "", 0.0, threadId, StartMode.RESUME,
@@ -1317,6 +1366,8 @@ class CodexAdapterTest {
     /// The calls the adapter made, one line each.
     private static final class Events implements CodexEvents {
         private final List<String> lines = new CopyOnWriteArrayList<>();
+        /// What each turn's end said of the prompts waiting behind it; -1 when it said nothing.
+        private final List<Integer> queuedAtTurnEnds = new CopyOnWriteArrayList<>();
         private final CountDownLatch held = new CountDownLatch(1);
         /// Written by the test thread before the call that notes; read by the strand in [#note].
         private volatile CountDownLatch noteGate;
@@ -1334,6 +1385,9 @@ class CodexAdapterTest {
         @Override
         public void notification(final String method, final ObjectNode params) {
             lines.add("notification " + method);
+            if (method.equals("turn/completed")) {
+                queuedAtTurnEnds.add(params.path(CodexMapper.QUEUED_TURNS).asInt(-1));
+            }
         }
 
         @Override
@@ -1369,6 +1423,10 @@ class CodexAdapterTest {
 
         List<String> lines() {
             return List.copyOf(lines);
+        }
+
+        List<Integer> queuedAtTurnEnds() {
+            return List.copyOf(queuedAtTurnEnds);
         }
     }
 }

@@ -418,9 +418,9 @@ final class TurnRules {
                 && found.get().checkpointTurns() > 0 && x.checkpointTurns() == 0
                 && !found.get().checkpointCompacts() && !found.get().checkpointContinues() && !checkpointDone
                 && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable();
-        final boolean automatic = !i.estimated() && !handCompacts && above && x.checkpointArmed() && !x.carriedOn()
+        final boolean automatic = !i.estimated() && !handCompacts && above && x.awaitsCheckpoint()
                 && !checkpointDone && !x.checkpointCompacts() && !i.error()
-                && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable() && !x.spec().checkpoint().isBlank();
+                && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable();
         next = next.withSession(x);
         if (interrupted) {
             next = notice(clock, next, Notice.Level.INFO, i.name() + ": interrupted", Notice.session(i.name()));
