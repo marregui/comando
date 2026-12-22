@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import dev.marregui.cdb.Cdb;
 import dev.marregui.cdb.CdbCancel;
 import dev.marregui.cdb.CdbException;
 import dev.marregui.cdb.CdbType;
@@ -25,6 +26,7 @@ import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.result.ColumnKind;
 import dev.marregui.comando.core.result.ResultRegistry;
+import dev.marregui.comando.core.result.ResultStats;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.testkit.RecordingSink;
 
@@ -89,15 +91,55 @@ class CdbAdapterTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /// SYMBOL and VARCHAR are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own kind.
+    /// SYMBOL and VARCHAR are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own kind, and TIMESTAMP_NS reads
+    /// as a timestamp.
     @Test
     void eachCdbTypeReadsAsItsKind() {
         assertThat(CdbResultView.kindOf(CdbType.BOOLEAN)).isEqualTo(ColumnKind.BOOLEAN);
         assertThat(CdbResultView.kindOf(CdbType.LONG)).isEqualTo(ColumnKind.LONG);
         assertThat(CdbResultView.kindOf(CdbType.DOUBLE)).isEqualTo(ColumnKind.DOUBLE);
         assertThat(CdbResultView.kindOf(CdbType.TIMESTAMP)).isEqualTo(ColumnKind.TIMESTAMP);
+        assertThat(CdbResultView.kindOf(CdbType.TIMESTAMP_NS)).isEqualTo(ColumnKind.TIMESTAMP);
         assertThat(CdbResultView.kindOf(CdbType.SYMBOL)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.VARCHAR)).isEqualTo(ColumnKind.TEXT);
+    }
+
+    /// A TIMESTAMP_NS value reads in microseconds, floored before the epoch too, so plots treat it as any timestamp,
+    /// and shows all nine digits of its fraction; NULL stays NULL.
+    @Test
+    void aNanosecondTimestampReadsInMicrosAndShowsItsNanoseconds() {
+        try (Cdb db = Cdb.open(home.resolve("ns"))) {
+            final CdbResultView view = new CdbResultView(1L, db.run("select"
+                    + " '1969-12-31T23:59:59.999999999Z'::timestamp_ns before,"
+                    + " '2026-01-02T03:04:05.123456789Z'::timestamp_ns after,"
+                    + " null::timestamp_ns none from long_sequence(1)", 10));
+
+            assertThat(view.kind(0)).isEqualTo(ColumnKind.TIMESTAMP);
+            assertThat(view.getMicros(0, 0)).isEqualTo(-1L);
+            assertThat(view.getText(0, 0)).isEqualTo("1969-12-31T23:59:59.999999999Z");
+            assertThat(view.getMicros(0, 1)).isEqualTo(1_767_323_045_123_456L);
+            assertThat(view.getText(0, 1)).isEqualTo("2026-01-02T03:04:05.123456789Z");
+            assertThat(view.numeric(0, 1)).isEqualTo(1_767_323_045_123.456);
+            assertThat(view.isNull(0, 2)).isTrue();
+            assertThat(view.getMicros(0, 2)).isEqualTo(Long.MIN_VALUE);
+            assertThat(view.getText(0, 2)).isEqualTo("null");
+        }
+    }
+
+    /// Statistics over TIMESTAMP_NS order and count by nanosecond: two values within one microsecond are two distinct
+    /// values, the smaller the minimum.
+    @Test
+    void statisticsTellNanosecondsApart() {
+        try (Cdb db = Cdb.open(home.resolve("ns-stats"))) {
+            final CdbResultView view = new CdbResultView(1L, db.run("select"
+                    + " cast(x as timestamp_ns) t from long_sequence(2) order by t desc", 10));
+
+            final ResultStats.Column stats = ResultStats.of(view, 2, new int[] {0}, System.nanoTime()).columns().get(0);
+
+            assertThat(stats.distinct()).isEqualTo(2);
+            assertThat(stats.min()).isEqualTo("1970-01-01T00:00:00.000000001Z");
+            assertThat(stats.max()).isEqualTo("1970-01-01T00:00:00.000000002Z");
+        }
     }
 
     /// A folder that is a regular file opens no database: Connect fails, a run fails after the connection does, and

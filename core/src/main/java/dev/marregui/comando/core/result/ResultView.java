@@ -32,6 +32,14 @@ public interface ResultView {
         return getLong(row, column);
     }
 
+    /**
+     * A TIMESTAMP cell's value in the column's own unit, for ordering and counting distinct values: its microseconds,
+     * unless the view holds a finer unit that two cells of one microsecond can differ in.
+     */
+    default long timestampKey(final int row, final int column) {
+        return getMicros(row, column);
+    }
+
     String getText(int row, int column);
 
     /** A plottable value: numbers as they are, timestamps as epoch milliseconds, NaN otherwise. */
