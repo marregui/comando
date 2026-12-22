@@ -94,7 +94,7 @@ public record ResultStats(int rowCount, int scanned, List<Column> columns) {
     private static Object value(final ResultView r, final ColumnKind kind, final int row, final int column) {
         return switch (kind) {
             case LONG -> r.getLong(row, column);
-            case TIMESTAMP -> r.getMicros(row, column);
+            case TIMESTAMP -> r.timestampKey(row, column);
             case DOUBLE -> r.getDouble(row, column);
             case BOOLEAN -> r.getBoolean(row, column);
             case TEXT -> r.getText(row, column);

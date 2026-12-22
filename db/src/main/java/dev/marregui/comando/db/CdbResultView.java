@@ -4,6 +4,7 @@ import dev.marregui.cdb.CdbResult;
 import dev.marregui.cdb.CdbType;
 
 import dev.marregui.comando.core.result.ColumnKind;
+import dev.marregui.comando.core.result.Formats;
 import dev.marregui.comando.core.result.ResultView;
 
 /**
@@ -12,7 +13,11 @@ import dev.marregui.comando.core.result.ResultView;
  */
 final class CdbResultView implements ResultView {
 
+    private static final long NANOS_PER_MICRO = 1_000L;
+
     private final ColumnKind[] kinds;
+    // a TIMESTAMP_NS column: read in microseconds like any timestamp, shown with its nine digits
+    private final boolean[] nanos;
     private final long requestId;
     private final CdbResult result;
 
@@ -20,8 +25,10 @@ final class CdbResultView implements ResultView {
         this.requestId = requestId;
         this.result = result;
         kinds = new ColumnKind[result.columnCount()];
+        nanos = new boolean[kinds.length];
         for (int c = 0; c < kinds.length; c++) {
             kinds[c] = kindOf(result.type(c));
+            nanos[c] = result.type(c) == CdbType.TIMESTAMP_NS;
         }
     }
 
@@ -61,14 +68,40 @@ final class CdbResultView implements ResultView {
         return result.isNull(row, column);
     }
 
-    /** A LONG or TIMESTAMP column's value; a BOOLEAN column's as 1 or 0, as {@link ColumnarResult} keeps it. */
+    /**
+     * A LONG or TIMESTAMP column's value, a TIMESTAMP_NS one's in microseconds, floored, as every timestamp kind is
+     * read; a BOOLEAN column's as 1 or 0, as {@link ColumnarResult} keeps it.
+     */
     @Override
     public long getLong(final int row, final int column) {
         checkRow(row);
         if (kinds[column] == ColumnKind.BOOLEAN) {
             return result.getBoolean(row, column) ? 1L : 0L;
         }
-        return result.getLong(row, column);
+        final long value = result.getLong(row, column);
+        return nanos[column] && !result.isNull(row, column) ? Math.floorDiv(value, NANOS_PER_MICRO) : value;
+    }
+
+    /** A TIMESTAMP_NS cell's nanoseconds, so cells of one microsecond order and count apart; else its microseconds. */
+    @Override
+    public long timestampKey(final int row, final int column) {
+        checkRow(row);
+        return nanos[column] ? result.getLong(row, column) : getMicros(row, column);
+    }
+
+    /** As {@link ResultView#format}, with a TIMESTAMP_NS column's three digits past the microsecond. */
+    @Override
+    public void format(final int row, final int column, final StringBuilder sink) {
+        if (!nanos[column] || isNull(row, column)) {
+            ResultView.super.format(row, column, sink);
+            return;
+        }
+        final long value = result.getLong(row, column);
+        Formats.appendMicrosUtc(sink, Math.floorDiv(value, NANOS_PER_MICRO));
+        final int beyond = (int) Math.floorMod(value, NANOS_PER_MICRO);
+        sink.setLength(sink.length() - 1);
+        sink.append((char) ('0' + beyond / 100)).append((char) ('0' + beyond / 10 % 10))
+                .append((char) ('0' + beyond % 10)).append('Z');
     }
 
     /** A DOUBLE column's value; another column's {@link #getLong} widened, as {@link ColumnarResult} reads it. */
@@ -105,7 +138,7 @@ final class CdbResultView implements ResultView {
             case BOOLEAN -> ColumnKind.BOOLEAN;
             case LONG -> ColumnKind.LONG;
             case DOUBLE -> ColumnKind.DOUBLE;
-            case TIMESTAMP -> ColumnKind.TIMESTAMP;
+            case TIMESTAMP, TIMESTAMP_NS -> ColumnKind.TIMESTAMP;
             case SYMBOL, VARCHAR, JSON -> ColumnKind.TEXT;
         };
     }
