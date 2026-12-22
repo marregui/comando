@@ -439,13 +439,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                     "cdb is " + (doing.isEmpty() ? "busy" : doing) + "; wait for it", false));
             return;
         }
-        final Thread t = errands.start("machine-cdb-toggle", () -> {
-            try {
-                flip(null);
-            } finally {
-                busy.set(false);
-            }
-        });
+        final Thread t = errands.start("machine-cdb-toggle", () -> flipThenTell(null));
         if (t == null) {
             busy.set(false);
         }
@@ -480,13 +474,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         if (!busy.compareAndSet(false, true)) {
             return busyNow();
         }
-        final Thread t = errands.start(up ? "machine-cdb-start" : "machine-cdb-stop", () -> {
-            try {
-                flip(up);
-            } finally {
-                busy.set(false);
-            }
-        });
+        final Thread t = errands.start(up ? "machine-cdb-start" : "machine-cdb-stop", () -> flipThenTell(up));
         if (t == null) {
             busy.set(false);
             return "refused: comando is closing";
@@ -761,16 +749,42 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     }
 
     /**
-     * Starts or stops as the registry finds it; {@code want}, when given, is the only direction it may go. One at a
-     * time: its callers hold {@link #busy}, so no monitor is held while it waits or tells its notices.
+     * {@link #flip}, then {@link #busy} released, then its outcome told: whoever acts on the notice finds the switch
+     * free and the server's state read again.
      */
-    private void flip(final Boolean want) {
+    private void flipThenTell(final Boolean want) {
+        final Intent.Notify outcome;
+        try {
+            outcome = flip(want);
+        } finally {
+            busy.set(false);
+        }
+        tell(outcome);
+    }
+
+    /**
+     * Dispatches an errand's outcome, null for none; called once {@link #busy} is released. Nothing is told when the
+     * errand was interrupted, as comando is closing.
+     */
+    private void tell(final Intent.Notify outcome) {
+        if (outcome != null && !Thread.currentThread().isInterrupted()) {
+            intents.dispatch(outcome);
+        }
+    }
+
+    /**
+     * Starts or stops as the registry finds it; {@code want}, when given, is the only direction it may go. One at a
+     * time: its callers hold {@link #busy}, so no monitor is held while it waits. Returns the outcome to tell once
+     * {@link #busy} is released, null for none.
+     */
+    private Intent.Notify flip(final Boolean want) {
         final Entry e = readQuietly();
         final Optional<ProcessHandle> h = e == null ? Optional.empty() : live(e);
+        final Intent.Notify outcome;
         if (want != null && want == h.isPresent()) {
-            alreadyThere(want, e);
+            outcome = alreadyThere(want, e);
             liveEntry();
-            return;
+            return outcome;
         }
         try {
             if (h.isEmpty()) {
@@ -779,64 +793,59 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                 // a start asked for ends a stop on purpose
                 STOPPED.remove(folder);
                 final Outcome o = up();
-                if (o.entry() != null) {
-                    intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up: " + where(o.entry()), false));
-                } else {
-                    intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
-                            "Cannot start cdb: " + o.refusal(), null));
-                }
+                outcome = o.entry() != null
+                        ? new Intent.Notify(Notice.Level.INFO, "cdb is up: " + where(o.entry()), false)
+                        : Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot start cdb: " + o.refusal(), null);
             } else if (!mine(e)) {
                 // the user asked for a stop this comando may not do: say why, where the eye is, and in the log
-                intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
-                        "Cannot stop cdb: " + refusal(e), null));
+                outcome = Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot stop cdb: " + refusal(e), null);
             } else {
                 doing = "stopping";
                 // a stop asked for: the watchdog of any instance in this JVM leaves it down
                 STOPPED.put(folder, e.pid());
-                stopLocked(e, h.get());
+                outcome = stopLocked(e, h.get());
             }
         } finally {
             doing = "";
         }
         liveEntry();
+        return outcome;
     }
 
     /**
-     * Tells the outcome {@link #want} promised when {@link #flip} finds nothing to change: {@code want}'s check reads a
+     * The outcome {@link #want} promised when {@link #flip} finds nothing to change: {@code want}'s check reads a
      * pid's liveness, {@code flip}'s also asks the token. A stop asked of this instance's server that no longer answers
      * is still done through the handle that answered last in this JVM, as the watchdog's restart of a hung server is; a
      * process never seen answering is not signalled, as its pid may name another process. A stop asked holds against
-     * the watchdog either way. Nothing is told when the errand was interrupted, as comando is closing.
+     * the watchdog either way. Null when the errand was interrupted, as comando is closing.
      */
-    private void alreadyThere(final boolean want, final Entry e) {
+    private Intent.Notify alreadyThere(final boolean want, final Entry e) {
         if (Thread.currentThread().isInterrupted()) {
-            return;
+            return null;
         }
         if (want) {
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is up already: " + where(e)
-                    + (mine(e) ? "" : ", " + startedBy(e)), false));
-            return;
+            return new Intent.Notify(Notice.Level.INFO, "cdb is up already: " + where(e)
+                    + (mine(e) ? "" : ", " + startedBy(e)), false);
         }
         if (e == null) {
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is not running", false));
-            return;
+            return new Intent.Notify(Notice.Level.INFO, "cdb is not running", false);
         }
         STOPPED.put(folder, e.pid());
         final ProcessHandle last = answered;
         if (last != null && last.pid() == e.pid() && last.isAlive() && mine(e)) {
             doing = "stopping";
             try {
-                stopLocked(e, last);
+                return stopLocked(e, last);
             } finally {
                 doing = "";
             }
-        } else if (ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false)) {
-            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot stop cdb: the process the registry"
-                    + " names does not answer as cdb, so it is left running [pid=" + e.pid() + ", registry=" + registry
-                    + ']', null));
-        } else {
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is not running", false));
         }
+        if (ProcessHandle.of(e.pid()).map(ProcessHandle::isAlive).orElse(false)) {
+            return Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot stop cdb: the process the registry"
+                    + " names does not answer as cdb, so it is left running [pid=" + e.pid() + ", registry=" + registry
+                    + ']', null);
+        }
+        return new Intent.Notify(Notice.Level.INFO, "cdb is not running", false);
     }
 
     /** Runs {@code start.sh} through {@link Processes} and returns the pid it printed. */
@@ -920,15 +929,18 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             return;
         }
         final Thread t = errands.start("machine-cdb-move", () -> {
+            final Intent.Notify outcome;
             try {
-                if (!STOPPED.containsKey(folder)) {
-                    doing = "updating";
-                    moved(former, moveLocked(former));
+                if (STOPPED.containsKey(folder)) {
+                    return;
                 }
+                doing = "updating";
+                outcome = moved(former, moveLocked(former));
             } finally {
                 doing = "";
                 busy.set(false);
             }
+            tell(outcome);
         });
         if (t == null) {
             busy.set(false);
@@ -988,26 +1000,27 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     /**
      * The bookkeeping after a move: one that ended on a live server is told and not tried again, as a warning when that
      * server is the former copy; a refused one is logged and tried again after {@link #walEvery}. Where it left no
-     * server, the watchdog's next check starts one. A move cut off by comando's close is neither.
+     * server, the watchdog's next check starts one. A move cut off by comando's close is neither. Returns the notice to
+     * tell, null for none.
      */
-    private void moved(final Entry former, final Outcome o) {
+    private Intent.Notify moved(final Entry former, final Outcome o) {
         if (Thread.currentThread().isInterrupted()) {
-            return;
+            return null;
         }
         restarts++;
         if (o.entry() == null) {
             nextMoveNanos = System.nanoTime() + walEvery.toNanos();
             LOG.log(System.Logger.Level.WARNING, "cdb was not moved to this comando's version; trying again [why="
                     + o.refusal() + ']');
-        } else if (former.jar().equals(o.entry().jar())) {
-            jarSettled = true;
-            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "This comando's cdb did not start, so the"
-                    + " former one runs again; see " + stdout(), null));
-        } else {
-            jarSettled = true;
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb restarted on this comando's version: "
-                    + where(o.entry()), false));
+            return null;
         }
+        jarSettled = true;
+        if (former.jar().equals(o.entry().jar())) {
+            return Intent.Notify.logged(LOG, Notice.Level.WARN, "This comando's cdb did not start, so the"
+                    + " former one runs again; see " + stdout(), null);
+        }
+        return new Intent.Notify(Notice.Level.INFO, "cdb restarted on this comando's version: " + where(o.entry()),
+                false);
     }
 
     /**
@@ -1225,23 +1238,21 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     }
 
     /**
-     * {@link #stop} under {@code start.lock}: a writer that finds the server gone waits until it has left the root. Its
-     * notices are told once both locks are released.
+     * {@link #stop} under {@code start.lock}: a writer that finds the server gone waits until it has left the root.
+     * Returns the outcome to tell, null when the errand was interrupted.
      */
-    private void stopLocked(final Entry e, final ProcessHandle h) {
+    private Intent.Notify stopLocked(final Entry e, final ProcessHandle h) {
         try {
             final Outcome o = underLock(() -> stop(e, h));
-            if (o.entry() == null) {
-                intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
-                        "Cannot stop cdb: " + o.refusal(), null));
-            } else {
-                intents.dispatch(new Intent.Notify(Notice.Level.INFO, "cdb is down", false));
-            }
+            return o.entry() == null
+                    ? Intent.Notify.logged(LOG, Notice.Level.WARN, "Cannot stop cdb: " + o.refusal(), null)
+                    : new Intent.Notify(Notice.Level.INFO, "cdb is down", false);
         } catch (final IOException ex) {
-            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
-                    "Cannot stop cdb [pid=" + e.pid() + "]: " + ex.getMessage(), ex));
+            return Intent.Notify.logged(LOG, Notice.Level.WARN,
+                    "Cannot stop cdb [pid=" + e.pid() + "]: " + ex.getMessage(), ex);
         } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
+            return null;
         }
     }
 
@@ -1353,17 +1364,19 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
                 : table.isEmpty() ? "cdb did not answer and is up again: "
                 : "cdb restarted to resume table " + table + ": ";
         final Thread t = errands.start("machine-cdb-restart", () -> {
+            final Intent.Notify outcome;
             try {
                 if (STOPPED.containsKey(folder)) {
                     // stopped on purpose since the check that asked for this restart
                     return;
                 }
                 doing = "restarting";
-                restarted(stale == null ? up() : stopThenUp(stale, hung), table, told);
+                outcome = restarted(stale == null ? up() : stopThenUp(stale, hung), table, told);
             } finally {
                 doing = "";
                 busy.set(false);
             }
+            tell(outcome);
         });
         if (t == null) {
             busy.set(false);
@@ -1374,11 +1387,11 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      * The watchdog's bookkeeping after a restart: a success resets the backoff and is told, as a recovery when a
      * failure was told before it; a failure doubles the backoff and is told only when it is the first since a success.
      * A success is told as {@code told} and the server's endpoint, and a table restarted for is not restarted for
-     * again. A restart cut off by comando's close is neither.
+     * again. A restart cut off by comando's close is neither. Returns the notice to tell, null for none.
      */
-    private void restarted(final Outcome o, final String table, final String told) {
+    private Intent.Notify restarted(final Outcome o, final String table, final String told) {
         if (Thread.currentThread().isInterrupted()) {
-            return;
+            return null;
         }
         restarts++;
         final long now = System.nanoTime();
@@ -1390,8 +1403,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             if (!table.isEmpty()) {
                 resumedTable = table;
             }
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, told + where(o.entry()), false));
-            return;
+            return new Intent.Notify(Notice.Level.INFO, told + where(o.entry()), false);
         }
         failures++;
         final Duration wait = backoff(failures);
@@ -1399,12 +1411,12 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         walDueNanos = nextRestartNanos;
         if (!warned) {
             warned = true;
-            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN,
-                    "cdb is down and does not restart: " + o.refusal() + "; comando keeps trying", null));
-        } else {
-            LOG.log(System.Logger.Level.WARNING, "cdb did not restart; trying again [failures=" + failures
-                    + ", waitSeconds=" + wait.toSeconds() + ", why=" + o.refusal() + ']');
+            return Intent.Notify.logged(LOG, Notice.Level.WARN,
+                    "cdb is down and does not restart: " + o.refusal() + "; comando keeps trying", null);
         }
+        LOG.log(System.Logger.Level.WARNING, "cdb did not restart; trying again [failures=" + failures
+                + ", waitSeconds=" + wait.toSeconds() + ", why=" + o.refusal() + ']');
+        return null;
     }
 
     /**
