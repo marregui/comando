@@ -667,7 +667,7 @@ class MachineCdbTest {
                     .text()).isEqualTo("Cannot start cdb: port " + port + " is held by cdb [pid=" + stand.pid()
                     + "], which server.json names and which does not answer its token");
 
-            checkUntil(db, "the restart", START_WITHIN, () -> db.restarts() > 0 && !db.busy());
+            checkUntil(db, "the restart", START_WITHIN, () -> !upAgain(sink).isEmpty() && !db.busy());
             assertThat(upAgain(sink)).singleElement().satisfies(n -> {
                 assertThat(n.level()).isEqualTo(Notice.Level.INFO);
                 assertThat(n.text()).isEqualTo("cdb did not answer and is up again: PG wire on 127.0.0.1:"
@@ -710,7 +710,7 @@ class MachineCdbTest {
             // no live check runs meanwhile, so none sees the process alive and unanswered
             assertThat(brief.waitFor(10, TimeUnit.SECONDS)).as("the answering process ended").isTrue();
 
-            checkUntil(db, "the restart", START_WITHIN, () -> db.restarts() > 0 && !db.busy());
+            checkUntil(db, "the restart", START_WITHIN, () -> !upAgain(sink).isEmpty() && !db.busy());
             assertThat(upAgain(sink)).singleElement().extracting(Intent.Notify::text).isEqualTo(
                     "cdb was down and is up again: PG wire on 127.0.0.1:" + ports.pg() + ", HTTP on http://localhost:"
                             + ports.http());
@@ -868,6 +868,32 @@ class MachineCdbTest {
         }
     }
 
+    /// A stop's outcome is told once the stop has ended: whoever acts on "cdb is down" finds the switch free and the
+    /// server not running, so a start asked then is not refused as busy.
+    @Test
+    void aStopIsToldOnceTheSwitchIsFree(@TempDir final Path dir) throws Exception {
+        final Path machine = Files.createDirectories(dir.resolve("machine"));
+        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[]", new AtomicInteger());
+        final Process server = new ProcessBuilder("sleep", "600").start();
+        final CompletableFuture<MachineCdb> stopped = new CompletableFuture<>();
+        final CompletableFuture<String> atNotice = new CompletableFuture<>();
+        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", intent -> {
+            if (intent instanceof Intent.Notify(_, final String text, _, _) && text.equals("cdb is down")) {
+                final MachineCdb told = stopped.join();
+                atNotice.complete("busy=" + told.busy() + ", running=" + told.isRunning());
+            }
+        }, freePorts())) {
+            stopped.complete(db);
+            fakeRegistry(machine, server.pid(), dir.resolve("data"), fake.getAddress().getPort());
+            checkUntil(db, "the live check it answers", Duration.ofSeconds(10), db::isRunning);
+            assertThat(db.want(false)).startsWith("stopping cdb");
+            assertThat(atNotice.get(STOP_WITHIN.toSeconds(), TimeUnit.SECONDS)).isEqualTo("busy=false, running=false");
+        } finally {
+            server.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            fake.stop(0);
+        }
+    }
+
     /// A stop asked of this instance's server that answered a live check and has since died tells that cdb is not
     /// running and holds against the watchdog, armed by that check, which restarts nothing.
     @Test
@@ -928,7 +954,7 @@ class MachineCdbTest {
             fakeRegistry(machine, stand.pid(), dir.resolve("data"), port);
             assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
 
-            checkUntil(db, "the restart", START_WITHIN, () -> db.restarts() > 0 && !db.busy());
+            checkUntil(db, "the restart", START_WITHIN, () -> !sink.of(Intent.Notify.class).isEmpty() && !db.busy());
             final Intent.Notify restarted = sink.await(Intent.Notify.class,
                     n -> n.text().startsWith("cdb restarted"), Duration.ofSeconds(1));
             assertThat(restarted.level()).isEqualTo(Notice.Level.INFO);
@@ -1027,7 +1053,7 @@ class MachineCdbTest {
             Files.delete(own);
             Files.writeString(own, "no jar");
 
-            checkUntil(after, "the way back", START_WITHIN, () -> after.restarts() > 0 && !after.busy());
+            checkUntil(after, "the way back", START_WITHIN, () -> !warnings(sink).isEmpty() && !after.busy());
             assertThat(warnings(sink)).singleElement().satisfies(n -> assertThat(n.text())
                     .startsWith("This comando's cdb did not start, so the former one runs again; see "));
             assertThat(registry(machine).path("jar").asString()).isEqualTo(former);
@@ -1073,7 +1099,7 @@ class MachineCdbTest {
             // a folder under the copy's name: no regular file is there, and the copy cannot be moved over it
             Files.createDirectories(lib.resolve(jar).resolve("taken"));
 
-            checkUntil(after, "the way back", START_WITHIN, () -> after.restarts() > 0 && !after.busy());
+            checkUntil(after, "the way back", START_WITHIN, () -> !warnings(sink).isEmpty() && !after.busy());
             assertThat(warnings(sink)).singleElement().satisfies(n -> assertThat(n.text())
                     .startsWith("This comando's cdb did not start, so the former one runs again; see "));
             assertThat(registry(machine).path("jar").asString()).isEqualTo(former);
@@ -1120,7 +1146,8 @@ class MachineCdbTest {
             assertThat(stand.isAlive()).as("the server that did not answer").isTrue();
             assertThat(sink.of(Intent.Notify.class)).isEmpty();
 
-            checkUntil(db, "the second try", START_WITHIN, () -> db.restarts() == 2 && !db.busy());
+            checkUntil(db, "the second try", START_WITHIN, () -> db.restarts() == 2 && !db.busy()
+                    && !sink.of(Intent.Notify.class).isEmpty());
             assertThat(stand.isAlive()).isFalse();
             assertThat(registry(machine).path("jar").asString()).isEqualTo(jar);
             assertThat(sink.of(Intent.Notify.class)).singleElement().satisfies(n -> assertThat(n.text())
