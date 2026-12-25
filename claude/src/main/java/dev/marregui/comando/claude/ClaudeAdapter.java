@@ -57,6 +57,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     private final TranscriptRegistry transcripts;
     private final McpGateway mcp;
     private final ClaudeSettings settings;
+    /** The sessions' processes, and those a crashed comando left running. */
+    private final SessionProcesses processes;
     /** How long after a process's exit a child of it may hold its stdout open ({@link ClaudeProcess#DRAIN_MILLIS}). */
     private final Duration drain;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
@@ -79,6 +81,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     /** The most sub-agent views that follow their file at once; opening another stops the oldest. */
     static final int TAILS = 4;
     static final long TAIL_EVERY_MILLIS = 2_000;
+    /** How long close and forget wait for a process they killed: a choice, ample for the system to end it. */
+    private static final long KILLED_WAIT_MILLIS = 500;
     /** The follow period in force; tests shorten it. */
     long tailEveryMillis = TAIL_EVERY_MILLIS;
     /**
@@ -171,6 +175,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         this.settings = settings;
         this.drain = drain;
         deleteStaleConfigs(settings.runDir());
+        this.processes = SessionProcesses.in(settings.runDir());
     }
 
     /** MCP configurations a previous run left behind when it was killed; their tokens are dead, the files go. */
@@ -203,6 +208,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         ClaudeProcess process;
         Path mcpConfig;
         McpGateway.Ticket ticket;
+        /** The process's file in the run folder; null until it started. */
+        SessionProcesses.Kept kept;
         boolean stopping;
 
         boolean isAlive() {
@@ -244,6 +251,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 }
             });
             this.mapper.metrics(metrics, ClaudeAdapter.this::agentSpend);
+            this.mapper.conversations(id -> {
+                if (current != null && current.kept != null) {
+                    current.kept.conversation(id);
+                }
+            });
             this.strand = Threads.strand("claude-strand-" + name);
         }
 
@@ -472,7 +484,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 if (s.current.isAlive()) {
                     s.current.process.kill();
                 }
+                s.current.process.awaitExit(KILLED_WAIT_MILLIS);
                 s.current.process.closeInput(); // ends its stdin writer; no exit handler runs after forget
+                release(s.current);
                 deleteConfig(s.current);
                 mcp.unregister(name, s.current.ticket);
             }
@@ -733,6 +747,18 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, "working directory does not exist: " + workDir);
             return;
         }
+        final String ended;
+        try {
+            ended = processes.endLeft(s.name, spec.claudeSessionId());
+        } catch (final IOException e) {
+            failStart(s, null, "cannot start beside the session's former process: " + e.getMessage());
+            return;
+        }
+        if (closed) {
+            LOG.log(System.Logger.Level.DEBUG, "closed while the former process ended, start dropped [session="
+                    + s.name + ']');
+            return;
+        }
         final String newId = spec.startMode() == StartMode.NEW ? UUID.randomUUID().toString() : "";
         final Run run = new Run();
         try {
@@ -753,6 +779,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                     code -> s.run(() -> onExit(s, run, code)), drain);
             s.current = run;
             started.put(run, s.name);
+            // a fork's own id comes with its init: until then the session's name finds it
+            run.kept = processes.started(s.name, spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : newId,
+                    run.process.handle());
             s.live = true;
             s.startFailed = false;
             if (spec.startMode() == StartMode.NEW) {
@@ -763,6 +792,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             }
             LOG.log(System.Logger.Level.INFO, "claude started [session=" + s.name + ", pid=" + run.process.pid() + ", mode=" + spec.startMode()
                     + ", env=" + launch + ']');
+            if (!ended.isEmpty()) {
+                s.mapper.note(Block.NoteKind.INFO, ended);
+            }
             s.mapper.note(Block.NoteKind.INFO, switch (spec.startMode()) {
                 case NEW -> "New conversation " + newId;
                 case RESUME -> "Resumed conversation " + spec.claudeSessionId();
@@ -811,6 +843,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
      */
     private void onExit(final Session s, final Run run, final int code) {
         started.remove(run);
+        release(run);
         deleteConfig(run);
         mcp.unregister(s.name, run.ticket);
         run.process.closeInput(); // ends the stdin writer of a process that exited on its own
@@ -910,6 +943,12 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         run.mcpConfig = file;
         Files.writeString(file, root.toString());
         return file;
+    }
+
+    private static void release(final Run run) {
+        if (run.kept != null) {
+            run.kept.release();
+        }
     }
 
     private static void deleteConfig(final Run run) {
@@ -1049,8 +1088,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 run.process.awaitExit(Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
                 // also when Claude Code exited in time: a child that ignored the SIGTERM is still running
                 run.process.kill();
+                // a killed process is gone within milliseconds; its file goes with it, or stays for the next comando
+                run.process.awaitExit(KILLED_WAIT_MILLIS);
                 run.process.closeInput();
             }
+            release(run);
             deleteConfig(run);
             mcp.unregister(e.getValue(), run.ticket);
         }

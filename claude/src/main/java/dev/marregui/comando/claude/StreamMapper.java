@@ -53,6 +53,8 @@ final class StreamMapper {
     private MetricsLog metrics = MetricsLog.NONE;
     /** Hears a sub-agent's end, live: the adapter adds what its file says it spent, and keeps it. */
     private Consumer<ObjectNode> agentEnds = e -> { };
+    /** Told the conversation's id at each init of the process; none until {@link #conversations}. */
+    private Consumer<String> onConversation = _ -> { };
     /** When each live Agent call started, by its id; gone at its end. */
     private final Map<String, Long> agentStarted = new ConcurrentHashMap<>();
     /** While a stored conversation is read: nothing it says is a metric. */
@@ -346,6 +348,11 @@ final class StreamMapper {
         ranLater = later;
     }
 
+    /** Who is told the conversation's id at each {@code system/init}. */
+    void conversations(final Consumer<String> onInit) {
+        onConversation = onInit;
+    }
+
     /** Where the base effort of the model a {@code system/init} names is read from. */
     void effortFrom(final Function<String, String> effort) {
         effortOf = effort;
@@ -478,6 +485,7 @@ final class StreamMapper {
             lastModel = info.model();
         }
         conversation = info.claudeSessionId();
+        onConversation.accept(conversation);
         sink.dispatch(new Intent.SessionInit(session, info));
     }
 

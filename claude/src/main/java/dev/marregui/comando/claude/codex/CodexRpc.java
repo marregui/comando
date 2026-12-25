@@ -209,6 +209,10 @@ public final class CodexRpc implements AutoCloseable {
         }
     }
 
+    ProcessHandle handle() {
+        return process.toHandle();
+    }
+
     /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */
     CompletableFuture<ObjectNode> request(
             final String method,

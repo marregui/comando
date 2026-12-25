@@ -15,4 +15,9 @@ public record CodexSettings(String codexExecutable, Path kitRoot, Path dataRoot,
     public CodexSettings {
         developerInstructions = developerInstructions == null ? "" : developerInstructions;
     }
+
+    /** The data root's run folder, where the Claude sessions' processes are kept too; null without a data root. */
+    Path runDir() {
+        return dataRoot == null ? null : dataRoot.resolve("run");
+    }
 }

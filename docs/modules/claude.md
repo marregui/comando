@@ -55,6 +55,7 @@ The module is two packages. `dev.marregui.comando.claude` holds the Claude Code 
 | Side readings | `PlanUsageReader`, `CodexUsageReader`, `ClaudeTopics`, `GitBranch`, `SessionSubjects` | Plan usage, a panel's topic, a session's branch, the repositories it writes to. |
 | The launch | `RootLaunch`, `KitJson`, `KitJobsCli`, `ClaudeSettings`, `UiInstructions` | The environment and settings a process starts with. |
 | Delivered prompts | `DeliveredPrompts` | The prompts comando delivered to a session from another session, kept in the data root's `delivered/` so a reloaded transcript names their sender. |
+| Processes left by a crash | `SessionProcesses` | A file per running process in `run/`; a session's start ends the one a crashed comando left ([record 204](../adr/0204-a-start-ends-what-a-crash-left.md)). |
 
 `dev.marregui.comando.claude.codex` holds the Codex side:
 
@@ -82,7 +83,7 @@ and you answer them on a card. [mcp](mcp.md) describes that server.
 
 **Stopping.** `stop` records the process tree, asks the turn to stop and closes the input. Three seconds later
 it sends SIGTERM to what is left of the tree, and two seconds after that SIGKILL. Nothing the session started
-outlives it.
+outlives it. A comando that crashes stops nothing: the session's next start ends what it left (`SessionProcesses`).
 
 > **Learn: a strand.** Two people editing one sentence at once make a mess. One fix is a lock: whoever holds the
 > pen writes. Another is a queue: everyone hands notes to one writer, who applies them in order. A strand is that
@@ -154,6 +155,7 @@ Run them with `./gradlew :claude:test`. No test starts the real Claude Code.
 | Tests | Prove |
 |---|---|
 | `ClaudeAdapterTest` | Whole sessions against fake CLI scripts: a normal run, a crash, sub-agents. |
+| `SessionProcessesTest` | What a crash left is ended; a reused pid and a running comando's process are not. |
 | `ClaudeProcessTest`, `ClaudeCommandTest` | Output delivered whole before the exit; the command line of a new, resumed or forked session. |
 | `StreamMapperTest` | Each event's blocks and intents. |
 | `MetricsLinesTest`, `MetricsSinkTest`, `MetricsSinkShadowTest` | The lines' format; batching and dropping. |

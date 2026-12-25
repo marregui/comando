@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 
+import dev.marregui.comando.claude.SessionProcesses;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
@@ -86,6 +87,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final TranscriptRegistry transcripts;
     private final McpGateway mcp;
     private final CodexSettings settings;
+    /** The sessions' servers, and those a crashed comando left running. */
+    private final SessionProcesses processes;
     private final Function<String, CodexEvents> mapperFactory;
     /** The user's Codex configuration, whose MCP servers each thread turns off; it may not exist. */
     private final Path codexConfig;
@@ -145,6 +148,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         this.codexConfig = codexConfig;
         this.ideaConfig = ideaConfig;
         this.answerWaitMillis = answerWaitMillis;
+        this.processes = SessionProcesses.in(settings.runDir());
     }
 
     /**
@@ -323,7 +327,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                 final Run run = e.getKey();
                 revokeRun(e.getValue(), run);
                 if (run.rpc != null) {
-                    closers.add(closing.start("codex-close-" + e.getValue(), () -> run.rpc.close(deadlineNanos)));
+                    closers.add(closing.start("codex-close-" + e.getValue(), () -> run.close(deadlineNanos)));
                 }
             }
             for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
@@ -691,6 +695,18 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, unsafe);
             return;
         }
+        final String ended;
+        try {
+            ended = processes.endLeft(s.name, spec.claudeSessionId());
+        } catch (final IOException e) {
+            failStart(s, null, "cannot start beside the session's former process: " + e.getMessage());
+            return;
+        }
+        if (closed) {
+            LOG.log(System.Logger.Level.DEBUG, "closed while the former process ended, start dropped [session="
+                    + s.name + ']');
+            return;
+        }
         final Run run = new Run(mcp.register(s.name));
         try {
             run.rpc = CodexRpc.start(s.name, CodexConfig.serverCommand(settings), workDir, listener(s, run));
@@ -706,6 +722,12 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
         s.current = run;
         started.put(run, s.name);
+        // a new or forked thread's id comes with the server's answer: until then the session's name finds it
+        run.kept = processes.started(s.name, spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : "",
+                run.rpc.handle());
+        if (!ended.isEmpty()) {
+            addNote(s, ended);
+        }
         s.spec = spec;
         s.model = Engine.codexModelId(spec.model());
         s.effort = CodexConfig.effortOf(spec.effort());
@@ -844,6 +866,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return;
         }
         s.threadId = result.path("thread").path("id").asString("");
+        run.kept.conversation(s.threadId);
         s.cli = cli;
         final String model = result.path("model").asString(s.model);
         final String effort = result.path("reasoningEffort").asString(s.effort);
@@ -1220,7 +1243,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             run.deep.close();
         }
         mcp.unregister(s.name, run.ticket);
-        run.rpc.close(); // the input and the reader of a server that exited on its own
+        run.close(); // the input and the reader of a server that exited on its own
         LOG.log(System.Logger.Level.INFO, "codex exited [session=" + s.name + ", code=" + code + ']');
         if (s.current != run) {
             return;
@@ -1273,7 +1296,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /** Revokes the run's ticket, then closes its server; its exit, reported by the close, then changes nothing. */
     private void endRun(final String name, final Run run) {
         if (revokeRun(name, run) && run.rpc != null) {
-            run.rpc.close();
+            run.close();
         }
     }
 
@@ -1334,10 +1357,24 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final McpGateway.Ticket ticket;
         CodexRpc rpc;
         TurnEffortEndpoint.Registration deep;
+        /** The server's file in the run folder; null until it started. */
+        SessionProcesses.Kept kept;
         boolean ended;
 
         Run(final McpGateway.Ticket ticket) {
             this.ticket = ticket;
+        }
+
+        /** Closes the server, which must have started, and lets its file go. */
+        void close() {
+            close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CodexRpc.CLOSE_WAIT_MILLIS));
+        }
+
+        void close(final long deadlineNanos) {
+            rpc.close(deadlineNanos);
+            if (kept != null) {
+                kept.release();
+            }
         }
     }
 
