@@ -1,5 +1,8 @@
 package dev.marregui.comando.db;
 
+import java.util.Arrays;
+import java.util.stream.Collectors;
+
 import dev.marregui.cdb.CdbResult;
 import dev.marregui.cdb.CdbType;
 
@@ -120,7 +123,10 @@ final class CdbResultView implements ResultView {
         return result.getBoolean(row, column);
     }
 
-    /** A text column's value; any other column's display text, as {@link ColumnarResult} gives it. */
+    /**
+     * A text column's value, a UUID or an array as the PG wire writes it, so both routes to a cdb show one text; any
+     * other column's display text, as {@link ColumnarResult} gives it.
+     */
     @Override
     public String getText(final int row, final int column) {
         checkRow(row);
@@ -129,17 +135,30 @@ final class CdbResultView implements ResultView {
             format(row, column, sb);
             return sb.toString();
         }
-        return result.getText(row, column);
+        if (result.isNull(row, column)) {
+            return null;
+        }
+        return switch (result.type(column)) {
+            case UUID -> result.getUuid(row, column).toString();
+            // a NULL element is its type's sentinel: NaN, or the smallest long
+            case DOUBLE_ARRAY -> Arrays.stream(result.getDoubleArray(row, column))
+                    .mapToObj(value -> Double.isNaN(value) ? "NULL" : Double.toString(value))
+                    .collect(Collectors.joining(",", "{", "}"));
+            case LONG_ARRAY -> Arrays.stream(result.getLongArray(row, column))
+                    .mapToObj(value -> value == Long.MIN_VALUE ? "NULL" : Long.toString(value))
+                    .collect(Collectors.joining(",", "{", "}"));
+            default -> result.getText(row, column);
+        };
     }
 
-    /** The storage class a column of {@code type} is read as: SYMBOL, VARCHAR and JSON as text. */
+    /** The storage class a column of {@code type} is read as: SYMBOL, VARCHAR, JSON, UUID and the arrays as text. */
     static ColumnKind kindOf(final CdbType type) {
         return switch (type) {
             case BOOLEAN -> ColumnKind.BOOLEAN;
             case LONG -> ColumnKind.LONG;
             case DOUBLE -> ColumnKind.DOUBLE;
             case TIMESTAMP, TIMESTAMP_NS -> ColumnKind.TIMESTAMP;
-            case SYMBOL, VARCHAR, JSON -> ColumnKind.TEXT;
+            case SYMBOL, VARCHAR, JSON, UUID, DOUBLE_ARRAY, LONG_ARRAY -> ColumnKind.TEXT;
         };
     }
 

@@ -2,6 +2,10 @@ package dev.marregui.comando.db;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// and how open, test, run, close and the adapter's own close answer when the database cannot be opened.
 /// - A host of `cdb` or `cdb:<folder>` is a cdb connection; the folder resolves under the default root, `~` under the
 ///   user's home.
-/// - SYMBOL and VARCHAR read as text; the other types as their own kind.
+/// - SYMBOL, VARCHAR, JSON, UUID and the arrays read as text; the other types as their own kind.
 /// - A folder that cannot hold a database fails the open, the run and Claude's query, and the test says so.
 /// - A connection closed, or the adapter closed, leaves no strand; work after the adapter's close is refused.
 /// - Each run gets a [CdbCancel] of its own, and the adapter's cancel of a running request cancels it.
@@ -91,8 +95,8 @@ class CdbAdapterTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /// SYMBOL and VARCHAR are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own kind, and TIMESTAMP_NS reads
-    /// as a timestamp.
+    /// SYMBOL, VARCHAR, JSON, UUID and the arrays are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own
+    /// kind, and TIMESTAMP_NS reads as a timestamp.
     @Test
     void eachCdbTypeReadsAsItsKind() {
         assertThat(CdbResultView.kindOf(CdbType.BOOLEAN)).isEqualTo(ColumnKind.BOOLEAN);
@@ -102,6 +106,42 @@ class CdbAdapterTest {
         assertThat(CdbResultView.kindOf(CdbType.TIMESTAMP_NS)).isEqualTo(ColumnKind.TIMESTAMP);
         assertThat(CdbResultView.kindOf(CdbType.SYMBOL)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.VARCHAR)).isEqualTo(ColumnKind.TEXT);
+        assertThat(CdbResultView.kindOf(CdbType.JSON)).isEqualTo(ColumnKind.TEXT);
+        assertThat(CdbResultView.kindOf(CdbType.UUID)).isEqualTo(ColumnKind.TEXT);
+        assertThat(CdbResultView.kindOf(CdbType.DOUBLE_ARRAY)).isEqualTo(ColumnKind.TEXT);
+        assertThat(CdbResultView.kindOf(CdbType.LONG_ARRAY)).isEqualTo(ColumnKind.TEXT);
+    }
+
+    /// A UUID and an array show the text the PG wire gives for the same statement, a NULL element as `NULL` and an
+    /// empty array as `{}`; a NULL of either stays NULL.
+    @Test
+    void aUuidAndAnArrayShowTheTextThePgWireGives() throws Exception {
+        final String sql = "select '0F8FAD5B-d9cb-469f-a165-70867728950e'::uuid id, ARRAY[1.5, null, -2.0] doubles,"
+                + " ARRAY[1, null, -3] longs, ARRAY[]::long[] empty, null::uuid no_id, null::double[] no_doubles";
+        final List<String> texts = List.of("0f8fad5b-d9cb-469f-a165-70867728950e", "{1.5,NULL,-2.0}", "{1,NULL,-3}",
+                "{}");
+
+        try (Cdb db = Cdb.open(home.resolve("rich"))) {
+            final CdbResultView view = new CdbResultView(1L, db.run(sql, 10));
+            for (int c = 0; c < texts.size(); c++) {
+                assertThat(view.kind(c)).isEqualTo(ColumnKind.TEXT);
+                assertThat(view.getText(0, c)).isEqualTo(texts.get(c));
+            }
+            for (int c = texts.size(); c < view.columnCount(); c++) {
+                assertThat(view.isNull(0, c)).isTrue();
+                assertThat(view.getText(0, c)).isNull();
+            }
+        }
+        try (EmbeddedCdb server = new EmbeddedCdb(home.resolve("wire"));
+             Connection connection = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + server.pgPort()
+                     + "/cdb", "cdb", server.password());
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(sql)) {
+            assertThat(rs.next()).isTrue();
+            for (int c = 0; c < texts.size(); c++) {
+                assertThat(rs.getString(c + 1)).isEqualTo(texts.get(c));
+            }
+        }
     }
 
     /// A TIMESTAMP_NS value reads in microseconds, floored before the epoch too, so plots treat it as any timestamp,
