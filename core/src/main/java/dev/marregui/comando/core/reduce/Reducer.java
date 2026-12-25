@@ -163,9 +163,10 @@ public final class Reducer {
     /**
      * Why the reducer would refuse {@code intent} on {@code s}, in the words of its notice; empty when it would apply
      * it. An agent's action tool asks before it sends, so a refusal is the tool's answer and not only a notice the agent
-     * never reads: the checkpoint lock (record 130), a session, panel or connection name taken (record 88), an edited
-     * session or connection that is gone, a stopped session that another session would start (record 44), a command
-     * with nothing to send, the last panel of the main tabs sent to the side (record 141).
+     * never reads: the checkpoint lock (record 130), a session, panel or connection name taken (record 88), a
+     * session moved to the other engine with its conversation (ADR 0197), an edited session or connection that is
+     * gone, a stopped session that another session would start (record 44), a command with nothing to send, the last
+     * panel of the main tabs sent to the side (record 141).
      * The answer holds for {@code s}; intents queued before this one may still change the outcome.
      */
     public static Optional<String> refusal(final AppState s, final Intent intent) {
@@ -179,6 +180,7 @@ public final class Reducer {
         }
         return switch (intent) {
             case Intent.SaveSession i -> SessionRules.saveRefusal(s, i).map(SessionRules.Refusal::reason);
+            case Intent.SetSessionModel i -> SessionRules.modelRefusal(s, i.name(), i.model());
             case Intent.SaveConnection i -> QueryRules.saveRefusal(s, i);
             case Intent.Checkpoint i -> TurnRules.commandRefusal(s, i.name(), s.session(i.name()).map(x -> x.spec().checkpoint()).orElse(""), i.from());
             // a /compact held for the running checkpoint's end sends nothing now, so nothing about sending refuses it
@@ -202,7 +204,7 @@ public final class Reducer {
                     Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _, Intent.ConnectionTested _,
                     Intent.RemoveSession _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
                     Intent.StartFresh _, Intent.OrderSessions _, Intent.InterruptSession _, Intent.ClearTranscript _,
-                    Intent.SetSessionModel _, Intent.SetSessionEffort _, Intent.SessionStarted _, Intent.SessionRanAt _,
+                    Intent.SetSessionEffort _, Intent.SessionStarted _, Intent.SessionRanAt _,
                     Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
                     Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
                     Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionContext _,

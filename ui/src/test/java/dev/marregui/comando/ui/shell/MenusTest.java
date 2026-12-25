@@ -150,6 +150,7 @@ class MenusTest {
         assertThat(Menus.areas()).as("the corner's commands are in no menu: each has its area")
                 .containsKeys(Menus.corner(true).stream().flatMap(List::stream).toArray(String[]::new));
         assertThat(Menus.areas()).containsEntry("run", "Run").containsEntry("session.model.opus", "Session ▸ Model")
+                .containsEntry("session.model.sol", "Session ▸ Model")
                 .containsEntry("panel.9", "Panels").containsEntry("theme.slate_silver", "Theme").containsEntry("view.results.alt", "Window").doesNotContainKey("view.lastPrompt");
         assertThat(Menus.areas()).as("the session bar's and the session menu's acts, in the palette too")
                 .containsEntry("session.reflect", "Session").containsEntry("session.compact", "Session")

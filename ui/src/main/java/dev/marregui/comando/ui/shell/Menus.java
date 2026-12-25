@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.ui.kit.action.MenuEntry;
 import dev.marregui.comando.ui.kit.format.KeyText;
@@ -205,7 +206,7 @@ final class Menus {
         for (final TranscriptWidget.Move m : TranscriptWidget.Move.values()) {
             a.put(m.id, "Session");
         }
-        SessionSpec.MODELS.forEach(m -> a.put("session.model." + m, "Session ▸ Model"));
+        Engine.sessionModels().forEach(m -> a.put("session.model." + m, "Session ▸ Model"));
         SessionSpec.EFFORTS.forEach(e -> a.put("session.effort." + e, "Session ▸ Effort"));
         put(a, "Connection", "server.start", "server.stop",
                 "connection.toggle", "connection.schema", "panel.bindConnection", "connection.test",

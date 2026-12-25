@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonException;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.model.PlanUsage;
 import dev.marregui.comando.core.view.Clip;
 
@@ -156,7 +157,7 @@ public final class CodexUsageReader {
         List<ProcessHandle> children = List.of();
         try {
             if (!p.waitFor(1, TimeUnit.SECONDS)) {
-                children = p.isAlive() ? p.descendants().toList() : List.of();
+                children = Processes.descendants(p.toHandle());
                 children.forEach(ProcessHandle::destroy);
                 p.destroy();
                 if (!p.waitFor(2, TimeUnit.SECONDS)) {
@@ -165,8 +166,8 @@ public final class CodexUsageReader {
                 }
             }
         } catch (final InterruptedException e) {
-            if (children.isEmpty() && p.isAlive()) {
-                children = p.descendants().toList();
+            if (children.isEmpty()) {
+                children = Processes.descendants(p.toHandle());
             }
             children.forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();

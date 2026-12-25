@@ -21,6 +21,7 @@ import javax.swing.text.JTextComponent;
 
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.result.ResultView;
@@ -229,10 +230,12 @@ final class Commands {
                 () -> focusedSession().filter(Commands::canRemove).isPresent());
         // every session's: the context at which a turn's end runs the checkpoint, then /compact (record 129)
         cmd("session.checkpointThreshold", "Checkpoint threshold…", null, this::checkpointThreshold);
-        for (final String m : SessionSpec.MODELS) {
+        // a session's conversation stays with its engine: only that engine's models are on (ADR 0197)
+        for (final String m : Engine.sessionModels()) {
             cmd("session.model." + m, m, null, () -> focusedSession().ifPresent(x ->
                     deps.intents().dispatch(new Intent.SetSessionModel(x.name(), m))),
-                    () -> focusedSession().filter(x -> !x.isCheckpointing()).isPresent());
+                    () -> focusedSession().filter(x -> !x.isCheckpointing()
+                            && Engine.of(x.spec().model()) == Engine.of(m)).isPresent());
         }
         for (final String e : SessionSpec.EFFORTS) {
             cmd("session.effort." + e, e, null, () -> focusedSession().ifPresent(x ->

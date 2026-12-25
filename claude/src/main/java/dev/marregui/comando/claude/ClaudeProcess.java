@@ -21,6 +21,7 @@ import java.util.function.IntConsumer;
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.loop.Errands;
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.loop.Queues;
 
 /**
@@ -290,7 +291,7 @@ final class ClaudeProcess {
         synchronized (treeLock) {
             if (process.isAlive()) {
                 final List<ProcessHandle> now = new ArrayList<>(tree);
-                process.descendants().filter(h -> !now.contains(h)).forEach(now::add);
+                Processes.descendants(process.toHandle()).stream().filter(h -> !now.contains(h)).forEach(now::add);
                 tree = List.copyOf(now);
             }
             return tree;
@@ -309,7 +310,7 @@ final class ClaudeProcess {
             }
         }
         if (process.isAlive()) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            Processes.descendants(process.toHandle()).forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
         }
     }

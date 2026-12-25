@@ -54,8 +54,8 @@ dialog edits connections and sessions. Folders have a window of their own
 | Stored in | `connections.json` | `sessions.json` | `folders.json` |
 
 The model chooses the engine. The session form's **Model** also offers `sol`, `astra` and `luna`, which run the
-session on Codex ([Claude Code §1.8](claude-code.md#18-codex-sessions)). The Model menus and the palette offer
-Claude's models only.
+session on Codex ([Claude Code §1.8](claude-code.md#18-codex-sessions)). The Model menus and the palette offer the
+models of the engine the session runs.
 
 The dialog shows one resource: stored, new, or an unsaved copy. For connections a list sits left of the form: a picked
 row fills the form, after asking about unsaved changes, and **Add**, **Clone** and **Remove** sit under it. A hint
@@ -547,7 +547,7 @@ Commands without a key, reached from the palette or a menu:
 |---|---|
 | Panels | Rename panel… |
 | Run | Start the shell, Stop the shell, Restart the shell |
-| Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Wrap up; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
+| Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Wrap up; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`, or a Codex session's `sol`, `astra`, `luna`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
 | Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone the connection…; Remove the connection…; Start the machine's cdb; Stop the machine's cdb |
 | Results | Stop refreshing plots |
 | Files | Configure Sidebar folders (the folders window); Configure kit jobs |

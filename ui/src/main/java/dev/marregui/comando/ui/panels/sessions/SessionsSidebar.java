@@ -572,8 +572,8 @@ public final class SessionsSidebar {
     }
 
     /**
-     * One item per model for {@code sessions}, one session's or a selection's: a model is checked when every one of
-     * them runs it, and a choice sets it on each of them that runs another.
+     * One item per model of each engine {@code sessions} run, one session's or a selection's: a model is checked when
+     * every session on its engine runs it, and a choice sets it on each of those that runs another.
      */
     static List<JMenuItem> modelChoices(final List<SessionState> sessions, final IntentSink intents) {
         return SessionMenu.modelChoices(sessions, intents);

@@ -527,8 +527,8 @@ public final class TerminalWidget implements Zoomable, Searchable {
             return Optional.empty();
         }
         final String foreground = ids[0];
-        final String pids = handle == null || !handle.isAlive() ? ""
-                : handle.descendants().map(d -> Long.toString(d.pid())).collect(Collectors.joining(","));
+        final String pids = handle == null ? "" : Processes.descendants(handle).stream()
+                .map(d -> Long.toString(d.pid())).collect(Collectors.joining(","));
         if (pids.isEmpty()) {
             return Optional.of("a program");
         }

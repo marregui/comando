@@ -81,13 +81,16 @@ final class CodexConfig {
                 return "cannot read the Codex configuration " + file + ", so its MCP servers cannot be turned off";
             }
         }
-        final List<Path> ruleDirs = new ArrayList<>();
-        if (config != null && config.getParent() != null) {
-            ruleDirs.add(config.getParent().resolve("rules"));
-        }
+        // read whatever CODEX_HOME names: the user's own among them when the project is under the home folder
+        final List<Path> projectRules = new ArrayList<>();
         for (Path dir = workDir.toAbsolutePath(); dir != null; dir = dir.getParent()) {
-            ruleDirs.add(dir.resolve(".codex").resolve("rules"));
+            projectRules.add(dir.resolve(".codex").resolve("rules"));
         }
+        final Set<Path> ruleDirs = new LinkedHashSet<>();
+        if (config != null && config.toAbsolutePath().getParent() != null) {
+            ruleDirs.add(config.toAbsolutePath().getParent().resolve("rules"));
+        }
+        ruleDirs.addAll(projectRules);
         for (final Path dir : ruleDirs) {
             if (!Files.isDirectory(dir)) {
                 continue;
@@ -96,7 +99,10 @@ final class CodexConfig {
                 for (final Path file : files.filter(p -> p.toString().endsWith(".rules")).toList()) {
                     if (!restrictiveRules(Mapped.text(file))) {
                         return "cannot show that the Codex execpolicy rules in " + file + " only restrict commands; "
-                                + "use an isolated CODEX_HOME or keep only literal prompt/forbidden rules there";
+                                + (projectRules.contains(dir)
+                                ? "keep only literal prompt/forbidden rules there: another CODEX_HOME does not "
+                                + "leave them out, as the session's folder is in " + dir.getParent().getParent()
+                                : "use an isolated CODEX_HOME or keep only literal prompt/forbidden rules there");
                     }
                 }
             } catch (final IOException e) {

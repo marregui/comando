@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import dev.marregui.comando.core.files.Mapped;
 
@@ -22,6 +24,7 @@ import dev.marregui.comando.core.files.Mapped;
  */
 public final class Processes {
 
+    private static final System.Logger LOG = System.getLogger(Processes.class.getName());
     /** How long an ended program is given to be gone. */
     static final long END_MILLIS = 1_000;
 
@@ -117,12 +120,33 @@ public final class Processes {
         }
     }
 
+    /**
+     * Every process {@code process} has started, all levels of them, read only while it lives: the JDK finds them by
+     * pid, and an ended process's pid may be another's. Empty, with a line in the log, when the system cannot list
+     * them, which the JDK reports with a RuntimeException: whoever ends a process then still ends the process itself.
+     */
+    public static List<ProcessHandle> descendants(final ProcessHandle process) {
+        return descendants(process, ProcessHandle::descendants);
+    }
+
+    static List<ProcessHandle> descendants(
+            final ProcessHandle process,
+            final Function<ProcessHandle, Stream<ProcessHandle>> lister
+    ) {
+        if (!process.isAlive()) {
+            return List.of();
+        }
+        try (final Stream<ProcessHandle> found = lister.apply(process)) {
+            return found.toList();
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot list what a process started [pid=" + process.pid() + ']', e);
+            return List.of();
+        }
+    }
+
     /** Ends {@code p} and every process it started, children first; waits a moment for it to be gone. */
     static void end(final Process p) throws InterruptedException {
-        // only while it lives: the JDK finds descendants by pid, and an ended process's pid may be another's
-        if (p.isAlive()) {
-            p.descendants().forEach(ProcessHandle::destroyForcibly);
-        }
+        descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
         p.destroyForcibly();
         p.waitFor(END_MILLIS, TimeUnit.MILLISECONDS);
     }

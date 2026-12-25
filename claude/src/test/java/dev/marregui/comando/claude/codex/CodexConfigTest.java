@@ -192,6 +192,30 @@ class CodexConfigTest {
         assertThat(CodexConfig.unsafe(config, work)).isEmpty();
     }
 
+    /// The advice names a way out that works: another Codex home for a rule in the configuration's own folder, and not
+    /// for one in a `.codex/rules` above the working folder, the user's own included, which every home leaves in.
+    @Test
+    void theAdviceNamesAnotherCodexHomeOnlyWhereItHelps() throws IOException {
+        final String allow = "prefix_rule(pattern=['echo'], decision='allow')\n";
+        final Path isolated = Files.createDirectories(tmp.resolve("isolated"));
+        final Path config = Files.writeString(isolated.resolve("config.toml"), "");
+        final Path work = Files.createDirectories(tmp.resolve("home").resolve("project"));
+        final Path own = Files.createDirectories(isolated.resolve("rules")).resolve("default.rules");
+        Files.writeString(own, allow);
+        assertThat(CodexConfig.unsafe(config, work)).contains(own.toString(), "use an isolated CODEX_HOME");
+        Files.delete(own);
+
+        final Path codexHome = Files.createDirectories(tmp.resolve("home").resolve(".codex"));
+        final Path users = Files.createDirectories(codexHome.resolve("rules")).resolve("default.rules");
+        Files.writeString(users, allow);
+        assertThat(CodexConfig.unsafe(config, work))
+                .contains(users.toString(), "another CODEX_HOME does not leave them out")
+                .doesNotContain("isolated");
+        final Path usersConfig = Files.writeString(codexHome.resolve("config.toml"), "");
+        assertThat(CodexConfig.unsafe(usersConfig, work)).as("the configuration's own folder, above the project too")
+                .contains("another CODEX_HOME does not leave them out").doesNotContain("isolated");
+    }
+
     private static List<String> names(final String... lines) {
         return CodexConfig.serverNames(String.join("\n", lines));
     }

@@ -66,6 +66,24 @@ class ReducerTest {
         effects = t.effects();
     }
 
+    /// `spec` reaching conversation `id` by `mode`, as the settings' picker sends it.
+    private static SessionSpec onConversation(final SessionSpec spec, final String id, final StartMode mode) {
+        return new SessionSpec(spec.name(), spec.workDir(), spec.model(), spec.effort(), spec.budgetUsd(), id, mode,
+                spec.checkpoint(), spec.carried());
+    }
+
+    /// `intent` changes no session, and its notice and the answer an agent gets both hold `reason`.
+    private void assertRefused(final Intent intent, final String reason) {
+        final AppState before = state;
+        assertThat(Reducer.refusal(state, intent)).hasValueSatisfying(r -> assertThat(r).contains(reason));
+        apply(intent);
+        assertThat(state.sessions()).isEqualTo(before.sessions());
+        assertThat(effects).as("told to the user, nothing sent or saved")
+                .allMatch(Effect.DesktopNotify.class::isInstance);
+        assertThat(state.notice().level()).isEqualTo(Notice.Level.ERROR);
+        assertThat(state.notice().text()).contains(reason);
+    }
+
     private SqlRun run(final PanelId panel) {
         return state.runOf(panel).orElseThrow();
     }
@@ -1722,6 +1740,110 @@ class ReducerTest {
         apply(new Intent.SetSessionModel("work", "sonnet"));
         assertThat(effects).first().isEqualTo(new Effect.SendToClaude("work", "/model sonnet", "settings"));
         assertThat(state.session("work").orElseThrow().spec().model()).isEqualTo("sonnet");
+    }
+
+    /// A model of the other engine is refused, with a notice and for the agent that asks, while the session runs and
+    /// once it has a conversation, which the other engine cannot resume; a session with neither takes it.
+    @Test
+    void aConversationKeepsItsEngine() {
+        final Intent toCodex = new Intent.SetSessionModel("work", "sol");
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        assertRefused(toCodex, "stop it");
+        apply(new Intent.SessionInit("work",
+                new SessionInfo("c-1", "claude-opus-5-5", "/tmp", "2.1.310", "default", List.of())));
+        apply(new Intent.StopSession("work"));
+        apply(new Intent.SessionExited("work", 143, ""));
+        assertRefused(toCodex, "cannot run on Codex");
+
+        final SessionSpec spec = state.session("work").orElseThrow().spec();
+        assertRefused(new Intent.SaveSession("work", spec.withModel("sol")), "cannot run on Codex");
+        apply(new Intent.SetSessionModel("work", "haiku"));
+        assertThat(state.session("work").orElseThrow().spec().model()).as("its own engine's").isEqualTo("haiku");
+
+        apply(new Intent.SaveSession("work", onConversation(spec.withModel("sol"), "c-1", StartMode.NEW)));
+        final SessionState moved = state.session("work").orElseThrow();
+        assertThat(moved.spec().model()).as("on a new conversation, as the settings send it: with the old id")
+                .isEqualTo("sol");
+        assertThat(moved.spec().claudeSessionId()).as("never offered again as its own").isEmpty();
+        assertThat(moved.info()).as("nor what Claude Code reported").isEqualTo(SessionInfo.NONE);
+        apply(new Intent.SetSessionModel("work", "opus"));
+        assertThat(state.session("work").orElseThrow().spec().model()).as("no conversation yet").isEqualTo("opus");
+    }
+
+    /// A clone, a new session and an edit onto a stored conversation take a conversation only for the engine that made
+    /// it: the holder's, else Claude Code's, whose stored ones are the only ones listed.
+    @Test
+    void aConversationIsCopiedOnlyByItsOwnEngine() {
+        final SessionSpec claude = SessionSpec.fresh("claude", "/tmp").withModel("opus").resumable("c-1");
+        final SessionSpec codex = SessionSpec.fresh("codex", "/tmp").withModel("sol").resumable("t-1");
+        state = state.withSessions(List.of(SessionState.closed(claude), SessionState.closed(codex)));
+        final SessionSpec clone = onConversation(claude.withName("clone"), "c-1", StartMode.FORK);
+        assertRefused(new Intent.SaveSession("", clone.withModel("sol")), "cannot run on Codex");
+        assertRefused(new Intent.SaveSession("", onConversation(clone, "t-1", StartMode.FORK)),
+                "cannot run on Claude Code");
+        assertRefused(new Intent.SaveSession("codex", onConversation(codex, "stored", StartMode.FORK)),
+                "no session holds the conversation");
+
+        apply(new Intent.SaveSession("", clone));
+        apply(new Intent.SaveSession("", onConversation(codex.withName("copy"), "t-1", StartMode.FORK)));
+        assertThat(state.sessions()).extracting(SessionState::name)
+                .containsExactly("claude", "codex", "clone", "copy");
+    }
+
+    /// A clone on a new conversation has no conversation, so it may run on the other engine and says nothing about the
+    /// original's, wherever it is listed.
+    @Test
+    void aCloneOnANewConversationLeavesTheOriginalAlone() {
+        final SessionSpec claude = SessionSpec.fresh("claude", "/tmp").withModel("opus").resumable("c-1");
+        state = state.withSessions(List.of(SessionState.closed(claude)));
+        apply(new Intent.SaveSession("",
+                onConversation(claude.withName("clone").withModel("sol"), "c-1", StartMode.NEW)));
+        assertThat(state.session("clone").orElseThrow().spec().claudeSessionId()).isEmpty();
+        assertThat(effects).as("no conversation to read").noneMatch(Effect.LoadHistory.class::isInstance);
+
+        apply(new Intent.OrderSessions(List.of("clone", "claude")));
+        apply(new Intent.SetSessionModel("claude", "haiku"));
+        assertThat(state.session("claude").orElseThrow().spec().model()).isEqualTo("haiku");
+    }
+
+    /// A session whose process crashed on its conversation keeps its engine: only one whose engine never reported the
+    /// conversation may have the wrong model.
+    @Test
+    void aCrashedSessionKeepsItsEngine() {
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.SessionInit("work",
+                new SessionInfo("c-1", "claude-opus-5-5", "/tmp", "2.1.310", "default", List.of())));
+        apply(new Intent.SessionExited("work", 137, "killed"));
+        assertRefused(new Intent.SetSessionModel("work", "sol"), "cannot run on Codex");
+    }
+
+    /// A session saved with the other engine's model before that was refused fails to start, and can then be put back,
+    /// its conversation kept, also when an unstarted copy of it with the same model is listed first.
+    @Test
+    void aSessionThatFailedToStartCanBePutBackOnItsEngine() {
+        final SessionSpec wrong = SessionSpec.fresh("codex", "/tmp").withModel("opus").resumable("t-1");
+        state = state.withSessions(List.of(
+                SessionState.closed(onConversation(wrong.withName("copy"), "t-1", StartMode.FORK)),
+                SessionState.closed(wrong)));
+        apply(new Intent.StartSession("codex"));
+        apply(new Intent.SessionExited("codex", 1, "no such conversation"));
+        apply(new Intent.SetSessionModel("codex", "sol"));
+        final SessionSpec back = state.session("codex").orElseThrow().spec();
+        assertThat(back.model()).isEqualTo("sol");
+        assertThat(back.claudeSessionId()).isEqualTo("t-1");
+        assertThat(back.startMode()).isEqualTo(StartMode.RESUME);
+    }
+
+    /// A running session is not moved to the other engine by an edit that gives it a new conversation either: its
+    /// process would write its own conversation back.
+    @Test
+    void aRunningSessionKeepsItsEngineThroughAnEdit() {
+        apply(new Intent.StartSession("work"));
+        apply(new Intent.SessionStarted("work"));
+        final SessionSpec spec = state.session("work").orElseThrow().spec();
+        assertRefused(new Intent.SaveSession("work", spec.restarted().withModel("sol")), "stop it");
     }
 
     /// Importing conversations skips one whose name or conversation id is known, adds the rest, and loads their

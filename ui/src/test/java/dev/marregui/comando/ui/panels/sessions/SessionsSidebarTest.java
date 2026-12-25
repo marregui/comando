@@ -895,6 +895,21 @@ class SessionsSidebarTest {
                 new Intent.SetSessionEffort("b", "max"));
     }
 
+    /// A Codex session's menu offers Codex's models and none of Claude's, the one it reported checked by its family.
+    @Test
+    void aCodexSessionsMenuOffersCodexModels() throws Exception {
+        final SessionState codex = SessionState.closed(SessionSpec.fresh("c", "/w/c").withModel("sol"))
+                .withStatus(Status.OPEN, "")
+                .withInfo(new SessionInfo("t-1", "gpt-6.2-sol", "/w/c", "0.178.0", "never", List.of()), 1L);
+        final List<Intent> intents = new CopyOnWriteArrayList<>();
+        final List<JMenuItem> models = on(() -> SessionsSidebar.modelItems(codex, intents::add));
+        assertThat(models).extracting(JMenuItem::getText).containsExactly("sol", "astra", "luna");
+        assertThat(models).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText)
+                .containsExactly("sol");
+        SwingUtilities.invokeAndWait(() -> models.getLast().doClick());
+        assertThat(intents).containsExactly(new Intent.SetSessionModel("c", "luna"));
+    }
+
     /// ⌘C, through the list's transfer handler, copies the details of every selected session, one block each, in the
     /// list's order and none of the sessions not selected.
     @Test

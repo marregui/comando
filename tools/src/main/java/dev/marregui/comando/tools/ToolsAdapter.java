@@ -35,6 +35,7 @@ import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.loop.Errands;
 import dev.marregui.comando.core.loop.ExecutorStop;
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.model.AtomicFiles;
 import dev.marregui.comando.core.model.ChangeAsk;
@@ -288,8 +289,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
      * descendants it found, so a later pass can reach those the process's exit re-parented.
      */
     private static List<ProcessHandle> terminate(final Process p, final boolean force) {
-        // only while it lives: the JDK finds descendants by pid, and an ended process's pid may be another's
-        final List<ProcessHandle> tree = p.isAlive() ? p.toHandle().descendants().toList() : List.of();
+        final List<ProcessHandle> tree = Processes.descendants(p.toHandle());
         for (final ProcessHandle h : tree) {
             if (force) {
                 h.destroyForcibly();
