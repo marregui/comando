@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import dev.marregui.comando.claude.SessionProcesses;
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -82,6 +84,8 @@ class CodexAdapterTest {
     private Path work;
     private Path log;
     private Path kit;
+    /// The adapter's data root; none unless a test sets it before it starts the adapter.
+    private Path dataRoot;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -1280,6 +1284,37 @@ class CodexAdapterTest {
         assertThat(revoked).containsExactly("token-s");
     }
 
+    /// A comando that crashed left a Codex session's server running: the next one ends it before it starts the
+    /// session's own, and the server's file goes with it.
+    @Test
+    void aStartEndsTheServerACrashedComandoLeft() throws Exception {
+        final Process former = new ProcessBuilder("sleep", "61").start();
+        try {
+            final Path run = Files.createDirectories(tmp.resolve("data").resolve("run"));
+            SessionProcesses.in(run).started("s", "thr-9", former.toHandle());
+            dataRoot = tmp.resolve("data");
+            start("", null);
+
+            adapter.start(SessionSpec.fresh("s", work.toString()));
+            sink.await(Intent.SessionInit.class, WAIT);
+
+            assertThat(former.isAlive()).isFalse();
+            awaitLine("note Ended the process a crashed comando left working on this session [pid=" + former.pid()
+                    + "]; its last steps may be missing above");
+            try (final Stream<Path> files = Files.list(run)) {
+                final Path kept = files.toList().getFirst();
+                assertThat(Json.readTree(Files.readString(kept)).path("conversation").asString())
+                        .as("the thread's id, for a session renamed after a crash").isEqualTo("thr-1");
+            }
+            adapter.close();
+            try (final Stream<Path> files = Files.list(run)) {
+                assertThat(files).as("the closed server's file").isEmpty();
+            }
+        } finally {
+            former.destroyForcibly();
+        }
+    }
+
     /// Gives {@code kitRoot} the script of the guard hook {@code name}.
     private static void guard(final Path kitRoot, final String name) throws IOException {
         final Path dir = Files.createDirectories(kitRoot.resolve("hooks").resolve(name));
@@ -1321,7 +1356,7 @@ class CodexAdapterTest {
         // never the user's ~/.codex/config.toml: an absent file when the test gives none
         final Path config = codexConfig == null ? tmp.resolve("no-config.toml") : codexConfig;
         adapter = new CodexAdapter(sink, transcripts, gateway,
-                new CodexSettings(codex.toString(), kit, null, "Be a peer."), _ -> events,
+                new CodexSettings(codex.toString(), kit, dataRoot, "Be a peer."), _ -> events,
                 config, tmp.resolve("idea.json"), answerWaitMillis);
     }
 

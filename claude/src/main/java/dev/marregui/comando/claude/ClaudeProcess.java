@@ -264,6 +264,10 @@ final class ClaudeProcess {
         return process.pid();
     }
 
+    ProcessHandle handle() {
+        return process.toHandle();
+    }
+
     /**
      * SIGTERM to every process Claude Code started (MCP servers, a running command), children first, then to Claude
      * Code itself, which stops the turn, runs SessionEnd hooks and exits.

@@ -142,6 +142,10 @@ class ClaudeAdapterTest {
     }
 
     private List<Block> blocks(final String session) {
+        return blocks(transcripts, session);
+    }
+
+    private static List<Block> blocks(final TranscriptRegistry transcripts, final String session) {
         final Transcript t = transcripts.of(session);
         final List<Block> out = new ArrayList<>();
         for (int i = 0; i < t.size(); i++) {
@@ -159,7 +163,7 @@ class ClaudeAdapterTest {
         a.start(spec);
         sink.await(Intent.SessionStarted.class, WAIT);
         try (final Stream<Path> files = Files.list(runDir)) {
-            final Path config = files.findFirst().orElseThrow();
+            final Path config = files.filter(f -> f.toString().endsWith(".mcp.json")).findFirst().orElseThrow();
             final JsonNode server = Json.readTree(Files.readString(config)).path("mcpServers").path("comando");
             assertThat(server.path("headers").path("Authorization").asString()).isEqualTo("Bearer token-work");
             assertThat(server.path("timeout").asLong()).as("24 h 5 min, in milliseconds").isEqualTo(86_700_000L);
@@ -299,7 +303,7 @@ class ClaudeAdapterTest {
         a.start(SessionSpec.fresh("work", tmp.toString()));
         sink.await(Intent.SessionStarted.class, WAIT);
         try (final Stream<Path> files = Files.list(runDir)) {
-            assertThat(files).hasSize(1);
+            assertThat(files.filter(f -> f.toString().endsWith(".mcp.json"))).hasSize(1);
         }
         a.close();
         try (final Stream<Path> files = Files.list(runDir)) {
@@ -427,6 +431,91 @@ class ClaudeAdapterTest {
             assertThat(sink.of(Intent.SessionExited.class)).as("the replaced process says nothing to the window").isEmpty();
         } finally {
             Files.writeString(release, ""); // the child never outlives the test
+        }
+    }
+
+    /// A comando that crashed left its session's process running: the next one ends it, with the child it started that
+    /// ignores SIGTERM, before it resumes the session, says so in the transcript, and leaves no file behind. The first
+    /// adapter stands in for the crashed comando: it is never told, and closes at the end.
+    @Test
+    void aResumeEndsTheProcessACrashedComandoLeft() throws Exception {
+        try (final ClaudeAdapter crashed = adapter("fake-claude-stubborn-child.sh")) {
+            crashed.start(SessionSpec.fresh("work", tmp.toString()));
+            sink.await(Intent.SessionStarted.class, WAIT);
+            final Path pidFile = tmp.resolve("child.pid");
+            Awaitility.await("the child wrote its pid").atMost(WAIT).until(() -> Files.exists(pidFile));
+            final long pid = Long.parseLong(Files.readString(pidFile).strip());
+            final ProcessHandle child = ProcessHandle.of(pid).orElseThrow();
+            final ProcessHandle former = child.parent().orElseThrow();
+
+            final RecordingSink later = new RecordingSink();
+            final TranscriptRegistry reread = new TranscriptRegistry();
+            final Path exe = tmp.resolve("fake-claude.sh");
+            try (final InputStream in = getClass().getResourceAsStream("/fake-claude.sh")) {
+                Files.write(exe, in.readAllBytes());
+            }
+            assertThat(exe.toFile().setExecutable(true)).isTrue();
+            try (final ClaudeAdapter next = new ClaudeAdapter(later, reread, gateway,
+                    new ClaudeSettings(exe.toString(), runDir, tmp.resolve("projects"), UiInstructions.text("")))) {
+                next.start(SessionSpec.fresh("work", tmp.toString()));
+                later.await(Intent.SessionStarted.class, WAIT);
+
+                assertThat(former.isAlive()).as("the former process once the new one started").isFalse();
+                assertThat(child.isAlive()).as("the former process's child").isFalse();
+                Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(blocks(reread, "work"))
+                        .anySatisfy(b -> assertThat(b.toString()).contains("[pid=" + former.pid() + ']')));
+            }
+        }
+        try (final Stream<Path> files = Files.list(runDir)) {
+            assertThat(files).as("every process ended, so no file is left").isEmpty();
+        }
+    }
+
+    /// The process's file names the conversation its init reports, so a session renamed after a crash still finds it;
+    /// removing the running session ends the process and leaves no file.
+    @Test
+    void theProcesssFileFollowsTheConversationAndGoesWithTheSession() throws Exception {
+        final ClaudeAdapter a = adapter("fake-claude.sh");
+        a.start(SessionSpec.fresh("work", tmp.toString()));
+        a.send("work", "ping", "panel one");
+        sink.await(Intent.SessionTurnEnded.class, WAIT);
+        final Path kept;
+        try (final Stream<Path> files = Files.list(runDir)) {
+            kept = files.filter(f -> f.toString().endsWith(".process.json")).findFirst().orElseThrow();
+        }
+        assertThat(Json.readTree(Files.readString(kept)).path("conversation").asString()).isEqualTo("fake-1");
+
+        a.forget("work");
+
+        Awaitility.await("the file goes with the process").atMost(WAIT).until(() -> !Files.exists(kept));
+    }
+
+    /// A close that comes while a start waits for the former process to end starts nothing after the wait. The former
+    /// process ends only once the test, seeing the close begun, creates `go`.
+    @Test
+    void aCloseDuringTheWaitStartsNothing() throws Exception {
+        final Path ready = tmp.resolve("ready");
+        final Path asked = tmp.resolve("asked");
+        final Process former = new ProcessBuilder("/bin/sh", "-c",
+                "trap ': > asked; while [ ! -f go ]; do sleep 0.05; done; exit 0' TERM; "
+                        + ": > ready; while :; do sleep 0.05; done").directory(tmp.toFile()).start();
+        try {
+            Awaitility.await("the trap is set").atMost(WAIT).until(() -> Files.exists(ready));
+            SessionProcesses.in(runDir).started("work", "", former.toHandle());
+            final ClaudeAdapter a = adapter("fake-claude.sh");
+            a.start(SessionSpec.fresh("work", tmp.toString()));
+            Awaitility.await("the start asked it to end").atMost(WAIT).until(() -> Files.exists(asked));
+
+            final Thread closer = Thread.ofVirtual().start(a::close);
+            final Field closing = field("closed");
+            Awaitility.await().atMost(WAIT).until(() -> closing.getBoolean(a));
+            Files.writeString(tmp.resolve("go"), "");
+            assertThat(closer.join(WAIT)).isTrue();
+
+            assertThat(sink.of(Intent.SessionStarted.class)).isEmpty();
+            assertThat(registered).isEmpty();
+        } finally {
+            former.destroyForcibly();
         }
     }
 
