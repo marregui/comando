@@ -64,7 +64,7 @@
   </g>
 
   <path d="M978 138 V422" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-  <text x="560" y="450" font-size="13" fill="#9AA0A6">Top to bottom: from the moment you compile to the moment comando runs.</text>
+  <text x="960" y="450" text-anchor="end" font-size="13" fill="#9AA0A6">Top to bottom: from compiling to running.</text>
 
   <g font-size="13" fill="#9AA0A6">
     <rect x="40" y="474" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#AEB6C1" stroke-width="1.5"/>

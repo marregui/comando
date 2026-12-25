@@ -1,6 +1,6 @@
 # Architecture
 
-![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server, and a cdb in this JVM only for a connection whose host is cdb; each running session is a claude -p process; beside them run the machine's cdb server, and your own database servers](images/arch-processes.svg)
+![What runs on your machine: comando is one JVM holding the window, the reducer, the adapters, the MCP server, and a cdb in this JVM only for a connection whose host is cdb; each running session is a claude -p process, or a codex app-server process for a Codex session; beside them run the machine's cdb server, and your own database servers](images/arch-processes.svg)
 
 ## In one paragraph
 
@@ -84,20 +84,14 @@ You type a block and press a key. Here is what happens.
 
 A *block* is the run of lines around the caret, up to a blank line. Three keys send it.
 
-| Key (Ctrl for Cmd on Linux and Windows) | Sends the block |
+| Key (Ctrl for ⌘ on Linux and Windows) | Sends the block |
 |---|---|
-| Cmd+Enter | where `Classifier` says: SQL to the database, a prompt or a command to Claude |
-| Cmd+Shift+Enter | to the panel's Claude session |
-| Alt+Enter | to the panel's database, as SQL |
+| ⌘⏎ | where `Classifier` says: SQL to the database, a prompt or a command to Claude |
+| ⌘⇧⏎ | to the panel's Claude session |
+| ⌥⏎ | to the panel's database, as SQL |
 
-`Classifier` in `core.dispatch` decides with five rules, in this order.
-
-1. A first line `-- @sql` or `-- @claude` wins.
-2. A leading `/` followed by a letter is a Claude command.
-3. A block of comments only goes nowhere.
-4. A block is SQL when it starts with an SQL keyword, in the shape that keyword takes. It must hold no English
-   function word and must not end in `?` or `.`.
-5. Everything else is a prompt.
+`Classifier` in `core.dispatch` decides, by the first of five rules that fits:
+[Workbench §2.2](workbench.md#22-sql-or-prompt).
 
 The tutorial shows this from the user's side: [Tutorial](tutorial.md).
 
@@ -188,7 +182,7 @@ down as a line. See [testkit](modules/testkit.md).
 
 ## 6. Threads
 
-![comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running session; three are virtual threads, strands, errands and forks, of which there may be any number](images/arch-threads.svg)
+![comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running Claude session; three are virtual threads, strands, errands and forks, of which there may be any number](images/arch-threads.svg)
 
 This section is the thread rules. `core.loop.Threads`, `core.loop.Processes` and `ThreadRulesTest` cite it.
 
@@ -200,7 +194,7 @@ A few named threads sit [outside the budget](#outside-the-budget).
 |---|---|---|---|
 | K1 | Event loop | owns the state or the toolkit; never blocks | the EDT (AWT's own); `comando-reducer` (platform) |
 | K2 | Watchdog | must run while what it watches is stuck | one `watchdog` (platform), shared by the EDT and the reducer |
-| K3 | Session reader | reads a session's pipe; a pipe read holds a real thread even from a virtual one | `claude-out-<session>` (platform), one per running session |
+| K3 | Session reader | reads a session's pipe; a pipe read holds a real thread even from a virtual one | `claude-out-<session>` (platform), one per running Claude session |
 | K4 | Strand | work in order on one resource; its waits hold no operating-system thread | one virtual thread each, from `Threads.strand` or `Threads.timedStrand` |
 | K5 | Errand | one blocking call started by a gesture or an event, then gone | a virtual thread from its owner's `Errands` |
 | K6 | Fork | a helper its caller collects in the same call, with a bound | a virtual thread from `Threads.fork` |
@@ -239,6 +233,7 @@ The budget counts the window's own threads. These platform threads are the named
 | `cdb` | `cdb-applier-<name>` and `cdb-log-force-<name>`, one each per store; the `cdb-query-<n>` workers, one pool per process | a connection of kind cdb opens the database in this process |
 | The MCP server | `HTTP-Dispatcher`, made by the JDK's HTTP server | while the MCP server runs; its close stops it |
 | `Main` | `exit` and `shutdown` | at quit |
+| JavaFX | the toolkit's own threads | from the first HTML page or video view until the process exits ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) |
 
 A cdb file force or a CPU-bound query holds an operating-system thread.
 
@@ -290,14 +285,17 @@ The other bounds belong to the adapter that waits: see its module page. The reas
 > system must juggle them all. A *virtual thread* is a thread the Java runtime manages itself. While it waits, for a
 > socket or a lock, it gives its operating-system thread to another virtual thread. So a program can afford thousands
 > of them, and code can simply wait where it needs to. There is one catch comando measured on JDK 25: a virtual thread
-> reading a file or a process pipe keeps its operating-system thread. That is why a session's reader is a real thread.
+> reading a file or a process pipe keeps its operating-system thread. That is why a Claude session's
+> reader is a real thread.
 
 ## 7. Sessions
 
 ![One session: ClaudeAdapter writes prompts to the claude -p process's standard input and reads its events from standard output, mapping them to transcript blocks and intents; the process calls comando's MCP server over HTTP for tools and approvals; both sides report to the reducer as intents](images/arch-session.svg)
 
-A session is a conversation with Claude Code. While it runs, it is one `claude -p` process that comando starts and
-owns. comando does not call a model itself: Claude Code does, with your login, your settings and your kit.
+A session is a conversation with Claude Code or Codex. While it runs, it is one process that comando starts and owns:
+`claude -p`, or `codex app-server` for a Codex session. comando does not call a model itself: the engine does, with
+your login and your settings. A Claude session uses your whole kit; a Codex session uses the parts that
+[Claude Code §1.8](claude-code.md#18-codex-sessions) names.
 
 Two channels connect the process and comando.
 
@@ -308,10 +306,8 @@ Two channels connect the process and comando.
   system picks. Each process gets its own bearer token, which names the calling session. Through this door Claude
   runs SQL on your connection, places a table or a plot in a panel, and asks for approvals.
 
-**Approvals travel the second channel.** comando starts each process with `--permission-prompt-tool
-mcp__comando__approve`. When Claude Code wants to use a tool that needs your consent, it calls `approve`. The call
-waits while a card shows in the Approvals tab. Your answer returns as the call's result. Every tool call and every
-decision is appended to `audit/` in the data root.
+**Approvals travel the second channel.** A Claude session's permission question arrives as a tool call, which waits
+while a card shows ([Claude Code §4](claude-code.md#4-approvals-and-safety)).
 
 **A Codex session has the same two channels.** It is one `codex app-server` process, started and owned by
 `CodexAdapter`. The pipes carry JSON-RPC, one message per line; `CodexRpc` speaks it and `CodexMapper` turns the
@@ -333,23 +329,10 @@ for how to choose the root and kit.
 
 ## 9. Data on disk
 
-![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
+![comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, delivered, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations](images/arch-disk.svg)
 
-Everything an instance keeps is under one folder, the *data root*: `-Dcomando.home`, else `COMANDO_HOME`, else
-`~/.comando`.
-
-| In the data root | Holds |
-|---|---|
-| `connections.json`, `sessions.json`, `folders.json`, `panels.json` | the specs: what exists and how panels bind to it |
-| `panels/<title>.md` | each panel's text, a Markdown file you can diff or keep in git |
-| `settings.json`, `themes/` | the window's kept state, your own themes |
-| `run/` | per running session process, its MCP configuration and a file that names it by pid and start time, so the next comando finds what a crash left running; readable by you alone |
-| `delivered/` | per session, the prompts comando delivered to it from another session (send time and a hash of the text, at most 1,000), so a reloaded transcript draws their sender and a typed `[from …]` line as yours |
-| `logs/` | `comando-<n>.log`, and the intent log when recording |
-| `audit/` | every MCP tool call and approval decision, one file per day |
-| `cache/` | drawn diagrams and pictures; safe to delete |
-| `cdb/` | the data of connections whose host is `cdb`, opened inside comando; the **local cdb** connection's data is the machine's cdb's, in `~/.comando-cdb/` |
-| `instance.json`, `comando.lock`, `agents.json` | the local instance identity, lock and grants |
+Everything an instance keeps is under one folder, the *data root*. Each file in it, and how it is written, is in
+[Workbench §7](workbench.md#7-persistence).
 
 Two things live outside it.
 
@@ -359,31 +342,19 @@ Two things live outside it.
 - **Claude Code's own root**: the kit and each session's conversation. comando reads them; Claude Code writes them.
   See [Kit and brain](kit-and-brain.md).
 
-On macOS, with the default data root (or `-Dcomando.keychain=true`), connection passwords go to the login keychain.
-Otherwise they stay in `connections.json`.
-
-**Writes are atomic.** A store file is written to a temporary file beside the target, then moved over it. A crash
-leaves the old file or the new one, never half of each. Every stored file names its schema version:
-[the record](adr/0133-every-stored-file-has-a-schema-and-a-version.md). Specs are saved at once; panel text 800 ms
-after the first unsaved change.
-
-**After a restart** connections and sessions come back closed, panels with their text and bindings. Results, views and
-terminals belong to one run and are gone.
-
-> **Learn: an atomic write.** Suppose the power fails while a program is halfway through saving a file. The file now
-> holds half old and half new data, and may be unreadable. The fix: write the new content to a second file first, then
-> *rename* it over the old one. A rename is one step for the file system: it happens entirely or not at all. Databases
-> use the same idea at a larger scale, and call it a transaction.
+A crash leaves the old store file or the new one, never half of each, because a store file changes by an
+[atomic write](workbench.md#72-store-files).
 
 ## 10. Ownership and exit
 
 `App` builds every long-lived part in dependency order and keeps them on a stack. `close()` pops the stack, so parts
-close in reverse order, each once. A program that starts cleanly and stops cleanly needs four rules.
+close in reverse order, each once. A program that starts cleanly and stops cleanly needs three rules.
 
 - **Every part has one owner.** The owner creates it and closes it. Nobody else does.
 - **`close()` is safe to call twice, never throws, and works on a half-built part.** A start that fails rolls back
   through the same path.
-- The machine's cdb controller and the window close last. The cdb server keeps running after comando exits.
+- **What the others use closes last.** That is the machine's cdb controller and the window. The cdb server keeps
+  running after comando exits.
 
 Quit asks first when work would stop: a running query, a turn, a Gradle run, a shell job. Then `App.close()` runs,
 then the JVM exits. The order of every part and what closing it does: [app](modules/app.md).

@@ -8,10 +8,10 @@ A kit is a folder that tells Claude Code how to work: its instructions, rules, h
 programs. comando runs every session on that folder, so every agent in the window works by the same written
 habits. That is what makes their work predictable: permission rules and guard hooks decide what an agent may do,
 and agent specs end in a check that runs ([Agents and gates](#8-agents-and-gates)). It also makes it improvable and
-measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#7-scheduled-jobs) can
-measure how well the sessions recall and follow it ([the learning loop](brain.md#8-the-learning-loop)). This page says what is in a kit, how comando finds it, and what comando does
-with it. The kit holds behaviour. What sessions remember lives in the [brain](brain.md). The map of both is
-[The kit and the brain](kit-and-brain.md).
+measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#7-scheduled-jobs)
+can measure how well the sessions recall and follow it ([the learning loop](brain.md#8-the-learning-loop)). This page
+says what is in a kit, how comando finds it, and what comando does with it. The kit holds behaviour. What sessions
+remember lives in the [brain](brain.md). The map of both is [The kit and the brain](kit-and-brain.md).
 
 ## 1. What a kit is
 
@@ -74,8 +74,9 @@ decides what happens at each.
 
 ## 3. How comando finds a kit
 
-comando looks for the kit once, when it starts. It walks a fixed list of places and takes the first that holds a
-`comando-kit.json`. The folder it settles on is the **root**.
+comando looks for the kit once, when it starts. It walks a fixed list of places. `CLAUDE_CONFIG_DIR`, when set, settles
+it, with or without a `comando-kit.json` inside; of the other places, comando takes the first that holds one. The
+folder it settles on is the **root**.
 
 ![Two ladders: how comando finds the kit's folder and the brain's folder, first match wins](images/kit-find.svg)
 
@@ -122,8 +123,9 @@ environment before it starts it. The session then loads the kit's files by itsel
 | `COMANDO_CREATED_BY` | the agent that made the session | an agent made the session, not you |
 
 The kit's hooks and tools read these variables. A hook finds the brain through `COMANDO_BRAIN`, so the kit holds
-no fixed path to it. A hook that sees `CONTEXT_CHECKPOINT_BY` leaves the checkpoint to comando. A hook that sees
-`COMANDO_CREATED_BY` knows no person is typing, and leaves out what only a person needs.
+no fixed path to it, and this instance's own files through `COMANDO_HOME`. A hook that sees `CONTEXT_CHECKPOINT_BY`
+leaves the checkpoint to comando. A hook that sees `COMANDO_CREATED_BY` knows no person is typing, and leaves out what
+only a person needs.
 
 Codex tools and hooks also receive the instance's kit and data roots. On macOS and Linux, a kit can supply an
 executable launcher that puts its programs on the Codex process's shell path. See
@@ -168,7 +170,8 @@ An invented example:
     {"tool": "git", "check": ["git", "--version"], "install": {"macos": ["brew", "install", "git"]}}
   ],
   "credentials": [
-    {"key": "WEATHER_API_KEY", "for": "the weather tool", "where": "settings.local.json"}
+    {"key": "WEATHER_API_KEY", "for": "the weather tool", 
+     "where": "your account page at the weather service"}
   ],
   "jobs": [
     {"name": "nightly-tidy", "description": "Tidies the scratchpad", "schedule": {"daily": "02:00"},
@@ -184,7 +187,7 @@ An invented example:
 | `brain` | The brain's folder | Absolute, `~/…`, or relative to the kit; absent means `<kit>/BRAIN` |
 | `folders` | The folders comando's tabs show | See below |
 | `requirements` | Programs the kit needs | `tool`, a `check` command, an `install` command per `macos`, `linux`, `windows` |
-| `credentials` | Secrets the kit needs | `key`, `for`, `where`; never a value |
+| `credentials` | Secrets the kit needs | `key`, `for` (what uses it), `where` (where you get it); never a value: values go in the kit's `settings.local.json` |
 | `jobs` | Scheduled jobs | See [Scheduled jobs](#7-scheduled-jobs) |
 
 A folder entry has a `name` (used once), a `root` (`kit`, the default, or `brain`) and a `path` inside that root.
@@ -203,7 +206,7 @@ comando treats two kinds of fault differently.
 
 | Fault | What comando does |
 |---|---|
-| Not a JSON object, another `kit` version, no `name`, a folder path empty or outside its root | Refuses the whole file and runs with no kit |
+| Not a JSON object, another `kit` version, no `name`, a `brain` that is no valid path, a folder path empty or outside its root | Refuses the whole file and runs with no kit |
 | One folder entry breaks a folder rule | Leaves that entry out, names it, and uses the rest |
 
 **Repair comando-kit.json…** rewrites the file without the entries left out. It asks first and keeps the original
@@ -231,8 +234,15 @@ the same way ([ADR 0118](adr/0118-brain-and-kit-are-rows-each-one-unit.md)).
 | **Repair comando-kit.json…** | Rewrites the manifest without its bad entries | comando left entries out |
 | **Configure kit jobs** | Opens the **Kit jobs** window | there is a kit |
 
-A backup commit names what changed. Its first line reads like `Kit backup <date>: <top folder> N changed; …`.
-With nothing changed, a backup makes no commit and only pushes.
+comando also runs one optional tool. When the kit has `tools/task-index/task-index`, comando runs it to refresh the
+scratchpad's `INDEX.md` each time that file opens ([Workbench §6](workbench.md#6-the-kit-and-brain-tabs)). Without the
+tool the file opens as it is.
+
+A backup runs only when you click it: in the command palette, or in the menu of the KIT row, the BRAIN row or a
+brain folder's row. Its commit names what changed. The first line counts the changes per top folder, as in
+`Brain backup <date>: MEMORY 2 changed; SCRATCHPAD 3 added, 1 changed`, and the body lists one file per line, up to 200.
+With nothing changed, a backup makes no commit and only pushes. comando never asks for git credentials. It gives a
+commit step 60 seconds and a push 120 seconds.
 
 comando reads the kit's version with `git describe --tags --always`. It looks for newer tags of the form `vN.N.N`
 on the kit's remote at start and every 6 hours. A tag of another form never counts as a release. When a newer one

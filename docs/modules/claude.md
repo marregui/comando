@@ -1,6 +1,6 @@
 # claude: the Claude Code adapter
 
-![The claude module: one adapter between core and the claude processes, with a strand and a mapper per session](../images/mod-claude-map.svg)
+![The claude module: EnginePort sends each session to ClaudeAdapter or CodexAdapter, each with a process, a strand and a mapper per session](../images/mod-claude-map.svg)
 
 ## In one paragraph
 
@@ -10,15 +10,12 @@ intents; a Codex session gets the same treatment from one `codex app-server` pro
 a process or a line of JSON. This page is for engineers who change that adapter. To use sessions, read
 [Claude Code in comando](../claude-code.md).
 
+New to agents, tools or tokens? The Learn boxes in [Claude Code in comando](../claude-code.md) explain them.
+
 ## 1. The idea: a program driven through its pipes
 
 Claude Code is a command-line program. Run with `-p`, it has no screen: it reads messages on its input and
 writes events on its output. comando holds both ends.
-
-> **Learn: an LLM agent.** A language model only predicts text. An agent is a loop around it: the model reads the
-> conversation and either answers or asks for a tool, such as "read this file". A program runs the tool and adds
-> the result to the conversation, and the model continues. Claude Code is that program. comando does not run the
-> loop; it starts Claude Code, feeds it your prompts and shows you each step.
 
 > **Learn: a process and its pipes.** Every running program has three standard streams: one to read from and two
 > to write to. A parent program can hold the other ends and talk to its child with plain text. comando and Claude
@@ -70,7 +67,8 @@ The module is two packages. `dev.marregui.comando.claude` holds the Claude Code 
 Each session has four parts, shown in the picture above.
 
 1. **The command.** `ClaudeCommand` builds the arguments: `-p`, JSON lines in and out, partial messages, hook
-   events and sub-agent text. A new conversation gets `--session-id`; a stored one gets `--resume`.
+   events and sub-agent text. A new conversation gets `--session-id`, a stored one `--resume`, a copy `--resume`
+   with `--fork-session`.
 2. **The process.** `ClaudeProcess` owns the operating-system process. A platform thread reads its output. A
    virtual thread writes its input from a queue. Error output goes to a file, read once at the exit.
 3. **The strand.** Every output line, prompt, history load and exit runs on `claude-strand-<session>`, in
@@ -81,9 +79,9 @@ When comando's MCP server runs, the command also carries `--mcp-config` and
 `--permission-prompt-tool mcp__comando__approve`. Claude Code then sends its permission questions to comando,
 and you answer them on a card. [mcp](mcp.md) describes that server.
 
-**Stopping.** `stop` records the process tree, asks the turn to stop and closes the input. Three seconds later
-it sends SIGTERM to what is left of the tree, and two seconds after that SIGKILL. Nothing the session started
-outlives it. A comando that crashes stops nothing: the session's next start ends what it left (`SessionProcesses`).
+**Stopping.** `stop` records the process tree and runs the sequence in
+[Claude Code §1.3](../claude-code.md#13-turns-interrupt-stop) on it. After a crash, `SessionProcesses` ends what
+was left at the session's next start.
 
 > **Learn: a strand.** Two people editing one sentence at once make a mess. One fix is a lock: whoever holds the
 > pen writes. Another is a queue: everyone hands notes to one writer, who applies them in order. A strand is that
@@ -94,38 +92,23 @@ outlives it. A comando that crashes stops nothing: the session's next start ends
 
 ![How StreamMapper turns each JSON event into a transcript block or an intent](../images/mod-claude-stream.svg)
 
-| Event | What `StreamMapper` does |
-|---|---|
-| `system` · `init` | Dispatches `SessionInit` with the session's facts. |
-| `stream_event` · `message_start` | Dispatches `SessionTurnRunning`. |
-| `stream_event` · `content_block_start`, `content_block_delta` | Appends a streaming text or thinking block and grows it. |
-| `assistant` | Replaces the streamed blocks with the whole message. |
-| `user` · `tool_result` | Attaches the result to its tool call, by id. A result over 64 KiB is cut. |
-| `result` | Dispatches `SessionTurnEnded` with the turn's cost. |
-| `system` · `api_retry`, `permission_denied` | Adds a note to the transcript. |
-| `system` · `task_started` | Dispatches `SessionActivity` with the task's description. |
-| `system` · `background_tasks_changed` | Dispatches `SessionTasksChanged` with the open tasks. |
-
-The mapper also dispatches `SessionContext` with the tokens used and the window's size.
-
-> **Learn: streaming.** A model writes its answer one small piece at a time. Waiting for the whole answer could
-> take a minute; showing each piece as it arrives feels immediate. The cost is that early pieces are provisional.
-> comando shows a streaming block while pieces arrive, then swaps in the finished message, which is the one that
-> counts.
-
-> **Learn: a context window.** A model reads the whole conversation again for every reply, and it can only read
-> so much: its context window, counted in tokens, pieces of words. A long session fills the window. Claude Code
-> then compacts: it replaces old turns with a summary. comando shows how full the window is from `SessionContext`.
+`StreamMapper` handles each event as the table in
+[Claude Code §1.2](../claude-code.md#12-mapping-the-stream) says. It writes the blocks to the session's
+transcript and dispatches `SessionInit`, `SessionTurnRunning`, `SessionActivity`, `SessionTasksChanged`,
+`SessionContext` and `SessionTurnEnded`.
 
 ## 5. Beside the sessions
 
 | Part | Does |
 |---|---|
-| Sub-agent views | A sub-agent's conversation is a file Claude Code writes. comando reads its growth every 2 s, for at most 4 views at once, and stops after 10 idle minutes. |
-| `MetricsSink` | Queues up to 10,000 lines. Sends batches of 1,000 lines, or every 200 ms, to the machine's cdb. A full queue drops lines: metrics never slow a session. |
-| `PlanUsageReader` | Runs `claude --safe-mode -p /usage` and reads the plan's usage. |
-| `ClaudeTopics` | Asks a small model for one or two sentences that name a panel's topic. One ask runs at a time. |
-| `ClaudeVersion` | Compares the installed version with the tested range. Outside it you get a warning, not a refusal. |
+| `SubagentFiles` | Finds the file of a sub-agent's conversation and reads what it gained. |
+| `MetricsSink` | Queues the metrics lines and sends them to the machine's cdb in batches. |
+| `PlanUsageReader`, `CodexUsageReader` | Read the usage of the Claude plan and of the Codex plan. |
+| `ClaudeTopics` | Asks a small model for the summary on a tab's card. |
+| `ClaudeVersion` | Compares the installed version with the tested range. |
+
+Their limits are in [Claude Code §1](../claude-code.md#1-the-claude-bridge) and, for the metrics,
+[§3.2](../claude-code.md#32-the-tools).
 
 ## 6. Threads
 
@@ -136,7 +119,7 @@ The mapper also dispatches `SessionContext` with the tokens used and the window'
 | `claude-strand-<session>` | strand | Everything that touches the session's state. |
 | `claude-timer` | timed strand | The SIGTERM and SIGKILL delays. |
 | `subagent-tail` | timed strand | Follows sub-agent files. |
-| `plan-usage`, `topic-reader` | strands | The side readings. |
+| `plan-usage`, `topic-reader` | a timed strand, a strand | The plan's usage every 12 minutes; a topic when a tab needs one. |
 | `codex-strand-<session>` | strand | Everything that touches a Codex session's state. |
 | `codex-out-<session>`, `codex-exit-<session>` | virtual | Read a Codex server's output; wait for its exit. |
 

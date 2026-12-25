@@ -2,7 +2,7 @@
 
 One record per decision: its context, the decision and its consequences, the date, and who decided. Records 1 to 16 are
 the decisions taken when the first design was reviewed, on 2026-10-12. Later records come from the implementation and
-from the author's daily use.
+from the author's daily use. Numbers 168, 169 and 171 to 178 are not used.
 
 A decision is changed by a later record that names the one it replaces or amends in its context, and the earlier
 record's status names the later one; a small change is a dated paragraph under the record's Amendments. Every record

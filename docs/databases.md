@@ -31,8 +31,11 @@ A connection is a resource, like a session: you set it once and comando stores i
 connection; the database icon in its header connects and disconnects it, and the name beside the icon binds another.
 A production connection frames its panels in red.
 
-A new data root starts with one connection, **local cdb** (`localhost:8812`, database `qdb`), and one panel,
-**scratch**, bound to it.
+The first connection, **local cdb**, is there from the start (`localhost:8812`, database `qdb`).
+
+A connection can also open a cdb database inside comando, with no server. Set its host to `cdb` for the default folder,
+`cdb` in comando's data root (`~/.comando/cdb`), or to `cdb:<folder>` for another: absolute, `~/…`, or relative to the
+default one.
 
 ## 2. Lanes
 
@@ -98,8 +101,9 @@ from the editor or from an agent reloads it. The schema feeds two things:
 
 [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) is comando's own time-series database, and this machine
 runs one server of it ([why](adr/0180-cdb-is-the-machine-server.md)). Every comando instance and every kit share it:
-it is where the measures of agent work are kept. The database button in the corner starts and stops it; so do Start
-and Stop the machine's cdb in the palette.
+it is where the measures of agent work are kept. The database button in the corner starts and stops it; so do
+**Start the machine's cdb** and **Stop the machine's cdb** in the palette. It starts on macOS and Linux only: comando
+starts it with a `bash` script, so on Windows there is no machine's cdb and no metrics are kept.
 
 | Fact | Value |
 |---|---|

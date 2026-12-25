@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations</title>
+  <title>comando's data on disk: the data root holds what you made (specs, panel text, settings), what one run leaves (run, logs, delivered, audit, cache), the cdb connections' folder and the instance's identity; outside it sit the machine's cdb and Claude Code's root with the kit and the conversations</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
   </defs>
@@ -31,8 +31,8 @@
     <text x="76" y="264">settings.json · themes/</text>
     <text x="366" y="204">run/</text>
     <text x="366" y="224">logs/</text>
-    <text x="366" y="244">audit/</text>
-    <text x="366" y="264">cache/</text>
+    <text x="366" y="244">delivered/</text>
+    <text x="366" y="264">audit/ · cache/</text>
     <text x="76" y="376">cdb/</text>
     <text x="366" y="376">instance.json</text>
     <text x="366" y="396">comando.lock</text>
@@ -42,8 +42,8 @@
     <text x="76" y="292">worth a backup</text>
     <text x="420" y="204">sessions' MCP configurations</text>
     <text x="420" y="224">the log, the intent log</text>
-    <text x="420" y="244">tool calls and approvals</text>
-    <text x="420" y="264">drawn pictures</text>
+    <text x="456" y="244">prompts between sessions</text>
+    <text x="494" y="264">tool calls, pictures</text>
     <text x="366" y="292">safe to lose between runs</text>
     <text x="140" y="376">host cdb connections' tables</text>
     <text x="366" y="464">name, lock and grants</text>

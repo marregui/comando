@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>A tool call's path through comando's MCP server: the claude -p process posts to /mcp on 127.0.0.1; four gates in turn check capacity (else 503), the bearer token (else 401), the Origin header (else 403) and the method (else method-not-found); the call then reaches one of five tool families, approve, ui, db and result, session and instance, and the window's actions; every call is written to the audit log and what changes the window goes to the reducer as an intent</title>
+  <title>The MCP server: a request from a session's process passes the checks at the door, among them capacity, token, origin and method, each with its refusal; then the tool runs: asking you, showing views, databases and results, sessions, terminals, pages, Slack, or the window's actions; every tool sends intents to the reducer as the window does, and every call adds a line to the audit log</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
   </defs>
   <rect width="1000" height="540" fill="url(#bg)"/>
   <text x="40" y="44" font-size="13" letter-spacing="3" fill="#E7C55A">THE MCP SERVER</text>
-  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">Four gates, then a tool</text>
+  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">Checks at the door, then a tool</text>
 
   <g fill="#1E1E1E" stroke-width="1.3">
     <rect x="40" y="120" width="140" height="90" rx="8" stroke="#D98E5F"/>
@@ -24,7 +24,7 @@
   </g>
 
   <g font-family="Menlo, Consolas, monospace" font-size="14">
-    <text x="54" y="148" fill="#D98E5F">claude -p</text>
+    <text x="54" y="148" fill="#D98E5F">the agent</text>
   </g>
   <g font-size="13" fill="#9AA0A6">
     <text x="54" y="172">POST /mcp on</text>
@@ -71,16 +71,16 @@
   <path d="M126 396 V420 H874 V396 M313 396 V420 M500 396 V420 M687 396 V420" fill="none" stroke="#9AA0A6" stroke-width="1.3"/>
 
   <g font-family="Menlo, Consolas, monospace" font-size="13" fill="#6FAEE8">
-    <text x="54" y="326">approve</text>
+    <text x="54" y="326">approve ask_user</text>
     <text x="241" y="326">ui_*</text>
     <text x="428" y="326">db_* result_*</text>
-    <text x="615" y="326">session_*</text>
+    <text x="615" y="326">session_* slack_*</text>
     <text x="802" y="326">&lt;area&gt;_&lt;verb&gt;</text>
   </g>
   <g font-size="13" fill="#9AA0A6">
     <text x="54" y="350">a permission prompt</text>
-    <text x="54" y="368">becomes a card and</text>
-    <text x="54" y="386">waits for the answer</text>
+    <text x="54" y="368">or a question: a card</text>
+    <text x="54" y="386">waits for your answer</text>
     <text x="241" y="350">tables, plots, views,</text>
     <text x="241" y="368">editor text, files,</text>
     <text x="241" y="386">notices, the layout</text>
@@ -88,11 +88,11 @@
     <text x="428" y="368">held results read</text>
     <text x="428" y="386">a page at a time</text>
     <text x="615" y="350">prompt and read</text>
-    <text x="615" y="368">the other sessions</text>
-    <text x="615" y="386">of this instance</text>
-    <text x="802" y="350">every action the</text>
-    <text x="802" y="368">window has, built</text>
-    <text x="802" y="386">from one registry</text>
+    <text x="615" y="368">other sessions; read</text>
+    <text x="615" y="386">a Slack thread</text>
+    <text x="802" y="350">terminals, pages and</text>
+    <text x="802" y="368">every other action</text>
+    <text x="802" y="386">the window has</text>
   </g>
 
   <g font-size="14" fill="#E8E8E8">
@@ -104,9 +104,9 @@
     <rect x="40" y="510" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.5"/>
     <text x="62" y="522">comando</text>
     <rect x="136" y="510" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.5"/>
-    <text x="158" y="522">Claude Code</text>
-    <rect x="254" y="510" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
-    <text x="276" y="522">the one writer of state</text>
+    <text x="158" y="522">Claude Code or Codex</text>
+    <rect x="312" y="510" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
+    <text x="334" y="522">the one writer of state</text>
     <text x="960" y="522" text-anchor="end">comando · docs/claude-code.md</text>
   </g>
 </svg>

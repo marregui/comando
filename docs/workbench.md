@@ -53,11 +53,14 @@ dialog edits connections and sessions. Folders have a window of their own
 | Live state | closed, opening, open, closing, failed | the same, plus turns, context, activity, branch, background tasks | none |
 | Stored in | `connections.json` | `sessions.json` | `folders.json` |
 
+The model chooses the engine. The session form's **Model** also offers `sol`, `astra` and `luna`, which run the
+session on Codex ([Claude Code §1.8](claude-code.md#18-codex-sessions)). The Model menus and the palette offer
+Claude's models only.
+
 The dialog shows one resource: stored, new, or an unsaved copy. For connections a list sits left of the form: a picked
 row fills the form, after asking about unsaved changes, and **Add**, **Clone** and **Remove** sit under it. A hint
-sits under each field, and every field has an
-ⓘ that explains it. Rare fields sit under "▸ Advanced" ("▸ More" for a session). An empty choice shows the default it
-stands for.
+sits under each field, and every field has an ⓘ that explains it. Rare fields sit under "▸ Advanced" ("▸ More" for a
+session). An empty choice shows the default it stands for.
 
 - **A session's form** asks its name, then which conversation it continues and how Claude runs. A line above the form
   names the kit, brain and instance, and the permission mode the kit's `settings.json` sets. The form asks no
@@ -93,7 +96,7 @@ panels may share a connection.
 | Rename | A double click on the tab, or **Rename panel…** in the palette. |
 | Move | Drag the tab along the row; a line marks where it lands. The order is kept. |
 | Go to | ⌘1–9, ⌘⇧] and ⌘⇧[. ⌘E puts the keyboard in the editor. |
-| Close | ⌘W. A panel of comando's own stays stored, closed. A document tab closes too. The last open panel stays. |
+| Close | ⌘W, for the view that has the keyboard, else for the focused panel. A panel of comando's own stays stored, closed. A document tab closes too. The last open panel stays. |
 | Reopen | ⌘⇧T reopens the last of ten closed tabs, panels or documents. The Sessions tab reopens any closed panel. |
 | Close many | The tab's right-click menu: Close, Close others, Close to the right, Close to the left. |
 | Put it on the right | The tab's menu: **Move to the right side**, and there **Move to the main tabs** ([why](adr/0141-the-right-side-is-a-partition-of-the-workspace.md)). |
@@ -133,11 +136,23 @@ The question mark holds until you answer; the red mark and the check hold until 
 failure bounces the Dock while the window is not active. Resting the pointer on a tab shows the panel's card
 ([§1.4](#14-the-sidebar)).
 
-**Documents.** A Markdown file renders with its pictures (PNG, JPEG, GIF or SVG on this machine), its code blocks in
-the theme's colours and its front matter as a table. Mermaid diagrams draw when `mmdc` is installed. An HTML file
-opens rendered as a page, by JavaFX's WebView ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)); ⌘⇧M switches to its text and back, and the session of its panel reads it with the page tools ([Claude Code](claude-code.md)). Its scripts run only when comando's own work made
-or keeps it: in a folder the Files tab lists, a session's working directory, or Claude Code's temporary folder. A page with no style sheet of its own takes the theme's colours; one with its own keeps its look. Without a display it opens as text. An MP4 video (`.mp4`, `.m4v`) plays in a tab of the lower panel, which stays whichever panel has the keyboard, at any size, with play/pause, a seek bar and its time; a click on the picture or the space bar plays or pauses. Several can be open; the one started last plays and the others pause; one keeps playing in another tab or panel, and stops when its tab closes; the end goes back to the start, and a video the platform cannot decode says why ([record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)). A `.log` file is read-only and follows its end as the file grows. A file edited outside
-comando reloads into its panel ([§7.4](#74-panel-files)).
+**Documents.** How a file shows depends on its kind. A file edited outside comando reloads into its panel
+([§7.4](#74-panel-files)).
+
+| A file | How it shows |
+|---|---|
+| Markdown | Rendered, with its pictures (PNG, JPEG, GIF or SVG on this machine), its code blocks in the theme's colours and its front matter as a table. Mermaid diagrams draw when `mmdc` is installed. ⌘⇧M switches to its text and back. |
+| HTML | Rendered as a page ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)), or as text where there is no display. ⌘⇧M switches to its text and back. A page with no style sheet of its own takes the theme's colours. The session of its panel reads it with the page tools ([Claude Code](claude-code.md)). |
+| MP4 video (`.mp4`, `.m4v`) | Plays in a tab of the lower panel, with play/pause, a seek bar and its time ([record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)). |
+| `.log` | Read-only. The view follows the end as the file grows. |
+
+**Scripts in an HTML page** run only when comando's own work made or keeps it: in a folder the Kit or Brain tab
+lists, a session's working directory, or Claude Code's temporary folder.
+
+**A video's tab** stays whichever panel has the keyboard. A click on the picture or the space bar plays or pauses.
+Several videos can be open: the one started last plays and the others pause. A video keeps playing behind another tab
+or panel, and stops when its tab closes. At its end it goes back to the start. A video the platform cannot decode says
+why.
 
 **Links** are followed at a double click, wherever text shows: a page, a panel, the transcript and its cards.
 
@@ -168,6 +183,11 @@ rendered Markdown. Fourteen ship with comando. Your choice is kept.
 | Slate and silver | Fog and slate |
 | Console amber, Console cyan | none |
 
+A built-in theme's `id`, which a theme of your own may name as its `twin`, is not its label. The dark ones are
+`graphite_gold`, `espresso_champagne`, `aubergine_gold`, `midnight_blue`, `evergreen_forest`, `slate_silver`,
+`console_amber` and `console_cyan`; the light ones `paper_ochre`, `cream_bronze`, `lilac_gold`, `ice_navy`,
+`mint_forest` and `fog_slate`.
+
 - **The chooser.** The theme button is the gilded square left of New panel. A click opens a Dark | Light switch over
   a grid of cards, each theme drawn small in its own colours. A click or ⏎ applies a card and leaves the chooser open.
   D and L switch to the twin. The arrows move. Esc closes. The palette lists every theme too.
@@ -195,10 +215,10 @@ comando reads the folder at start. The built-in themes are files of the same sha
 
 | Field | Means |
 |---|---|
-| `id` | Lower case letters, digits and underscores. It names the theme's command (`theme.ink_rose`) and keeps your choice. |
+| `id` | Lower case letters, digits and underscores, at most 40 characters. It names the theme's command (`theme.ink_rose`) and keeps your choice. |
 | `label` | The name in the chooser and the palette. |
 | `description` | Optional, at most 140 characters: what the colours do to the mind. Shown in tooltips. |
-| `mode` | `dark`, or `light` for a pale ground under dark text. |
+| `mode` | Optional: `dark` (the default), or `light` for a pale ground under dark text. |
 | `twin` | Optional: the id of the theme of the other mode it pairs with. |
 | `style` | Optional: `plain` (the default) or `console`. |
 | `ground` | The background of every panel. Its `label` is optional. |
@@ -210,11 +230,12 @@ and the reason.
 > **Learn: contrast ratio.** Text is easy to read when it is much brighter or much darker than what lies behind it.
 > A contrast ratio puts a number on that: 1:1 is the same colour twice, 21:1 is black on white. Below about 4.5:1,
 > small text tires the eye. A ratio is computed from the two colours alone, so a program can check it. comando
-> checks each theme at load: the tint's body must reach 7.5:1 on the ground, or the theme is left out.
+> checks each theme at load: the tint's body must read above 7.5:1 on the ground and its shade above 4:1, and text,
+> code and terminal colours have floors of their own. A theme that misses one is left out.
 
 ### 1.4 The sidebar
 
-![The Sessions tab of the sidebar: rows grouped by what each session asks of you, their marks, a row's card, and the panels without a session](images/wb-sidebar.svg)
+![The Sessions tab of the sidebar: rows grouped by what each session asks of you, the marks on a row, and the panels without a session](images/wb-sidebar.svg)
 
 Three tabs sit in one row, each an icon named by its tooltip. A right click on a tab opens its menu. ⌘B, or the `⋯`
 button, hides the sidebar to a rail of icons; an icon there shows the sidebar at that tab. No list has a bar of
@@ -229,9 +250,9 @@ buttons: each row's menu holds its actions.
 
 | Part | Reads |
 |---|---|
-| Icon | Claude's mark: orange running, grey stopped, faint starting or stopping, red failed. It spins while the session works. A click starts or stops the session. |
+| Icon | The engine's mark: running, Claude's is orange and Codex's indigo; grey stopped, faint starting or stopping, red failed. It spins while the session works. A click starts or stops the session. |
 | Name | Dimmed while its own panel is closed. In the accent colour while one of its panels has the focus. |
-| ↑ (gold) | The session runs an older Claude Code than another running session. Start it again to use the newer. |
+| ↑ (gold) | The session runs an older Claude Code, or Codex, than another running session on the same engine. Start it again to use the newer. |
 | Context (purple) | Its checkpoint is due. |
 | ⚑ and a count | Approvals wait. |
 | ⓘ | A click shows the session's card. |
@@ -253,9 +274,9 @@ turn, clears the mark. The mark outlasts a restart. Inside a group, rows list ru
 orders them by hand until **Sort** in the tab's menu.
 
 **The card** lists what comando knows of the session: state, model and effort, context, folder and branch, the
-repository it writes to, its ticket, its conversation and its Claude Code version. Then come its sub-agents (a double
-click opens one as a tab in the lower panel), a short summary that Haiku writes, and the Linear tickets the panel
-names. While a card is open, the pointer on another row shows that row's card.
+repository it writes to, its ticket, its conversation and the version of its Claude Code or Codex. Then come its
+sub-agents (a double click opens one as a tab in the lower panel), a short summary that Haiku writes, and the Linear
+tickets the panel names. While a card is open, the pointer on another row shows that row's card.
 
 **The row's menu:**
 
@@ -264,8 +285,8 @@ names. While a card is open, the pointer on another row shows that row's card.
 | Open in a panel | Brings the session's own panel forward. |
 | Start, Stop | Starts or stops the process. |
 | Interrupt the turn | As ⌘⇧. |
-| Start a new conversation | The next start is a new conversation. The old one stays importable. |
-| Reflect, Compact the conversation, Clear the conversation | As the session bar's three buttons ([§1.7](#17-the-session-bar-and-the-status-bar)). |
+| Start a new conversation | Starts a stopped session at once, on a new conversation. The old one stays importable. A running session is left as it is. |
+| Reflect, Compact the conversation, Clear the conversation | As the same buttons of the session bar ([§1.7](#17-the-session-bar-and-the-status-bar)). |
 | Rewrite ‹panel› as a document | Sends the panel's text to the session, which rewrites it as Markdown in place. |
 | Model ▸, Effort ▸ | Saves the choice. A running session takes it at once. |
 | Copy details | As ⌘C on the row: name, path, branch, conversation id, status, context, model, effort, version. |
@@ -312,8 +333,9 @@ opens the row ([why](adr/0137-a-turn-reads-as-its-report.md)). Home, End, ⌥↑
 | Table | rows: a kept result, or rows a session shows |
 | Plot | series over shared axes ([Databases](databases.md#3-results)) |
 | Diff | two versions of a text |
-| Markdown | a rendered page: the tutorial, a task, a help sheet |
+| Markdown | a rendered page: a help sheet, a `.md` file, a page a session shows |
 | Text | a text or file, read-only, at a line |
+| Video | an MP4 video, with play/pause, a seek bar and its time |
 | Tree | a labelled tree: the schema, test results |
 | Changes | uncommitted changes ([§6.1](#61-changes)) |
 | Search | Find in files ([§1.9](#19-find)) |
@@ -321,17 +343,14 @@ opens the row ([why](adr/0137-a-turn-reads-as-its-report.md)). Home, End, ⌥↑
 | Console | a Gradle run's output ([§5.2](#52-gradle-runs)) |
 | Agent | a sub-agent's conversation as a tab of its own |
 
-A view lives in the lower panel or on the right side. Its tab's menu holds **Move to the right side**, **Move to the
-lower panel**, **Pin** and **Close**. A new view replaces an earlier one of the same title. A pinned
-view stays: Claude does not replace it. ⌘\ shows and hides the side pane. ⌘⇧C copies a view's content, and ⌘⇧S
-exports it. ⌘=, ⌘- and ⌘0 zoom the component that has the keyboard.
+A view lives in the lower panel or on the right side. Its tab carries a pin and a close button; a right click offers
+**Move to the lower panel** or **Move to the right side**, whichever it is not in. A new view replaces an earlier one
+of the same title. A pinned view stays: Claude does not replace it. ⌘\ shows and hides the side pane. ⌘⇧C copies a
+view's content, and ⌘⇧S exports it. ⌘=, ⌘- and ⌘0 zoom the component that has the keyboard.
 
-A Markdown or Text view read from a file follows that file. Changed on disk, the file is read again once the change
-holds still, within a second, and the view shows it where it is, pinned or not, at the same scroll position; an atomic
-replace reloads it once. Each look compares the file with what the view shows, so a change made while a read was
-pending still shows at the next look. A file deleted, or one that reads as binary for a moment, leaves the view showing
-what it last read, and it is still followed. Opening the same file at a line again goes to that line; only a reload
-keeps the scroll position and the caret.
+A Markdown or Text view read from a file follows that file: within a second of a change it shows the new text at the
+same scroll position, pinned or not. If the file is deleted, the view keeps what it last read. Opening the same file
+at a line goes to that line.
 
 **Transcript above the prompt** (palette, off by default) puts the lower area above the panels while a session's
 panel is in front. **Transcript below the prompt** puts it back.
@@ -380,13 +399,14 @@ Which actions need a card, and how rules are stored, is in [Claude Code](claude-
 |---|---|---|
 | Chip | the state icon, the name, ⎇ the branch | opens the chip's menu ([§1.2](#12-panels)) |
 | Plug | green while running | starts or stops the session |
-| Fresh start | once the session has a conversation | the next start is a new conversation |
+| Fresh start | once the session has a conversation; greyed out while it runs | starts the session at once, on a new conversation |
 | ETA | UTC start ▸ UTC delivery estimate ▸ elapsed time | hover for the card of the run |
 | Model, effort | what the session runs at | a menu that changes it now and keeps it |
 | Context | tokens in use and their share of the window, "ctx 412k (41%)" | none |
 | Reflect | purple as the checkpoint nears | sends the checkpoint command (`/reflect` by default) |
 | Compact | | sends `/compact` |
 | Clear | | sends `/clear`: a new conversation, the old one importable |
+| Wrap up | | empties the panel's text and sends `/clear`; once that has taken, stops the session and closes the panel. If the clear fails, nothing is stopped |
 
 The ETA reads like "Started 16:02 UTC ▸ ETA 16:30 UTC ▸ Elapsed 12 min 05 s". The delivery time moves when the session
 revises its estimate. Without a declared task, the estimate uses the median of the session's last 20 turns and shows
@@ -394,10 +414,9 @@ a ~. A timebox shows its end as "Due" when it has no estimate or the run has fin
 time turns gold, and the card says by how much. An idle session shows its last run, muted
 ([why](adr/0159-a-utc-clock-and-session-etas.md)).
 
-A stopped session starts to run any of the three buttons. The checkpoint threshold is 40% of the context window;
-**Checkpoint threshold…** sets it from 10 to 100. Reflect blinks from two points below the threshold. At the
-threshold the context turns purple, and comando runs the checkpoint at the turn's end. While it runs, the ETA is
-purple and only the plug works. What a checkpoint does is in [Claude Code](claude-code.md).
+A stopped session starts to run any of the four buttons. Reflect blinks from two points below the checkpoint threshold,
+and the context turns purple at it. While a checkpoint runs, the ETA is purple and only the plug works. What a
+checkpoint does, and its threshold, are in [Claude Code §2](claude-code.md#2-the-checkpoint).
 
 **The status bar** shows the window's state.
 
@@ -412,15 +431,14 @@ purple and only the plug works. What a checkpoint does is in [Claude Code](claud
 
 **The palette** (⌘⇧P) lists every command that can run now. Type to filter: a name that starts with your text ranks
 first, then a word that starts with it, then a name that contains it. The arrows move, ⏎ or a double click runs, Esc
-or a click elsewhere closes. Commands sit under areas: Panels, Run, Session, Connection, Results, Edit, Files, Kit,
-Window, comando and Theme. Every command and its key is in [§2.3](#23-keys).
+or a click elsewhere closes. Commands sit under areas: Panels, Run, Session, Connection, Results, Edit, Find, Files,
+Kit, Window, comando, Theme and Help. Every command and its key is in [§2.3](#23-keys).
 
 **The menu bar** has three menus: Edit, Find and Help. Help holds Command palette (⌘⇧P), Manage connections… (⌘⇧O),
 Tutorial, Keyboard shortcuts (⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
 
-**The corner** has two buttons left of the theme button: Stop refreshing plots, the machine's cdb
-([Databases](databases.md#5-the-machines-cdb)). Each shows what a click does
-now, and is off when it cannot run.
+**The corner** has two buttons left of the theme button: Stop refreshing plots, and the machine's cdb
+([Databases](databases.md#5-the-machines-cdb)). Each shows what a click does, and is off when it cannot run.
 
 A session reaches the same commands through its tools: an agent has every action you have
 ([why](adr/0121-an-agent-has-every-action-the-user-has.md)).
@@ -431,8 +449,9 @@ A session reaches the same commands through its tools: an agent has every action
 through the matches. In the transcript it counts over the whole conversation and opens the folded rows that hold a
 match.
 
-**Find in files** (⌘⇧F) opens the Search view in the side pane. It looks through the folders of the Kit and Brain
-tabs and through the stored conversations ([why](adr/0139-one-window-finds-in-files-and-conversations.md)).
+**Find in files** (⌘⇧F) opens the Search view in the side pane; pressed again there, it closes it. It looks through
+the folders of the Kit and Brain tabs and through the stored conversations
+([why](adr/0139-one-window-finds-in-files-and-conversations.md)).
 
 - The field starts with your selection when it is one line, else with the last search.
 - Two check boxes, Files and Conversations, say where to look.
@@ -529,7 +548,7 @@ Commands without a key, reached from the palette or a menu:
 | Panels | Rename panel… |
 | Run | Start the shell, Stop the shell, Restart the shell |
 | Session | Start or stop the session; Clear the Session tab; Reflect; Compact the conversation; Clear the conversation; Wrap up; Start a new conversation; Rewrite the panel as a document; Copy the session's details; Clone the session…; Remove the session…; Checkpoint threshold…; Open a session…; Import conversations…; Model (`fable`, `opus`, `sonnet`, `haiku`); Effort (`low`, `medium`, `high`, `xhigh`, `max`) |
-| Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone…; Remove…; Start and Stop the machine's cdb |
+| Connection | Connect or disconnect; Bind a connection…; Test the connection; Copy the connection's details; Clone the connection…; Remove the connection…; Start the machine's cdb; Stop the machine's cdb |
 | Results | Stop refreshing plots |
 | Files | Configure Sidebar folders (the folders window); Configure kit jobs |
 | Kit | Upgrade the kit…; Back up the brain; Back up the kit; Repair comando-kit.json… |
@@ -540,11 +559,6 @@ Commands without a key, reached from the palette or a menu:
 
 The run keys act while the keyboard is in the focused panel's editor. The transcript's keys act when the component
 with the keyboard does not take the key itself.
-
-When Codex stops a turn with `cyberPolicy`, its transcript shows the warning and available failure metadata.
-**Copy diagnostics** copies the warning, error code, UTC time and available model, version and identifiers.
-The copy excludes nearby prompts, tool calls and responses. The interrupted turn's earlier output stays in the
-transcript.
 
 **Other desktops.** Each key is the same with Ctrl for ⌘: ⌘⇧P is Ctrl+Shift+P. Two differ, since Ctrl would clash:
 the lower tabs are Alt+1–4, and ⌃⏎ is Ctrl+Alt+⏎. Quit is Ctrl+Q. The palette and the shortcuts table name your
@@ -570,9 +584,8 @@ machine's cdb are a bonus with a page of their own: [Databases](databases.md).
 
 ## 4. Running an instance
 
-Each running copy of comando has its own window, data root, kit and brain. Set
-`COMANDO_HOME` to choose a data root and `CLAUDE_CONFIG_DIR` to choose a kit.
-The `comando.lock` file prevents two copies opening the same data root.
+Each running copy of comando has its own window, data root, kit and brain. Set `COMANDO_HOME` to choose a data root
+and `CLAUDE_CONFIG_DIR` to choose a kit. The `comando.lock` file prevents two copies opening the same data root.
 
 ## 5. Development tools
 
@@ -617,13 +630,14 @@ panel's session: the nearest folder at or above its working folder with an execu
 ![From a folder tab to the Uncommitted changes view to the side-by-side comparison with HEAD](images/wb-files.svg)
 
 Two sidebar tabs show the folders your sessions work from: the kit, and the brain with its scratchpad
-([why](adr/0152-the-files-tab-splits-into-kit-brain-scratchpad.md), [why two](adr/0200-the-scratchpad-joins-the-brain-tab.md)). What a kit and a brain are is in
+([why](adr/0152-the-files-tab-splits-into-kit-brain-scratchpad.md),
+[why two](adr/0200-the-scratchpad-joins-the-brain-tab.md)). What a kit and a brain are is in
 [The kit and the brain](kit-and-brain.md). The tabs are navigators, not a browser of code repositories. A tab shows
 and opens; it writes nothing but the Trash of a deletable folder.
 
 **Which tab.** `folders.json` lists the folders. The Brain tab holds the folders of the group `Brain` and those
-whose icon is `scratchpad`: the BRAIN row first, then the SCRATCHPAD row. The Kit tab holds every other folder. Without a kit and
-without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening `CLAUDE.md`.
+whose icon is `scratchpad`: the BRAIN row first, then the SCRATCHPAD row. The Kit tab holds every other folder.
+Without a kit and without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening `CLAUDE.md`.
 
 **The tree.**
 
@@ -632,7 +646,9 @@ without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening
 | Top rows | One per group, in capitals (KIT; BRAIN, then SCRATCHPAD), with its repository's short commit. KIT's also names a newer kit release. |
 | Order | The index file first. Then folders, date-named folders (`yyyy-MM-dd`) oldest first, then files, by name. |
 | Left out | Hidden entries, `node_modules`, `build`, `target`, `__pycache__`, `out`, the folder's own exclusions, and what git ignores. |
-| Bounds | 12 levels and 20,000 entries per tree; past a bound the folder ends with `…`. |
+| Links | A link to a folder is listed, not followed. |
+| Bounds | 12 levels and 20,000 entries per tree, of at most 80,000 looked at; past a bound the folder ends with `…`. |
+| Unreadable | A folder that cannot be read says so on its row; the rest of the tree shows. |
 | Sync | Open rows are read every 5 s while their tab shows and comando is active. |
 | Filter | The field under the tree finds entries by name across the tab's folders. Esc returns to the tree as left. |
 
@@ -641,20 +657,16 @@ without `folders.json`, the Kit tab shows one folder: Claude Code's own, opening
 | On | A double click | The menu |
 |---|---|---|
 | A file | opens it in a panel (⏎ too) | Open in a panel; Edit in a panel; Compare with HEAD when it changed; Move to the Trash in a deletable folder |
-| A folder | nothing beyond open or close | Open ‹index file› |
+| A folder | nothing beyond open or close | Open ‹index file› on a listed folder's own row; Move to the Trash on a subfolder of a deletable folder |
+| **Jobs**, on Kit | opens the Kit jobs window | Configure kit jobs; Apply pending changes, when there are any ([Kit §7](kit.md#7-scheduled-jobs)) |
 | A top row | shows its changes ([§6.1](#61-changes)) | Show changes in it; **Back up the brain** on BRAIN; **Back up the kit** and **Upgrade the kit…** on KIT |
 
 A text file of at most 2 MB opens in a panel. A larger one, to 4 MB, or a binary one shows in the side pane.
 
-**The scratchpad's index is generated.** `SCRATCHPAD/INDEX.md` in the brain comando resolved, in the kit or
-anywhere else (while dated folders remain, the newest one's `INDEX.md`), is a view of the task index the kit keeps in
-cdb. Opening it, by a double click, ⏎ or a session's `ui_open_file`, first runs the kit's
-`tools/task-index/task-index snapshot`, for at most 10 s, with the kit as `CLAUDE_CONFIG_DIR` and the brain as
-`COMANDO_BRAIN`, which writes the file afresh, its open tasks in ascending order; then the file opens. A panel
-already open on it, or one reopened, takes the new text before it comes forward, so it never shows the old text first.
-When the tool is missing, fails or runs past its time, the file opens as it is and a notice says why. Any other
-`INDEX.md`, an older day's included, opens as it is, without the tool or a notice. Its panel or view then follows the
-file as any other does.
+**A generated index.** A kit may supply a tool at `tools/task-index/task-index`. When it does, opening the
+scratchpad's `INDEX.md` first runs `task-index snapshot`, for at most 10 s, with the kit as `CLAUDE_CONFIG_DIR` and
+the brain as `COMANDO_BRAIN`, then shows the file it wrote. If the tool is missing, fails or runs past its time, the
+file opens as it is and a notice says why.
 
 **Git's marks** follow a name; the name keeps its colour, and only a file in conflict is red.
 
@@ -668,10 +680,11 @@ Hovering a repository's top folder says its branch and what it holds uncommitted
 **The Trash.** In a deletable folder, a file's or subfolder's menu moves the selection to the desktop's Trash, after
 one question. Nothing is deleted for good. With a listing file set, the entry's own lines leave that file too.
 
-**The folders window**, titled Sidebar folders, opens from each tab's menu and from the palette. Entries are on the left (+ adds, − removes,
-↑ ↓ move); the selected one's fields are on the right. Each field is checked as you type, and a line under the form
-says why one fails. A folder must lie inside the kit's root or the brain's folder. **Save** writes `folders.json`
-once and creates an index file a folder names but lacks. comando also reads the file again when it changes outside.
+**The folders window**, titled Sidebar folders, opens from each tab's menu and from the palette. Entries are on the
+left (+ adds, − removes, ↑ ↓ move); the selected one's fields are on the right. Each field is checked as you type, and
+a line under the form says why one fails. A folder must lie inside the kit's root or the brain's folder. **Save**
+writes `folders.json` once and creates an index file a folder names but lacks. comando also reads the file again when
+it changes outside.
 
 ### 6.1 Changes
 
@@ -717,34 +730,57 @@ comando keeps its state in one folder, the data root: `-Dcomando.home`, else `CO
 instance has its own. `COMANDO_HOME=~/.comando_b CLAUDE_CONFIG_DIR=~/.claude_b comando` runs a second instance on
 its own data root and its own kit. Help ▸ **Reveal comando folder** opens the root.
 
+**Your data.** Back these up, and delete one only when you mean to lose what it holds.
+
 | Path | Holds |
 |---|---|
-| `connections.json`, `sessions.json`, `folders.json`, `panels.json` | the resources and the panels' metadata: bindings, file name, closed |
+| `connections.json`, `sessions.json`, `folders.json` | the resources you configured |
+| `panels.json` | each panel's bindings, file name and whether it is closed |
 | `panels/<title>.md` | each panel's text ([why](adr/0026-a-file-per-panel.md)) |
-| `settings.json` | the window's kept state: theme, bounds, dividers, sidebar, side pane, session order, checkpoint threshold |
+| `cdb/` | the databases of connections whose host is `cdb`, which comando opens itself |
+| `machine-cdb/` | only in an instance started with `-Dcomando.metrics=false`: the data it would else keep in the machine's cdb |
 | `themes/` | your own themes ([§1.3](#13-themes)) |
-| `instance.json` | the instance's display name and local identity |
-| `agents.json` | written by you: which actions each agent is granted |
-| `opened-files` | the files opened in comando, so a new file loses its • mark |
-| `kit-folders` | which kit folders comando added to `folders.json` |
-| `comando.lock` | held while comando runs; a second start on the same root refuses |
-| `run/` | the MCP configurations of running sessions, and a file per session process that lets the next comando find what a crash left running; owner-only |
-| `delivered/<session>` | the prompts comando delivered to each session from another session, so a prompt you typed or pasted with a `[from …]` line stays yours after a reload |
-| `audit/audit-<UTC date>.jsonl` | every MCP tool call and approval decision, owner-only |
-| `logs/comando-<n>.log` | the log, 10 files of 1 MiB; Help ▸ **Show the log** opens it |
-| `help/tutorial.md` | the tutorial |
-| `cache/mermaid/`, `cache/images/` | drawn diagrams and pictures; safe to delete |
+| `settings.json` | the window's kept state: theme, layout, session order, checkpoint threshold and the last choices of its dialogs |
+| `agents.json` | written by you: the actions each agent is granted, `{"grants": {"<agent>": ["destructive"]}}` |
+| `instance.json` | written by whoever creates the instance: its name, `{"name": "…"}`. `-Dcomando.name` and `COMANDO_NAME` come before it; without any, the folder names the instance |
 
-The machine's cdb keeps its data under `~/.comando-cdb/`. For the default macOS data root, the login
-keychain holds connection passwords. Other data roots keep passwords in `connections.json`.
+**comando's own records.** Safe to delete while comando is stopped; the last column says what goes with them.
+
+| Path | Holds | Deleting it loses |
+|---|---|---|
+| `audit/audit-<UTC date>.jsonl` | every MCP tool call and approval decision, a file a day, readable by you alone | the record of those days |
+| `logs/comando-<n>.log` | the log, 10 files of 1 MiB, readable by you alone; Help ▸ **Show the log** opens it | the log |
+| `logs/intents-<millis>.jsonl` | the intent log, with `-Dcomando.recordIntents=true`: all you did in that run, prompts included | that recording |
+| `delivered/<session>` | when comando delivered each prompt from another session, and a hash of its text, at most 1,000 a session; with it a reloaded transcript tells such a prompt from a `[from …]` line you typed | the senders of those prompts, in a reloaded transcript |
+| `opened-files` | the paths of the files opened in comando, at most 20,000 | which new files you have opened: their • mark returns |
+| `kit-folders` | the kits whose folders comando added to `folders.json`, and where the kit last put each folder | which of those folders you removed: they may be added again; and the former places, so a folder of a kit or brain that moved is not followed |
+| `run/` | the MCP configuration of each running session, and a file per session process that lets the next comando find what a crash left running; readable by you alone | the trace of what a crash left running |
+| `help/tutorial.md` | the tutorial | nothing: it is written again |
+| `cache/mermaid/`, `cache/images/` | drawn diagrams and pictures | nothing: they are drawn again |
+| `comando.lock` | held while comando runs; a second start on the same root refuses | nothing |
+
+**Outside the root.** The machine's cdb keeps its data under `~/.comando-cdb/`, one server for every instance, with its
+process id, ports and token in `server.json`. The data of the **local cdb** connection is there, so it is your data
+too.
+
+**Passwords.** On macOS the login keychain holds connection passwords for the default data root; any other data root
+keeps them in `connections.json`, in plain text. The switch that overrides this, and what else guards a secret, is in
+[Claude Code §4.3](claude-code.md#43-secrets).
 
 ### 7.2 Store files
 
-comando writes each stored file as a whole, through a temporary file, so a crash leaves the old file or the new one.
-A save whose bytes did not change writes nothing. A file that cannot be parsed at start is renamed
-`<name>.corrupt-<millis>`. Every stored file names its schema's version; a file written by a newer comando is kept
-as it is and named in a notice ([why](adr/0133-every-stored-file-has-a-schema-and-a-version.md)). Resources are
-written at once; a panel's text 800 ms after the first unsaved change.
+Resources are written at once; a panel's text 800 ms after the first unsaved change. A save whose bytes did not change
+writes nothing. comando writes each stored file as a whole, through a temporary file beside it, so a crash leaves the
+old file or the new one.
+
+Every stored file names its schema's version, as in `{"version": 1, "connections": […]}`
+([why](adr/0133-every-stored-file-has-a-schema-and-a-version.md)). What comando does with one it cannot use:
+
+| The file | comando |
+|---|---|
+| Cannot be parsed | Renames it `<name>.corrupt-<millis>` and starts without it. `settings.json` becomes `settings.json.unreadable` instead, over an earlier one, and the window starts with its defaults. |
+| Cannot be read, for want of a permission | Keeps it, and does not write it in that run. |
+| Was written by a newer comando | Keeps it as it is, never writes it, and names it in a notice. |
 
 A new data root starts with one connection, **local cdb**, and one panel, **scratch**, bound to it.
 

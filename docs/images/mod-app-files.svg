@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="664" viewBox="0 0 1000 664" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>The files comando keeps: the data root holds what you made, what is running, what happened and what can be rebuilt; beside it three files serve every instance on the machine, passwords live in the macOS keychain, and every store file is written to a temporary file and moved into place</title>
+  <title>The files comando keeps: the data root holds what you made, what is running, what happened and what can be rebuilt; beside it the machine's cdb folder, ~/.comando-cdb/, serves every instance on the machine, passwords live in the macOS keychain, and every store file is written to a temporary file and moved into place</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -38,6 +38,8 @@
     <text x="370" y="232">instance.json</text>
     <text x="370" y="256">run/</text>
     <text x="370" y="280">cdb/</text>
+    <text x="370" y="304">agents.json</text>
+    <text x="370" y="328">delivered/</text>
     <text x="70" y="440">logs/comando-&lt;n&gt;.log</text>
     <text x="70" y="484">logs/intents-&lt;millis&gt;.jsonl</text>
     <text x="70" y="528">audit/</text>
@@ -57,6 +59,8 @@
     <text x="492" y="232">its name</text>
     <text x="492" y="256">session configs</text>
     <text x="492" y="280">host cdb connections</text>
+    <text x="492" y="304">what agents may do</text>
+    <text x="492" y="328">prompts passed on</text>
     <text x="70" y="458">ten files of 1 MiB, in rotation</text>
     <text x="70" y="502">the intent log, when recording</text>
     <text x="70" y="546">each tool call and approval, a file a day</text>
@@ -78,9 +82,9 @@
   <!-- the keychain -->
   <rect x="664" y="304" width="296" height="118" rx="10" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.3"/>
   <text x="680" y="332" font-size="13" letter-spacing="2" fill="#6FAEE8">THE KEYCHAIN</text>
-  <text x="680" y="360" font-size="13" fill="#E8E8E8">On macOS a connection's password</text>
-  <text x="680" y="380" font-size="13" fill="#E8E8E8">lives in the keychain, under the</text>
-  <text x="680" y="400" font-size="13" fill="#E8E8E8">service comando, not in a file.</text>
+  <text x="680" y="360" font-size="13" fill="#E8E8E8">On macOS, for ~/.comando, passwords</text>
+  <text x="680" y="380" font-size="13" fill="#E8E8E8">live in the keychain, service comando.</text>
+  <text x="680" y="400" font-size="13" fill="#E8E8E8">Another data root: connections.json.</text>
 
   <!-- a safe write -->
   <rect x="664" y="438" width="296" height="140" rx="10" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.3"/>

@@ -65,8 +65,8 @@ shows the table of keys.
 
 ## 2. A session
 
-A session is a Claude Code process that comando starts for you, in a folder and with a model you choose. It keeps one
-conversation, and it comes with a panel of its own.
+A session is a Claude Code process, or a Codex one when you pick a Codex model, that comando starts for you in a folder
+you choose. It keeps one conversation, and it comes with a panel of its own.
 
 1. Right-click the **Sessions** tab in the sidebar and choose **New session…**. Fill in:
 
@@ -128,7 +128,8 @@ turns each such request into a card in the **Approvals** tab.
 
    *You should see* "1 waiting for approval" in gold in the status bar, and a card in the **Approvals** tab (**⌃2**)
    that names the tool and what it would write. If no card comes and the file appears, your Claude Code settings
-   already allow file writes in this folder; read the next steps and go on.
+   already allow file writes in this folder; read the next steps, use `hello.txt` where they say `greeting.txt`, and
+   go on.
 2. Click in the card's note field, whose hint says "Note for Claude: ⏎ denies with it". Type `not yet, call it
    greeting.txt` and press **⏎**. The request is denied with your note. *You should see* the denial and your note in the
    transcript, and Claude, as a rule, ask again, this time for `greeting.txt`.
@@ -138,8 +139,8 @@ turns each such request into a card in the **Approvals** tab.
 | Button | Key | Does |
 |---|---|---|
 | **Allow once** | ⏎ or A | allows this call |
-| **For session** | S | allows the same kind of call for the rest of the session |
-| **Always** | L, then L again | allows it from now on, in the project's own settings |
+| **For session** | S | allows the same kind of call for the rest of the session; for a file, edits in its folder |
+| **Always** | L, then L again | only on the card of a shell command or a web fetch, so not on this one: allows it from now on, in the project's `.claude/settings.local.json` |
 | **Deny** | D or Esc | refuses the call |
 
 Other cards use the same keys: a question Claude asks you has **Answer** and **Skip**, a plan has **Approve plan**
@@ -267,7 +268,7 @@ and choose **Remove the session…** in the palette.
 | ⌘⇧. | interrupt the session's turn |
 | ⌘. | stop the query |
 | ⌃1 ⌃2 ⌃3 ⌃4 | Session, Approvals, Terminal, Results |
-| ⏎ / D / S / L L | on a card: allow once / deny / for session / always |
+| ⏎ / D / S / L L | on a card: allow once / deny / for session / always (shell commands and web fetches) |
 | ⌘E | focus the editor |
 | ⌘T / ⌘W / ⌘⇧T | new panel / close / reopen the last closed panel |
 | ⌘⇧K / ⌘⇧O | session settings / manage connections |

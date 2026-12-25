@@ -13,11 +13,16 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 
 - **State in.** After each change the window reads the newest `AppState` and draws it.
 - **Intents out.** A key, a click or a menu entry becomes an `Intent`: a small record of what you want.
-- **Nothing sideways.** No class here opens a database, starts Claude or writes a store file.
+- **Nothing sideways.** No class here opens a database or starts Claude. The only files it keeps in the data root are
+  its own: `settings.json`, `opened-files`, the tutorial's copy in `help/` and drawn pictures under `cache/`.
 
-`ui` implements one port of `core`, `UiPort`, with one class: `ComandoUi`. The port carries the few effects only a
-window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showChange`, `arrange`, `notifyDesktop`,
-`showPlanUsage`, `forgetPanel` and `deletePanel`.
+`ui` implements three ports of `core`:
+
+| Port | Class | What it carries |
+|---|---|---|
+| `UiPort` | `ComandoUi` | The few effects only a window can perform: `editPanel`, `showFile`, `showFolder`, `showRepos`, `showChange`, `arrange`, `notifyDesktop`, `showPlanUsage`, `forgetPanel` and `deletePanel` |
+| `TerminalPort` | `TerminalAccess` | A session reads a panel's terminal and types in it |
+| `PagePort` | `PageAccess` | A session reads the page its panel shows |
 
 > **Learn: one-way data flow.** Picture the scoreboard at a match. Players do not climb up and change the numbers.
 > They play, the referee decides, and the board shows the result. A program built this way is easy to reason about: to
@@ -247,32 +252,9 @@ The rules that keep a theme whole:
 - **Readable by rule.** `ThemeRules` checks contrast floors. A theme file that fails them is refused.
 - **One icon set.** `Icons` loads SVGs from `/icons`, and the theme recolours them.
 
-A theme is a JSON file, read by `ThemeSpec`:
-
-```json
-{
-  "id": "graphite_gold",
-  "label": "Graphite and gold",
-  "mode": "dark",
-  "ground": { "label": "Graphite", "color": "#121212" },
-  "tint": { "label": "Treasure gold", "highlight": "#FFEDAA", "body": "#E7C55A", "shade": "#9E8230" }
-}
-```
-
-Optional keys: `description`, `style` (`plain` or `console`) and `twin`, the id of the same theme in the other mode.
-The `id` names the command `theme.<id>`. Put your own `*.json` in `themes/` of the data root, and `ThemeFiles` loads
-it. Fourteen themes ship in the jar:
-
-| Dark | Light twin |
-|---|---|
-| `graphite_gold` (the default) | `paper_ochre` |
-| `espresso_champagne` | `cream_bronze` |
-| `slate_silver` | `fog_slate` |
-| `midnight_blue` | `ice_navy` |
-| `aubergine_gold` | `lilac_gold` |
-| `evergreen_forest` | `mint_forest` |
-
-Two more use the console style: `console_amber` and `console_cyan`. A change of theme cross-fades (`ThemeFade`).
+A theme is a JSON file. Its keys, the themes that ship and their twins are in
+[Workbench §1.3](../workbench.md#13-themes). `ThemeFiles` loads the built-in ones, from the jar, and those of the data
+root; `ThemeSpec` parses one; `ThemeRules` refuses one that reads badly; and a change cross-fades (`ThemeFade`).
 
 > **Learn: design tokens.** A big program names its colours instead of writing them. Code says "the colour for
 > danger", never "red number 220, 50, 47". The names are tokens, and one table maps them to real values. Change the
@@ -302,12 +284,13 @@ The reasons: [a theme is four tiers of tokens](../adr/0100-a-theme-is-four-tiers
 | OpenJFX 25 (`javafx-web`, `javafx-media`, `javafx-swing`), per platform | HTML pages in a panel (`kit.web`, [record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)); MP4 videos in the lower panel, one playing at a time (`kit.media`, [record 196](../adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)); JavaFX started once by `kit.web.FxToolkit` |
 
 `ui` sees no adapter module and no JDBC. Where the window needs something from outside, it declares an interface and
-[`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over `SearchPort`
-and `TopicPort` through `ComandoUi.search` and `topics`. Only `app`
-constructs `ComandoUi`, through `ComandoUi.Dependencies`.
+[`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over `SearchPort`,
+`TopicPort`, `DayIndex` and where a new checkpoint threshold goes, through `ComandoUi`'s setters `search`, `topics`,
+`dayIndex` and `checkpointThreshold`. Only `app` constructs `ComandoUi`, through `ComandoUi.Dependencies`.
 
-`UiArchitectureTest` holds these rules with ArchUnit: no widget imports another widget, the kit knows no layer above
-it, panels know no dialog and no shell, and nothing calls an adapter.
+`UiArchitectureTest` holds these rules with ArchUnit: no widget imports another widget, a widget uses only the kit,
+the contract and `core`, the kit knows no layer above it, panels know no dialog and no shell, dialogs know no shell,
+the subpackages of `ui.panels` form no cycle, and nothing calls an adapter or JDBC.
 
 > **Learn: architecture tests.** A rule written in a document is forgotten within a month. A rule written as a test
 > fails the build the day someone breaks it. An architecture test reads the compiled classes and checks who imports

@@ -22,8 +22,8 @@ a port and knows nothing of the other five. Only `app` sees them all.
 | `ToolPort` | `ToolsAdapter` | [`tools`](tools.md) |
 
 One line of `App` joins them: `new EffectRouter(db, engines, mcp, ui, store, devTools)`, where `engines` is the
-`EnginePort` over the two session adapters. The reducer needs an effect
-handler before those six exist, so `App.DeferredEffects` stands in until they do.
+`EnginePort` over the two session adapters. The reducer needs an effect handler before those six exist, so
+`App.DeferredEffects` stands in until they do.
 
 `app` connects more than the ports. A part asks for an interface, and `app` hands it another part:
 
@@ -36,6 +36,8 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 | `ui` | `RootSetup`: the kit root, its version and its jobs | `ui`'s `Setup` |
 | `mcp` `McpTools` | `MachineCdb`, to start and stop it | `core`'s `ServerSwitch` |
 | `mcp` `McpTools` | The terminals of the window | `ComandoUi.terminals` |
+| `mcp` `McpTools` | The HTML pages of the window | `core`'s `PagePort` |
+| `mcp` `McpTools` | The metrics log, for how long approval cards wait | `core`'s `WaitLog` |
 
 > **Learn: dependency injection and the composition root.** A lamp does not contain a power station. It has a plug,
 > and someone else decides what the plug goes into. Code built this way asks for what it needs through an interface
@@ -54,14 +56,7 @@ handler before those six exist, so `App.DeferredEffects` stands in until they do
 5. Takes the lock `comando.lock` in the data root. A second comando on the same root says so and exits with 1.
 6. Builds `App`, adds a shutdown hook that calls `App.close()`, and calls `App.start()`.
 
-| Setting | Property or variable | Default |
-|---|---|---|
-| The data root | `-Dcomando.home`, else `COMANDO_HOME` | `~/.comando` |
-| The `claude` executable | `COMANDO_CLAUDE` | a known install path, else `claude` on the `PATH` |
-| The instance's name | `-Dcomando.name`, else `COMANDO_NAME` | from `instance.json` |
-| Record the intent log | `-Dcomando.recordIntents=true` | off |
-| Use the keychain | `-Dcomando.keychain` | on for `~/.comando` only |
-| Use the machine's cdb | `-Dcomando.metrics=false` | on |
+The settings `Main` reads are in [Development §4](../development.md#4-configuration).
 
 > **Learn: a file lock.** Two programs that write the same files corrupt them. A lock file is a "busy" sign on the
 > door. The first program asks the operating system for the lock and gets it. The second asks, is refused, and
@@ -106,12 +101,28 @@ The rules of closing:
 - A part that takes 100 ms or more to close is named in the log.
 - A start that fails closes what it built, in the same way, and reports its cause.
 
+**The threads of `app`**, and what stops each. The kinds are in [Architecture §6](../architecture.md#6-threads).
+
+| Thread | Does | Stopped by |
+|---|---|---|
+| strand `store` | writes the store files and the panels' text | `Store.close()`, which writes what is pending and waits up to 5 s |
+| strand `store-secrets` | writes and deletes passwords in the keychain | `Store.close()`, which waits up to 11 s: one keychain call and 1 s |
+| strand `kit-check` | reads the kit's version every 6 h and the queues every minute | `App.close()`, first; it interrupts and waits 2 s |
+| strands `search-scan`, `search-hits` | scan for a search, hand its hits over | `Searcher.close()`, which cancels the search, interrupts and waits 2 s |
+| strand `file-view-reloads` | looks at each open file every 250 ms | `FileViewReloads.close()`, which interrupts and waits 2 s |
+| errands of `App` | the checks made at start, such as `claude-version` | `App.close()`, through `Errands.close()`: interrupted, 2 s |
+| errands of `MachineCdb` | start, check and stop the machine's cdb | `MachineCdb`'s close, through `Errands.close()`: interrupted, 2 s |
+| platform thread `exit` | ends the JVM when you quit | the JVM's end |
+| platform thread `shutdown` | the shutdown hook: runs `App.close()` | the JVM's end |
+
 ### What `App.start()` sets going
 
 | When | What |
 |---|---|
 | At once | The reducer, then the window |
 | At once | A watch on the git repository of every folder |
+| Once | The stored conversation of each session that has one |
+| Once | A check of Claude Code's version; a problem is shown as a warning |
 | Every 250 ms | A look at each file open in a view; a changed file is read again |
 | Every 5 s | A read of the folders open in the folder tabs |
 | Every 12 min | The plans' usage |
@@ -120,30 +131,38 @@ The rules of closing:
 
 ## 3. The files comando keeps
 
-![The files comando keeps: the data root, shared cdb files, the keychain, and a safe write](../images/mod-app-files.svg)
+![The files comando keeps: the data root, the machine's cdb folder, the keychain, and a safe write](../images/mod-app-files.svg)
 
-Everything one instance remembers lives in its data root. `Store` implements `core`'s `PersistencePort` and `ui`'s
+Everything one instance remembers lives in its data root. What each file holds is in
+[Workbench §7.1](../workbench.md#71-the-data-root). `Store` implements `core`'s `PersistencePort` and `ui`'s
 `PanelTexts`.
 
-| File | Holds | Written by |
-|---|---|---|
-| `connections.json` | Your databases | `Store`, through `JsonFile` |
-| `sessions.json` | Your sessions | `Store`, through `JsonFile` |
-| `folders.json` | The folders of the folder tabs | `Store`, through `JsonFile` |
-| `panels.json` | The panels and where they sit | `Store`, through `JsonFile` |
-| `panels/*.md` | Each panel's text, one Markdown file a panel | `PanelFiles` |
-| `settings.json`, `themes/*.json` | The window's arrangement, your themes | [`ui`](ui.md) |
-| `agents.json` | What you grant to agents | read by `mcp` |
-| `logs/comando-<n>.log` | The log: ten files of 1 MiB, in rotation | `Logging` |
-| `audit/` | Every tool call and approval, one file a day | `mcp`'s `AuditLog` |
-| `run/` | The MCP configuration of each running session | `claude` |
-| `cache/` | Drawn diagrams and pictures | `ui` |
+| File | Written by |
+|---|---|
+| `connections.json`, `sessions.json`, `folders.json`, `panels.json` | `Store`, through `JsonFile` |
+| `kit-folders` | `Store` |
+| `panels/*.md` | `PanelFiles` |
+| `settings.json` | [`ui`](ui.md)'s `Settings` |
+| `themes/*.json` | you; `ui`'s `ThemeFiles` reads them |
+| `opened-files` | `ui`'s `OpenedFiles` |
+| `help/tutorial.md` | `ui`'s `HelpFiles` |
+| `cache/mermaid/`, `cache/images/` | `ui`'s `MermaidDiagrams` and `LocalImages` |
+| `comando.lock` | `Main`, which holds it |
+| `instance.json` | whoever creates the instance; `Main` reads it |
+| `agents.json` | you; [`mcp`](mcp.md) reads it |
+| `logs/comando-<n>.log` | `Logging` |
+| `logs/intents-<millis>.jsonl` | `IntentLog`, when recording |
+| `audit/` | `mcp`'s `AuditLog` |
+| `run/` | [`claude`](claude.md)'s `ClaudeAdapter` and `CodexAdapter` |
+| `delivered/` | `claude`'s `DeliveredPrompts` |
+| `cdb/` | [`db`](db.md)'s `CdbAdapter`, for connections whose host is `cdb` |
+| `machine-cdb/` | `MachineCdb`'s server, with `-Dcomando.metrics=false` |
 
 The rules of a store file, kept by `JsonFile`:
 
 - **A version in every file.** The shape is `{"version": n, <key>: [...]}`.
 - **Never guess a newer file.** A file of a later version is refused, kept as it is and never written. You are told.
-- **Never half a file.** A write goes to a temporary file beside the real one, then moves over it in one step.
+- **Never half a file.** Every write is an [atomic write](../workbench.md#72-store-files).
 - **No idle writes.** Bytes equal to the last write are not written again.
 - **Keep the evidence.** An unreadable file is renamed aside, `.corrupt-<time>`, and not overwritten.
 
@@ -151,28 +170,16 @@ The rules of a store file, kept by `JsonFile`:
 change. `PanelFiles` adds three promises. A panel's file follows the panel's renames. A document bound to its own path
 is never renamed or deleted. No file is overwritten after an edit made outside comando.
 
-> **Learn: the atomic write.** Suppose the power fails while a program rewrites your save game. Half the old file and
-> half the new one make a file nobody can read. The cure is old and simple. Write the whole new file under another
-> name. Then rename it over the old one. The operating system does a rename in one step, so a reader sees the old
-> file or the new file, never a mix. Every store file of comando is written this way.
-
 Why each file carries a version:
 [every stored file has a schema and a version](../adr/0133-every-stored-file-has-a-schema-and-a-version.md).
 
 ## 4. The keychain
 
-A password does not belong in a JSON file. `Secrets` is a small interface: `available`, `read`, `write`, `delete`.
-
-| Where | Implementation | The password lives |
-|---|---|---|
-| macOS, on the standard data root | The login keychain, through `/usr/bin/security` | In the keychain, under service `comando` |
-| Any other data root, any other system | `Secrets.NONE` | In `connections.json` |
-
-The keychain account names the connection and its target: `name user@host:port/database`. A connection you point
-elsewhere gets another account, so it never reads the old target's password. Each call to `security` is bounded at
-10 s and runs on its own thread, `store-secrets`. An unlock prompt therefore never holds back your panel text.
-
-A test that moves the data root never touches your keychain: the switch is off there by default.
+`Secrets` is a small interface: `available`, `read`, `write`, `delete`. `Secrets.Keychain` calls `/usr/bin/security`;
+`Secrets.NONE` leaves the password in `connections.json`. `Store` reads the passwords while comando starts, on the
+starting thread. It writes and deletes them on a thread of its own, `store-secrets`, so an unlock prompt never holds
+back your panel text. Which one applies, and what the keychain holds, is in
+[Claude Code §4.3](../claude-code.md#43-secrets).
 
 The reasons:
 [passwords in the macOS keychain through `security`](../adr/0020-passwords-in-the-macos-keychain-through-security.md).
@@ -225,7 +232,8 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 `MachineCdb` implements three interfaces for three callers: `ui`'s `ServerToggle` (the button), `core`'s
 `ServerSwitch` (an agent's tools) and `claude`'s `MetricsEndpoint` (the metrics log).
 
-The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) and [the cdb guide](https://github.com/marregui/cdb/blob/main/docs/cdb.md). Why one server for the machine:
+The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) and
+[the cdb guide](https://github.com/marregui/cdb/blob/main/docs/cdb.md). Why one server for the machine:
 [cdb is the machine server](../adr/0180-cdb-is-the-machine-server.md).
 
 ## 7. What `app` may depend on
@@ -239,11 +247,12 @@ The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/
 | `tools` | `ToolsAdapter`, `KitGit` |
 | `ui` | `ComandoUi` |
 
-No module depends on `app`. The module is one package, `dev.marregui.comando.app`, of fourteen classes:
+No module depends on `app`. The module is two packages, `dev.marregui.comando.app` and
+`dev.marregui.comando.app.cdb` (`MachineCdb`), with fourteen main classes:
 
 | Class | Job |
 |---|---|
-| `Main`, `AppConfig` | Start, and the settings of section 2 |
+| `Main`, `AppConfig` | Start, and reading the settings |
 | `App` | Builds, wires, starts and closes every part |
 | `Store`, `JsonFile`, `PanelFiles` | The stored files |
 | `Secrets` | The keychain |
@@ -261,26 +270,11 @@ No module depends on `app`. The module is one package, `dev.marregui.comando.app
 
 ### Window tests: `./gradlew :app:uiTest`
 
-The task runs 43 test classes against the real Swing window.
-
-| Rule of the task | Why |
-|---|---|
-| One JVM for each class (`forkEvery = 1`) | A window left behind by one class cannot disturb the next |
-| `comando.uiTests=true` | Window tests are skipped everywhere else |
-| Off screen (`comando.offScreen=true`) | The window never takes your keyboard |
-| A preferences node of its own | Your own window settings stay untouched |
-| One `uiTest` JVM at a time on the machine (`UiTestLock`) | Two windows would fight over the focus |
-| `-PuiShard=<k>/<n>` | CI splits the classes over several runners |
-| Never cached | A window test must really run |
-
-Four of them to know:
-
-| Test | What it proves |
-|---|---|
-| `UiReplayTest` | A recorded intent log, played through the real `StateLoop` and the real `ComandoUi`, gives the expected window |
-| `UiKeysTest` | The keyboard in a real window, with the keys of macOS and of the other desktops |
-| `QuitTeardownUiTest` | A step of closing that throws does not stop the quit |
-| `ThreadBudgetTest` | comando's own platform threads stay within their budget |
+The task runs the tests against the real Swing window. Its rules and what each class checks are in
+[Development §2](../development.md#2-gradle-tasks) and [§2.1](../development.md#21-the-window-tests), its shards in
+[§3](../development.md#3-continuous-integration). Two of the rules have a reason worth knowing here. Each class has a
+JVM of its own, so a window left behind by one class cannot disturb the next. One `uiTest` JVM runs at a time on the
+machine, because two windows would fight over the focus.
 
 **The window replay.** `UiReplayTest` reads `replay/snapshot.jsonl` with `IntentLog.read`. It builds the loop with
 `Replay.loop`, and the window on top. Behind them stand the `RecordingPorts` of `testkit`:
@@ -318,13 +312,8 @@ All tests run with `comando.metrics=false`, so no test writes to your machine's 
 
 ### Tasks that run and ship
 
-| Task | Does |
-|---|---|
-| `./gradlew :app:run` | Starts comando from a copy of the build output, made at each launch |
-| `./gradlew :app:snapshot -Pout=<dir>` | Starts comando on a scratch data root and paints the window to PNG files (`Snapshot`) |
-| `./gradlew :app:dmg` | An unsigned macOS disk image with a bundled runtime |
-| `./gradlew :app:appImage` | The application folder with a bundled runtime |
-| `./gradlew :app:package` | The archive for this system: `.dmg`, `.tar.gz` or `.zip` |
+The tasks that run and package comando are in [Development §2](../development.md#2-gradle-tasks). The class behind
+`:app:snapshot` is `Snapshot`.
 
 ## Where next
 

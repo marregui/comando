@@ -3,9 +3,10 @@
 ![The same core, in the app with real adapters and in a test with testkit's fakes](../images/mod-testkit-map.svg)
 
 **In one paragraph.** `testkit` is a small box of stand-ins that every module's tests share. It holds a fake for each
-port that [core](core.md) defines, a clock you move by hand, ready-made states, and recorded Claude Code output. With
-it a test runs the real rules, or one real adapter, with nothing else around: no window, no Claude, no database
-server. Read this page before you write a test in any module.
+of the six ports that the effects of [core](core.md)'s reducer go to, one for the loop's `IntentSink`, a clock you move
+by hand, ready-made states, and recorded Claude Code output. With it a test runs the real rules, or one real adapter,
+with nothing else around: no window, no Claude, no database server. Read this page before you write a test in any
+module.
 
 ## 1. The idea: swap the world, keep the code
 
@@ -86,24 +87,22 @@ transcript renders.
 
 ## 4. Who uses what
 
-Counts are test files that import the class.
+| Class | Used by the tests of |
+|---|---|
+| `RecordingSink` | `db`, `claude`, `mcp`, `tools`, `ui`, `app` |
+| `States` | `core`, `mcp`, `ui`, `app` |
+| `FakeClock` | `core`, `mcp`, `ui`, `app` |
+| `FakeResult` | `core`, `mcp`, `ui` |
+| `SyntheticSession` | `ui`, `app` |
+| `RecordingPorts` | `core`, `app` |
+| `Fixtures` | `claude` |
+| `MemoryPreferences` | `ui` |
+| `Specs` | `core`, `ui` |
+| `ThrownExceptions` | `core`, `claude` |
 
-| Class | core | db | claude | mcp | tools | ui | app |
-|---|---|---|---|---|---|---|---|
-| `RecordingSink` | | 6 | 11 | 5 | 2 | 6 | 2 |
-| `States` | 10 | | | 7 | | 7 | 3 |
-| `FakeClock` | 10 | | | 7 | | 2 | 1 |
-| `FakeResult` | 2 | | | 1 | | 3 | |
-| `SyntheticSession` | | | | | | 7 | 1 |
-| `RecordingPorts` | 2 | | | | | | 2 |
-| `Fixtures` | | | 1 | | | | |
-| `MemoryPreferences` | | | | | | 1 | |
-| `Specs` | 2 | | | | | 2 | |
-| `ThrownExceptions` | 2 | | 2 | | | | |
-
-The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need little beyond `RecordingSink`. Modules
-that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded session
-through the real loop, router and window, with `RecordingPorts` behind the other five ports.
+The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need little beyond `RecordingSink`.
+Modules that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded
+session through the real loop, router and window, with `RecordingPorts` behind the other five ports.
 
 ## 5. What testkit may depend on
 

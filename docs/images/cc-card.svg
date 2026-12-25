@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="610" viewBox="0 0 1000 610" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>Which tool calls reach you: when Claude Code's own permission rules settle a call, it runs or is refused and comando is not asked; otherwise Claude Code calls comando's approve tool; for a session in bypass comando allows Bash, Edit, Write, MultiEdit and NotebookEdit once by itself, except a Bash command with rm or rmdir; every other call becomes a card in the Approvals tab that you answer with Allow once, For session, Always or Deny, and a card unanswered for 24 hours is denied. The six kinds of card are tool, question, plan, SQL write, connection and terminal</title>
+  <title>Which tool calls reach you: when Claude Code's own permission rules settle a call, it runs or is refused and comando is not asked; otherwise Claude Code calls comando's approve tool; for a session in bypass comando allows Bash, Edit, Write, MultiEdit and NotebookEdit once by itself, except a Bash command with rm or rmdir (git rm does not count); every other call becomes a card in the Approvals tab that you answer with Allow once, For session, Always or Deny, and a card unanswered for 24 hours is denied. The six kinds of card are tool, question, plan, SQL write, connection and terminal</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -29,7 +29,7 @@
     <text x="56" y="348">Is the session in bypass, and</text>
     <text x="56" y="368">the tool Bash, Edit, Write,</text>
     <text x="56" y="388">MultiEdit or NotebookEdit,</text>
-    <text x="56" y="408">with no rm or rmdir?</text>
+    <text x="56" y="408">with no rm or rmdir (git rm is fine)?</text>
     <text x="56" y="490">A card waits for you</text>
     <text x="56" y="510">in the Approvals tab</text>
   </g>

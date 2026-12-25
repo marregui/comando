@@ -1,75 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-<title>The mcp module: Claude Code calls comando's tools over HTTP on localhost; three tool families reach four ports of comando</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="650" viewBox="0 0 1100 650" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>The mcp module: a session's agent calls comando's tools over HTTP on localhost; the tools reach the event loop, the database, the terminals and the pages through core's ports, and AuditLog records each call</title>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9" fill="none" stroke="#9AA0A6" stroke-width="1.4"/></marker></defs>
-<rect width="1100" height="680" fill="#161616"/>
+<rect width="1100" height="650" fill="#161616"/>
 <text x="40" y="44" font-size="13" font-weight="500" fill="#E7C55A" letter-spacing="3">MODULE · MCP</text>
-<text x="40" y="76" font-size="22" font-weight="300" fill="#E8E8E8">The door Claude Code uses to act inside comando</text>
+<text x="40" y="76" font-size="22" font-weight="300" fill="#E8E8E8">The door a session's agent uses to act inside comando</text>
 
-<rect x="40" y="110" width="300" height="104" rx="8" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
-<text x="56" y="138" font-size="15" fill="#D98E5F">a Claude Code session</text>
+<path d="M404,96 H1076 V450 H24 V222 H404 Z" fill="none" stroke="#E7C55A" stroke-width="1" stroke-dasharray="5 4" stroke-opacity="0.6"/>
+<rect x="40" y="110" width="300" height="96" rx="8" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
+<text x="56" y="138" font-size="15" fill="#D98E5F">a session's agent</text>
 <text x="56" y="164" font-size="13" fill="#E8E8E8">calls a tool by name</text>
 <text x="56" y="190" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">mcp__comando__ui_plot</text>
-<line x1="340" y1="162" x2="416" y2="162" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<text x="378" y="152" font-size="13" fill="#9AA0A6" text-anchor="middle">HTTP</text>
-
-<rect x="420" y="110" width="640" height="104" rx="8" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.6"/>
+<line x1="340" y1="158" x2="416" y2="158" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<text x="371" y="148" font-size="13" fill="#9AA0A6" text-anchor="middle">HTTP</text>
+<rect x="420" y="110" width="360" height="104" rx="8" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.6"/>
 <text x="436" y="138" font-size="16" fill="#E7C55A" font-family="Menlo, Consolas, monospace">McpServer</text>
-<text x="436" y="164" font-size="13" fill="#E8E8E8">JSON-RPC on <tspan font-family="Menlo, Consolas, monospace">POST /mcp</tspan>, bound to 127.0.0.1; a bearer token names the calling session</text>
-<text x="436" y="190" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">initialize · tools/list · tools/call · ping</text>
-
-<text x="40" y="262" font-size="13" fill="#9AA0A6" letter-spacing="2">THREE FAMILIES OF TOOLS</text>
-<path d="M740,214 L740,236 L280,236 L280,270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<line x1="740" y1="214" x2="740" y2="270" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<path d="M740,236 L935,236 L935,270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-
-<rect x="40" y="274" width="560" height="140" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="436" y="160" font-size="13" fill="#E8E8E8">JSON-RPC on <tspan font-family="Menlo, Consolas, monospace">POST /mcp</tspan>, bound to 127.0.0.1;</text>
+<text x="436" y="178" font-size="13" fill="#E8E8E8">a bearer token names the calling session</text>
+<text x="436" y="200" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">initialize · tools/list · tools/call</text>
+<line x1="780" y1="162" x2="808" y2="162" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="812" y="110" width="248" height="104" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="828" y="138" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">AuditLog</text>
+<text x="828" y="160" font-size="13" fill="#E8E8E8">one line per tool call, in</text>
+<text x="828" y="180" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">audit-&lt;UTC date&gt;.jsonl</text>
+<text x="828" y="200" font-size="13" fill="#E8E8E8">credentials shown as ***</text>
+<text x="40" y="262" font-size="13" fill="#9AA0A6" letter-spacing="2">THE TOOLS, BY CLASS</text>
+<path d="M600,214 V236 H300 V270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<path d="M600,236 V270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<path d="M600,236 H969 V270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<path d="M772,236 V270" fill="none" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<rect x="40" y="274" width="430" height="162" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="56" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">McpTools</text>
-<text x="56" y="328" font-size="13" fill="#E8E8E8">ask you, show you, query, talk to local sessions</text>
-<text x="56" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">approve · ui_show_table · ui_plot · ui_show_view · ui_notify</text>
-<text x="56" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">db_run_sql · db_describe · result_read · result_stats</text>
-<text x="56" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">session_send · session_read</text>
+<text x="56" y="328" font-size="13" fill="#E8E8E8">permissions, views, SQL, sessions, Slack</text>
+<text x="56" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">approve · ask_user · ui_* · slack_read_thread</text>
+<text x="56" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">db_run_sql · db_describe</text>
+<text x="56" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">result_list · result_read · result_stats</text>
+<text x="56" y="420" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">session_send · session_read</text>
+<rect x="486" y="274" width="180" height="162" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="502" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">ActionTools</text>
+<text x="502" y="328" font-size="13" fill="#E8E8E8">what you do by hand</text>
+<text x="502" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">connection_*</text>
+<text x="502" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">panel_*</text>
+<text x="502" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">session_*</text>
+<text x="502" y="420" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">server_* and more</text>
+<rect x="682" y="274" width="180" height="162" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="698" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">TerminalTools</text>
+<text x="698" y="328" font-size="13" fill="#E8E8E8">a panel's terminal</text>
+<text x="698" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_list</text>
+<text x="698" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_read</text>
+<text x="698" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_send</text>
+<text x="698" y="420" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_start …</text>
+<rect x="878" y="274" width="182" height="162" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="894" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">PageTools</text>
+<text x="894" y="328" font-size="13" fill="#E8E8E8">the HTML pages</text>
+<text x="894" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">page_list</text>
+<text x="894" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">page_snapshot</text>
+<text x="894" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">page_read</text>
+<text x="141" y="480" font-size="13" fill="#9AA0A6" letter-spacing="2">WHAT THEY REACH</text>
+<rect x="40" y="500" width="170" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="56" y="528" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">QueryPort</text>
+<text x="56" y="552" font-size="13" fill="#E8E8E8">your databases;</text>
+<text x="56" y="572" font-size="13" fill="#E8E8E8">a write asks you</text>
+<rect x="225" y="500" width="441" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="241" y="528" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">IntentSink</text>
+<text x="241" y="552" font-size="13" fill="#E8E8E8">the event loop: a view to show, a card for you to answer</text>
+<text x="241" y="572" font-size="13" fill="#E8E8E8">or an action to run</text>
+<rect x="682" y="500" width="180" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="698" y="528" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">TerminalPort</text>
+<text x="698" y="552" font-size="13" fill="#E8E8E8">the terminals of</text>
+<text x="698" y="572" font-size="13" fill="#E8E8E8">the workbench</text>
+<rect x="878" y="500" width="182" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="894" y="528" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">PagePort</text>
+<text x="894" y="552" font-size="13" fill="#E8E8E8">the HTML pages</text>
+<text x="894" y="572" font-size="13" fill="#E8E8E8">the panels show</text>
+<line x1="125" y1="436" x2="125" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="360" y1="436" x2="360" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="576" y1="436" x2="576" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="772" y1="436" x2="772" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="969" y1="436" x2="969" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
 
-<rect x="620" y="274" width="210" height="140" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="636" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">ActionTools</text>
-<text x="636" y="328" font-size="13" fill="#E8E8E8">what you do by hand</text>
-<text x="636" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">panel_*</text>
-<text x="636" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">session_*</text>
-<text x="636" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">server_start · stop</text>
-
-<rect x="850" y="274" width="210" height="140" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="866" y="302" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">TerminalTools</text>
-<text x="866" y="328" font-size="13" fill="#E8E8E8">read and type in a terminal</text>
-<text x="866" y="354" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_list · read</text>
-<text x="866" y="376" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_send</text>
-<text x="866" y="398" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">terminal_start · stop</text>
-
-<text x="748" y="448" font-size="13" fill="#9AA0A6" letter-spacing="2">WHAT THEY REACH</text>
-<rect x="40" y="474" width="170" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="56" y="502" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">QueryPort</text>
-<text x="56" y="526" font-size="13" fill="#E8E8E8">your databases,</text>
-<text x="56" y="546" font-size="13" fill="#E8E8E8">read-only SQL</text>
-<rect x="225" y="474" width="605" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="241" y="502" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">IntentSink</text>
-<text x="241" y="526" font-size="13" fill="#E8E8E8">the event loop: a view to show, a card for you to answer</text>
-<text x="241" y="546" font-size="13" fill="#E8E8E8">or an action to run</text>
-<rect x="850" y="474" width="210" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="866" y="502" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">TerminalPort</text>
-<text x="866" y="526" font-size="13" fill="#E8E8E8">the terminals of</text>
-<text x="866" y="546" font-size="13" fill="#E8E8E8">the workbench</text>
-
-<g stroke="#9AA0A6" stroke-width="1.2">
-<line x1="125" y1="414" x2="125" y2="470" marker-end="url(#a)"/>
-<line x1="505" y1="414" x2="505" y2="470" marker-end="url(#a)"/>
-<line x1="725" y1="414" x2="725" y2="470" marker-end="url(#a)"/>
-<line x1="955" y1="414" x2="955" y2="470" marker-end="url(#a)"/>
-</g>
-
-<rect x="40" y="584" width="1020" height="46" rx="8" fill="#1E1E1E" stroke="#3A3A3A" stroke-width="1"/>
-<text x="56" y="612" font-size="14" fill="#E7C55A" font-family="Menlo, Consolas, monospace">AuditLog</text>
-<text x="140" y="612" font-size="13" fill="#E8E8E8">every tool call leaves one line in <tspan font-family="Menlo, Consolas, monospace">audit/audit-&lt;UTC date&gt;.jsonl</tspan>, credentials shown as ***</text>
-
-<rect x="620" y="650" width="14" height="14" rx="3" fill="#E7C55A"/><text x="640" y="662" font-size="13" fill="#9AA0A6">centre</text>
-<rect x="710" y="650" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="730" y="662" font-size="13" fill="#9AA0A6">comando's classes</text>
-<rect x="880" y="650" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="662" font-size="13" fill="#9AA0A6">Claude Code</text>
-<text x="40" y="662" font-size="13" fill="#9AA0A6">comando · docs/modules/mcp</text>
+<rect x="620" y="612" width="14" height="14" rx="3" fill="#E7C55A"/><text x="640" y="624" font-size="13" fill="#9AA0A6">centre</text>
+<rect x="710" y="612" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="730" y="624" font-size="13" fill="#9AA0A6">comando's classes</text>
+<rect x="880" y="612" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="624" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
+<text x="40" y="624" font-size="13" fill="#9AA0A6">comando · docs/modules/mcp</text>
 </svg>
