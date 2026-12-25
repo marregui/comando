@@ -78,9 +78,9 @@ class MachineCdbTest {
     private static final String FORMER_JAR = "cdb-000000000001.jar";
     /// The machine server's default ports, which no test binds: a developer's machine server may hold them.
     private static final List<Integer> DEFAULT_PORTS = List.of(8812, 9000, 9003, 9009);
-    /// A start copies the jar and waits up to 60 s for the server; a stop waits up to 25 s.
+    /// A start copies the jar and waits up to 60 s for the server; a stop waits up to 75 s.
     private static final Duration START_WITHIN = Duration.ofSeconds(90);
-    private static final Duration STOP_WITHIN = Duration.ofSeconds(40);
+    private static final Duration STOP_WITHIN = Duration.ofSeconds(90);
     /// The watchdog asks for suspended tables every second here, not every minute, so a test sees several asks.
     private static final Duration WAL_EVERY = Duration.ofSeconds(1);
 
