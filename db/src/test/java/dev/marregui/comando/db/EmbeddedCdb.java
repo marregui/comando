@@ -7,8 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import dev.marregui.cdb.Cdb;
-import dev.marregui.cdb.serve.PgServer;
-import dev.marregui.cdb.serve.Secrets;
+import dev.marregui.cdb.server.PgServer;
+import dev.marregui.cdb.server.Secrets;
 
 /**
  * A cdb in a temporary directory, served on the Postgres wire on a port the system picks at the bind (no port is chosen

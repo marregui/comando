@@ -148,9 +148,9 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     private static final Duration LIVE_WITHIN = Duration.ofSeconds(2);
     /**
      * How long a start waits for another writer to release {@code start.lock}, then refuses: past the slowest hold, a
-     * move to another cdb that goes back (record 203): 25 s to stop, 70 s for a start that exits, 190 s for the former.
+     * move to another cdb that goes back (record 203): 75 s to stop, 70 s for a start that exits, 190 s for the former.
      */
-    private static final Duration LOCK_WITHIN = Duration.ofSeconds(300);
+    private static final Duration LOCK_WITHIN = Duration.ofSeconds(360);
     /**
      * One holder of each machine folder's {@code start.lock} at a time in this JVM: a POSIX lock is the process's, and
      * closing any channel on the file drops it, also while another thread of this JVM still works under it.
@@ -168,8 +168,11 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     private static final int SECRET_LENGTH = 64;
     /** {@code start.sh} prints the pid and exits; the kit gives it the same 10 s (record 146). */
     private static final Duration SCRIPT_WITHIN = Duration.ofSeconds(10);
-    /** How long a stop waits for the server after SIGTERM before it kills it (record 146). */
-    private static final Duration STOP_WAIT = Duration.ofSeconds(20);
+    /**
+     * How long a stop waits for the server after SIGTERM before it kills it (record 146): cdb gives its own close up
+     * to 65 s, so past that it hangs.
+     */
+    private static final Duration STOP_WAIT = Duration.ofSeconds(70);
     /**
      * The machine folders whose server an instance of this JVM stopped on purpose, each with the pid it stopped, until
      * a start is asked for or a live check finds another server up: the watchdog restarts no server stopped so, and
