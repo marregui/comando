@@ -172,7 +172,9 @@ class CodexRpcTest {
 
         assertThat(tookMillis).isLessThan(CodexRpc.CLOSE_WAIT_MILLIS / 2);
         assertThat(stillInterrupted).isTrue();
-        assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+        // killed, not awaited: the system may take a moment to end it after the close has returned
+        Awaitility.await("the killed server's end").atMost(WAIT)
+                .until(() -> !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
     }
 
     /// Both failed walks still allow forced termination of a reader holding an outstanding history request.
