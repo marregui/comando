@@ -20,6 +20,7 @@ import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonException;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.json.ObjectNode;
+import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.model.AtomicFiles;
 
 /**
@@ -166,11 +167,9 @@ public final class SessionProcesses {
         process.destroyForcibly();
     }
 
-    /** Adds what {@code process} started, read only while it lives: the JDK finds descendants by pid. */
+    /** Adds what {@code process} started and {@code tree} does not hold yet. */
     private static void addDescendants(final ProcessHandle process, final List<ProcessHandle> tree) {
-        if (process.isAlive()) {
-            process.descendants().filter(h -> !tree.contains(h)).forEach(tree::add);
-        }
+        Processes.descendants(process).stream().filter(h -> !tree.contains(h)).forEach(tree::add);
     }
 
     /** Waits for {@code process} and {@code tree} to end; false when one is alive after {@code millis}. */

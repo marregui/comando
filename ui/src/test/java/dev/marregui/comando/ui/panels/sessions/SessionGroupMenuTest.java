@@ -159,6 +159,23 @@ class SessionGroupMenuTest {
         assertThat(sent).containsExactly(new Intent.SetSessionModel("b", "opus"));
     }
 
+    /// Sessions of both engines: each engine's models are offered, checked when its own sessions share one, and set
+    /// only on that engine's sessions, as a conversation stays with its engine.
+    @Test
+    void eachEnginesModelsAreSetOnItsOwnSessions() {
+        final List<SessionState> selected =
+                List.of(withModel("a", "opus"), withModel("b", "sonnet"), withModel("c", "gpt-6.2-sol"));
+        final JMenu models = submenu(menu(selected, state(selected)), "Model");
+        assertThat(texts(items(models.getPopupMenu())))
+                .containsExactly("fable", "opus", "sonnet", "haiku", "sol", "astra", "luna");
+        assertThat(items(models.getPopupMenu())).filteredOn(JMenuItem::isSelected).extracting(JMenuItem::getText)
+                .containsExactly("sol");
+        click(models, "opus");
+        click(models, "luna");
+        assertThat(sent).containsExactly(new Intent.SetSessionModel("b", "opus"),
+                new Intent.SetSessionModel("c", "luna"));
+    }
+
     /// Effort works as Model: the shared one checked, another set only where it differs.
     @Test
     void effortIsCheckedWhenSharedAndSetWhereItDiffers() {

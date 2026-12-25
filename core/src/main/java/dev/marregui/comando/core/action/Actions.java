@@ -70,8 +70,11 @@ public final class Actions {
                     "Sends a session a slash command, as the palette and the session bar's Compact and Clear do "
                             + "(/compact, /clear, …).",
                     List.of(SESSION, Arg.required("command", Type.STRING, "the command, with its slash")), Set.of(Intent.SessionCommand.class)),
-            new Action("session_model", Kind.ACT, "Sets a session's model, as its model chip does; a running session switches at its next turn.",
-                    List.of(SESSION, Arg.required("model", Type.STRING, "").among(withDefault(SessionSpec.MODELS))), Set.of(Intent.SetSessionModel.class)),
+            new Action("session_model", Kind.ACT,
+                    "Sets a session's model, as its model chip does; a running session switches at its next turn. "
+                    + "A session with a conversation takes only models of the agent it runs, Claude Code or Codex.",
+                    List.of(SESSION, Arg.required("model", Type.STRING, "")
+                            .among(withDefault(Engine.sessionModels()))), Set.of(Intent.SetSessionModel.class)),
             new Action("session_effort", Kind.ACT, "Sets a session's effort, as its effort chip does.",
                     List.of(SESSION, Arg.required("effort", Type.STRING, "").among(withDefault(SessionSpec.EFFORTS))), Set.of(Intent.SetSessionEffort.class)),
             new Action("session_eta", Kind.ACT,
@@ -99,7 +102,7 @@ public final class Actions {
                     "Removes a session from comando, as Remove does; its stored conversation stays on disk. Also runs for the session's creator, "
                             + "so a caller cleans up the sessions it made.",
                     List.of(SESSION), Set.of(Intent.RemoveSession.class)),
-            new Action("session_send", Kind.ACT, "Prompts another running session through its panel (record 44).",
+            new Action("session_send", Kind.ACT, "Prompts another session through its open panel (record 44).",
                     List.of(SESSION, Arg.required("text", Type.STRING, "")), Set.of(Intent.EditPanel.class, Intent.RunText.class)),
             new Action("session_read", Kind.READ, "Reads another session's transcript as numbered blocks.",
                     List.of(SESSION), Set.of()),

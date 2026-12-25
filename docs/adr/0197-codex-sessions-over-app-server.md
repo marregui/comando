@@ -2,7 +2,7 @@
 
 | Date | Status | Decided by |
 |---|---|---|
-| 2026-11-27 | accepted; built; amended 2026-11-29 (§4) | Miguel and Claude |
+| 2026-11-27 | accepted; built; amended 2026-11-29 (§4), 2026-12-25 (§2) | Miguel and Claude |
 
 ## 1. Context
 
@@ -13,7 +13,11 @@ from other sessions, comando's MCP tools and metrics. Since 2026-11-29 it holds 
 ## 2. Decision
 
 1. **The model names the engine.** `Engine.of(model)`: the Codex families `sol`, `astra`, `luna` and any `gpt-…` id run
-   on Codex, everything else on Claude. No new session field, so `sessions.json` is unchanged.
+   on Codex, everything else on Claude. No new session field, so `sessions.json` is unchanged. A model of the other
+   engine is refused while the session runs or keeps its conversation, which that engine cannot resume, and for a copy
+   of it, unless its start failed before the engine reported the conversation; the menus and the palette offer the
+   session's own engine's models (amended 2026-12-25: such a model was saved, and the next start handed the
+   conversation's id to the wrong engine).
 2. **One router.** `EnginePort` implements `ClaudePort` and sends each session's calls to `ClaudeAdapter` or
    `CodexAdapter`; the reducer and `EffectRouter` stay engine-blind.
 3. **One `codex app-server` process per session**, JSON-RPC over stdio. `thread/start` carries the model (`sol` →

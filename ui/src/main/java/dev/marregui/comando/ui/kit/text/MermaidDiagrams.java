@@ -236,10 +236,7 @@ public final class MermaidDiagrams {
 
     /** Stops {@code p} and every process it started; the children first, as they leave its tree when it ends. */
     private static void stop(final Process p) {
-        // only while it lives: the JDK finds descendants by pid, and an ended process's pid may be another's
-        if (p.isAlive()) {
-            p.descendants().forEach(ProcessHandle::destroyForcibly);
-        }
+        Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
         p.destroyForcibly();
     }
 

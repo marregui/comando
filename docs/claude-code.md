@@ -209,16 +209,16 @@ The effort is how long it may think before it answers.
 
 | Setting | Values comando offers | At start | While the session is open |
 |---|---|---|---|
-| model | Claude Code: `fable`, `opus`, `sonnet`, `haiku`. Codex: `sol`, `astra`, `luna`, in the session dialog and `session_new` | `--model`; for Codex, a field of the thread | comando sends `/model <x>` as a prompt |
+| model | Claude Code: `fable`, `opus`, `sonnet`, `haiku`. Codex: `sol`, `astra`, `luna` | `--model`; for Codex, a field of the thread | comando sends `/model <x>` as a prompt |
 | effort | `low`, `medium`, `high`, `xhigh`, `max` | `--effort`; for Codex, a field of each turn | comando sends `/effort <x>` as a prompt |
 
 Leave a setting of a Claude session empty and comando passes no flag, so Claude Code's own settings decide. Two more
 settings of a Claude session can be made only in `sessions.json` in the data root: `budgetUsd` passes
 `--max-budget-usd`, where 0 means no cap, and `planMode` passes `--permission-mode plan`.
 
-An agent changes a Claude session's model and effort with `session_model` and `session_effort`. For a Codex session's
-model it sends `/model <x>` with `session_command`, which lasts until the session stops, or it uses `session_edit` for
-the next start ([§3.2](#32-the-tools)).
+The Model menus and the palette offer the models of the agent the session runs, and an agent changes a session's model
+and effort with `session_model` and `session_effort` ([§3.2](#32-the-tools)). A session with a conversation stays with
+its agent ([§1.8](#18-codex-sessions)).
 
 A turn can run at another model or effort than the session asked for: a skill may raise the effort, and Claude Code
 may replace a model. So comando reads what each message ran at. `RunSettings` takes the model and effort from the
@@ -276,11 +276,11 @@ identifiers. It leaves out the prompts, tool calls and responses around it.
 **Not supported:** a budget, plan mode, importing a stored Codex conversation and searching stored Codex
 conversations. The import list and the search read Claude Code's files only.
 
-**Keep the agent a session started with.** A conversation belongs to Claude Code or to Codex. comando saves a change
-of model without a check that the agent stays the same. The next start then hands the conversation's id to an agent
-that does not know it: Codex answers "Codex did not resume the thread", and Claude Code gets `--resume` with the id of
-a Codex thread. Make a new session instead. The row's model chip and the Model menus offer Claude models only, in a
-Codex session too.
+**A conversation stays with its agent.** A conversation belongs to Claude Code or to Codex, and the other cannot resume
+it. So comando refuses a model of the other agent, and says why, while the session runs or keeps its conversation, and
+for a copy of it. To move a session, stop it, open its settings, and pick a new conversation together with the model.
+The old conversation stays stored. A session whose start failed before its agent reported the conversation takes either
+agent's model, so one saved with the wrong model can be put back.
 
 [Record 197](adr/0197-codex-sessions-over-app-server.md) says why it is built this way.
 

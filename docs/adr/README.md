@@ -244,7 +244,7 @@ row and its record differ, or when a record has no row.
 | [194](0194-a-phone-answers-cards-through-a-home-screen-page.md) | a phone answers cards and prompts sessions through a home-screen page comando serves over Tailscale | 2026-11-23 | Miguel and Claude | proposed |
 | [195](0195-frontear-link-latest-value-delivery.md) | a link sends only the newest retained message of each topic it holds for its peer | 2026-11-23 | Miguel and Claude | Superseded: removed in #18 (2026-12-09) |
 | [196](0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md) | MP4 videos play in the side pane through JavaFX's media player | 2026-11-24 | Miguel and Claude | accepted |
-| [197](0197-codex-sessions-over-app-server.md) | Codex sessions over `codex app-server` | 2026-11-27 | Miguel and Claude | accepted; built; amended 2026-11-29 (§4) |
+| [197](0197-codex-sessions-over-app-server.md) | Codex sessions over `codex app-server` | 2026-11-27 | Miguel and Claude | accepted; built; amended 2026-11-29 (§4), 2026-12-25 (§2) |
 | [198](0198-the-logbook-tab-is-removed.md) | The Logbook tab is removed | 2026-12-09 | Miguel and Claude | accepted; changes [record 150](0150-a-card-only-when-a-session-cannot-go-on.md), [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md) |
 | [199](0199-comando-instances-run-in-isolation.md) | Comando instances run in isolation | 2026-12-09 | Miguel | accepted; supersedes the MQTT integration and communication between instances |
 | [200](0200-the-scratchpad-joins-the-brain-tab.md) | The scratchpad joins the Brain tab | 2026-12-09 | Miguel and Claude | accepted; changed in part by [record 201](0201-connections-are-managed-in-a-dialog.md); changes [record 152](0152-the-files-tab-splits-into-kit-brain-scratchpad.md) |

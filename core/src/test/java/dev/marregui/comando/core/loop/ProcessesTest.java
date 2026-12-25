@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +31,24 @@ class ProcessesTest {
         assertThat(r.out()).isEqualTo("hello on\n");
         assertThat(r.timedOut()).isFalse();
         assertThat(r.cut()).isFalse();
+    }
+
+    /// What a live process started is listed; when the system cannot list it, and once the process has ended, nothing
+    /// is, and nothing is thrown, so whoever ends the process still does.
+    @Test
+    void descendantsThatCannotBeListedAreNone() throws Exception {
+        final Process p = new ProcessBuilder("sleep", "61").start();
+        try {
+            final ProcessHandle child = ProcessHandle.current();
+            assertThat(Processes.descendants(p.toHandle(), _ -> Stream.of(child))).containsExactly(child);
+            assertThat(Processes.descendants(p.toHandle(), _ -> {
+                throw new IllegalStateException("no process table");
+            })).isEmpty();
+        } finally {
+            p.destroyForcibly();
+        }
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(Processes.descendants(p.toHandle(), _ -> Stream.of(ProcessHandle.current()))).isEmpty();
     }
 
     /// 1 MiB on standard output, sixteen times a 64 KiB pipe, finishes rather than blocking the program, and only the

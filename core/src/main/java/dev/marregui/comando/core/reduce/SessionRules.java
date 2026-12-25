@@ -18,6 +18,7 @@ import java.util.stream.Stream;
 
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.StartMode;
@@ -28,6 +29,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionEta;
+import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.state.SessionState;
 
 import static dev.marregui.comando.core.reduce.Shared.clear;
@@ -74,8 +76,8 @@ final class SessionRules {
 
     /**
      * Why {@code i} is refused, in the words of the reducer's notice: a name another session has, or a title another
-     * panel has (a session's name is its own panel's title, record 88), or a running session renamed; empty when it is
-     * saved.
+     * panel has (a session's name is its own panel's title, record 88), a running session renamed or moved to the other
+     * engine, or a conversation given to the engine that did not make it (ADR 0197); empty when it is saved.
      */
     static Optional<Refusal> saveRefusal(final AppState s, final Intent.SaveSession i) {
         final SessionSpec spec = i.spec();
@@ -88,7 +90,7 @@ final class SessionRules {
                     .noneMatch(p -> !p.document() && p.session().isEmpty() && p.title().equalsIgnoreCase(spec.name()))) {
                 return Optional.of(new Refusal("A panel called " + spec.name() + " exists; a session's name is its own panel's title", subject));
             }
-            return Optional.empty();
+            return conversationRefusal(holder(s, spec.claudeSessionId()), spec).map(r -> new Refusal(r, subject));
         }
         final Optional<SessionState> previous = s.session(i.previousName());
         if (previous.isEmpty()) {
@@ -108,7 +110,67 @@ final class SessionRules {
                 .anyMatch(p -> p.title().equalsIgnoreCase(spec.name()) && !(!p.document() && p.session().equals(i.previousName())))) {
             return Optional.of(new Refusal("A panel called " + spec.name() + " exists", edited));
         }
-        return Optional.empty();
+        return engineRefusal(s, old, spec).map(r -> new Refusal(r, edited));
+    }
+
+    /** Why session {@code name} cannot take {@code model}, its conversation kept; empty when it can. */
+    static Optional<String> modelRefusal(final AppState s, final String name, final String model) {
+        return model.isBlank() ? Optional.empty()
+                : s.session(name).flatMap(x -> engineRefusal(s, x, x.spec().withModel(model)));
+    }
+
+    /**
+     * Why {@code x} cannot become {@code spec} for its engine: it moves to the other one while its process runs, which
+     * would write its conversation's id back into the session, or {@link #conversationRefusal}. Empty when it can.
+     */
+    private static Optional<String> engineRefusal(final AppState s, final SessionState x, final SessionSpec spec) {
+        final Engine from = Engine.of(x.spec().model());
+        final Engine to = Engine.of(spec.model());
+        if (from != to && x.status() != Status.CLOSED && x.status() != Status.FAILED) {
+            return Optional.of("Session " + x.name() + " runs on " + from.title() + "; stop it before moving it to "
+                    + to.title());
+        }
+        final String id = spec.claudeSessionId();
+        return conversationRefusal(x.spec().claudeSessionId().equals(id) ? Optional.of(x) : holder(s, id), spec);
+    }
+
+    /** The first session on conversation {@code id}; one that starts a new conversation holds none, whatever its id. */
+    private static Optional<SessionState> holder(final AppState s, final String id) {
+        return s.sessions().stream().filter(x -> x.spec().startMode() != StartMode.NEW
+                && x.spec().claudeSessionId().equals(id)).findFirst();
+    }
+
+    /**
+     * Why {@code spec}'s engine cannot take the conversation it continues or copies: it is the other engine's (ADR
+     * 0197). It is the engine's of {@code holder}, the session on it; one no session holds was picked among the stored
+     * ones, which are Claude Code's alone. Empty when it can, for a new conversation, whose start replaces the id, and
+     * when the holder failed without its engine ever reporting the conversation: its model may be the wrong one, and
+     * this puts it right.
+     */
+    private static Optional<String> conversationRefusal(final Optional<SessionState> holder, final SessionSpec spec) {
+        final String id = spec.claudeSessionId();
+        final Engine to = Engine.of(spec.model());
+        if (spec.startMode() == StartMode.NEW || id.isEmpty()
+                || holder.map(x -> Engine.of(x.spec().model())).orElse(Engine.CLAUDE) == to
+                || holder.filter(x -> x.status() == Status.FAILED && !x.info().claudeSessionId().equals(id))
+                .isPresent()) {
+            return Optional.empty();
+        }
+        final String why = holder.map(x -> "the conversation is " + Engine.of(x.spec().model()).title() + "'s")
+                .orElse("no session holds the conversation, and the stored ones are Claude Code's");
+        return Optional.of("Session " + spec.name() + " cannot run on " + to.title() + ": " + why
+                + "; pick a new conversation in its settings, or make a new session");
+    }
+
+    /**
+     * {@code x} saved as {@code spec}. Moved to the other engine it keeps nothing of the former one: not the id a new
+     * conversation would replace, which the settings would offer again as its own, nor what its last run reported.
+     */
+    private static SessionState saved(final SessionState x, final SessionSpec spec) {
+        if (Engine.of(x.spec().model()) == Engine.of(spec.model())) {
+            return x.withSpec(spec);
+        }
+        return x.withSpec(spec.startMode() == StartMode.NEW ? spec.restarted() : spec).withInfo(SessionInfo.NONE);
     }
 
     static Transition saveSession(final Clock clock, final AppState s, final Intent.SaveSession i) {
@@ -118,8 +180,9 @@ final class SessionRules {
         }
         if (i.previousName().isEmpty()) {
             // a new session is cut off from no family: a family is recorded only by a removal, never taken from the
-            // intent; nor has it anything to read
-            final SessionSpec spec = i.spec().withFamily("").withUnread(0L);
+            // intent; nor has it anything to read, nor, on a new conversation, the id of the one it was cloned from
+            final SessionSpec given = i.spec().withFamily("").withUnread(0L);
+            final SessionSpec spec = given.startMode() == StartMode.NEW ? given.restarted() : given;
             final List<SessionState> sessions = new ArrayList<>(s.sessions());
             sessions.add(SessionState.closed(spec));
             final AppState next = s.withSessions(sessions);
@@ -134,8 +197,8 @@ final class SessionRules {
             effects.addAll(opened.effects());
             return new Transition(opened.state(), effects);
         }
-        final SessionSpec spec = i.spec();
         final SessionState old = s.session(i.previousName()).orElseThrow();
+        final SessionSpec spec = saved(old, i.spec()).spec();
         final boolean renamed = !i.previousName().equals(spec.name());
         final List<SessionState> sessions = new ArrayList<>(s.sessions().size());
         for (final SessionState x : s.sessions()) {
@@ -143,7 +206,7 @@ final class SessionRules {
             // were (records 121, 136, 189); the sessions it made name it by its new name, so a rename cuts no creation
             // family (rule 1)
             sessions.add(x.name().equals(i.previousName())
-                    ? x.withSpec(spec.withCarried(x.spec().carried()).withCreatedBy(x.spec().createdBy())
+                    ? saved(x, spec.withCarried(x.spec().carried()).withCreatedBy(x.spec().createdBy())
                     .withFamily(x.spec().family()).withUnread(x.spec().unreadMillis())
                     .withPlanMode(x.spec().planMode()))
                     : renamed && x.spec().createdBy().equals(i.previousName()) ? x.withSpec(x.spec().withCreatedBy(spec.name())) : x);
@@ -309,8 +372,12 @@ final class SessionRules {
         if (found.isEmpty() || value.isBlank()) {
             return Transition.of(s);
         }
+        final Optional<String> refused = model ? modelRefusal(s, name, value) : Optional.empty();
+        if (refused.isPresent()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, refused.get(), Notice.session(name)));
+        }
         final SessionState x = found.get();
-        SessionState updated = x.withSpec(model ? x.spec().withModel(value) : x.spec().withEffort(value));
+        SessionState updated = saved(x, model ? x.spec().withModel(value) : x.spec().withEffort(value));
         final List<Effect> effects = new ArrayList<>();
         if (x.status() == Status.OPEN) {
             effects.add(new Effect.SendToClaude(name, (model ? "/model " : "/effort ") + value, "settings"));

@@ -17,6 +17,8 @@ import com.pty4j.PtyProcess;
 import com.pty4j.PtyProcessBuilder;
 import com.pty4j.WinSize;
 
+import dev.marregui.comando.core.loop.Processes;
+
 /** A process on a pseudo-terminal, connected to the terminal emulator. */
 final class Pty extends ProcessTtyConnector {
 
@@ -109,7 +111,7 @@ final class Pty extends ProcessTtyConnector {
     List<ProcessHandle> terminate() {
         // only while the shell lives: the JDK finds descendants by pid, and an ended shell's pid may be another's
         final List<ProcessHandle> tree = process.isAlive()
-                ? ProcessHandle.of(process.pid()).map(h -> h.descendants().toList()).orElse(List.of())
+                ? ProcessHandle.of(process.pid()).map(Processes::descendants).orElse(List.of())
                 : List.of();
         tree.forEach(ProcessHandle::destroy);
         process.destroy();
@@ -139,7 +141,8 @@ final class Pty extends ProcessTtyConnector {
             }
             // only while the shell lives: the JDK reads descendants by pid, and an ended shell's pid may be reused
             if (process.isAlive()) {
-                ProcessHandle.of(process.pid()).ifPresent(h -> h.descendants().forEach(ProcessHandle::destroyForcibly));
+                ProcessHandle.of(process.pid()).map(Processes::descendants).orElse(List.of())
+                        .forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
             }
         }

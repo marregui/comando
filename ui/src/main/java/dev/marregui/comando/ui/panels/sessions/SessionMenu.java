@@ -1,5 +1,6 @@
 package dev.marregui.comando.ui.panels.sessions;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -13,6 +14,7 @@ import javax.swing.JPopupMenu;
 
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.port.IntentSink;
@@ -65,12 +67,20 @@ final class SessionMenu {
     }
 
     /**
-     * One item per model for {@code sessions}, one session's or a selection's: a model is checked when every one of
-     * them runs it, and a choice sets it on each of them that runs another.
+     * One item per model of each engine {@code sessions} run, one session's or a selection's, as a conversation stays
+     * with its engine (ADR 0197): a model is checked when every session on its engine runs it, and a choice sets it
+     * on each of those that runs another.
      */
     static List<JMenuItem> modelChoices(final List<SessionState> sessions, final IntentSink intents) {
-        return choices(SessionSpec.MODELS, SessionsSidebar.MODEL_ICON, sessions, SessionRow::modelName,
-                (s, m) -> new Intent.SetSessionModel(s.name(), m), intents);
+        final List<JMenuItem> items = new ArrayList<>();
+        for (final Engine engine : Engine.values()) {
+            final List<SessionState> own = sessions.stream().filter(s -> SessionRow.engine(s) == engine).toList();
+            if (!own.isEmpty()) {
+                items.addAll(choices(engine.models(), SessionsSidebar.MODEL_ICON, own, SessionRow::modelName,
+                        (s, m) -> new Intent.SetSessionModel(s.name(), m), intents));
+            }
+        }
+        return items;
     }
 
     /**

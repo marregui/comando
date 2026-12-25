@@ -23,6 +23,9 @@ class EnginePortTest {
         assertThat(Engine.codexModelId("luna")).isEqualTo("gpt-6-luna");
         assertThat(Engine.codexModelId("gpt-7")).isEqualTo("gpt-7");
         assertThat(Engine.sessionModels()).containsSequence(SessionSpec.MODELS).endsWith("sol", "astra", "luna");
+        for (final Engine engine : Engine.values()) {
+            assertThat(engine.models()).isNotEmpty().allMatch(m -> Engine.of(m) == engine);
+        }
     }
 
     /// A started session's calls go to its engine's adapter; a name never started goes to Claude.

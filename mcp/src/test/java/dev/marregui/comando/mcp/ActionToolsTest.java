@@ -383,6 +383,26 @@ class ActionToolsTest {
         }
     }
 
+    /// An agent sets a Codex session's model with `session_model`; a model of the other engine is refused with the
+    /// reason, by `session_model` and by `session_edit`, and nothing is sent.
+    @Test
+    void sessionModelKeepsASessionOnItsEngine() throws Exception {
+        state.set(state.get().withSession(session("users", "").withSpec(
+                SessionSpec.fresh("users", home.toString()).withModel("sol").resumable("t-1"))));
+        for (final String tool : List.of("session_model", "session_edit")) {
+            final McpTools.Outcome out = call("foreman", tool, "{\"session\":\"users\",\"model\":\"opus\"}");
+            assertThat(out.error()).as(tool).isTrue();
+            assertThat(out.text()).as(tool).contains("cannot run on Claude Code");
+        }
+        assertThat(sink.of(Intent.SetSessionModel.class)).isEmpty();
+        assertThat(sink.of(Intent.SaveSession.class)).isEmpty();
+
+        assertThat(call("foreman", "session_model", "{\"session\":\"users\",\"model\":\"luna\"}").text())
+                .startsWith("sent");
+        assertThat(sink.of(Intent.SetSessionModel.class)).extracting(Intent.SetSessionModel::model)
+                .containsExactly("luna");
+    }
+
     /// `session_eta` passes the session's percent through, and -1 when the call leaves it out, so the reducer keeps the
     /// last one.
     @Test

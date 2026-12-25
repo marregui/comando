@@ -364,11 +364,8 @@ final class Git implements AutoCloseable {
     public void close() {
         closed = true;
         for (final Process p : live) {
-            // only while it lives: the JDK reads descendants by pid, and an ended process's pid may be reused
-            if (p.isAlive()) {
-                p.descendants().forEach(ProcessHandle::destroyForcibly);
-                p.destroyForcibly();
-            }
+            Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
+            p.destroyForcibly();
         }
     }
 }

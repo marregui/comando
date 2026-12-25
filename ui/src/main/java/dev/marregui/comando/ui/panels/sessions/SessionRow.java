@@ -95,7 +95,7 @@ public final class SessionRow extends IconRow {
 
     /** The name of the CLI {@code s} runs: "Claude Code" or "Codex". */
     static String cliName(final SessionState s) {
-        return engine(s) == Engine.CODEX ? "Codex" : "Claude Code";
+        return engine(s).title();
     }
 
     /**
@@ -228,7 +228,7 @@ public final class SessionRow extends IconRow {
             return "default";
         }
         final String lower = m.toLowerCase(Locale.ROOT);
-        for (final String family : SessionSpec.MODELS) {
+        for (final String family : Engine.of(m).models()) {
             if (lower.contains(family)) {
                 return family;
             }

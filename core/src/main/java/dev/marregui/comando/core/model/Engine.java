@@ -8,8 +8,8 @@ import java.util.stream.Stream;
  * model names its engine, so a session record needs no field of its own: what changes between the two is the model.
  */
 public enum Engine {
-    CLAUDE,
-    CODEX;
+    CLAUDE("Claude Code"),
+    CODEX("Codex");
 
     /** The Codex model families comando offers, beside {@link SessionSpec#MODELS}' Claude ones. */
     public static final List<String> CODEX_MODELS = List.of("sol", "astra", "luna");
@@ -17,6 +17,12 @@ public enum Engine {
     public static final String CODEX_DEFAULT_MODEL = "sol";
     /** The effort a Codex session without one runs at. */
     public static final String CODEX_EFFORT = "medium";
+
+    private final String title;
+
+    Engine(final String title) {
+        this.title = title;
+    }
 
     /** The models a new session can pick: {@link SessionSpec#MODELS}, then {@link #CODEX_MODELS}. */
     public static List<String> sessionModels() {
@@ -37,6 +43,19 @@ public enum Engine {
             case "astra" -> "gpt-6.2-astra";
             case "luna" -> "gpt-6-luna";
             default -> m;
+        };
+    }
+
+    /** The program's name, as the window shows it. */
+    public String title() {
+        return title;
+    }
+
+    /** The model families comando offers for a session on this engine. */
+    public List<String> models() {
+        return switch (this) {
+            case CLAUDE -> SessionSpec.MODELS;
+            case CODEX -> CODEX_MODELS;
         };
     }
 }

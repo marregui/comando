@@ -41,7 +41,7 @@ caught at the cheapest place. Installing a release is in [INSTALL.md](../INSTALL
 | `./gradlew :app:uiTest` | The tests that need a real window ([§2.1](#21-the-window-tests)); needs a display (`xvfb-run` on Linux). |
 | `./gradlew :ui:gridGate`, `./gradlew :ui:plotGate` | Measure the grid's and the plot's frame times; print, never fail ([§6](#6-quality)). |
 | `./gradlew :ui:transcriptGate` | Measures the transcript's frame times. Fails when a 99th percentile exceeds 16 ms (exit 1), or when the JVM does not end by itself within 10 s of the measurement (exit 2). |
-| `./gradlew :app:snapshot -Pout=<dir>` | Drives comando on a scratch data root and paints the window to PNG files. `-Plive=true` adds a real Claude session (haiku) whose approvals are allowed. `-Phistory=<conversation id>` loads a stored conversation. `-Ptools=true` adds a Gradle run in a build of its own. A relative `<dir>` is under `app/`. |
+| `./gradlew :app:snapshot -Pout=<dir>` | Drives comando on a scratch data root and paints the window to PNG files. Fails when something it should picture does not show. `-Plive=true` adds a real Claude session (haiku) whose approvals are allowed. `-Phistory=<conversation id>` loads a stored conversation. `-Ptools=true` adds a Gradle run in a build of its own. A relative `<dir>` is under `app/`. |
 
 **A build under a running comando.** A build rewrites the module jars and class files in place, and a running JVM
 loads classes from them lazily. So a build would break a running comando at the next class it loads. `:app:run`
