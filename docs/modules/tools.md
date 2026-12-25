@@ -32,26 +32,25 @@ Git may meet a lock. So `tools` follows two rules everywhere.
 You ask for a run with a folder and a task line, such as `test --tests 'com.x.FooTest'`. Three things then run side
 by side, as the picture shows: the errand, the child process and the fork. The steps are:
 
-1. An errand, `gradle-<run>`, owns the run. `GradleBuild.root` walks up from the folder to the nearest `gradlew`.
-   With none, the console says so and the run ends.
+1. An errand, `gradle-<run>`, owns the run. `GradleBuild.root` walks up from the folder to the nearest
+   executable `gradlew`. With none, the console says so and the run ends.
 2. `Args` splits the task line into words. The errand starts Gradle as a child process, with its error output
    merged into its normal output.
-3. A fork, `tool-output-<run>`, copies each line the child prints into the run's console in core's
+3. A fork, `tool-output-<run>`, copies what the child prints, as it arrives, into the run's console in core's
    `ConsoleRegistry`. The window shows the console as it grows.
 4. The child exits. The errand gives the fork 2 s to finish reading, then `TestReports` reads the JUnit XML files
    the run wrote.
 5. One intent ends it: `CommandFinished`, with the exit code, the time taken, and a tree of test results. Failed
    tests come first, each linked to the line of test source its stack names.
 
-`ToolSettings.now()` is read at each run. It finds a `gradle-serial` wrapper on your `PATH` when you have one, and
-otherwise the run uses the build's own `./gradlew --console=plain`. There is nothing to configure; see
-[ADR 0062](../adr/0062-gradle-runs-by-convention.md).
+`ToolSettings.now()` is read at each run and says which command starts it. The command line and the limits of the
+console are in [Workbench §5.2](../workbench.md#52-gradle-runs).
 
 > **Learn: processes and pipes.** A *process* is a running program with its own private memory. Your computer runs
 > hundreds at once. One process can start another, called its *child*, but cannot reach into the child's memory.
 > They talk through *pipes*: one end writes bytes, the other end reads them, like a tube between two rooms. That is
 > why a build can crash without taking the app down with it. comando starts Gradle as a child and reads the pipe
-> from its output, line by line, into a console.
+> from its output, as it fills, into a console.
 
 **Cancel** uses signals. `cancelRun` sends SIGTERM to the child and all its descendants. An errand,
 `tool-kill-<run>`, waits 2 s and sends SIGKILL to any that remain. A cancel that arrives before the child exists is
@@ -66,22 +65,14 @@ remembered, so the run stops as soon as it starts.
 ## 3. Folder trees
 
 The folder tabs, Kit and Brain, each show a folder on disk as a tree; [Kit and brain](../kit-and-brain.md)
-says what those folders are. `FolderTree` builds each tree with a fixed order and fixed limits.
+says what those folders are. `FolderTree` builds each tree with a fixed order and fixed limits. Its order, what it
+leaves out and its bounds are in [Workbench §6](../workbench.md#6-the-kit-and-brain-tabs).
 
-| Rule | Value |
-|---|---|
-| Order | The index file, then folders by name, then dated folders oldest first, then files |
-| Left out | Hidden entries, excluded names, and whatever git ignores |
-| Links | A link to a folder is listed, not followed |
-| Depth | 12 levels |
-| Size | 20 000 entries shown, 80 000 looked at |
-| Past a limit | The folder ends with a "more" row instead of growing without end |
-| Unreadable | The tree says so on that row and carries on |
-
-Trees stay fresh by polling. The app calls `pollFolders` with a period of 5 s. Each round runs on one timed strand,
+Trees stay fresh by polling. The app calls `pollFolders` with its period. Each round runs on one timed strand,
 `folder-poll`: it reads the repositories of the open folders, then the open folders, and sends a tree only when an
-entry was added, removed, renamed or resized. Other repositories are read every sixth round. With no folder tab
-showing, or no comando window active, no tree is read at all.
+entry was added, removed, renamed or resized. Other repositories are read every sixth round. While the Changes view is
+open, every repository is read each round. A repository that is slow to read rests for ten times as long as its last
+read took. With no folder tab showing, or no comando window active, no tree is read at all.
 
 > **Learn: polling or watching.** There are two ways to learn that something changed. *Watching* means the system
 > rings you when it happens. *Polling* means you go and look every few seconds. Watching sounds better, and for one

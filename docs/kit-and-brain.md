@@ -32,8 +32,8 @@ Without a kit comando still works, on your own Claude Code setup. It then has no
 
 ## 2. Four qualities, and where each lives
 
-An agent in a terminal is one conversation you watch scroll by. comando adds four qualities to the work of many
-agents at once. Each comes from a mechanism, and each mechanism has one page that owns it.
+The [README](../README.md#why-a-harness) says what comando adds to the work of many agents. Four of those qualities
+come from a mechanism of the kit, the brain or a session, and each mechanism has one page that owns it.
 
 | Quality | The mechanism | Owned by |
 |---|---|---|
@@ -84,10 +84,8 @@ Read [The brain](brain.md) for the shelves, the reflect loop and the context win
 A session is one conversation with one agent process. comando starts the process, hands it your prompts, and draws
 what comes back. The session runs on the kit and writes to the brain.
 
-Every session has a context window: the text the model can see at once. When it fills to a threshold (40 % by
-default), comando runs the **checkpoint**. It sends the session's checkpoint command, `/reflect` by default, and
-then `/compact`. The session saves what it learned before its history shrinks.
-[ADR 0129](adr/0129-a-checkpoint-reflects-then-compacts.md) has the reasons.
+Every session has a context window: the text the model can see at once. Before it fills, comando runs the
+[checkpoint](claude-code.md#2-the-checkpoint), so the session saves what it learned before its history shrinks.
 
 Read [Claude Code in comando](claude-code.md) for sessions, models, effort and transcripts.
 

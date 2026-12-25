@@ -94,7 +94,6 @@
     <path class="twig" stroke="#D98E5F" d="M285 660 C272 660 280 616 266 616"/>
     <path class="twig" stroke="#D98E5F" d="M285 660 C274 660 276 642 266 642"/>
     <path class="twig" stroke="#D98E5F" d="M285 660 C274 660 276 668 266 668"/>
-    <path class="twig" stroke="#D98E5F" d="M285 660 C272 660 280 694 266 694"/>
     <rect class="hub" stroke="#D98E5F" x="285" y="628" width="190" height="64" rx="12"/>
     <text x="381" y="654" text-anchor="middle" class="cap" fill="#D98E5F">AGENTS</text>
     <text x="380" y="677" text-anchor="middle" class="d">helpers a session sends</text>
@@ -118,7 +117,7 @@
     <text x="820" y="677" text-anchor="middle" class="d">who does the work</text>
     <circle cx="940" cy="616" r="4" fill="#D98E5F"/><circle cx="940" cy="642" r="4" fill="#D98E5F"/>
     <circle cx="940" cy="668" r="4" fill="#D98E5F"/><circle cx="940" cy="694" r="4" fill="#6FAEE8"/>
-    <text x="954" y="621"><tspan class="m">claude -p</tspan><tspan class="d" dx="10">one process each</tspan></text>
+    <text x="954" y="621"><tspan class="s">agent process</tspan><tspan class="d" dx="10">one each</tspan></text>
     <text x="954" y="647"><tspan class="s">transcript</tspan><tspan class="d" dx="10">the talk, on disk</tspan></text>
     <text x="954" y="673"><tspan class="s">context window</tspan><tspan class="d" dx="10">what it sees</tspan></text>
     <text x="954" y="699"><tspan class="s">checkpoint</tspan><tspan class="d" dx="10">reflect, compact</tspan></text>
@@ -153,7 +152,6 @@
     <circle cx="146" cy="928" r="5" fill="#D98E5F"/><text x="158" y="933">Claude Code</text>
     <circle cx="266" cy="928" r="5" fill="#6CC69A"/><text x="278" y="933">kit</text>
     <circle cx="326" cy="928" r="5" fill="#E7C55A"/><text x="338" y="933">brain</text>
-    <circle cx="402" cy="928" r="5" fill="#AEB6C1"/><text x="414" y="933">instances</text>
     <text x="1160" y="933" text-anchor="end">comando · docs/kit-and-brain</text>
   </g>
 </svg>

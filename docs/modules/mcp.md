@@ -1,25 +1,23 @@
-# mcp: the tools Claude Code calls
+# mcp: the tools a session's agent calls
 
-![The mcp module: Claude Code calls comando's tools over HTTP on localhost; three tool families reach comando's ports](../images/mod-mcp-map.svg)
+![The mcp module: a session's agent calls comando's tools over HTTP on localhost; the tools reach the event loop, the database, the terminals and the pages through core's ports, and AuditLog records each call](../images/mod-mcp-map.svg)
 
 ## In one paragraph
 
 `mcp` is a small server inside comando that gives the agent sessions tools; with the sessions and the approvals it
-is the core of comando's harness. Through it a session shows you a table or a
-plot, queries a database, asks your permission, talks to another local session, and drives the workbench.
-The server listens on this machine only. Every call names its session, passes the same checks and leaves a line
-in an audit log. This page is for engineers who add or change a tool. For what the tools do for you, read
-[Claude Code in comando](../claude-code.md).
+is the core of comando's harness. Through it a session shows you a table or a plot, queries a database, asks your
+permission, talks to another local session, and drives the workbench. The server listens on this machine only. Every
+call names its session, passes the same checks and leaves a line in an audit log. This page is for engineers who add
+or change a tool. For what the tools do for you, read [Claude Code in comando](../claude-code.md).
+
+New to agents, tools or tokens? The Learn boxes in [Claude Code in comando](../claude-code.md) explain them.
 
 ## 1. The idea: tools with a guard at the door
 
 A model cannot click a button. It can only ask for a tool by name, with arguments. MCP, the Model Context
-Protocol, is the agreed way for a program to offer such tools. comando is that program.
-
-> **Learn: tools for a model.** A model produces text, nothing else. To act, it writes a request such as "call
-> `ui_plot` with these numbers". A program reads the request, does the work and writes the result back into the
-> conversation. A tool has a name, a description and a schema of its arguments, and the model reads all three
-> before it chooses. So a tool's description is part of its interface: comando's are written for the model to act on.
+Protocol, is the agreed way for a program to offer such tools. comando is that program. The model reads a tool's
+name, description and argument schema before it chooses, so the description is part of the interface: write it for
+the model to act on.
 
 > **Learn: JSON-RPC.** A remote call needs four things: which method, which arguments, which reply belongs to
 > which call, and how an error looks. JSON-RPC fixes those in one small JSON object with `method`, `params` and
@@ -55,9 +53,9 @@ The tools, by family:
 
 | Family | Tools | Reach |
 |---|---|---|
-| Ask you | `approve` | A card; the call waits for your answer. |
+| Ask you | `approve`, `ask_user` | A card; the call waits for your answer. `approve` serves Claude Code's permission prompt; `ask_user` puts a question to you. |
 | Show you | `ui_show_table`, `ui_plot`, `ui_show_view`, `ui_notify`, `ui_open_file`, `ui_set_editor`, `ui_insert`, `ui_set_layout`, `ui_close_view`, `ui_get_state` | Intents to the event loop. |
-| Query | `db_run_sql`, `db_describe` | `QueryPort`, read-only. |
+| Query | `db_run_sql`, `db_describe` | `QueryPort`; a statement that is not read-only waits for your card. |
 | Held results | `result_list`, `result_read`, `result_stats` | The results a panel holds. |
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
 | Slack | `slack_read_thread` | A running Claude session with the Slack connector, given the thread to read as a prompt; the call waits for its answer. |
@@ -65,14 +63,14 @@ The tools, by family:
 | Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_start`, `terminal_stop`, `terminal_interrupt` | `TerminalPort`. |
 | Pages | `page_list`, `page_snapshot`, `page_read` | `PageTools`, over `PagePort`: the HTML pages the panels render ([record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)). |
 
-`ui_show_view` takes six kinds of view: `table`, `plot`, `diff`, `markdown`, `text` and `tree`.
+`ui_show_view` takes seven kinds of view: `table`, `plot`, `diff`, `markdown`, `text`, `tree` and `deliverables`.
 
 ## 3. How a request runs
 
-![One MCP request: four checks at the door, then a virtual thread runs the tool and may wait for you](../images/mod-mcp-request.svg)
+![The life of one MCP request: checks at the door, then a virtual thread runs the tool and may wait for you](../images/mod-mcp-request.svg)
 
 The server binds to 127.0.0.1 and answers `POST /mcp`. Each request gets one JSON response; the server opens
-no stream of its own. The checks run in this order:
+no stream of its own. `McpServer` makes the checks in this order:
 
 | Check | Refusal | Why |
 |---|---|---|
@@ -81,14 +79,10 @@ no stream of its own. The checks run in this order:
 | A local `Origin`, or none | 403 | A web page in your browser must not reach the server. |
 | The method is `POST` | `DELETE` is answered 200; any other method 405 | The server opens no stream, so there is nothing else to ask for. |
 | The body arrives within 5 s | The connection is closed | A stalled body holds no place for long. |
-| The body fits 64 MiB | 413 | |
+| The body fits 64 MB | 413 | |
 | The body is one JSON-RPC object | 400 | |
 
 Then a virtual thread reads the JSON-RPC object, finds the tool, runs it, writes the audit line and answers.
-
-> **Learn: a bearer token.** A cloakroom ticket proves the coat is yours: whoever bears the ticket gets the coat.
-> A bearer token is such a ticket, a long random number sent with each request. comando makes a fresh one for
-> each Claude Code process, so the server knows which session calls. When the process ends, the ticket is void.
 
 > **Learn: virtual threads.** An operating-system thread is costly, so servers once kept a small pool and never
 > let one wait. A virtual thread is a thread the Java runtime schedules itself. While it waits, it holds no
@@ -97,47 +91,26 @@ Then a virtual thread reads the JSON-RPC object, finds the tool, runs it, writes
 
 ## 4. Approval
 
-Claude Code starts with `--permission-prompt-tool mcp__comando__approve`. When it needs permission, it calls
-`approve` instead of asking in a terminal.
-
-1. `approve` dispatches `ApprovalRequested`. A card appears in the window.
-2. The request's virtual thread waits on a future, for up to 24 hours.
-3. You answer; `ApprovalPort` completes the future; the tool returns your decision to Claude Code.
-4. A card nobody can answer any more is withdrawn with `ApprovalWithdrawn`: the call was cancelled, the process
-   exited, the session was removed, the time ran out, or comando is closing.
-
-A session in bypass mode allows its own `Bash`, `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls without a
-card. The exception is a `Bash` command that contains the word `rm` or `rmdir`, `git rm` apart
-([ADR 0164](../adr/0164-comando-allows-claude-codes-own-cards-in-bypass.md)).
-
-> **Learn: a human in the loop.** An agent that can run any command can also run the wrong one. One defence is to
-> pause before an action with consequences and ask a person. The pause must be cheap, or people switch it off. In
-> comando the pause is a card with one line that says what is asked; the agent waits, and other sessions work on.
+`ApprovalTools` dispatches `ApprovalRequested` and waits on a future; `ApprovalPort` completes it with your answer. A
+card nobody can answer any more is withdrawn with `ApprovalWithdrawn`. Which calls raise a card, and what each answer
+does, is in [Claude Code §4](../claude-code.md#4-approvals-and-safety).
 
 ## 5. Rules every tool obeys
 
-| Rule | Where | What it prevents |
-|---|---|---|
-| A session never answers its own card, nor one from its creation family. | `ActionTools` | An agent approving its own request through a session it made. |
-| A destructive action needs a grant in `agents.json`, or a session the caller created. | `ActionTools` | An agent removing another's work. |
-| Typing into a terminal raises a card, unless `agents.json` grants it. | `TerminalTools` | Commands you never saw. |
-| `db_run_sql` runs only statements that read. | `SqlPolicy` | A write through the query tool. |
-| A result is bounded: 200 rows by default, 10,000 a page, 64 KiB of text. | `McpTools` (the bounds), `ResultTools`, `CopyText` | A reply that floods the model's context. |
-| A wait is bounded: 600 s for a session, 120 s for a terminal. | `McpTools`, `TerminalTools` | A call that never returns. |
+The rules are in [Claude Code §3.2](../claude-code.md#32-the-tools) and
+[§4](../claude-code.md#4-approvals-and-safety). This is where the code applies them:
 
-`SqlPolicy` reads only words. A statement passes when it starts with `SELECT`, `WITH`, `SHOW`, `EXPLAIN`,
-`DESCRIBE` or `TABLES` and contains no word that writes. When in doubt it answers "not read-only".
-
-> **Learn: least privilege.** Give each actor only the power its job needs. A cashier opens the till, not the
-> safe. Then a mistake, or a trick played on the actor, does limited harm. An agent reads text from many places,
-> and some of it may try to steer it. So comando's tools default to reading and showing; changing and removing
-> need your grant or your answer.
+| Class | Applies |
+|---|---|
+| `ActionTools` | The grants for destructive actions, and who may answer a card. |
+| `TerminalTools` | The card before typing into a terminal, and the bound on a terminal read's wait. |
+| `SqlPolicy`, `SqlTools` | Whether a statement only reads; the card, or the refusal, for one that does not. |
+| `McpTools`, `ResultTools`, `CopyText` | The bounds on a result's rows and text, and on a session read's wait. |
 
 ## 6. The audit log
 
-`AuditLog` appends one JSON line for every tool call and every approval decision. Lines go to
-`audit/audit-<UTC date>.jsonl`, one file per day, readable by your user only. Each line names the session, the
-tool, its arguments and the outcome. Credentials in arguments are written as `***`.
+`AuditLog` appends the lines [Claude Code §3.2](../claude-code.md#32-the-tools) describes: one JSON line for every
+tool call and every approval decision.
 
 > **Learn: an audit log.** A ship's log records every order as it happens, and nobody edits yesterday's page.
 > When something goes wrong, you read the log and see what was done, by whom and in which order. An append-only
@@ -161,7 +134,7 @@ Run them with `./gradlew :mcp:test`.
 | Tests | Prove |
 |---|---|
 | `McpServerTest` | The protocol, every check at the door, the bounds, approvals and their withdrawal. |
-| `ActionToolsTest`, `ActionParityTest` | The two rules; every action you have in the window is offered as a tool. |
+| `ActionToolsTest`, `ActionParityTest` | The grants for destructive actions, and who may answer a card; every action you have in the window is offered as a tool. |
 | `TerminalToolsTest` | The card on a send, the grants, a read cut at its budget. |
 | `PageToolsTest` | The page tools over a fake port: the list, a snapshot's path or the port's refusal, a page read. |
 | `McpToolsFormatTest` | Query rows as bounded tab-separated text. |

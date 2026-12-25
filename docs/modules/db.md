@@ -136,12 +136,15 @@ raises `rowCount`. Readers ask for `rowCount` and never look past it.
 
 ## 5. cdb, without a network
 
-`CdbAdapter` gives the same service for a connection whose host is `cdb` or `cdb:<folder>`: it opens [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) inside comando, with no socket and no driver. This is opt-in. The machine's cdb is a server process of its own, and the **local cdb** connection, like any other host, reaches it over the PG wire through `DbAdapter`.
-Each connection name gets a strand, `cdb-<name>`, which calls the engine directly.
+`CdbAdapter` gives the same service for a connection whose host is `cdb` or `cdb:<folder>`: it opens
+[cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) inside comando, with no socket and no driver. This
+is opt-in. The machine's cdb is a server process of its own, and the **local cdb** connection, like any other host,
+reaches it over the PG wire through `DbAdapter`. Each connection name gets a strand, `cdb-<name>`, which calls the engine
+directly.
 
 | Topic | How `CdbAdapter` does it |
 |---|---|
-| Which database | The host says: `cdb` is the default folder, `cdb:<folder>` names another |
+| Which database | The host says: `cdb` is the default folder, `cdb` in the data root; `cdb:<folder>` names another |
 | Two connections, one folder | They share one open database, counted, and closed with the last of them |
 | The result | `CdbResultView` shows the engine's own pages; nothing is copied |
 | Cancel | A waiting run never starts; a running one stops at its next page |

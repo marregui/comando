@@ -4,10 +4,7 @@
 
 **A desktop harness for working with AI agents: organised, predictable, improvable and measurable, in one window.**
 
-<!-- Screenshot to be added at docs/images/screenshot.png: the window with several sessions side by side, a
-transcript, an approval card and the status bar. Once the file exists, show it here as an image with that
-sentence as its alternative text. -->
-
+![comando's window: five sessions in the sidebar, one session's prompt and transcript, a latency plot beside them, and a status bar that counts an approval waiting](docs/images/screenshot.png)
 
 [![build](https://github.com/marregui/comando/actions/workflows/build.yml/badge.svg)](https://github.com/marregui/comando/actions/workflows/build.yml)
 ![Java 25](https://img.shields.io/badge/Java-25-E76F00?logo=openjdk&logoColor=white)
@@ -42,7 +39,7 @@ topics, over days. comando is built for that.
 | | | Read |
 |---|---|---|
 | **Claude Code, as it is** | each session is a real `claude -p` process with your own login, rules, hooks and skills | [Claude Code in comando](docs/claude-code.md) |
-| **Codex too** | a Codex session runs over `codex app-server` when the Codex CLI is installed | [Record 197](docs/adr/0197-codex-sessions-over-app-server.md) |
+| **Codex too** | a Codex session runs over `codex app-server` when the Codex CLI is installed | [Codex sessions](docs/claude-code.md#18-codex-sessions) |
 | **A kit** | the agents' habits, written down: instructions, permission rules, hooks, skills, agent types, tools | [The kit](docs/kit.md) |
 | **A brain** | memory, a knowledge base and a scratchpad, kept true by a reflect cycle | [The brain](docs/brain.md) |
 | **Isolated instances** | several comandos on one machine, each with its own kit, brain and data | [Architecture](docs/architecture.md) |
@@ -74,9 +71,9 @@ Claude Code follows [INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens t
 | Windows, x64 (built, not tested) | `comando-<version>-windows-x64.zip` |
 
 Each file carries its own Java runtime. You also need the [Claude Code](https://github.com/anthropics/claude-code)
-CLI, in a version [Development](docs/development.md#1-prerequisites) names; the Codex CLI is optional. Without
-Claude Code, download the file from the release page by hand and follow [INSTALL.md](INSTALL.md) §3. comando keeps
-its data in `~/.comando`.
+CLI, in a version [Development](docs/development.md#1-prerequisites) names; the Codex CLI is optional. To install
+by hand, start at **Without an agent** in [INSTALL.md §1](INSTALL.md#1-prerequisites). comando keeps its data in
+`~/.comando`, and its metrics in `~/.comando-cdb`.
 
 ## Build from source
 
@@ -103,12 +100,20 @@ Start at [docs/README.md](docs/README.md). It is a map with three reading paths.
 
 ## Built with
 
-Java 25 and Swing, FlatLaf, jsvg, RSyntaxTextArea, JediTerm and pty4j, commonmark-java, the PostgreSQL JDBC driver.
-The database, JSON, diffs, SQL completion and the icons are comando's own code. The build has eight Gradle modules; the database, cdb, is a
-library of its own ([marregui/cdb](https://github.com/marregui/cdb)).
+Java 25 and Swing, JavaFX (its WebView shows HTML pages in panels), FlatLaf, jsvg, RSyntaxTextArea, JediTerm and
+pty4j, commonmark-java, SLF4J, the PostgreSQL JDBC driver. The JSON, the diffs, the SQL completion and the icons are
+comando's own code, and so is the database, cdb, a library of its own
+([marregui/cdb](https://github.com/marregui/cdb)). The build has eight Gradle modules.
 
 ## Licence
 
-comando is under the [Apache License 2.0](LICENSE). Third-party components keep their licences: JediTerm (LGPL-3.0)
-and pty4j (EPL-1.0) for the terminal; Apache 2.0: FlatLaf; BSD: RSyntaxTextArea, commonmark-java, the
-PostgreSQL JDBC driver; MIT: jsvg, SLF4J.
+comando is under the [Apache License 2.0](LICENSE). Third-party components keep their own licences:
+
+| Licence | Components |
+|---|---|
+| GPL-2.0 with the Classpath Exception | JavaFX |
+| LGPL-3.0 | JediTerm |
+| EPL-1.0 | pty4j |
+| Apache 2.0 | FlatLaf |
+| BSD | RSyntaxTextArea, commonmark-java, the PostgreSQL JDBC driver |
+| MIT | jsvg, SLF4J |

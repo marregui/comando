@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>Claude Code in comando: you type in comando's window; comando writes prompts to a claude -p process and reads its events; the process sends the context to the model and gets the next step back; its tool calls come to comando's MCP server, which turns them into cards, views and intents; Claude Code keeps the conversation on disk</title>
+  <title>comando and Claude Code: you type in comando's window; comando runs one agent process per session, claude -p or codex app-server, and talks to it over its standard input and output; the agent runs the loop with the model; its tool calls come back to comando's MCP server, which turns them into intents for the window</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
   </defs>
   <rect width="1000" height="520" fill="url(#bg)"/>
   <text x="40" y="44" font-size="13" letter-spacing="3" fill="#E7C55A">CLAUDE CODE IN COMANDO</text>
-  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">comando is the window; Claude Code does the work</text>
+  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">comando is the window; an agent does the work</text>
 
   <g fill="#1E1E1E" stroke-width="1.3">
     <rect x="40" y="150" width="130" height="80" rx="8" stroke="#E7C55A" stroke-width="2"/>
@@ -27,7 +27,7 @@
 
   <g font-family="Menlo, Consolas, monospace" font-size="15">
     <text x="306" y="136" fill="#6FAEE8">comando</text>
-    <text x="696" y="138" fill="#D98E5F">claude -p</text>
+    <text x="696" y="138" font-size="14" fill="#D98E5F">claude -p <tspan fill="#9AA0A6">or</tspan> codex app-server</text>
     <text x="306" y="410" fill="#6FAEE8">McpServer</text>
   </g>
   <g font-size="14" fill="#E8E8E8">
@@ -38,12 +38,12 @@
     <text x="756" y="430">the conversation</text>
   </g>
   <g font-size="13" fill="#9AA0A6">
-    <text x="696" y="162">Claude Code, one process per session</text>
+    <text x="696" y="162">one agent process per session</text>
     <text x="696" y="182">your login, kit, hooks and skills</text>
     <text x="696" y="202">runs the agent loop and the tools</text>
     <text x="756" y="340">reads the context,</text>
     <text x="756" y="356">picks the next step</text>
-    <text x="756" y="450">kept on disk by Claude Code</text>
+    <text x="756" y="450">kept on disk by the agent</text>
     <text x="306" y="432">loopback · a token per session</text>
     <text x="306" y="450">tools, approvals, the audit log</text>
   </g>
@@ -70,7 +70,7 @@
     <text x="438" y="352">intents</text>
   </g>
   <text x="633" y="342" font-size="13" font-family="Menlo, Consolas, monospace" fill="#9AA0A6">POST /mcp</text>
-  <text x="625" y="170" font-size="13" text-anchor="middle" fill="#9AA0A6">stream-JSON</text>
+  <text x="625" y="170" font-size="13" text-anchor="middle" fill="#9AA0A6">JSON lines</text>
 
   <g font-size="13" fill="#9AA0A6">
     <rect x="40" y="484" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
@@ -78,7 +78,7 @@
     <rect x="104" y="484" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.5"/>
     <text x="126" y="496">comando</text>
     <rect x="200" y="484" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.5"/>
-    <text x="222" y="496">Claude Code</text>
+    <text x="222" y="496">the agent</text>
     <path d="M318 491 H346" stroke="#9AA0A6" stroke-width="1.3" stroke-dasharray="5 4"/>
     <text x="354" y="496">a file on disk</text>
     <text x="960" y="496" text-anchor="end">comando · docs/claude-code.md</text>

@@ -1,38 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="660" viewBox="0 0 1100 660" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-<title>The claude module: one adapter between comando's core and one Claude Code process per session</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="706" viewBox="0 0 1100 706" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>The claude module: EnginePort sends each session to ClaudeAdapter or CodexAdapter, each with a process, a strand and a mapper per session</title>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9" fill="none" stroke="#9AA0A6" stroke-width="1.4"/></marker></defs>
-<rect width="1100" height="660" fill="#161616"/>
+<rect width="1100" height="706" fill="#161616"/>
 <text x="40" y="44" font-size="13" font-weight="500" fill="#E7C55A" letter-spacing="3">MODULE · CLAUDE</text>
-<text x="40" y="76" font-size="22" font-weight="300" fill="#E8E8E8">An adapter between comando and the Claude Code processes</text>
+<text x="40" y="76" font-size="22" font-weight="300" fill="#E8E8E8">An adapter per agent, between comando and its processes</text>
 
-<rect x="40" y="110" width="250" height="110" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<rect x="40" y="110" width="250" height="156" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="56" y="138" font-size="15" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">core</text>
 <text x="56" y="162" font-size="13" fill="#E8E8E8">the event loop and its state</text>
 <text x="56" y="186" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">ClaudePort · IntentSink</text>
 <text x="56" y="206" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">TranscriptRegistry</text>
+<text x="56" y="232" font-size="13" fill="#E8E8E8"><tspan font-family="Menlo, Consolas, monospace" fill="#6FAEE8">EnginePort</tspan> picks the adapter</text>
+<text x="56" y="250" font-size="13" fill="#E8E8E8">by the session's model</text>
+<rect x="370" y="110" width="360" height="72" rx="8" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.6"/>
+<text x="386" y="136" font-size="16" fill="#E7C55A" font-family="Menlo, Consolas, monospace">ClaudeAdapter</text>
+<text x="386" y="156" font-size="13" fill="#E8E8E8">for each session: its strand, its transcript,</text>
+<text x="386" y="173" font-size="13" fill="#E8E8E8">its mapper and the process of its current run</text>
+<rect x="810" y="110" width="250" height="72" rx="8" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
+<text x="826" y="136" font-size="15" fill="#D98E5F" font-family="Menlo, Consolas, monospace">claude -p</text>
+<text x="826" y="156" font-size="13" fill="#E8E8E8">Claude Code, one process a session</text>
+<text x="826" y="173" font-size="13" fill="#9AA0A6">JSON lines in, JSON lines out</text>
+<line x1="290" y1="136" x2="366" y2="136" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="370" y1="156" x2="294" y2="156" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="730" y1="136" x2="806" y2="136" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="810" y1="156" x2="734" y2="156" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<text x="330" y="129" font-size="13" fill="#9AA0A6" text-anchor="middle">calls</text>
+<text x="330" y="173" font-size="13" fill="#9AA0A6" text-anchor="middle">intents</text>
+<text x="770" y="129" font-size="13" fill="#9AA0A6" text-anchor="middle">stdin</text>
+<text x="770" y="173" font-size="13" fill="#9AA0A6" text-anchor="middle">stdout</text>
+<rect x="370" y="194" width="360" height="72" rx="8" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.6"/>
+<text x="386" y="220" font-size="16" fill="#E7C55A" font-family="Menlo, Consolas, monospace">CodexAdapter</text>
+<text x="386" y="240" font-size="13" fill="#E8E8E8">for each session: its strand, its transcript,</text>
+<text x="386" y="257" font-size="13" fill="#E8E8E8">its mapper and the process of its current run</text>
+<rect x="810" y="194" width="250" height="72" rx="8" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
+<text x="826" y="220" font-size="15" fill="#D98E5F" font-family="Menlo, Consolas, monospace">codex app-server</text>
+<text x="826" y="240" font-size="13" fill="#E8E8E8">Codex, one process a session</text>
+<text x="826" y="257" font-size="13" fill="#9AA0A6">JSON-RPC, one message a line</text>
+<line x1="290" y1="220" x2="366" y2="220" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="370" y1="240" x2="294" y2="240" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="730" y1="220" x2="806" y2="220" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<line x1="810" y1="240" x2="734" y2="240" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
+<text x="330" y="213" font-size="13" fill="#9AA0A6" text-anchor="middle">calls</text>
+<text x="330" y="257" font-size="13" fill="#9AA0A6" text-anchor="middle">intents</text>
+<text x="770" y="213" font-size="13" fill="#9AA0A6" text-anchor="middle">stdin</text>
+<text x="770" y="257" font-size="13" fill="#9AA0A6" text-anchor="middle">stdout</text>
 
-<rect x="370" y="110" width="360" height="110" rx="8" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.6"/>
-<text x="386" y="138" font-size="16" fill="#E7C55A" font-family="Menlo, Consolas, monospace">ClaudeAdapter</text>
-<text x="386" y="162" font-size="13" fill="#E8E8E8">one Session per session name</text>
-<text x="386" y="186" font-size="13" fill="#9AA0A6">its strand, its transcript, its mapper,</text>
-<text x="386" y="206" font-size="13" fill="#9AA0A6">the process of its current run</text>
-
-<rect x="810" y="110" width="250" height="110" rx="8" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
-<text x="826" y="138" font-size="15" fill="#D98E5F" font-family="Menlo, Consolas, monospace">claude -p</text>
-<text x="826" y="162" font-size="13" fill="#E8E8E8">Claude Code, headless</text>
-<text x="826" y="186" font-size="13" fill="#9AA0A6">one OS process per session</text>
-<text x="826" y="206" font-size="13" fill="#9AA0A6">JSON lines in, JSON lines out</text>
-
-<line x1="290" y1="146" x2="366" y2="146" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<text x="328" y="138" font-size="13" fill="#9AA0A6" text-anchor="middle">calls</text>
-<line x1="370" y1="190" x2="294" y2="190" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<text x="330" y="210" font-size="13" fill="#9AA0A6" text-anchor="middle">intents</text>
-<line x1="730" y1="146" x2="806" y2="146" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<text x="768" y="138" font-size="13" fill="#9AA0A6" text-anchor="middle">stdin</text>
-<line x1="810" y1="190" x2="734" y2="190" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
-<text x="770" y="210" font-size="13" fill="#9AA0A6" text-anchor="middle">stdout</text>
-
-<text x="40" y="272" font-size="13" fill="#9AA0A6" letter-spacing="2">INSIDE ONE SESSION</text>
+<g transform="translate(0 46)">
+<text x="40" y="272" font-size="13" fill="#9AA0A6" letter-spacing="2">INSIDE ONE CLAUDE SESSION</text>
+<text x="1060" y="272" font-size="13" fill="#9AA0A6" text-anchor="end">a Codex session has a strand too, with <tspan font-family="Menlo, Consolas, monospace">CodexRpc</tspan> and <tspan font-family="Menlo, Consolas, monospace">CodexMapper</tspan></text>
 <rect x="40" y="284" width="236" height="104" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="56" y="312" font-size="14" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">ClaudeCommand</text>
 <text x="56" y="338" font-size="13" fill="#E8E8E8">builds the command line:</text>
@@ -90,6 +105,7 @@
 
 <rect x="620" y="624" width="14" height="14" rx="3" fill="#E7C55A"/><text x="640" y="636" font-size="13" fill="#9AA0A6">centre</text>
 <rect x="710" y="624" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="730" y="636" font-size="13" fill="#9AA0A6">comando's classes</text>
-<rect x="880" y="624" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="636" font-size="13" fill="#9AA0A6">Claude Code</text>
+<rect x="880" y="624" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="636" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
 <text x="40" y="636" font-size="13" fill="#9AA0A6">comando · docs/modules/claude</text>
+</g>
 </svg>

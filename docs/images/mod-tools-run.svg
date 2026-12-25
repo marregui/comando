@@ -32,7 +32,7 @@
 <text x="48" y="304" font-size="13" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">tool-output-&lt;run&gt;</text>
 <text x="48" y="326" font-size="14" fill="#9AA0A6">a fork: copies the output</text>
 <rect x="572" y="290" width="282" height="34" rx="4" fill="#6FAEE8" fill-opacity="0.28" stroke="#6FAEE8" stroke-width="1"/>
-<text x="713" y="312" font-size="13" fill="#E8E8E8" text-anchor="middle">each line into the run's Console</text>
+<text x="713" y="312" font-size="13" fill="#E8E8E8" text-anchor="middle">its output into the run's Console</text>
 <text x="868" y="312" font-size="13" fill="#9AA0A6">joined within 2 s of the exit</text>
 <line x1="48" y1="344" x2="1152" y2="344" stroke="#3A3A3A" stroke-width="1"/>
 

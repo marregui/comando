@@ -16,9 +16,10 @@
 <text x="766" y="149" font-size="13" fill="#C8C8C8">medium ▾</text>
 <text x="846" y="149" font-size="13" fill="#C8C8C8">ctx 41k (4%)</text>
 <g font-size="13" text-anchor="middle" fill="#9AA0A6">
-<rect x="944" y="133" width="24" height="22" rx="4" fill="none" stroke="#B49AE8"/><text x="956" y="149" fill="#B49AE8">R</text>
-<rect x="976" y="133" width="24" height="22" rx="4" fill="none" stroke="#5A5A5A"/><text x="988" y="149">C</text>
-<rect x="1008" y="133" width="24" height="22" rx="4" fill="none" stroke="#5A5A5A"/><text x="1020" y="149">✕</text>
+<rect x="936" y="133" width="24" height="22" rx="4" fill="none" stroke="#B49AE8"/><text x="948" y="149" fill="#B49AE8">R</text>
+<rect x="966" y="133" width="24" height="22" rx="4" fill="none" stroke="#5A5A5A"/><text x="978" y="149">C</text>
+<rect x="996" y="133" width="24" height="22" rx="4" fill="none" stroke="#5A5A5A"/><text x="1008" y="149">⌫</text>
+<rect x="1026" y="133" width="24" height="22" rx="4" fill="none" stroke="#5A5A5A"/><text x="1038" y="149">✕</text>
 </g>
 <g stroke="#4A4A4A"><line x1="110" y1="164" x2="110" y2="184"/><line x1="200" y1="164" x2="200" y2="184"/><line x1="440" y1="164" x2="440" y2="184"/><line x1="760" y1="164" x2="760" y2="184"/><line x1="884" y1="164" x2="884" y2="184"/><line x1="988" y1="164" x2="988" y2="184"/></g>
 <g font-size="13">
@@ -37,9 +38,9 @@
 <text x="820" y="202" font-weight="600" fill="#E8E8E8">Context</text>
 <text x="820" y="220" fill="#9AA0A6">Tokens in use,</text>
 <text x="820" y="238" fill="#9AA0A6">and their share.</text>
-<text x="940" y="202" font-weight="600" fill="#E8E8E8">Three buttons</text>
+<text x="940" y="202" font-weight="600" fill="#E8E8E8">Four buttons</text>
 <text x="940" y="220" fill="#9AA0A6">Reflect, Compact,</text>
-<text x="940" y="238" fill="#9AA0A6">Clear.</text>
+<text x="940" y="238" fill="#9AA0A6">Clear, Wrap up.</text>
 </g>
 
 <!-- status bar -->

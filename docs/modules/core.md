@@ -3,9 +3,10 @@
 ![core in the middle, the adapter modules plugged into its ports](../images/mod-core-map.svg)
 
 **In one paragraph.** `core` is comando's brain without a body. It holds the whole state of the app as one value, the
-list of things that can happen, and the rules that turn one into the other. It opens no window, no socket and no file
-of yours. It names every outside system as a *port*, an interface, and lets other modules fill it in. Read this page
-when you want to know how comando decides anything, or before you add a feature: every feature starts here.
+list of things that can happen, and the rules that turn one into the other. It opens no window and no socket, and its
+rules touch no file; it holds the helpers with which other modules read and write files. It names every outside system
+as a *port*, an interface, and lets other modules fill it in. Read this page when you want to know how comando decides
+anything, or before you add a feature: every feature starts here.
 
 ## 1. The idea: decide in one place, act somewhere else
 
@@ -105,8 +106,8 @@ holds only an id; the bytes live in a registry (`result.ResultRegistry`, `transc
 
 ![A strand runs tasks in order, errands run one thread per job, a fork helps one call](../images/mod-core-threads.svg)
 
-Adapters need threads, and threads leak when everyone starts their own. `core.loop` is the only place that makes
-them, and it offers a few named kinds:
+Adapters need threads, and threads leak when everyone starts their own. `core.loop` makes nearly all of them. The
+exceptions are listed in [Architecture §6](../architecture.md#6-threads). It offers a few named kinds:
 
 | You need | Use | What you get |
 |---|---|---|
@@ -126,16 +127,17 @@ The full thread rules, kind by kind, are in [the architecture](../architecture.m
 > A virtual thread is a bicycle courier: the Java runtime owns a few lorries and lets many couriers hop on and off.
 > When a courier waits, for a network answer say, it steps off and the lorry carries someone else. You can write
 > plain step-by-step code and still have thousands of waits in flight. comando uses them for every strand, errand
-> and fork, and keeps real platform threads for the few that must never be starved: the loop and the watchdog.
+> and fork, and keeps real platform threads for the few that must never be starved: the loop, the watchdog and the
+> reader of each Claude session's output.
 
 ## 5. SQL or a prompt?
 
 ![Five questions decide whether a text goes to the database or to Claude](../images/mod-core-classifier.svg)
 
 One editor serves both the database and Claude. `dispatch.Classifier.classify(text)` reads the text you run and
-decides where it goes. It asks the five questions in the picture, in that order, and the first "yes" wins. It only
-looks at words; it never calls a database or a model. A `dispatch.Target` names the choice: `AUTO` lets the
-classifier decide, `SQL` and `CLAUDE` force a side.
+decides where it goes, by the rules in [Workbench §2.2](../workbench.md#22-sql-or-prompt). It only looks at words; it
+never calls a database or a model. A `dispatch.Target` names the choice: `AUTO` lets the classifier decide, `SQL` and
+`CLAUDE` force a side.
 
 Two helpers cut the text first. `Blocks` splits an editor into runs of non-blank lines, so you run the block under
 the cursor. `Statements` splits SQL at semicolons, and knows not to split inside quotes, dollar-quoted strings or
@@ -161,11 +163,8 @@ Why comando owns its JSON code:
 [its own JSON implementation](../adr/0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md).
 Why every file is mapped: [every file is read mapped](../adr/0140-every-file-is-read-mapped.md).
 
-> **Learn: the atomic file write.** If the power fails while you overwrite a file, you can end up with half the old
-> text and half the new: a file that is neither. The cure is to never write in place. You write the new content to a
-> temporary file beside the real one, then *rename* it over the original. The operating system does a rename in one
-> step: a reader sees the old file or the new file, never a mixture. `model.AtomicFiles` does exactly this for every
-> file comando stores, and keeps the file's permissions.
+`model.AtomicFiles` makes every [atomic write](../workbench.md#72-store-files) of comando, and keeps the file's
+permissions.
 
 ## 7. What core may depend on
 

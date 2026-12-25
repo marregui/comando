@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>A session's life as a state machine: CLOSED, start, OPENING, init, OPEN (idle and turn running, a prompt starts a turn and a result ends it), stop, CLOSING, the process exits, CLOSED again; a process that cannot start or ends by itself with an exit code other than 0 is FAILED, and a start opens it again. Stop, step by step: interrupt and close stdin, SIGTERM after 3 seconds, SIGKILL 2 seconds later</title>
+  <title>A session's life as a state machine: CLOSED, start, OPENING, the process has started, OPEN (idle and turn running, a prompt starts a turn and a result ends it), stop, CLOSING, the process exits, CLOSED again; a process that cannot start or ends by itself with an exit code other than 0 is FAILED, and a start opens it again. Stop, step by step: interrupt and close stdin, SIGTERM after 3 seconds, SIGKILL 2 seconds later</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -50,7 +50,7 @@
   </g>
   <g font-size="13" fill="#E8E8E8">
     <text x="214" y="160" text-anchor="middle">start</text>
-    <text x="414" y="160" text-anchor="middle">init</text>
+    <text x="434" y="130" text-anchor="end">process started</text>
     <text x="764" y="160" text-anchor="middle">stop</text>
     <text x="590" y="152" text-anchor="middle">prompt</text>
     <text x="590" y="224" text-anchor="middle">result</text>

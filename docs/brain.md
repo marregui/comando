@@ -125,16 +125,17 @@ provisional.
 ## 4. The scratchpad
 
 The scratchpad is the brain's workbench. Plans, notes, agents' reports and half-finished thinking land here first.
-Nothing in it is trusted until it is checked.
+Nothing in it is trusted until it is checked. The parts below are one design that works; your kit supplies them,
+comando does not.
 
 | Part | Role |
 |---|---|
 | topic folders | at the top, one per subject: numbered documents (`NN-<what>.md`) and `work/` for raw material |
 | `INDEX.md` | the task index: each open task's **State**, **Next** and where to resume; a kit may keep the tasks elsewhere and write this file as a view of them ([section 9](#it-shows-the-brain)) |
-| the collector | trashes a topic no task sits in after 3 quiet days; asks about tasks that stopped moving |
+| a collector, when the kit has one | trashes a topic that no task uses and nobody has touched for some days; asks about tasks that stopped moving |
 | a `**Needs you:**` line | a decision that waits on you, written into its task |
 | agents' reports | stamped `generated` when they land, `verified` once a session has checked them |
-| `FRICTION.md` | one line for each thing that got in an agent's way; `/reflect` turns each into a change |
+| `FRICTION.md` | one line for each thing that got in an agent's way; the kit's `/reflect` can turn each into a change |
 
 Files leave one at a time, through the Trash. An emptied folder goes with `rmdir`. Sessions run in parallel in
 the same folder, so nothing deletes a folder that still holds files.
@@ -170,14 +171,9 @@ the same on every run: the next session recalls more of what matters from fewer 
 
 ### When it runs
 
-| Trigger | What is sent |
-|---|---|
-| you type `/reflect` | the command, as you typed it |
-| you click **Reflect** on the session bar | the session's checkpoint command, and nothing after it |
-| the context reaches comando's threshold | that command with `--auto`, then `/compact`, then a prompt to continue |
-
-The checkpoint command belongs to the session: its **Checkpoint prompt**, `/reflect` by default. A session may
-set another command. An empty one hides **Reflect** and turns the automatic checkpoint off.
+You start it by typing `/reflect` or clicking **Reflect** on the session bar. comando starts it with `--auto` when the
+session's context reaches a threshold. What comando sends, and what follows, is in
+[the checkpoint](claude-code.md#2-the-checkpoint).
 
 ### The six steps
 
@@ -216,17 +212,14 @@ The records: [a checkpoint reflects, then compacts](adr/0129-a-checkpoint-reflec
 > **Learn: the context window and compaction.** A model reads a fixed amount of text at once: its context window.
 > Text is counted in tokens, which are pieces of words. Your prompts, the files the session opens and every tool
 > result all land in that window. When it fills, nothing more fits. Compaction replaces the long conversation with a
-> short summary, which frees room and loses detail. comando does not wait for a full window. By default, when a
-> turn ends at or above 40 % of it, comando sends the session's checkpoint command: `/reflect --auto`, unless you
-> set another. The session saves what matters to the brain first. Then comando sends `/compact`, and the work goes
-> on from the summary.
+> short summary, which frees room and loses detail.
 
 ## 7. Budgets: how a brain stays small
 
 A brain that only grows stops working. Its index no longer fits, and each cue competes with hundreds of others. So
-every part has a cap. These are defaults a kit may change.
+every part has a cap. comando sets none of them: these are starting values for your kit.
 
-| Part | Default cap |
+| Part | Starting cap |
 |---|---|
 | the index, `MEMORY.md` | 160 lines and 24,000 bytes: a margin under what Claude Code loads |
 | a memory file | 32 KB; past it the file takes no addition until an entry is merged or archived |
@@ -252,11 +245,11 @@ one starts from the result.
 |---|---|
 | 1. Use | the session loads the index, opens memory on cue, reads knowledge-base documents by title |
 | 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls ([Claude Code §3](claude-code.md#3-mcp-tools)) |
-| 3. Measure | the kit's scheduled jobs score recall, corrections and knowledge-base drift |
+| 3. Measure | the kit's scheduled jobs, when it has them, score recall, corrections and knowledge-base drift |
 | 4. Report | findings wait as tasks in the scratchpad; decisions wait on you |
 | 5. Reflect | `/reflect` turns findings and the session into memory, knowledge and confirmed kit changes |
 
-| Measuring job | Asks |
+| A measuring job your kit may have | Asks |
 |---|---|
 | recall replay | did the index lead each prompt to the files it needed? |
 | correction curator | what caused each correction you made: a missed cue, an ignored rule, or no rule? |
@@ -279,46 +272,19 @@ several.
 
 ### It finds the brain
 
-A brain applies only with a kit. comando resolves its folder once, at start, in this order:
-
-| Order | Source |
-|---|---|
-| 1 | the `COMANDO_BRAIN` environment variable, when comando starts with it |
-| 2 | the `brain` entry of the kit's manifest, `comando-kit.json`: absolute, `~/…`, or relative to the kit |
-| 3 | the `BRAIN` folder inside the kit |
-
-A new install puts the brain at `~/comando-brain`, beside the kit and outside it.
+comando finds the brain's folder once, at start, and only when there is a kit
+([where it looks](kit.md#3-how-comando-finds-a-kit)).
 
 ### It hands the brain to every session
 
-comando sets a few values on every `claude` process it starts on a kit. Two of them carry the brain:
-
-| Value | Effect |
-|---|---|
-| `COMANDO_BRAIN=<brain>` | hooks, skills and tools of the kit know where the brain is |
-| `--settings '{"autoMemoryDirectory": "<brain>/MEMORY"}'` | Claude Code loads and writes its memory there |
-
-The others tell the kit where it runs:
-
-| Value | Set when | Effect |
-|---|---|---|
-| `COMANDO_HOME=<data root>` | always | a kit hook reads this instance's own comando files |
-| `CLAUDE_CONFIG_DIR=<kit root>` | the kit root is not your own Claude Code folder | Claude Code runs on that kit |
-| `COMANDO_CREATED_BY=<creator>` | an agent made the session | a hook can tell it from a session you made |
-| `CONTEXT_CHECKPOINT_BY=comando` | comando runs the session's checkpoint | a hook that checkpoints on its own leaves it to comando |
+comando gives every session the folder in `COMANDO_BRAIN` and points Claude Code's own memory at `<brain>/MEMORY`
+([all the variables](kit.md#4-how-comando-hosts-a-kit)).
 
 ### It checkpoints the session
 
-comando watches each session's context. A turn that ends at or above the threshold makes the session due.
-
-| Fact | Value |
-|---|---|
-| the threshold | 40 % of the context window by default; 10 to 100; there is no "off" |
-| where you set it | **Checkpoint threshold…** in the command palette; `sessions.checkpointThresholdPercent` in `settings.json` |
-| the warning | the **Reflect** button blinks from 2 points below the threshold |
-| the command | the session's **Checkpoint prompt**, `/reflect` by default; an empty one turns this checkpoint off |
-| the sequence | the command with `--auto`, then `/compact`, then a prompt to continue from the summary |
-| the next one | only after a turn ends below the threshold and the context crosses it again |
+comando watches each session's context. When a turn ends at or above a threshold, comando has the session reflect, then
+compacts the conversation, and the session goes on. The threshold, the steps and the settings are in
+[the checkpoint](claude-code.md#2-the-checkpoint).
 
 ### It shows the brain
 
@@ -326,27 +292,16 @@ comando watches each session's context. A turn that ends at or above the thresho
 |---|---|
 | **Brain** | the brain's folders, then the scratchpad, and their git changes |
 
-Search covers the same folders, with no index to maintain. The open tasks live in the scratchpad's `INDEX.md`
-(**Needs you**, **Moved today**, then one card per task); its SCRATCHPAD row in the Brain tab opens it.
-The tab only shows and opens files; [the workbench](workbench.md#6-the-kit-and-brain-tabs) describes it.
+Search covers the same folders, with no index to maintain. The open tasks live in the scratchpad's `INDEX.md` (what
+waits on you first, then the open tasks); its SCRATCHPAD row in the Brain tab opens it. The tab only shows and opens
+files; [the workbench](workbench.md#6-the-kit-and-brain-tabs) describes it.
 
 One file is regenerated when it opens: the task index in the brain's `SCRATCHPAD`, wherever the brain lives
 ([the workbench](workbench.md#6-the-kit-and-brain-tabs) says how). Every other file opens as it is.
 
 ### It backs the brain up
 
-**Back up the brain** is in the command palette and in the menu of the BRAIN row or a brain folder's row. It runs
-only when you click it, and only when the brain is the top folder of a git repository with a remote.
-
-| Step | What runs |
-|---|---|
-| 1 | `git add -A` |
-| 2 | a commit, only when something changed |
-| 3 | `git push` |
-
-The commit's first line counts the changes per top folder:
-`Brain backup <date>: MEMORY 2 changed; SCRATCHPAD 3 added, 1 changed`. Its body lists one line per file. comando
-never asks for credentials. It gives a commit step 60 seconds and a remote step 120 seconds.
+**Back up the brain** commits and pushes the brain when you click it ([the actions](kit.md#6-what-comando-shows-and-does)).
 
 > **Learn: version control as a backup.** A version control system such as git stores snapshots of a folder, called
 > commits. Each commit records what changed since the one before. Push the commits to a second computer, a remote,
@@ -369,9 +324,9 @@ A new brain is a skeleton: the indexes, the rules and nothing else. Use fills it
 | `KB/99_MAINTENANCE.md` | the four sections, each empty |
 | `SCRATCHPAD/README.md` | the scratchpad's rules |
 | `SCRATCHPAD/FRICTION.md` | a title |
-| `SCRATCHPAD/<today>/INDEX.md` | the task index's headings, empty |
+| `SCRATCHPAD/INDEX.md` | the task index's headings, empty |
 
-[The kit and the brain](kit-and-brain.md) has the steps that create a kit and a brain together.
+[Make a minimal kit](kit.md#9-make-a-minimal-kit) has the steps that create a kit and a brain together.
 
 ## Where next
 

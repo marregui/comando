@@ -24,7 +24,7 @@
   </g>
   <g font-size="13" fill="#9AA0A6">
     <text x="54" y="290">the Swing window,</text><text x="54" y="308">panels, widgets,</text><text x="54" y="326">themes</text>
-    <text x="210" y="290">one claude -p</text><text x="210" y="308">per session, its</text><text x="210" y="326">stream to blocks</text>
+    <text x="210" y="290">one process per</text><text x="210" y="308">session, its</text><text x="210" y="326">stream to blocks</text>
     <text x="366" y="290">the tools Claude</text><text x="366" y="308">calls and approvals</text>
     <text x="522" y="290">Gradle runs,</text><text x="522" y="308">folder reads,</text><text x="522" y="326">git</text>
     <text x="694" y="290">a lane per</text><text x="694" y="308">connection,</text><text x="694" y="326">results, schema</text>
@@ -44,7 +44,7 @@
   <!-- testkit -->
   <rect x="40" y="510" width="330" height="44" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.3" stroke-dasharray="6 5"/>
   <text x="54" y="537" font-family="Menlo, Consolas, monospace" font-size="16" fill="#6FAEE8">testkit</text>
-  <text x="130" y="537" font-size="13" fill="#9AA0A6">fakes for every port; tests only</text>
+  <text x="130" y="537" font-size="13" fill="#9AA0A6">fakes for the effect ports; tests only</text>
 
   <!-- arrows -->
   <g stroke="#9AA0A6" stroke-width="1.1" marker-end="url(#ar)">
