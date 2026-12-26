@@ -13,19 +13,6 @@ public final class Blocks {
     private Blocks() {
     }
 
-    /**
-     * A block of text.
-     *
-     * @param start     offset of the first character
-     * @param end       offset after the last character (excluding the trailing newline)
-     * @param firstLine 0-based line number of the first line
-     */
-    public record Block(int start, int end, int firstLine) {
-        public String text(final String source) {
-            return source.substring(start, end);
-        }
-    }
-
     /** The blocks of {@code text}, in order. */
     public static List<Block> all(final String text) {
         final List<Block> blocks = new ArrayList<>();
@@ -82,5 +69,18 @@ public final class Blocks {
             }
         }
         return true;
+    }
+
+    /**
+     * A block of text.
+     *
+     * @param start     offset of the first character
+     * @param end       offset after the last character (excluding the trailing newline)
+     * @param firstLine 0-based line number of the first line
+     */
+    public record Block(int start, int end, int firstLine) {
+        public String text(final String source) {
+            return source.substring(start, end);
+        }
     }
 }

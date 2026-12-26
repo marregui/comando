@@ -29,7 +29,8 @@ final class ApprovalRules {
 
     /**
      * A session asks: its card joins the Approvals tab, which comes forward on the panel in front and on the asking
-     * session's panels, each panel keeping its own tab; the keyboard stays where it is, so typing in the editor goes on. A card asked for again (the same id) changes nothing.
+     * session's panels, each panel keeping its own tab; the keyboard stays where it is, so typing in the editor goes
+     * on. A card asked for again (the same id) changes nothing.
      */
     static Transition approvalRequested(final Clock clock, final AppState s, final Approval a) {
         if (s.approval(a.id()).isPresent()) {
@@ -70,18 +71,20 @@ final class ApprovalRules {
             return Transition.of(s);
         }
         final AppState next = s.withApprovals(s.approvals().stream().filter(x -> x.id() != i.id()).toList());
-        return Transition.of(notice(clock, next, Notice.Level.WARN, "Approval withdrawn: " + i.reason(), Notice.approval(i.id())));
+        return Transition.of(notice(clock, next, Notice.Level.WARN, "Approval withdrawn: " + i.reason(),
+                Notice.approval(i.id())));
     }
 
     /**
      * Denies and drops every waiting approval of {@code session}, so no MCP call waits for an answer nobody can give.
      */
-    static AppState withdrawApprovals(final AppState s, final String session, final String reason, final List<Effect> effects) {
-        return withdrawApprovals(s, session, reason, effects, a -> true);
+    static AppState withdrawApprovals(final AppState s, final String session, final String reason,
+            final List<Effect> effects) {
+        return withdrawApprovals(s, session, reason, effects, _ -> true);
     }
 
-    static AppState withdrawApprovals(final AppState s, final String session, final String reason, final List<Effect> effects,
-                                              final Predicate<Approval> which) {
+    static AppState withdrawApprovals(final AppState s, final String session, final String reason,
+            final List<Effect> effects, final Predicate<Approval> which) {
         final List<Approval> kept = new ArrayList<>();
         AppState next = s;
         for (final Approval a : s.approvals()) {

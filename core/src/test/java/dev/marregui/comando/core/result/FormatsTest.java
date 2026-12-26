@@ -17,7 +17,8 @@ class FormatsTest {
     /// epoch-microsecond values, matching `Instant` even where its textual form omits trailing zeroes.
     @Test
     void microsMatchJavaTime() {
-        final long[] samples = {0L, 1L, 999_999L, 1_633_046_400_123_456L, -1L, -86_400_000_001L, 253_402_300_799_999_999L, 951_782_400_000_000L};
+        final long[] samples = {0L, 1L, 999_999L, 1_633_046_400_123_456L, -1L, -86_400_000_001L,
+                253_402_300_799_999_999L, 951_782_400_000_000L};
         final StringBuilder sb = new StringBuilder();
         for (final long micros : samples) {
             sb.setLength(0);

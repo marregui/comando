@@ -47,7 +47,8 @@ class ReducerLowerTabTest {
     @Test
     void aRequestSelectsApprovalsWhereItIsSeenAndAnsweringGoesBackToSession() {
         apply(new Intent.FocusPanel(P2));
-        apply(new Intent.ApprovalRequested(new Approval(5L, "work", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L, "toolu_5")));
+        apply(new Intent.ApprovalRequested(new Approval(5L, "work", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L,
+                "toolu_5")));
         assertThat(state.lowerTab()).isEqualTo(LowerTab.APPROVALS);
         assertThat(state.panelTabs()).containsEntry(P1.value(), LowerTab.APPROVALS);
 
@@ -61,7 +62,8 @@ class ReducerLowerTabTest {
     /// A tab chosen on one panel stays there: the next panel selects its own.
     @Test
     void approvalsChosenOnOnePanelDoNotFollowToTheNext() {
-        apply(new Intent.ApprovalRequested(new Approval(6L, "other", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L, "toolu_6")));
+        apply(new Intent.ApprovalRequested(new Approval(6L, "other", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L,
+                "toolu_6")));
         assertThat(state.lowerTab()).isEqualTo(LowerTab.APPROVALS);
         apply(new Intent.FocusPanel(P2));
         assertThat(state.lowerTab()).isEqualTo(LowerTab.SESSION);
@@ -73,14 +75,16 @@ class ReducerLowerTabTest {
     /// work for selects Approvals on p1, in front, and leaves p2 on Session.
     @Test
     void aStoredApprovalsTabGoesWithTheLastRequest() {
-        apply(new Intent.ApprovalRequested(new Approval(8L, "other", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L, "toolu_8")));
+        apply(new Intent.ApprovalRequested(new Approval(8L, "other", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L,
+                "toolu_8")));
         apply(new Intent.FocusPanel(P2));
         apply(new Intent.SelectLowerTab(LowerTab.APPROVALS));
         apply(new Intent.FocusPanel(P1));
         apply(new Intent.ApprovalAnswered(8L, new ApprovalDecision.Deny("no")));
         assertThat(state.panelTabs()).as("p2's Approvals dropped").doesNotContainValue(LowerTab.APPROVALS);
 
-        apply(new Intent.ApprovalRequested(new Approval(9L, "third", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L, "toolu_9")));
+        apply(new Intent.ApprovalRequested(new Approval(9L, "third", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L,
+                "toolu_9")));
         apply(new Intent.FocusPanel(P2));
         assertThat(state.lowerTab()).isEqualTo(LowerTab.SESSION);
     }

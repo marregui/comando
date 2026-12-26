@@ -16,10 +16,6 @@ final class BigIntegerNode extends NumericNode {
         this.value = value;
     }
 
-    BigInteger value() {
-        return value;
-    }
-
     @Override
     public boolean isIntegralNumber() {
         return true;
@@ -110,6 +106,10 @@ final class BigIntegerNode extends NumericNode {
     @Override
     public int hashCode() {
         return value.hashCode();
+    }
+
+    BigInteger value() {
+        return value;
     }
 
     @Override

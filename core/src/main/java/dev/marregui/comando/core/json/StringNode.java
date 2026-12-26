@@ -12,16 +12,6 @@ final class StringNode extends JsonNode {
         this.value = value;
     }
 
-    /** The node for {@code value}, which must not be {@code null}; the empty string's node is shared. */
-    static StringNode valueOf(final String value) {
-        return value.isEmpty() ? EMPTY : new StringNode(value);
-    }
-
-    /** The text. */
-    String value() {
-        return value;
-    }
-
     @Override
     public boolean isString() {
         return true;
@@ -109,6 +99,16 @@ final class StringNode extends JsonNode {
         return value.hashCode();
     }
 
+    /** The node for {@code value}, which must not be {@code null}; the empty string's node is shared. */
+    static StringNode valueOf(final String value) {
+        return value.isEmpty() ? EMPTY : new StringNode(value);
+    }
+
+    /** The text. */
+    String value() {
+        return value;
+    }
+
     @Override
     String asStringOrNull() {
         return value;
@@ -121,39 +121,6 @@ final class StringNode extends JsonNode {
             case "false" -> Boolean.FALSE;
             default -> null;
         };
-    }
-
-    private Integer parseInt() {
-        if (!looksLikeNumber(value)) {
-            return null;
-        }
-        try {
-            return Integer.parseInt(value);
-        } catch (final NumberFormatException _) {
-            return null;
-        }
-    }
-
-    private Long parseLong() {
-        if (!looksLikeNumber(value)) {
-            return null;
-        }
-        try {
-            return Long.parseLong(value);
-        } catch (final NumberFormatException _) {
-            return null;
-        }
-    }
-
-    private Double parseDouble() {
-        if (!looksLikeNumber(value)) {
-            return null;
-        }
-        try {
-            return Double.parseDouble(value);
-        } catch (final NumberFormatException _) {
-            return null;
-        }
     }
 
     /**
@@ -208,5 +175,38 @@ final class StringNode extends JsonNode {
 
     private static boolean isDigit(final char c) {
         return c >= '0' && c <= '9';
+    }
+
+    private Integer parseInt() {
+        if (!looksLikeNumber(value)) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (final NumberFormatException _) {
+            return null;
+        }
+    }
+
+    private Long parseLong() {
+        if (!looksLikeNumber(value)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (final NumberFormatException _) {
+            return null;
+        }
+    }
+
+    private Double parseDouble() {
+        if (!looksLikeNumber(value)) {
+            return null;
+        }
+        try {
+            return Double.parseDouble(value);
+        } catch (final NumberFormatException _) {
+            return null;
+        }
     }
 }

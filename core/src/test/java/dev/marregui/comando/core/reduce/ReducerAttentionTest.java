@@ -35,38 +35,6 @@ class ReducerAttentionTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
-    private SessionState work() {
-        return state.session("work").orElseThrow();
-    }
-
-    private boolean unread() {
-        return work().spec().unread();
-    }
-
-    /** A turn of {@code work} runs, the focus on the panel with no session. */
-    private void turnRunsElsewhere() {
-        apply(new Intent.RunText(P1, "go", Target.CLAUDE));
-        apply(new Intent.SessionStarted("work"));
-        apply(new Intent.FocusPanel(P2));
-    }
-
-    private void turnEnds() {
-        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10_000L, 200_000L, false, ""));
-    }
-
-    private void assertSavedAs(final boolean unread) {
-        assertThat(effects).filteredOn(Effect.SaveSessions.class::isInstance)
-                .singleElement(InstanceOfAssertFactories.type(Effect.SaveSessions.class))
-                .satisfies(e -> assertThat(e.specs()).filteredOn(x -> x.name().equals("work"))
-                        .extracting(SessionSpec::unread).containsExactly(unread));
-    }
-
     /// The turn ends with the focus elsewhere: the session is marked, and the mark goes to `sessions.json`.
     @Test
     void aTurnThatEndsWhileAnotherPanelIsFocusedMarksTheSessionAndSavesIt() {
@@ -240,5 +208,37 @@ class ReducerAttentionTest {
         apply(new Intent.SessionExited("work", 0, ""));
         apply(new Intent.SaveSession("work", SessionSpec.fresh("play", "/tmp")));
         assertThat(state.session("play").orElseThrow().spec().unread()).isTrue();
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    private SessionState work() {
+        return state.session("work").orElseThrow();
+    }
+
+    private boolean unread() {
+        return work().spec().unread();
+    }
+
+    /** A turn of {@code work} runs, the focus on the panel with no session. */
+    private void turnRunsElsewhere() {
+        apply(new Intent.RunText(P1, "go", Target.CLAUDE));
+        apply(new Intent.SessionStarted("work"));
+        apply(new Intent.FocusPanel(P2));
+    }
+
+    private void turnEnds() {
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10_000L, 200_000L, false, ""));
+    }
+
+    private void assertSavedAs(final boolean unread) {
+        assertThat(effects).filteredOn(Effect.SaveSessions.class::isInstance)
+                .singleElement(InstanceOfAssertFactories.type(Effect.SaveSessions.class))
+                .satisfies(e -> assertThat(e.specs()).filteredOn(x -> x.name().equals("work"))
+                        .extracting(SessionSpec::unread).containsExactly(unread));
     }
 }

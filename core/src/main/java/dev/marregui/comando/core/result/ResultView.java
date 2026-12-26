@@ -40,9 +40,10 @@ public interface ResultView {
         return getMicros(row, column);
     }
 
+    /** The stored text of a DECIMAL or TEXT cell, null for SQL NULL; any other cell's display text. */
     String getText(int row, int column);
 
-    /** A plottable value: numbers as they are, timestamps as epoch milliseconds, NaN otherwise. */
+    /** A plottable value: numbers as a double, timestamps as epoch milliseconds, NaN otherwise. */
     default double numeric(final int row, final int column) {
         if (isNull(row, column)) {
             return Double.NaN;
@@ -50,6 +51,7 @@ public interface ResultView {
         return switch (kind(column)) {
             case LONG -> getLong(row, column);
             case DOUBLE -> getDouble(row, column);
+            case DECIMAL -> Double.parseDouble(getText(row, column));
             case BOOLEAN -> getBoolean(row, column) ? 1.0 : 0.0;
             case TIMESTAMP -> getMicros(row, column) / 1000.0;
             case TEXT -> Double.NaN;
@@ -67,12 +69,14 @@ public interface ResultView {
             case DOUBLE -> sink.append(getDouble(row, column));
             case BOOLEAN -> sink.append(getBoolean(row, column));
             case TIMESTAMP -> Formats.appendMicrosUtc(sink, getMicros(row, column));
-            case TEXT -> sink.append(getText(row, column));
+            case DECIMAL, TEXT -> sink.append(getText(row, column));
         }
     }
 
     default boolean isNumeric(final int column) {
-        final ColumnKind k = kind(column);
-        return k == ColumnKind.LONG || k == ColumnKind.DOUBLE || k == ColumnKind.TIMESTAMP;
+        return switch (kind(column)) {
+            case LONG, DOUBLE, DECIMAL, TIMESTAMP -> true;
+            case BOOLEAN, TEXT -> false;
+        };
     }
 }

@@ -1,5 +1,6 @@
 package dev.marregui.comando.core.transcript;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -13,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - Appends grow the log and replacements advance its version.
 /// - Readers see a block or a clear boundary, never an unwritten slot.
 /// - Readers racing a clear complete without an indexing failure.
+/// - A streamed block keeps the text it was published with while its successors grow.
 class TranscriptTest {
 
     /// [Transcript] assigns sequential append indexes, retains the 200-block size after replacement, and increments
@@ -37,7 +39,7 @@ class TranscriptTest {
         final Transcript t = new Transcript();
         final AtomicBoolean stop = new AtomicBoolean();
         final AtomicReference<String> failure = new AtomicReference<>();
-        final Thread reader = Thread.ofPlatform().start(() -> {
+        final Thread reader = Thread.ofPlatform().name("transcript-reader").start(() -> {
             while (!stop.get()) {
                 final int n = t.size();
                 for (int i = 0; i < n; i++) {
@@ -52,8 +54,57 @@ class TranscriptTest {
             t.append(new Block.Note(Block.NoteKind.INFO, "n", ""));
         }
         stop.set(true);
-        reader.join();
+        reader.join(5_000);
+        assertThat(reader.isAlive()).as("the reader still runs").isFalse();
         assertThat(failure.get()).isNull();
+    }
+
+    /// A block a reader holds keeps its text while later deltas arrive, two blocks grown from one block keep their own
+    /// deltas, and a grown block equals one built with the whole text.
+    @Test
+    void aStreamedBlockKeepsItsTextWhileItGrows() {
+        final Block.AssistantText first = new Block.AssistantText("m", 0, "a", true, "");
+        final Block.AssistantText second = first.appended("b");
+        final Block.AssistantText third = second.appended("c");
+        final Block.AssistantText branch = first.appended("x");
+
+        assertThat(List.of(first.text(), second.text(), third.text(), branch.text()))
+                .containsExactly("a", "ab", "abc", "ax");
+        assertThat(third).isEqualTo(new Block.AssistantText("m", 0, "abc", true, ""))
+                .hasSameHashCodeAs(new Block.AssistantText("m", 0, "abc", true, ""));
+
+        final Block.Thinking thought = new Block.Thinking("m", 0, "a", 5L, true, "");
+        assertThat(thought.appended("b", 7L)).isEqualTo(new Block.Thinking("m", 0, "ab", 7L, true, ""));
+        assertThat(thought.text()).isEqualTo("a");
+    }
+
+    /// 50,000 deltas of one character are appended while a reader asks for the text of the block it finds: each text is
+    /// the numbers' prefix it was published with, whole.
+    @Test
+    void aReaderSeesWholePrefixesWhileTheWriterAppends() throws Exception {
+        final Transcript t = new Transcript();
+        t.append(new Block.AssistantText("m", 0, "", true, ""));
+        final AtomicBoolean stop = new AtomicBoolean();
+        final AtomicReference<String> failure = new AtomicReference<>();
+        final Thread reader = Thread.ofPlatform().name("transcript-reader").start(() -> {
+            while (!stop.get() && failure.get() == null) {
+                final String text = ((Block.AssistantText) t.get(0)).text();
+                for (int i = 0; i < text.length(); i++) {
+                    if (text.charAt(i) != (char) ('0' + i % 10)) {
+                        failure.set("wrong character [at=" + i + ", length=" + text.length() + ']');
+                        return;
+                    }
+                }
+            }
+        });
+        for (int i = 0; i < 50_000; i++) {
+            t.replace(0, ((Block.AssistantText) t.get(0)).appended(String.valueOf(i % 10)));
+        }
+        stop.set(true);
+        reader.join(5_000);
+        assertThat(reader.isAlive()).isFalse();
+        assertThat(failure.get()).isNull();
+        assertThat(((Block.AssistantText) t.get(0)).text()).hasSize(50_000);
     }
 
     /// [Transcript#get] returns null for a non-negative index retained from before `clear`, while negative indexes
@@ -78,7 +129,7 @@ class TranscriptTest {
         final Transcript t = new Transcript();
         final AtomicBoolean stop = new AtomicBoolean();
         final AtomicReference<Throwable> failure = new AtomicReference<>();
-        final Thread reader = Thread.ofPlatform().start(() -> {
+        final Thread reader = Thread.ofPlatform().name("transcript-reader").start(() -> {
             try {
                 while (!stop.get()) {
                     final int n = t.size();
@@ -99,7 +150,8 @@ class TranscriptTest {
             t.clear();
         }
         stop.set(true);
-        reader.join();
+        reader.join(5_000);
+        assertThat(reader.isAlive()).as("the reader still runs").isFalse();
         assertThat(failure.get()).isNull();
     }
 }

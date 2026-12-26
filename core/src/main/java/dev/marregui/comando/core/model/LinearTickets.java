@@ -15,23 +15,6 @@ import java.util.regex.Pattern;
  */
 public final class LinearTickets {
 
-    /** A ticket and where Linear shows it. */
-    public record Ticket(String id, String url) {
-    }
-
-    /** The workspace in Linear's addresses and the team keys seen in them; empty until a link is seen. */
-    public record Site(String workspace, Set<String> teams) {
-        public static final Site NONE = new Site("", Set.of());
-
-        public Site {
-            teams = Set.copyOf(new TreeSet<>(teams));
-        }
-
-        public boolean known() {
-            return !workspace.isEmpty() && !teams.isEmpty();
-        }
-    }
-
     /**
      * A word shaped like a ticket id, its team key in group 1 and its number in group 2; not inside a word, a path or
      * an address. Whether it is a ticket is for the caller to say ({@link Site#teams()}).
@@ -39,7 +22,8 @@ public final class LinearTickets {
     public static final Pattern ID =
             Pattern.compile("(?<![A-Za-z0-9/-])([A-Z][A-Z0-9]{1,9})-(\\d{1,6})(?![A-Za-z0-9])");
 
-    private static final Pattern LINK = Pattern.compile("linear\\.app/([a-z0-9][a-z0-9-]*)/issue/([A-Z][A-Z0-9]{1,9})-\\d+");
+    private static final Pattern LINK = Pattern.compile(
+            "linear\\.app/([a-z0-9][a-z0-9-]*)/issue/([A-Z][A-Z0-9]{1,9})-\\d+");
     private static final Pattern BLANK_LINE = Pattern.compile("\\n[ \\t]*\\n");
 
     private LinearTickets() {
@@ -95,5 +79,22 @@ public final class LinearTickets {
     /** The address of ticket {@code id} in {@code site}'s workspace. */
     public static String url(final Site site, final String id) {
         return "https://linear.app/" + site.workspace() + "/issue/" + id;
+    }
+
+    /** A ticket and where Linear shows it. */
+    public record Ticket(String id, String url) {
+    }
+
+    /** The workspace in Linear's addresses and the team keys seen in them; empty until a link is seen. */
+    public record Site(String workspace, Set<String> teams) {
+        public static final Site NONE = new Site("", Set.of());
+
+        public Site {
+            teams = Set.copyOf(new TreeSet<>(teams));
+        }
+
+        public boolean known() {
+            return !workspace.isEmpty() && !teams.isEmpty();
+        }
     }
 }

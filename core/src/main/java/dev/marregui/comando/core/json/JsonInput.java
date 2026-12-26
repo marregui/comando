@@ -51,6 +51,10 @@ abstract sealed class JsonInput implements Closeable {
         }
 
         @Override
+        public void close() {
+        }
+
+        @Override
         int read(final char[] into) {
             final int count = Math.min(into.length, text.length() - at);
             if (count == 0) {
@@ -59,10 +63,6 @@ abstract sealed class JsonInput implements Closeable {
             text.getChars(at, at + count, into, 0);
             at += count;
             return count;
-        }
-
-        @Override
-        public void close() {
         }
     }
 
@@ -76,13 +76,13 @@ abstract sealed class JsonInput implements Closeable {
         }
 
         @Override
-        int read(final char[] into) throws IOException {
-            return reader.read(into, 0, into.length);
+        public void close() throws IOException {
+            reader.close();
         }
 
         @Override
-        public void close() throws IOException {
-            reader.close();
+        int read(final char[] into) throws IOException {
+            return reader.read(into, 0, into.length);
         }
     }
 
@@ -112,6 +112,13 @@ abstract sealed class JsonInput implements Closeable {
             this.stream = stream;
             this.bytes = bytes;
             this.limit = limit;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (stream != null) {
+                stream.close();
+            }
         }
 
         @Override
@@ -175,11 +182,15 @@ abstract sealed class JsonInput implements Closeable {
             return count == 0 ? -1 : count;
         }
 
-        @Override
-        public void close() throws IOException {
-            if (stream != null) {
-                stream.close();
+        /** The length of the sequence a start byte opens, or 0 for a byte that cannot start one. */
+        private static int sequenceLength(final int lead) {
+            if ((lead & 0xE0) == 0xC0) {
+                return 2;
             }
+            if ((lead & 0xF0) == 0xE0) {
+                return 3;
+            }
+            return (lead & 0xF8) == 0xF0 ? 4 : 0;
         }
 
         /**
@@ -225,17 +236,6 @@ abstract sealed class JsonInput implements Closeable {
         private String byteAt(final int index) {
             return "byte=0x" + HexFormat.of().withUpperCase().toHexDigits(bytes[index])
                     + ", offset=" + (consumed + index);
-        }
-
-        /** The length of the sequence a start byte opens, or 0 for a byte that cannot start one. */
-        private static int sequenceLength(final int lead) {
-            if ((lead & 0xE0) == 0xC0) {
-                return 2;
-            }
-            if ((lead & 0xF0) == 0xE0) {
-                return 3;
-            }
-            return (lead & 0xF8) == 0xF0 ? 4 : 0;
         }
     }
 }

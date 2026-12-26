@@ -53,7 +53,7 @@ public final class OwnerOnly {
     public static Path file(final Path file) throws IOException {
         try {
             return Files.createFile(file, BORN_FILE);
-        } catch (final UnsupportedOperationException e) {
+        } catch (final UnsupportedOperationException _) {
             LOG.log(System.Logger.Level.DEBUG, "no POSIX permissions on this file system [file=" + file + ']');
             return Files.createFile(file);
         }
@@ -65,7 +65,7 @@ public final class OwnerOnly {
     public static Path tempFile(final String prefix, final String suffix) throws IOException {
         try {
             return Files.createTempFile(prefix, suffix, BORN_FILE);
-        } catch (final UnsupportedOperationException e) {
+        } catch (final UnsupportedOperationException _) {
             LOG.log(System.Logger.Level.DEBUG, "no POSIX permissions on this file system");
             return Files.createTempFile(prefix, suffix);
         }

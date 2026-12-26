@@ -44,12 +44,6 @@ final class Shared {
         return s.panel(s.focused()).map(PanelState::session).orElse("");
     }
 
-    /**
-     * A panel id no panel holds, open or closed, and the state that took it: the reducer makes ids deterministically.
-     */
-    record Fresh(AppState state, PanelId id) {
-    }
-
     static Fresh freshPanel(AppState s) {
         PanelId fresh = new PanelId("p-" + s.nextId());
         s = s.withIdTaken();
@@ -68,14 +62,16 @@ final class Shared {
      * Records a notice in the history and shows it unless an error stands: an error stays on the status bar until
      * the user dismisses it, a newer error replaces it, or a notice about the same subject replaces it.
      */
-    static AppState notice(final Clock clock, final AppState s, final Notice.Level level, final String text, final String subject) {
+    static AppState notice(final Clock clock, final AppState s, final Notice.Level level, final String text,
+            final String subject) {
         final Notice n = new Notice(level, text, clock.millis(), subject);
         final List<Notice> history = new ArrayList<>(s.notices().size() + 1);
         final int from = Math.max(0, s.notices().size() + 1 - AppState.NOTICE_HISTORY);
         history.addAll(s.notices().subList(from, s.notices().size()));
         history.add(n);
         final Notice standing = s.notice();
-        final boolean replaces = standing.isEmpty() || standing.level() != Notice.Level.ERROR || level == Notice.Level.ERROR
+        final boolean replaces = standing.isEmpty() || standing.level() != Notice.Level.ERROR
+                || level == Notice.Level.ERROR
                 || !subject.isEmpty() && subject.equals(standing.subject());
         return s.withNotices(replaces ? n : standing, history);
     }
@@ -84,5 +80,11 @@ final class Shared {
     static AppState clear(final AppState s, final String subject) {
         final Notice n = s.notice();
         return !n.isEmpty() && !subject.isEmpty() && subject.equals(n.subject()) ? s.withNotice(Notice.NONE) : s;
+    }
+
+    /**
+     * A panel id no panel holds, open or closed, and the state that took it: the reducer makes ids deterministically.
+     */
+    record Fresh(AppState state, PanelId id) {
     }
 }

@@ -10,6 +10,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * A JSON object: properties in the order they were first put, a property put again keeping its place. A {@code null}
  * value given to any method is stored as JSON null; a {@code null} name is refused with a
@@ -194,6 +196,7 @@ public final class ObjectNode extends JsonNode {
     }
 
     /** Puts every entry of {@code properties}, in its order, JSON null for a {@code null} value; returns this. */
+    @TestOnly
     public ObjectNode setAll(final Map<String, ? extends JsonNode> properties) {
         for (final Map.Entry<String, ? extends JsonNode> entry : properties.entrySet()) {
             set(entry.getKey(), entry.getValue());
@@ -202,6 +205,7 @@ public final class ObjectNode extends JsonNode {
     }
 
     /** Puts every property of {@code other}, in its order, sharing its values; returns this object. */
+    @TestOnly
     public ObjectNode setAll(final ObjectNode other) {
         children.putAll(other.children);
         return this;

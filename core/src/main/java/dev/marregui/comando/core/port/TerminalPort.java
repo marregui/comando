@@ -54,8 +54,8 @@ public interface TerminalPort {
      * @param next the number of the line the cursor is on: the {@code since} that reads from where a page would end
      * @param alternate a full-screen program (vim, less) holds the screen
      */
-    record Terminal(PanelId panel, String title, boolean started, boolean running, long pid, String job, Path directory, long next,
-            boolean alternate) {
+    record Terminal(PanelId panel, String title, boolean started, boolean running, long pid, String job, Path directory,
+            long next, boolean alternate) {
     }
 
     /**
@@ -66,8 +66,10 @@ public interface TerminalPort {
      * @param oldest the number of the oldest line still held
      * @param skipped how many lines asked for were trimmed or cleared before the read
      * @param more lines after the page that {@code maxChars} left out
-     * @param alternate a full-screen program holds the screen: the page is the screen alone and {@code next} does not move
+     * @param alternate a full-screen program holds the screen: the page is the screen alone and {@code next} does not
+     *                  move
      */
-    record Page(String text, long first, long next, long oldest, long skipped, boolean more, String job, boolean alternate) {
+    record Page(String text, long first, long next, long oldest, long skipped, boolean more, String job,
+            boolean alternate) {
     }
 }

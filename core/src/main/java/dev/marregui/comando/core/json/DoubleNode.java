@@ -9,10 +9,6 @@ final class DoubleNode extends FloatingNode {
         this.value = value;
     }
 
-    double value() {
-        return value;
-    }
-
     @Override
     public double asDouble() {
         return value;
@@ -41,6 +37,10 @@ final class DoubleNode extends FloatingNode {
     @Override
     public int hashCode() {
         return Double.hashCode(value);
+    }
+
+    double value() {
+        return value;
     }
 
     @Override

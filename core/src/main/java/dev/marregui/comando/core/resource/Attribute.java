@@ -17,12 +17,6 @@ import java.util.Objects;
 public record Attribute(String key, String label, Kind kind, List<String> choices, boolean required, String hint,
                         boolean editable, boolean advanced, String about, String whenEmpty) {
 
-    /**
-     * {@code CONVERSATION}: a session's conversation, picked from those Claude Code stored, with how the next start
-     * reaches it; the form edits it as {@code claudeSessionId} and {@code startMode}.
-     */
-    public enum Kind { TEXT, SECRET, INTEGER, DECIMAL, BOOLEAN, CHOICE, DIRECTORY, DIRECTORIES, CONVERSATION }
-
     public Attribute {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(label, "label");
@@ -33,21 +27,25 @@ public record Attribute(String key, String label, Kind kind, List<String> choice
         whenEmpty = whenEmpty == null ? "" : whenEmpty;
     }
 
-    public Attribute(final String key, final String label, final Kind kind, final List<String> choices, final boolean required, final String hint) {
+    public Attribute(final String key, final String label, final Kind kind, final List<String> choices,
+            final boolean required, final String hint) {
         this(key, label, kind, choices, required, hint, kind != Kind.CHOICE, false, "", "");
     }
 
-    public static Attribute of(final String key, final String label, final Kind kind, final boolean required, final String hint) {
+    public static Attribute of(final String key, final String label, final Kind kind, final boolean required,
+            final String hint) {
         return new Attribute(key, label, kind, List.of(), required, hint);
     }
 
     /** A choice the user picks from the list only. */
-    public static Attribute choice(final String key, final String label, final List<String> choices, final String hint) {
+    public static Attribute choice(final String key, final String label, final List<String> choices,
+            final String hint) {
         return new Attribute(key, label, Kind.CHOICE, choices, false, hint, false, false, "", "");
     }
 
     /** A choice whose list holds suggestions: the user may also type another value. */
-    public static Attribute openChoice(final String key, final String label, final List<String> choices, final String hint) {
+    public static Attribute openChoice(final String key, final String label, final List<String> choices,
+            final String hint) {
         return new Attribute(key, label, Kind.CHOICE, choices, false, hint, true, false, "", "");
     }
 
@@ -65,4 +63,10 @@ public record Attribute(String key, String label, Kind kind, List<String> choice
     public Attribute whenEmpty(final String text) {
         return new Attribute(key, label, kind, choices, required, hint, editable, advanced, about, text);
     }
+
+    /**
+     * {@code CONVERSATION}: a session's conversation, picked from those Claude Code stored, with how the next start
+     * reaches it; the form edits it as {@code claudeSessionId} and {@code startMode}.
+     */
+    public enum Kind { TEXT, SECRET, INTEGER, DECIMAL, BOOLEAN, CHOICE, DIRECTORY, DIRECTORIES, CONVERSATION }
 }

@@ -9,10 +9,6 @@ final class FloatNode extends FloatingNode {
         this.value = value;
     }
 
-    float value() {
-        return value;
-    }
-
     @Override
     public double asDouble() {
         return value;
@@ -41,6 +37,10 @@ final class FloatNode extends FloatingNode {
     @Override
     public int hashCode() {
         return Float.floatToIntBits(value);
+    }
+
+    float value() {
+        return value;
     }
 
     @Override

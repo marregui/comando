@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.testkit.RecordingPorts;
+import dev.marregui.comando.testkit.RecordingPorts.Call;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,14 +35,18 @@ class EnginePortTest {
         final RecordingPorts claude = new RecordingPorts();
         final RecordingPorts codex = new RecordingPorts();
         final EnginePort port = new EnginePort(claude, codex);
-        port.start(spec("c", "opus"));
-        port.start(spec("x", "sol"));
+        final SessionSpec onClaude = spec("c", "opus");
+        final SessionSpec onCodex = spec("x", "sol");
+        port.start(onClaude);
+        port.start(onCodex);
         port.send("c", "hi", "user", "");
         port.send("x", "hey", "user", "");
         port.stop("x");
         port.stop("never-started");
-        assertThat(claude.calls()).containsExactly("claude.start c", "claude.send c hi", "claude.stop never-started");
-        assertThat(codex.calls()).containsExactly("claude.start x", "claude.send x hey", "claude.stop x");
+        assertThat(claude.calls()).containsExactly(Call.of("claude.start", onClaude),
+                Call.of("claude.send", "c", "hi", "user", "", false), Call.of("claude.stop", "never-started"));
+        assertThat(codex.calls()).containsExactly(Call.of("claude.start", onCodex),
+                Call.of("claude.send", "x", "hey", "user", "", false), Call.of("claude.stop", "x"));
     }
 
     /// After `forget`, a session's name is unknown again and goes to Claude.

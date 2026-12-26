@@ -55,38 +55,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   creator.
 class ReducerTest {
 
+    private static final PanelId P3 = new PanelId("p3");
     private final FakeClock clock = new FakeClock();
     private Reducer reducer = new Reducer(clock);
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
-
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
-    /// `spec` reaching conversation `id` by `mode`, as the settings' picker sends it.
-    private static SessionSpec onConversation(final SessionSpec spec, final String id, final StartMode mode) {
-        return new SessionSpec(spec.name(), spec.workDir(), spec.model(), spec.effort(), spec.budgetUsd(), id, mode,
-                spec.checkpoint(), spec.carried());
-    }
-
-    /// `intent` changes no session, and its notice and the answer an agent gets both hold `reason`.
-    private void assertRefused(final Intent intent, final String reason) {
-        final AppState before = state;
-        assertThat(Reducer.refusal(state, intent)).hasValueSatisfying(r -> assertThat(r).contains(reason));
-        apply(intent);
-        assertThat(state.sessions()).isEqualTo(before.sessions());
-        assertThat(effects).as("told to the user, nothing sent or saved")
-                .allMatch(Effect.DesktopNotify.class::isInstance);
-        assertThat(state.notice().level()).isEqualTo(Notice.Level.ERROR);
-        assertThat(state.notice().text()).contains(reason);
-    }
-
-    private SqlRun run(final PanelId panel) {
-        return state.runOf(panel).orElseThrow();
-    }
 
     // ---- SQL runs
 
@@ -96,7 +69,8 @@ class ReducerTest {
     void sqlOnClosedConnectionOpensItThenExecutesWithAFreshId() {
         apply(new Intent.RunText(P1, "SELECT 1", Target.AUTO));
 
-        assertThat(effects).containsExactly(new Effect.OpenDb(States.LOCAL), new Effect.ExecuteSql(1L, States.LOCAL, "SELECT 1"));
+        assertThat(effects).containsExactly(new Effect.OpenDb(States.LOCAL), new Effect.ExecuteSql(1L, States.LOCAL,
+                "SELECT 1"));
         assertThat(run(P1).status()).isEqualTo(RunStatus.QUEUED);
         assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.OPENING);
         assertThat(state.lowerTab()).isEqualTo(LowerTab.RESULTS);
@@ -134,7 +108,8 @@ class ReducerTest {
         state = state.withFolders(List.of(kb, notes));
         final AppState before = state;
         apply(new Intent.BrowseFolders(List.of("Notes", "gone", "KB")));
-        assertThat(effects).as("configured order; an unknown name is dropped").containsExactly(new Effect.ReadFolders(List.of(kb, notes)));
+        assertThat(effects).as("configured order; an unknown name is dropped")
+                .containsExactly(new Effect.ReadFolders(List.of(kb, notes)));
         apply(new Intent.WatchFolders(List.of("Notes")));
         assertThat(effects).containsExactly(new Effect.WatchFolders(List.of(notes)));
         apply(new Intent.WatchFolders(List.of("Notes"), Map.of("Notes", List.of("/n/tools"))));
@@ -162,7 +137,8 @@ class ReducerTest {
         final FolderRoot memory = new FolderRoot("Memory", "/b/MEMORY", "", List.of(), "memory", false, "", "Brain");
         final FolderRoot kb = new FolderRoot("KB", "/b/KB", "", List.of(), "knowledge", false, "", "Brain");
         state = state.withFolders(List.of(memory, kb));
-        final FolderRoot brain = new FolderRoot("BRAIN", "/b", "", List.of("MEMORY", "KB"), "folder", false, "", "Brain");
+        final FolderRoot brain = new FolderRoot("BRAIN", "/b", "", List.of("MEMORY", "KB"), "folder", false, "",
+                "Brain");
         final AppState before = state;
         apply(new Intent.WatchFolders(List.of("BRAIN", "Memory")));
         assertThat(effects).containsExactly(new Effect.WatchFolders(List.of(memory, brain)));
@@ -181,7 +157,8 @@ class ReducerTest {
         apply(new Intent.AddFolder(kb));
         apply(new Intent.AddFolder(notes));
         assertThat(state.folders()).containsExactly(kb, notes);
-        assertThat(effects).containsExactly(new Effect.SaveFolders(List.of(kb, notes)), new Effect.WatchRepos(List.of(kb, notes), false));
+        assertThat(effects).containsExactly(new Effect.SaveFolders(List.of(kb, notes)),
+                new Effect.WatchRepos(List.of(kb, notes), false));
 
         apply(new Intent.AddFolder(notes.withName("KB")));
         assertThat(state.folders()).containsExactly(kb, notes);
@@ -198,15 +175,18 @@ class ReducerTest {
         final FolderRoot kb = new FolderRoot("KB", "/kb", "ALPHA.md", List.of());
         state = state.withFolders(List.of(pad, kb));
         apply(new Intent.DeleteFiles("Scratchpad", List.of("/s/2026-10-18/a.md", "/s/2026-10-17")));
-        assertThat(effects).containsExactly(new Effect.DeleteFiles(pad, List.of("/s/2026-10-18/a.md", "/s/2026-10-17")));
+        assertThat(effects).containsExactly(new Effect.DeleteFiles(pad,
+                List.of("/s/2026-10-18/a.md", "/s/2026-10-17")));
 
         apply(new Intent.DeleteFiles("KB", List.of("/kb/x.md")));
-        assertThat(effects).as("a folder not marked deletable keeps its files").doesNotHaveAnyElementsOfTypes(Effect.DeleteFiles.class);
+        assertThat(effects).as("a folder not marked deletable keeps its files")
+                .doesNotHaveAnyElementsOfTypes(Effect.DeleteFiles.class);
         assertThat(state.notice().level()).isEqualTo(Notice.Level.ERROR);
         assertThat(state.notice().text()).startsWith("Folder KB keeps its files");
 
         apply(new Intent.DeleteFiles("Scratchpad", List.of("/s/a.md", "/s")));
-        assertThat(effects).as("the folder itself: nothing moves").doesNotHaveAnyElementsOfTypes(Effect.DeleteFiles.class);
+        assertThat(effects).as("the folder itself: nothing moves")
+                .doesNotHaveAnyElementsOfTypes(Effect.DeleteFiles.class);
         assertThat(state.notice().text()).isEqualTo("Folder Scratchpad itself stays; nothing was moved to the Trash");
 
         apply(new Intent.DeleteFiles("Scratchpad", List.of("/s/../kb/x.md")));
@@ -325,7 +305,8 @@ class ReducerTest {
     void promptOnClosedSessionStartsItThenSends() {
         apply(new Intent.RunText(P1, "why is it slow", Target.AUTO));
 
-        assertThat(effects).containsExactly(new Effect.StartClaude(States.WORK), new Effect.SendToClaude("work", "why is it slow", "one"));
+        assertThat(effects).containsExactly(new Effect.StartClaude(States.WORK),
+                new Effect.SendToClaude("work", "why is it slow", "one"));
         assertThat(state.session("work").orElseThrow()).satisfies(s -> {
             assertThat(s.status()).isEqualTo(Status.OPENING);
             assertThat(s.pendingTurns()).isEqualTo(1);
@@ -405,14 +386,16 @@ class ReducerTest {
         assertThat(waiting.isBusy()).isFalse();
         assertThat(waiting.isWaiting()).isTrue();
         assertThat(waiting.waitingFor()).isEqualTo("review agent");
-        assertThat(effects).as("handing work to the background finishes nothing").noneMatch(Effect.DesktopNotify.class::isInstance);
+        assertThat(effects).as("handing work to the background finishes nothing")
+                .noneMatch(Effect.DesktopNotify.class::isInstance);
 
         // the agent ends; Claude Code starts a turn of its own to read its report
         clock.advance(60_000);
         apply(new Intent.SessionTasksChanged("work", List.of()));
         final SessionState returned = state.session("work").orElseThrow();
         assertThat(returned.isWaiting()).isFalse();
-        assertThat(returned.isReturning(clock.millis() + 1_000, 15_000)).as("returned, the reading turn not started yet").isTrue();
+        assertThat(returned.isReturning(clock.millis() + 1_000, 15_000))
+                .as("returned, the reading turn not started yet").isTrue();
         apply(new Intent.SessionTurnRunning("work"));
         final SessionState reading = state.session("work").orElseThrow();
         assertThat(reading.isBusy()).as("a turn comando did not send runs too").isTrue();
@@ -463,7 +446,8 @@ class ReducerTest {
         clock.advance(5_000);
         apply(new Intent.SessionTasksChanged("work", List.of(build, new BackgroundTask("b2", "local_bash", "", 0L))));
         final SessionState two = state.session("work").orElseThrow();
-        assertThat(two.tasks()).extracting(BackgroundTask::startedMillis).as("a task keeps the time it was first heard of")
+        assertThat(two.tasks()).extracting(BackgroundTask::startedMillis)
+                .as("a task keeps the time it was first heard of")
                 .containsExactly(first, first + 5_000);
         assertThat(two.waitingFor()).isEqualTo("2 background tasks");
 
@@ -478,7 +462,8 @@ class ReducerTest {
     @Test
     void whatATurnRunsAtShowsUntilItEndsAndItsFirstMessageGivesTheSessionsOwn() {
         apply(new Intent.StartSession("work"));
-        apply(new Intent.SessionInit("work", new SessionInfo("abc", "claude-opus-5-5", "/tmp", "2.1.310", "default", List.of(), "medium")));
+        apply(new Intent.SessionInit("work", new SessionInfo("abc", "claude-opus-5-5", "/tmp", "2.1.310", "default",
+                List.of(), "medium")));
         final long activity = state.session("work").orElseThrow().lastActivityMillis();
         clock.advance(5_000);
 
@@ -491,7 +476,8 @@ class ReducerTest {
 
         apply(new Intent.SessionRanAt("work", "claude-sonnet-5-5", "high", false));
         final SessionInfo raised = state.session("work").orElseThrow().info();
-        assertThat(List.of(raised.reportedEffort(), raised.turnEffort())).as("raised for the turn only").containsExactly("low", "high");
+        assertThat(List.of(raised.reportedEffort(), raised.turnEffort())).as("raised for the turn only")
+                .containsExactly("low", "high");
 
         apply(new Intent.SessionTurnEnded("work", 0, 0.12, 40_000L, 200_000L, false, ""));
         final SessionInfo ended = state.session("work").orElseThrow().info();
@@ -504,7 +490,8 @@ class ReducerTest {
     @Test
     void initRecordsTheConversationIdSoTheNextStartResumes() {
         apply(new Intent.StartSession("work"));
-        apply(new Intent.SessionInit("work", new SessionInfo("abc-123", "claude-haiku-5-5", "/tmp", "2.1.296", "default",
+        apply(new Intent.SessionInit("work", new SessionInfo("abc-123", "claude-haiku-5-5", "/tmp", "2.1.296",
+                "default",
                 List.of("interrupt_receipt_v1"))));
 
         final SessionSpec spec = state.session("work").orElseThrow().spec();
@@ -565,7 +552,8 @@ class ReducerTest {
         assertThat(state.session("old").orElseThrow().spec().startMode()).isEqualTo(StartMode.FORK);
 
         apply(new Intent.StartSession("old"));
-        apply(new Intent.SessionInit("old", new SessionInfo("fork-2", "claude-haiku-5-5", "/tmp", "2.1.296", "default", List.of())));
+        apply(new Intent.SessionInit("old", new SessionInfo("fork-2", "claude-haiku-5-5", "/tmp", "2.1.296", "default",
+                List.of())));
 
         final SessionSpec spec = state.session("old").orElseThrow().spec();
         assertThat(spec.claudeSessionId()).isEqualTo("fork-2");
@@ -638,12 +626,14 @@ class ReducerTest {
     void aTurnThatEndsWhileBackgroundWorkRunsKeepsEveryCard() {
         apply(new Intent.RunText(P1, "review the change in the background", Target.CLAUDE));
         apply(new Intent.SessionStarted("work"));
-        apply(new Intent.SessionTasksChanged("work", List.of(new BackgroundTask("a1", "local_agent", "review agent", 0L))));
+        apply(new Intent.SessionTasksChanged("work",
+                List.of(new BackgroundTask("a1", "local_agent", "review agent", 0L))));
         // the background agent asks to write while the turn that started it ends
         final Approval write = new Approval(9L, "work", ApprovalKind.SQL_WRITE, "db_run_sql", "{}", "DELETE", 1L);
         apply(new Intent.ApprovalRequested(write));
         apply(new Intent.SessionTurnEnded("work", 0, 0.40, 30_000L, 200_000L, false, ""));
-        assertThat(state.approvals()).as("the work that may have asked still runs: no card is missed").containsExactly(write);
+        assertThat(state.approvals()).as("the work that may have asked still runs: no card is missed")
+                .containsExactly(write);
         assertThat(effects).noneMatch(Effect.ResolveApproval.class::isInstance);
     }
 
@@ -654,7 +644,8 @@ class ReducerTest {
         apply(new Intent.StartSession("work"));
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.RunText(P1, "log in to GitHub", Target.CLAUDE));
-        final Approval typing = new Approval(11L, "work", ApprovalKind.TERMINAL, "terminal_send", "{\"text\":\"gh auth refresh\"}", "one", 1L);
+        final Approval typing = new Approval(11L, "work", ApprovalKind.TERMINAL, "terminal_send",
+                "{\"text\":\"gh auth refresh\"}", "one", 1L);
         apply(new Intent.ApprovalRequested(typing));
         apply(new Intent.SessionTurnEnded("work", 0, 0.10, 10_000L, 200_000L, true, "interrupted"));
         assertThat(state.approvals()).isEmpty();
@@ -719,7 +710,8 @@ class ReducerTest {
         assertThat(spec.startMode()).isEqualTo(StartMode.NEW);
         assertThat(state.session("work").orElseThrow().status()).isEqualTo(Status.OPENING);
         assertThat(effects).containsExactly(new Effect.SaveSessions(List.of(spec)), new Effect.StartClaude(spec));
-        assertThat(state.notice().text()).isEqualTo("Session work: new conversation; the previous one (conv-1) can be imported again");
+        assertThat(state.notice().text()).isEqualTo("Session work: new conversation; the previous one (conv-1) can be "
+                + "imported again");
 
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.SessionInit("work", new SessionInfo("conv-2", "opus", "/w", "2.1", "", List.of())));
@@ -734,11 +726,13 @@ class ReducerTest {
         apply(new Intent.StartSession("work"));
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.Checkpoint("work"));
-        assertThat(effects).contains(new Effect.SendToClaude("work", "/reflect", state.panel(P1).orElseThrow().title()));
+        assertThat(effects).contains(new Effect.SendToClaude("work", "/reflect", state.panel(P1).orElseThrow()
+                .title()));
         assertThat(state.session("work").orElseThrow().pendingTurns()).isEqualTo(1);
 
         // an imported session never opened has no panel
-        state = state.withSessions(List.of(state.session("work").orElseThrow(), SessionState.closed(SessionSpec.imported("old", "/tmp", "abc"))));
+        state = state.withSessions(List.of(state.session("work").orElseThrow(),
+                SessionState.closed(SessionSpec.imported("old", "/tmp", "abc"))));
         apply(new Intent.Checkpoint("old"));
         assertThat(effects).as("no panel: nowhere to run it").doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
         assertThat(state.notice().text()).isEqualTo("Session old has no panel; open it to send /reflect");
@@ -746,10 +740,12 @@ class ReducerTest {
         apply(new Intent.ClosePanel(P1));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 1_000L, 200_000L, false, ""));
         apply(new Intent.Checkpoint("work"));
-        assertThat(effects).as("its own panel closed: it runs from there").contains(new Effect.SendToClaude("work", "/reflect", "one"));
+        assertThat(effects).as("its own panel closed: it runs from there")
+                .contains(new Effect.SendToClaude("work", "/reflect", "one"));
         apply(new Intent.ReopenPanel(P1));
         apply(new Intent.SaveSession("work", state.session("work").orElseThrow().spec().restarted()));
-        final SessionSpec silent = new SessionSpec("work", state.session("work").orElseThrow().spec().workDir(), "", "", 0.0, "",
+        final SessionSpec silent = new SessionSpec("work", state.session("work").orElseThrow().spec().workDir(), "", "",
+                0.0, "",
                 StartMode.NEW, "", "");
         apply(new Intent.SaveSession("work", silent));
         apply(new Intent.Checkpoint("work"));
@@ -774,14 +770,16 @@ class ReducerTest {
         apply(new Intent.RunText(P1, "queued", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 1, 0.1, 400_000L, 1_000_000L, false, ""));
         assertThat(state.session("work").orElseThrow().reflection().due()).as("40 %").isTrue();
-        assertThat(effects).as("a prompt queued: the automatic checkpoint waits").doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
+        assertThat(effects).as("a prompt queued: the automatic checkpoint waits")
+                .doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
 
         // typed in the panel, it counts as the button would
         apply(new Intent.RunText(P1, "/reflect", Target.AUTO));
         assertThat(state.session("work").orElseThrow().reflection().due()).isFalse();
         apply(new Intent.SessionTurnEnded("work", 1, 0.1, 410_000L, 1_000_000L, false, ""));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 420_000L, 1_000_000L, false, ""));
-        assertThat(state.session("work").orElseThrow().reflection().due()).as("already past it at the checkpoint").isFalse();
+        assertThat(state.session("work").orElseThrow().reflection().due()).as("already past it at the checkpoint")
+                .isFalse();
 
         apply(new Intent.RunText(P1, "/compact", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 30_000L, 1_000_000L, false, ""));
@@ -796,11 +794,12 @@ class ReducerTest {
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 20_000L, 1_000_000L, false, ""));
         apply(new Intent.RunText(P1, "huge", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 900_000L, 1_000_000L, false, ""));
-        assertThat(state.session("work").orElseThrow().reflection().due()).as("a test's reducer, no threshold: never due").isFalse();
+        assertThat(state.session("work").orElseThrow().reflection().due())
+                .as("a test's reducer, no threshold: never due").isFalse();
     }
 
-    /// The window's threshold is at least 10 % and at most the whole window (Miguel's decision D3: no off): a setting of
-    /// 0 or 5 makes a session due at 10 % of its window and not at 9 %, one of 150 at the full window.
+    /// The window's threshold is at least 10 % and at most the whole window (Miguel's decision D3: no off): a setting
+    /// of 0 or 5 makes a session due at 10 % of its window and not at 9 %, one of 150 at the full window.
     @Test
     void theWindowsThresholdIsAtLeastTenPercentAndAtMostTheWholeWindow() {
         final AtomicInteger setting = new AtomicInteger(0);
@@ -848,10 +847,12 @@ class ReducerTest {
         apply(new Intent.StartSession("work"));
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.SessionCommand("work", "/compact"));
-        assertThat(effects).contains(new Effect.SendToClaude("work", "/compact", state.panel(P1).orElseThrow().title()));
+        assertThat(effects).contains(new Effect.SendToClaude("work", "/compact", state.panel(P1).orElseThrow()
+                .title()));
         assertThat(state.session("work").orElseThrow().pendingTurns()).isEqualTo(1);
 
-        state = state.withSessions(List.of(state.session("work").orElseThrow(), SessionState.closed(SessionSpec.imported("old", "/tmp", "abc"))));
+        state = state.withSessions(List.of(state.session("work").orElseThrow(),
+                SessionState.closed(SessionSpec.imported("old", "/tmp", "abc"))));
         apply(new Intent.SessionCommand("old", "/compact"));
         assertThat(effects).doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
         assertThat(state.notice().text()).isEqualTo("Session old has no panel; open it to send /compact");
@@ -880,7 +881,8 @@ class ReducerTest {
         assertThat(x.contextTokens()).as("the old conversation's context is gone with it").isZero();
         assertThat(x.contextWindow()).as("the model's window is the same").isEqualTo(1_000_000L);
         assertThat(effects).singleElement().isInstanceOf(Effect.SaveSessions.class);
-        assertThat(state.notice().text()).isEqualTo("Session work: new conversation; the previous one (conv-1) can be imported again");
+        assertThat(state.notice().text()).isEqualTo("Session work: new conversation; the previous one (conv-1) can be "
+                + "imported again");
     }
 
     /// The checkpoint button compacts the conversation once its turn has finished: `/compact` goes out as a prompt from
@@ -907,10 +909,12 @@ class ReducerTest {
 
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 40_000L, 1_000_000L, false, "", ""));
         assertThat(effects).containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
-        assertThat(state.session("work").orElseThrow().spec().claudeSessionId()).as("the same conversation").isEqualTo("conv-1");
+        assertThat(state.session("work").orElseThrow().spec().claudeSessionId()).as("the same conversation")
+                .isEqualTo("conv-1");
 
         apply(new Intent.RunText(P1, "go on", Target.CLAUDE));
-        assertThat(effects).as("the next prompt goes plain").containsExactly(new Effect.SendToClaude("work", "go on", title));
+        assertThat(effects).as("the next prompt goes plain")
+                .containsExactly(new Effect.SendToClaude("work", "go on", title));
     }
 
     /// The conversation is kept when the user prompts after the checkpoint, when its turn fails or is interrupted, when
@@ -923,7 +927,8 @@ class ReducerTest {
         apply(new Intent.Checkpoint("work"));
         // the window offers no prompt while the checkpoint runs (record 130); one another session sends queues
         apply(new Intent.PromptSession("work", "wait, one more thing", "lead"));
-        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("a prompt after it: the user goes on").isFalse();
+        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("a prompt after it: the user goes on")
+                .isFalse();
         apply(new Intent.SessionTurnEnded("work", 1, 0.1, 9_000L, 1_000_000L, false, "", "summary"));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 9_000L, 1_000_000L, false, "", "done"));
         assertNoCompaction();
@@ -941,16 +946,19 @@ class ReducerTest {
         apply(new Intent.Checkpoint("work"));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 9_000L, 1_000_000L, false, "", " "));
         assertNoCompaction();
-        assertThat(state.notice().text()).isEqualTo("work: the checkpoint ended without a summary; the conversation is kept");
+        assertThat(state.notice().text()).isEqualTo("work: the checkpoint ended without a summary; the conversation is "
+                + "kept");
 
         apply(new Intent.RunText(P1, "/reflect", Target.CLAUDE));
-        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("typed, it is a prompt like any other").isFalse();
+        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("typed, it is a prompt like any other")
+                .isFalse();
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 9_000L, 1_000_000L, false, "", "summary"));
         assertNoCompaction();
 
         apply(new Intent.Checkpoint("work"));
         apply(new Intent.SessionExited("work", 1, "killed"));
-        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("its turn ended with the process").isFalse();
+        assertThat(state.session("work").orElseThrow().checkpointCompacts()).as("its turn ended with the process")
+                .isFalse();
         assertNoCompaction();
     }
 
@@ -964,7 +972,8 @@ class ReducerTest {
         apply(new Intent.SessionTurnEnded("work", 1, 0.1, 9_000L, 1_000_000L, false, "", "gone"));
         assertNoCompaction();
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 9_000L, 1_000_000L, false, "", "the summary"));
-        assertThat(effects).contains(new Effect.SendToClaude("work", SessionSpec.COMPACT_COMMAND, state.panel(P1).orElseThrow().title()));
+        assertThat(effects).contains(new Effect.SendToClaude("work", SessionSpec.COMPACT_COMMAND, state.panel(P1)
+                .orElseThrow().title()));
     }
 
     /// A summary an earlier checkpoint carried (record 86) outlives the session form, which has no such field; a
@@ -975,9 +984,11 @@ class ReducerTest {
         final String title = state.panel(P1).orElseThrow().title();
         apply(new Intent.StartSession("work"));
         apply(new Intent.SessionStarted("work"));
-        state = state.withSession(state.session("work").orElseThrow().withSpec(state.session("work").orElseThrow().spec().withCarried("the summary")));
+        state = state.withSession(state.session("work").orElseThrow().withSpec(state.session("work").orElseThrow()
+                .spec().withCarried("the summary")));
 
-        final SessionSpec edited = SessionKind.INSTANCE.fromAttributes(SessionKind.INSTANCE.toAttributes(state.session("work").orElseThrow().spec()
+        final SessionSpec edited = SessionKind.INSTANCE.fromAttributes(
+                SessionKind.INSTANCE.toAttributes(state.session("work").orElseThrow().spec()
                 .withModel("opus")));
         assertThat(edited.carried()).as("the form has no such field").isEmpty();
         apply(new Intent.SaveSession("work", edited));
@@ -993,7 +1004,8 @@ class ReducerTest {
         apply(new Intent.RunText(P1, "go on", Target.CLAUDE));
         final SessionSpec spec = state.session("work").orElseThrow().spec();
         assertThat(spec.carried()).isEmpty();
-        assertThat(effects).containsExactly(new Effect.SendToClaude("work", "go on", title, Reducer.preface("the summary")),
+        assertThat(effects).containsExactly(new Effect.SendToClaude("work", "go on", title,
+                Reducer.preface("the summary")),
                 new Effect.SaveSessions(List.of(spec)));
     }
 
@@ -1015,10 +1027,12 @@ class ReducerTest {
         assertThat(effects).as("at the threshold: the checkpoint, and no notice of the turn yet")
                 .containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
         final SessionState x = state.session("work").orElseThrow();
-        assertThat(List.of(x.pendingTurns(), x.checkpointCompacts(), x.checkpointArmed())).containsExactly(1, true, false);
+        assertThat(List.of(x.pendingTurns(), x.checkpointCompacts(), x.checkpointArmed()))
+                .containsExactly(1, true, false);
 
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 420_000L, 1_000_000L, false, "", "## Reflected"));
-        assertThat(effects).as("then /compact").containsExactly(new Effect.SendToClaude("work", SessionSpec.COMPACT_COMMAND, title));
+        assertThat(effects).as("then /compact").containsExactly(new Effect.SendToClaude("work",
+                SessionSpec.COMPACT_COMMAND, title));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 420_000L, 1_000_000L, false, "", ""));
         assertThat(effects).as("the compaction's turn: the session carries on")
                 .containsExactly(new Effect.SendToClaude("work", Reducer.CONTINUE_PROMPT, title));
@@ -1027,21 +1041,24 @@ class ReducerTest {
                 .containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
         apply(new Intent.RunText(P1, "on", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 450_000L, 1_000_000L, false, "", "still above"));
-        assertThat(effects).as("the same crossing: once").containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
+        assertThat(effects).as("the same crossing: once")
+                .containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
 
         apply(new Intent.RunText(P1, "after the compaction", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 50_000L, 1_000_000L, false, "", "below again"));
         assertThat(state.session("work").orElseThrow().checkpointArmed()).as("re-armed below the threshold").isTrue();
         apply(new Intent.RunText(P1, "a long task", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 401_000L, 1_000_000L, false, "", "crossed again"));
-        assertThat(effects).as("the next crossing").containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
+        assertThat(effects).as("the next crossing").containsExactly(new Effect.SendToClaude("work", "/reflect --auto",
+                title));
 
         reducer = new Reducer(clock);
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 401_000L, 1_000_000L, false, "", "reflected"));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 30_000L, 1_000_000L, false, "", ""));
         apply(new Intent.RunText(P1, "off", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 900_000L, 1_000_000L, false, "", "no threshold"));
-        assertThat(effects).as("a test's reducer, no threshold: never").containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
+        assertThat(effects).as("a test's reducer, no threshold: never")
+                .containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
     }
 
     /// A compacted context estimate updates the meter even above the threshold, without starting a checkpoint.
@@ -1298,11 +1315,6 @@ class ReducerTest {
         assertThat(List.of(x.checkpointArmed(), x.carriedOn())).containsExactly(false, true);
     }
 
-    /// How many prompts reading `text` the last intent sent.
-    private int sent(final String text) {
-        return (int) effects.stream().filter(e -> e instanceof Effect.SendToClaude x && x.text().equals(text)).count();
-    }
-
     /// At the threshold nothing runs for a session with no checkpoint command, for a turn that failed or was
     /// interrupted, or while background work is out; while a prompt is queued the queued prompt runs first and the
     /// check repeats at its end.
@@ -1316,7 +1328,8 @@ class ReducerTest {
         apply(new Intent.RunText(P1, "go", Target.CLAUDE));
         apply(new Intent.RunText(P1, "queued", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 1, 0.1, 500_000L, 1_000_000L, false, "", "first"));
-        assertThat(effects).as("a prompt queued: it runs first").doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
+        assertThat(effects).as("a prompt queued: it runs first")
+                .doesNotHaveAnyElementsOfTypes(Effect.SendToClaude.class);
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 510_000L, 1_000_000L, false, "", "second"));
         assertThat(effects).as("at its end").containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 510_000L, 1_000_000L, true, "rate limited"));
@@ -1340,14 +1353,16 @@ class ReducerTest {
         apply(new Intent.SessionTasksChanged("work", List.of()));
         apply(new Intent.SessionTurnRunning("work"));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 505_000L, 1_000_000L, false, "", "the build passed"));
-        assertThat(effects).as("the work back").containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
+        assertThat(effects).as("the work back").containsExactly(new Effect.SendToClaude("work", "/reflect --auto",
+                title));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 505_000L, 1_000_000L, true, "interrupted"));
 
         final SessionSpec silent = Specs.withCheckpoint(state.session("work").orElseThrow().spec(), "");
         state = state.withSession(state.session("work").orElseThrow().withSpec(silent).withCheckpointArmed(true));
         apply(new Intent.RunText(P1, "no command", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 600_000L, 1_000_000L, false, "", "big"));
-        assertThat(effects).as("no checkpoint command: nothing").containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
+        assertThat(effects).as("no checkpoint command: nothing")
+                .containsExactly(new Effect.DesktopNotify("work", "Turn finished"));
     }
 
     /// A session is locked from its checkpoint command's send until the `/compact` that follows has ended, whether the
@@ -1465,7 +1480,8 @@ class ReducerTest {
         assertThat(state.notice()).as("no notice").isEqualTo(before);
 
         apply(new Intent.RunText(other, "hello", Target.CLAUDE));
-        assertThat(effects).as("another session").anySatisfy(e -> assertThat(e).isInstanceOf(Effect.SendToClaude.class));
+        assertThat(effects).as("another session").anySatisfy(e -> assertThat(e)
+                .isInstanceOf(Effect.SendToClaude.class));
         apply(new Intent.RunText(P2, "SELECT 1", Target.SQL));
         assertThat(effects).as("a panel without a session")
                 .anySatisfy(e -> assertThat(e).isInstanceOf(Effect.ExecuteSql.class));
@@ -1509,7 +1525,8 @@ class ReducerTest {
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.RunText(P1, "go", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 450_000L, 1_000_000L, false, ""));
-        assertThat(effects).as("first crossing: automatic checkpoint").contains(new Effect.SendToClaude("work", "/reflect --auto", title));
+        assertThat(effects).as("first crossing: automatic checkpoint")
+                .contains(new Effect.SendToClaude("work", "/reflect --auto", title));
         // the user stops the session before the compaction and starts a new conversation
         apply(new Intent.StopSession("work"));
         apply(new Intent.SessionExited("work", 0, ""));
@@ -1517,7 +1534,8 @@ class ReducerTest {
         apply(new Intent.SessionStarted("work"));
         apply(new Intent.RunText(P1, "read the whole repository", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 450_000L, 1_000_000L, false, ""));
-        assertThat(effects).as("the new conversation's first crossing").contains(new Effect.SendToClaude("work", "/reflect --auto", title));
+        assertThat(effects).as("the new conversation's first crossing")
+                .contains(new Effect.SendToClaude("work", "/reflect --auto", title));
     }
 
     /// Once the automatic checkpoint's compaction has ended normally, the session is prompted from its panel to carry
@@ -1607,33 +1625,6 @@ class ReducerTest {
         assertNoCarryOn("the process ended during the checkpoint");
     }
 
-    /// Ends a turn of session `work` below the threshold of 40 % and another at 45 %, which runs the automatic
-    /// checkpoint from the panel titled `title`.
-    private void crossTheThreshold(final String title) {
-        apply(new Intent.RunText(P1, "a short task", Target.CLAUDE));
-        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10_000L, 1_000_000L, false, "", "below"));
-        apply(new Intent.RunText(P1, "a long task", Target.CLAUDE));
-        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 450_000L, 1_000_000L, false, "", "above"));
-        assertThat(effects).containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
-    }
-
-    /// No effect sends the carry-on prompt and the session no longer carries the automatic origin.
-    private void assertNoCarryOn(final String when) {
-        assertThat(effects).as(when).noneMatch(e -> e instanceof Effect.SendToClaude s && s.text().equals(Reducer.CONTINUE_PROMPT));
-        assertThat(state.session("work").orElseThrow().checkpointContinues()).as(when).isFalse();
-    }
-
-    /// Whether the session `work` is locked by its checkpoint.
-    private boolean locked() {
-        return state.session("work").orElseThrow().isCheckpointing();
-    }
-
-    /// No effect sends `/compact` or `/clear`: the conversation is kept.
-    private void assertNoCompaction() {
-        assertThat(effects).noneMatch(e -> e instanceof Effect.SendToClaude s
-                && (s.text().equals(SessionSpec.COMPACT_COMMAND) || s.text().equals("/clear")));
-    }
-
     /// Ordering sessions puts the named ones first in the given order and the rest after them in their place, saving
     /// once; the same order again saves nothing.
     @Test
@@ -1675,13 +1666,14 @@ class ReducerTest {
         apply(new Intent.StartSession("work"));
         assertThat(state.session("work").orElseThrow().startedMillis()).as("not yet").isZero();
         apply(new Intent.SessionStarted("work"));
-        final long started = clock.millis();
-        assertThat(state.session("work").orElseThrow().startedMillis()).isEqualTo(started);
+        final long startedMillis = clock.millis();
+        assertThat(state.session("work").orElseThrow().startedMillis()).isEqualTo(startedMillis);
         clock.advance(5_000);
         apply(new Intent.SessionStarted("work"));
-        assertThat(state.session("work").orElseThrow().startedMillis()).as("reported again for the same process").isEqualTo(started);
+        assertThat(state.session("work").orElseThrow().startedMillis()).as("reported again for the same process")
+                .isEqualTo(startedMillis);
         apply(new Intent.StopSession("work"));
-        assertThat(state.session("work").orElseThrow().startedMillis()).as("still stopping").isEqualTo(started);
+        assertThat(state.session("work").orElseThrow().startedMillis()).as("still stopping").isEqualTo(startedMillis);
         apply(new Intent.SessionExited("work", 0, ""));
         assertThat(state.session("work").orElseThrow().startedMillis()).isZero();
     }
@@ -1713,9 +1705,11 @@ class ReducerTest {
         assertThat(state.session("work").orElseThrow().lastTurnError()).isEqualTo("rate limited");
 
         apply(new Intent.RunText(P1, "again", Target.CLAUDE));
-        assertThat(state.session("work").orElseThrow().lastTurnError()).as("a new turn supersedes the failure").isEmpty();
+        assertThat(state.session("work").orElseThrow().lastTurnError()).as("a new turn supersedes the failure")
+                .isEmpty();
         apply(new Intent.SessionTurnEnded("work", 0, 0.2, 1_000L, 200_000L, true, "interrupted"));
-        assertThat(state.session("work").orElseThrow().lastTurnError()).as("the user's interrupt is not a failure").isEmpty();
+        assertThat(state.session("work").orElseThrow().lastTurnError()).as("the user's interrupt is not a failure")
+                .isEmpty();
         apply(new Intent.RunText(P1, "once more", Target.CLAUDE));
         apply(new Intent.SessionTurnEnded("work", 0, 0.3, 1_000L, 200_000L, false, ""));
         assertThat(state.session("work").orElseThrow().lastTurnError()).isEmpty();
@@ -1943,7 +1937,8 @@ class ReducerTest {
     void aConnectionRemovedRenamedOrPointedElsewhereHasItsSchemaForgottenAndAnUnchangedSaveKeepsIt() {
         apply(new Intent.SaveConnection("local", States.LOCAL));
         assertThat(effects).doesNotHaveAnyElementsOfTypes(Effect.ForgetSchema.class);
-        apply(new Intent.SaveConnection("local", new ConnectionSpec("local", "lab-host", 8812, "qdb", "admin", "quest", false)));
+        apply(new Intent.SaveConnection("local", new ConnectionSpec("local", "lab-host", 8812, "qdb", "admin", "quest",
+                false)));
         assertThat(effects).contains(new Effect.ForgetSchema("local"));
         apply(new Intent.SaveConnection("local", state.connection("local").orElseThrow().spec().withName("lab")));
         assertThat(effects).contains(new Effect.ForgetSchema("local"));
@@ -1975,15 +1970,6 @@ class ReducerTest {
     }
 
     // ---- a session has one panel
-
-    private static final PanelId P3 = new PanelId("p3");
-
-    /** p1 "one" on work, p2 "two" with no session, a headless session eden. */
-    private static AppState onePanelPerSession() {
-        return AppState.initial(List.of(new PanelState(P1, "work", "local", "work"), new PanelState(P2, "two", "local", "")),
-                List.of(ConnectionState.closed(States.LOCAL)),
-                List.of(SessionState.closed(States.WORK), SessionState.closed(SessionSpec.fresh("eden", "/w/eden"))));
-    }
 
     /// Renaming a stopped session's own panel renames the session and forgets the old name, and renaming the session
     /// renames its panel; a running session refuses with a notice, and a panel that is not a session's own keeps its
@@ -2052,9 +2038,11 @@ class ReducerTest {
         assertThat(effects).containsExactly(new Effect.SavePanels(state.panels(), state.closed()));
 
         apply(new Intent.MovePanel(P1, -4));
-        assertThat(state.panels()).as("an index before the start is the start").extracting(PanelState::id).containsExactly(P1, P2, p3);
+        assertThat(state.panels()).as("an index before the start is the start").extracting(PanelState::id)
+                .containsExactly(P1, P2, p3);
         apply(new Intent.MovePanel(P1, 99));
-        assertThat(state.panels()).as("an index past the end is the end").extracting(PanelState::id).containsExactly(P2, p3, P1);
+        assertThat(state.panels()).as("an index past the end is the end").extracting(PanelState::id)
+                .containsExactly(P2, p3, P1);
 
         apply(new Intent.MovePanel(P1, 2));
         assertThat(effects).as("a panel already in place saves nothing").isEmpty();
@@ -2110,12 +2098,14 @@ class ReducerTest {
     void bindingAPanelOfComandosOwnOpensTheSessionsOwnPanelAndDocumentsAttachAndDetach() {
         state = onePanelPerSession();
         apply(new Intent.BindSession(P2, "work"));
-        assertThat(state.panels()).as("the session keeps its panel; two keeps none").extracting(PanelState::session).containsExactly("work", "");
+        assertThat(state.panels()).as("the session keeps its panel; two keeps none").extracting(PanelState::session)
+                .containsExactly("work", "");
         assertThat(state.focused()).isEqualTo(P1);
 
         apply(new Intent.BindSession(P1, ""));
         assertThat(state.panel(P1).orElseThrow().session()).as("its own panel is never detached").isEqualTo("work");
-        assertThat(state.notice().text()).isEqualTo("work is its session's own panel; removing the session removes both");
+        assertThat(state.notice().text())
+                .isEqualTo("work is its session's own panel; removing the session removes both");
 
         final PanelId doc = new PanelId("doc");
         final PanelId spec = new PanelId("spec");
@@ -2123,7 +2113,8 @@ class ReducerTest {
         apply(new Intent.AddPanel(spec, "SPEC.md", true));
         apply(new Intent.BindSession(doc, "work"));
         apply(new Intent.BindSession(spec, "work"));
-        assertThat(state.panelsBoundToSession("work")).as("its own panel first, then its documents").extracting(PanelState::id)
+        assertThat(state.panelsBoundToSession("work")).as("its own panel first, then its documents")
+                .extracting(PanelState::id)
                 .containsExactly(P1, doc, spec);
         assertThat(state.homePanel("work")).map(PanelState::id).contains(P1);
 
@@ -2140,10 +2131,12 @@ class ReducerTest {
         apply(new Intent.ClosePanel(P1));
         assertThat(state.panels()).extracting(PanelState::id).containsExactly(P2);
         assertThat(state.closed()).containsExactly(new PanelState(P1, "work", "local", "work"));
-        assertThat(effects).containsExactly(new Effect.ForgetPanel(P1), new Effect.SavePanels(state.panels(), state.closed()));
+        assertThat(effects).containsExactly(new Effect.ForgetPanel(P1), new Effect.SavePanels(state.panels(),
+                state.closed()));
 
         apply(new Intent.OpenSession("work", P2, P3));
-        assertThat(state.panels()).as("its own panel, not a new one").extracting(PanelState::id).containsExactly(P2, P1);
+        assertThat(state.panels()).as("its own panel, not a new one").extracting(PanelState::id)
+                .containsExactly(P2, P1);
         assertThat(state.focused()).isEqualTo(P1);
         assertThat(state.closed()).isEmpty();
 
@@ -2159,7 +2152,8 @@ class ReducerTest {
     @Test
     void removingTheLastOpenPanelLeavesAnEmptyOneInItsPlace() {
         final PanelId doc = new PanelId("doc");
-        state = AppState.initial(List.of(new PanelState(doc, "PLAN", "local", "", true)), List.of(ConnectionState.closed(States.LOCAL)), List.of());
+        state = AppState.initial(List.of(new PanelState(doc, "PLAN", "local", "", true)),
+                List.of(ConnectionState.closed(States.LOCAL)), List.of());
         apply(new Intent.RemovePanel(doc));
         assertThat(state.panels()).singleElement().satisfies(p -> {
             assertThat(p.id()).isNotEqualTo(doc);
@@ -2212,7 +2206,8 @@ class ReducerTest {
         apply(new Intent.AddPanel(P3, "three"));
         apply(new Intent.RemovePanel(P2));
         assertThat(state.panels()).extracting(PanelState::id).containsExactly(P3);
-        assertThat(effects).containsExactly(new Effect.DeletePanel(P2), new Effect.SavePanels(state.panels(), state.closed()));
+        assertThat(effects).containsExactly(new Effect.DeletePanel(P2), new Effect.SavePanels(state.panels(),
+                state.closed()));
     }
 
     /// Closing the focused panel cancels and releases its run, forgets the panel and moves the focus to the remaining
@@ -2224,7 +2219,8 @@ class ReducerTest {
         apply(new Intent.ClosePanel(P2));
         assertThat(state.focused()).isEqualTo(P1);
         assertThat(state.runs()).isEmpty();
-        assertThat(effects).startsWith(new Effect.CancelSql(1L), new Effect.ReleaseResult(1L), new Effect.ForgetPanel(P2));
+        assertThat(effects).startsWith(new Effect.CancelSql(1L), new Effect.ReleaseResult(1L),
+                new Effect.ForgetPanel(P2));
     }
 
     /// Closing the only panel is refused with a warning, one panel kept.
@@ -2375,12 +2371,6 @@ class ReducerTest {
         assertThat(effects).containsExactly(new Effect.EditPanelText(P1, "SELECT 42", EditMode.APPEND));
     }
 
-    // ---- development tools
-
-    private ViewSpec.Console console(final String title) {
-        return (ViewSpec.Console) state.views().stream().filter(v -> v.title().equals(title)).findFirst().orElseThrow().spec();
-    }
-
     /// A Gradle run starts in the session's folder and shows a running console view in front, which a failed finish
     /// marks failed.
     @Test
@@ -2440,8 +2430,8 @@ class ReducerTest {
         assertThat(effects).contains(new Effect.StartClaude(state.session("work").orElseThrow().spec()));
     }
 
-    /// A stopped session starts again only for the user or one of its creators (record 44), whichever intent reaches it:
-    /// a run from its panel, a command or the checkpoint that another session sends is refused with a notice
+    /// A stopped session starts again only for the user or one of its creators (record 44), whichever intent reaches
+    /// it: a run from its panel, a command or the checkpoint that another session sends is refused with a notice
     /// naming it, and nothing starts; the same from the session's creator, or from the user, starts it.
     @Test
     void aStoppedSessionStartsOnlyForTheUserOrItsCreatorRecord44() {
@@ -2454,7 +2444,8 @@ class ReducerTest {
         apply(new Intent.SessionCommand("work", "/compact", "rogue"));
         apply(new Intent.Checkpoint("work", "rogue"));
         assertThat(effects).as("a command, the checkpoint").noneMatch(e -> e instanceof Effect.StartClaude);
-        assertThat(Reducer.refusal(state, new Intent.SessionCommand("work", "/compact", "rogue"))).as("asked first, as a tool does")
+        assertThat(Reducer.refusal(state, new Intent.SessionCommand("work", "/compact", "rogue")))
+                .as("asked first, as a tool does")
                 .contains("rogue did not create session work, which was stopped; only the user or its creator "
                         + "starts it (record 44)");
 
@@ -2520,17 +2511,20 @@ class ReducerTest {
         apply(new Intent.SessionStarted("work"));
         assertThat(Reducer.refusal(state, new Intent.Checkpoint("work"))).isEmpty();
         state = state.withSession(state.session("work").orElseThrow().withSpec(Specs.withCheckpoint(States.WORK, "")));
-        assertThat(Reducer.refusal(state, new Intent.Checkpoint("work"))).contains("Session work has no command to send: its checkpoint command is empty");
+        assertThat(Reducer.refusal(state, new Intent.Checkpoint("work")))
+                .contains("Session work has no command to send: its checkpoint command is empty");
         final String panel = state.panel(P1).orElseThrow().title();
-        assertThat(Reducer.refusal(state, new Intent.SaveSession("", SessionSpec.fresh(panel, "/tmp")))).get(InstanceOfAssertFactories.STRING)
+        assertThat(Reducer.refusal(state, new Intent.SaveSession("", SessionSpec.fresh(panel, "/tmp"))))
+                .get(InstanceOfAssertFactories.STRING)
                 .startsWith("A panel called " + panel + " exists");
         state = state.withSessions(List.of(SessionState.closed(States.WORK.withCreatedBy("foreman")).withStopped()));
-        assertThat(Reducer.refusal(state, new Intent.RunText(P1, "SELECT 1", Target.AUTO, "rogue"))).as("SQL").isEmpty();
+        assertThat(Reducer.refusal(state, new Intent.RunText(P1, "SELECT 1", Target.AUTO, "rogue"))).as("SQL")
+                .isEmpty();
     }
 
-    /// An agent's intent that its tool let through just before the session's checkpoint began is dropped as the window's
-    /// is (record 130), and a notice names the agent, which was answered "sent"; the window's own gesture is dropped
-    /// silently.
+    /// An agent's intent that its tool let through just before the session's checkpoint began is dropped as the
+    /// window's is (record 130), and a notice names the agent, which was answered "sent"; the window's own gesture is
+    /// dropped silently.
     @Test
     void anAgentsIntentRefusedUnderTheCheckpointLockIsTold() {
         apply(new Intent.StartSession("work"));
@@ -2541,7 +2535,8 @@ class ReducerTest {
         assertThat(state.notice()).as("the window's").isEqualTo(before);
         apply(new Intent.SessionCommand("work", "/cost", "foreman"));
         assertThat(effects).isEmpty();
-        assertThat(state.notice().text()).isEqualTo("foreman: SessionCommand not applied: the session is running its checkpoint (record 130)");
+        assertThat(state.notice().text()).isEqualTo("foreman: SessionCommand not applied: the session is running its "
+                + "checkpoint (record 130)");
     }
 
     /// No checkpoint interrupts or follows a running one, whoever asks (Miguel, 2026-11-30): a prompt another session,
@@ -2618,16 +2613,97 @@ class ReducerTest {
     /// again (record 20): a notice says to enter it again; a change of name or flags keeps it.
     @Test
     void aConnectionPointedElsewhereLosesItsSavedPassword() {
-        final ConnectionSpec prod = new ConnectionSpec("prod", "db.internal", 5432, "sales", "app", "s3cret", true, "verify-full");
+        final ConnectionSpec prod = new ConnectionSpec("prod", "db.internal", 5432, "sales", "app", "s3cret", true,
+                "verify-full");
         state = state.withConnections(List.of(ConnectionState.closed(prod)));
-        apply(new Intent.SaveConnection("prod", new ConnectionSpec("prod", "elsewhere", 5432, "sales", "app", "s3cret", true, "verify-full")));
+        apply(new Intent.SaveConnection("prod", new ConnectionSpec("prod", "elsewhere", 5432, "sales", "app", "s3cret",
+                true, "verify-full")));
         assertThat(state.connection("prod").orElseThrow().spec().password()).isEmpty();
-        assertThat(state.notice().text()).startsWith("prod now logs in to app@elsewhere:5432/sales: its saved password was for app@db.internal:5432/sales");
+        assertThat(state.notice().text()).startsWith("prod now logs in to app@elsewhere:5432/sales: its saved password "
+                + "was for app@db.internal:5432/sales");
         state = state.withConnections(List.of(ConnectionState.closed(prod)));
-        apply(new Intent.SaveConnection("prod", new ConnectionSpec("prod", "elsewhere", 5432, "sales", "app", "new", true, "verify-full")));
+        apply(new Intent.SaveConnection("prod", new ConnectionSpec("prod", "elsewhere", 5432, "sales", "app", "new",
+                true, "verify-full")));
         assertThat(state.connection("prod").orElseThrow().spec().password()).as("given again").isEqualTo("new");
         state = state.withConnections(List.of(ConnectionState.closed(prod)));
         apply(new Intent.SaveConnection("prod", prod.withName("prod2")));
-        assertThat(state.connection("prod2").orElseThrow().spec().password()).as("renamed: the same target").isEqualTo("s3cret");
+        assertThat(state.connection("prod2").orElseThrow().spec().password()).as("renamed: the same target")
+                .isEqualTo("s3cret");
+    }
+
+    /// `spec` reaching conversation `id` by `mode`, as the settings' picker sends it.
+    private static SessionSpec onConversation(final SessionSpec spec, final String id, final StartMode mode) {
+        return new SessionSpec(spec.name(), spec.workDir(), spec.model(), spec.effort(), spec.budgetUsd(), id, mode,
+                spec.checkpoint(), spec.carried());
+    }
+
+    /** p1 "one" on work, p2 "two" with no session, a headless session eden. */
+    private static AppState onePanelPerSession() {
+        return AppState.initial(List.of(new PanelState(P1, "work", "local", "work"),
+                new PanelState(P2, "two", "local", "")),
+                List.of(ConnectionState.closed(States.LOCAL)),
+                List.of(SessionState.closed(States.WORK), SessionState.closed(SessionSpec.fresh("eden", "/w/eden"))));
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    /// `intent` changes no session, and its notice and the answer an agent gets both hold `reason`.
+    private void assertRefused(final Intent intent, final String reason) {
+        final AppState before = state;
+        assertThat(Reducer.refusal(state, intent)).hasValueSatisfying(r -> assertThat(r).contains(reason));
+        apply(intent);
+        assertThat(state.sessions()).isEqualTo(before.sessions());
+        assertThat(effects).as("told to the user, nothing sent or saved")
+                .allMatch(Effect.DesktopNotify.class::isInstance);
+        assertThat(state.notice().level()).isEqualTo(Notice.Level.ERROR);
+        assertThat(state.notice().text()).contains(reason);
+    }
+
+    private SqlRun run(final PanelId panel) {
+        return state.runOf(panel).orElseThrow();
+    }
+
+    /// How many prompts reading `text` the last intent sent.
+    private int sent(final String text) {
+        return (int) effects.stream().filter(e -> e instanceof Effect.SendToClaude x && x.text().equals(text)).count();
+    }
+
+    /// Ends a turn of session `work` below the threshold of 40 % and another at 45 %, which runs the automatic
+    /// checkpoint from the panel titled `title`.
+    private void crossTheThreshold(final String title) {
+        apply(new Intent.RunText(P1, "a short task", Target.CLAUDE));
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10_000L, 1_000_000L, false, "", "below"));
+        apply(new Intent.RunText(P1, "a long task", Target.CLAUDE));
+        apply(new Intent.SessionTurnEnded("work", 0, 0.1, 450_000L, 1_000_000L, false, "", "above"));
+        assertThat(effects).containsExactly(new Effect.SendToClaude("work", "/reflect --auto", title));
+    }
+
+    /// No effect sends the carry-on prompt and the session no longer carries the automatic origin.
+    private void assertNoCarryOn(final String when) {
+        assertThat(effects).as(when).noneMatch(e -> e instanceof Effect.SendToClaude s && s.text()
+                .equals(Reducer.CONTINUE_PROMPT));
+        assertThat(state.session("work").orElseThrow().checkpointContinues()).as(when).isFalse();
+    }
+
+    /// Whether the session `work` is locked by its checkpoint.
+    private boolean locked() {
+        return state.session("work").orElseThrow().isCheckpointing();
+    }
+
+    /// No effect sends `/compact` or `/clear`: the conversation is kept.
+    private void assertNoCompaction() {
+        assertThat(effects).noneMatch(e -> e instanceof Effect.SendToClaude s
+                && (s.text().equals(SessionSpec.COMPACT_COMMAND) || s.text().equals("/clear")));
+    }
+
+    // ---- development tools
+
+    private ViewSpec.Console console(final String title) {
+        return (ViewSpec.Console) state.views().stream().filter(v -> v.title().equals(title)).findFirst().orElseThrow()
+                .spec();
     }
 }

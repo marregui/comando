@@ -23,8 +23,8 @@ import java.util.regex.Pattern;
 public final class PermissionRules {
 
     /** Commands whose second word is a subcommand: the rule keeps both words. */
-    private static final Set<String> WITH_SUBCOMMANDS = Set.of("git", "npm", "pnpm", "yarn", "gradle", "./gradlew", "gradlew", "mvn",
-            "docker", "kubectl", "cargo", "go", "gh", "brew", "make", "uv", "pip");
+    private static final Set<String> WITH_SUBCOMMANDS = Set.of("git", "npm", "pnpm", "yarn", "gradle", "./gradlew",
+            "gradlew", "mvn", "docker", "kubectl", "cargo", "go", "gh", "brew", "make", "uv", "pip");
     /** Subcommands that run another program, named by the third word: the rule keeps three words. */
     private static final Set<String> RUNNERS = Set.of("run", "exec", "x", "dlx");
     /** Subcommands that run whatever follows inside a container: never a prefix. */
@@ -35,10 +35,10 @@ public final class PermissionRules {
      * Commands that run arbitrary code or other commands: a prefix would allow anything after them, so they get
      * the exact command.
      */
-    private static final Set<String> NEVER_PREFIX = Set.of("sudo", "su", "doas", "env", "xargs", "exec", "eval", "source", ".",
-            "command", "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ssh", "rm", "python", "python3", "node", "ruby",
-            "perl", "php", "lua", "java", "jshell", "groovy", "Rscript", "julia", "swift", "osascript", "awk", "gawk", "mawk",
-            "nawk", "deno", "bun", "npx", "pnpx", "bunx", "uvx",
+    private static final Set<String> NEVER_PREFIX = Set.of("sudo", "su", "doas", "env", "xargs", "exec", "eval",
+            "source", ".", "command", "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "ssh", "rm", "python",
+            "python3", "node", "ruby", "perl", "php", "lua", "java", "jshell", "groovy", "Rscript", "julia", "swift",
+            "osascript", "awk", "gawk", "mawk", "nawk", "deno", "bun", "npx", "pnpx", "bunx", "uvx",
             // exec wrappers Claude Code never approves by a prefix rule
             "watch", "setsid", "ionice", "flock");
     /** Shell constructs that nest commands; a command holding one gets its exact text as the only rule. */
@@ -48,42 +48,6 @@ public final class PermissionRules {
     private static final Pattern NUMBER = Pattern.compile("[+-]?\\d+");
 
     private PermissionRules() {
-    }
-
-    /**
-     * A rule: the tool and, when the rule is narrower than the tool, its content.
-     *
-     * @param toolName    the tool the rule names
-     * @param ruleContent the pattern inside the parentheses, empty for the whole tool
-     */
-    public record Rule(String toolName, String ruleContent) {
-        public Rule {
-            Objects.requireNonNull(toolName, "toolName");
-            ruleContent = ruleContent == null ? "" : ruleContent;
-        }
-
-        /** The rule as settings files and the CLI write it: {@code Bash(git commit:*)}, {@code mcp__x__y}. */
-        public String text() {
-            return ruleContent.isEmpty() ? toolName : toolName + '(' + ruleContent + ')';
-        }
-    }
-
-    /**
-     * The rules "For session" and "Always" add for a call, and whether they may be saved beyond the session.
-     *
-     * @param rules       one rule, or one per subcommand of a compound command
-     * @param persistable whether "Always" may save them in local settings; true for Bash and WebFetch only, every
-     *                    other tool is allowed for the session only
-     */
-    public record Rules(List<Rule> rules, boolean persistable) {
-        public Rules {
-            rules = List.copyOf(rules);
-        }
-
-        /** The rules as the card shows them, joined with ", ". */
-        public String text() {
-            return String.join(", ", rules.stream().map(Rule::text).toList());
-        }
     }
 
     /**
@@ -102,7 +66,8 @@ public final class PermissionRules {
             case "WebFetch" -> {
                 final String host = host(field.apply("url"));
                 // no host to name (no scheme, a file: URL): the tool itself, for the session only
-                yield host == null ? session(new Rule(tool, "")) : new Rules(List.of(new Rule(tool, "domain:" + host)), true);
+                yield host == null ? session(new Rule(tool, "")) : new Rules(List.of(new Rule(tool, "domain:" + host)),
+                        true);
             }
             // file permissions are checked against Edit rules only: a path rule naming Write or NotebookEdit is unused
             case "Edit", "Write", "MultiEdit" -> session(file("Edit", field.apply("file_path")));
@@ -115,10 +80,6 @@ public final class PermissionRules {
             }
             default -> session(new Rule(tool, ""));
         };
-    }
-
-    private static Rules session(final Rule rule) {
-        return new Rules(List.of(rule), false);
     }
 
     /**
@@ -142,6 +103,58 @@ public final class PermissionRules {
             out.add(simple(part));
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * {@code Tool(//abs/dir/**)} for an absolute file, {@code Tool(./dir/**)} for a relative one, the whole tool for
+     * none.
+     */
+    static Rule file(final String tool, final String file) {
+        final String f = file == null ? "" : file.strip();
+        if (f.isEmpty()) {
+            return new Rule(tool, "");
+        }
+        Path p;
+        try {
+            p = Path.of(f).normalize();
+        } catch (final InvalidPathException _) {
+            return new Rule(tool, "");
+        }
+        final Path dir = p.getParent();
+        if (dir == null) {
+            return p.isAbsolute() ? new Rule(tool, "//**") : new Rule(tool, "./" + p.toString().replace('\\', '/'));
+        }
+        return directory(tool, dir.toString());
+    }
+
+    /** {@code Tool(//abs/dir/**)} for an absolute directory, {@code Tool(./dir/**)} for a relative one. */
+    static Rule directory(final String tool, final String directory) {
+        Path p;
+        try {
+            p = Path.of(directory.strip()).normalize();
+        } catch (final InvalidPathException _) {
+            return new Rule(tool, "");
+        }
+        final String s = p.toString().replace('\\', '/');
+        if (p.isAbsolute()) {
+            // an absolute path takes "//": a single leading slash anchors at the settings file's project instead
+            return new Rule(tool, "/" + (s.equals("/") ? "" : s) + "/**");
+        }
+        return new Rule(tool, s.isEmpty() || s.equals(".") ? "./**" : "./" + s + "/**");
+    }
+
+    /** The host of {@code url}, lower case, or null when it has none. */
+    static String host(final String url) {
+        try {
+            final String host = URI.create(url == null ? "" : url.strip()).getHost();
+            return host == null || host.isBlank() ? null : host.toLowerCase(Locale.ROOT);
+        } catch (final IllegalArgumentException _) {
+            return null;
+        }
+    }
+
+    private static Rules session(final Rule rule) {
+        return new Rules(List.of(rule), false);
     }
 
     /**
@@ -199,25 +212,23 @@ public final class PermissionRules {
                 } else {
                     width = 1;
                 }
-                if (!add(parts, command.substring(start, i))) {
-                    return null;
-                }
+                add(parts, command.substring(start, i));
                 i += width;
                 start = i;
             } else {
                 i++;
             }
         }
-        return add(parts, command.substring(start)) ? parts : null;
+        add(parts, command.substring(start));
+        return parts;
     }
 
     /** Adds a subcommand; an empty one (a blank line, a trailing {@code &}) adds nothing. */
-    private static boolean add(final List<String> parts, final String part) {
+    private static void add(final List<String> parts, final String part) {
         final String p = part.strip();
         if (!p.isEmpty()) {
             parts.add(p);
         }
-        return true;
     }
 
     /** {@code prefix:*} for one simple command, else its exact text; the wrappers Claude Code strips come off first. */
@@ -235,26 +246,29 @@ public final class PermissionRules {
         }
         final String exact = command.substring(starts.get(k));
         final List<String> w = words.subList(k, words.size());
-        final String name = baseName(w.get(0));
+        final String name = baseName(w.getFirst());
         int n;
         final boolean module = PYTHON.matcher(name).matches() && w.size() > 2 && w.get(1).equals("-m");
         if (module) {
             n = 3;
         } else if (NEVER_PREFIX.contains(name) || PYTHON.matcher(name).matches()) {
             return exact;
-        } else if (name.equals("find") && w.stream().anyMatch(x -> x.equals("-exec") || x.equals("-execdir") || x.equals("-ok")
+        } else if (name.equals("find") && w.stream().anyMatch(x -> x.equals("-exec") || x.equals("-execdir")
+                || x.equals("-ok")
                 || x.equals("-delete"))) {
             return exact; // find runs or deletes what it finds: `find:*` would allow any command through it
-        } else if (name.equals("docker") && w.size() > 2 && w.get(1).equals("compose") && (w.get(2).equals("exec") || w.get(2).equals("run"))) {
+        } else if (name.equals("docker") && w.size() > 2 && w.get(1).equals("compose")
+                && (w.get(2).equals("exec") || w.get(2).equals("run"))) {
             return exact; // runs a command in a container, like docker exec
-        } else if ((WITH_SUBCOMMANDS.contains(w.get(0)) || WITH_SUBCOMMANDS.contains(name)) && w.size() > 1) {
+        } else if ((WITH_SUBCOMMANDS.contains(w.getFirst()) || WITH_SUBCOMMANDS.contains(name)) && w.size() > 1) {
             // by its base name too: /usr/bin/git commit is git commit, and its rule keeps the path as typed
             final String sub = w.get(1);
             if (CONTAINER_EXEC.contains(name + ' ' + sub)) {
                 return exact;
             }
             if (RUNNERS.contains(sub)) {
-                if (w.size() < 3 || NEVER_PREFIX.contains(baseName(w.get(2))) || PYTHON.matcher(baseName(w.get(2))).matches()) {
+                if (w.size() < 3 || NEVER_PREFIX.contains(baseName(w.get(2))) || PYTHON.matcher(baseName(w.get(2)))
+                        .matches()) {
                     return exact; // the program run is unnamed, or runs anything itself
                 }
                 n = 3;
@@ -287,7 +301,8 @@ public final class PermissionRules {
                     i++;
                     while (i < words.size() && words.get(i).startsWith("-")) {
                         final String o = words.get(i);
-                        i += o.equals("-s") || o.equals("-k") || o.equals("--signal") || o.equals("--kill-after") ? 2 : 1;
+                        i += o.equals("-s") || o.equals("-k") || o.equals("--signal") || o.equals("--kill-after") ? 2
+                                : 1;
                     }
                     if (i >= words.size() || !DURATION.matcher(words.get(i)).matches()) {
                         return -1;
@@ -351,7 +366,8 @@ public final class PermissionRules {
         }
         for (int i = 0; i < w.length(); i++) {
             final char c = w.charAt(i);
-            final boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || "._/:@+-".indexOf(c) >= 0;
+            final boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || "._/:@+-".indexOf(c) >= 0;
             if (!ok) {
                 return false;
             }
@@ -360,50 +376,38 @@ public final class PermissionRules {
     }
 
     /**
-     * {@code Tool(//abs/dir/**)} for an absolute file, {@code Tool(./dir/**)} for a relative one, the whole tool for
-     * none.
+     * A rule: the tool and, when the rule is narrower than the tool, its content.
+     *
+     * @param toolName    the tool the rule names
+     * @param ruleContent the pattern inside the parentheses, empty for the whole tool
      */
-    static Rule file(final String tool, final String file) {
-        final String f = file == null ? "" : file.strip();
-        if (f.isEmpty()) {
-            return new Rule(tool, "");
+    public record Rule(String toolName, String ruleContent) {
+        public Rule {
+            Objects.requireNonNull(toolName, "toolName");
+            ruleContent = ruleContent == null ? "" : ruleContent;
         }
-        Path p;
-        try {
-            p = Path.of(f).normalize();
-        } catch (final InvalidPathException e) {
-            return new Rule(tool, "");
+
+        /** The rule as settings files and the CLI write it: {@code Bash(git commit:*)}, {@code mcp__x__y}. */
+        public String text() {
+            return ruleContent.isEmpty() ? toolName : toolName + '(' + ruleContent + ')';
         }
-        final Path dir = p.getParent();
-        if (dir == null) {
-            return p.isAbsolute() ? new Rule(tool, "//**") : new Rule(tool, "./" + p.toString().replace('\\', '/'));
-        }
-        return directory(tool, dir.toString());
     }
 
-    /** {@code Tool(//abs/dir/**)} for an absolute directory, {@code Tool(./dir/**)} for a relative one. */
-    static Rule directory(final String tool, final String directory) {
-        Path p;
-        try {
-            p = Path.of(directory.strip()).normalize();
-        } catch (final InvalidPathException e) {
-            return new Rule(tool, "");
+    /**
+     * The rules "For session" and "Always" add for a call, and whether they may be saved beyond the session.
+     *
+     * @param rules       one rule, or one per subcommand of a compound command
+     * @param persistable whether "Always" may save them in local settings; true for Bash and WebFetch only, every
+     *                    other tool is allowed for the session only
+     */
+    public record Rules(List<Rule> rules, boolean persistable) {
+        public Rules {
+            rules = List.copyOf(rules);
         }
-        final String s = p.toString().replace('\\', '/');
-        if (p.isAbsolute()) {
-            // an absolute path takes "//": a single leading slash anchors at the settings file's project instead
-            return new Rule(tool, "/" + (s.equals("/") ? "" : s) + "/**");
-        }
-        return new Rule(tool, s.isEmpty() || s.equals(".") ? "./**" : "./" + s + "/**");
-    }
 
-    /** The host of {@code url}, lower case, or null when it has none. */
-    static String host(final String url) {
-        try {
-            final String host = URI.create(url == null ? "" : url.strip()).getHost();
-            return host == null || host.isBlank() ? null : host.toLowerCase(Locale.ROOT);
-        } catch (final IllegalArgumentException e) {
-            return null;
+        /** The rules as the card shows them, joined with ", ". */
+        public String text() {
+            return String.join(", ", rules.stream().map(Rule::text).toList());
         }
     }
 }

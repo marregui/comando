@@ -27,16 +27,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - Where the file system cannot move atomically, a plain replacing move writes the file.
 /// - A file another program wrote is moved over the target.
 /// - A replaced file keeps its permissions; the temporary file's owner-only mode never reaches it.
+/// - A link stays a link: the file it leads to is replaced, unless it leads nowhere.
+/// - A read-only target refuses the write.
 class AtomicFilesTest {
 
     @TempDir
     Path dir;
-
-    private List<String> names() throws IOException {
-        try (final Stream<Path> files = Files.list(dir)) {
-            return files.map(p -> p.getFileName().toString()).sorted().toList();
-        }
-    }
 
     /// [AtomicFiles#writeString] creates a missing target with the UTF-8 bytes of the text, and a second call replaces
     /// the content rather than appending; non-ASCII text round-trips.
@@ -75,7 +71,7 @@ class AtomicFilesTest {
     @Test
     void aFailedCleanupDoesNotHideWhyTheWriteFailed() {
         final Path target = dir.resolve("panels.json");
-        final AtomicFiles.Mover refusing = (from, to, options) -> {
+        final AtomicFiles.Mover refusing = (from, _, _) -> {
             // the temporary file becomes a non-empty folder, which deleteIfExists cannot remove
             Files.delete(from);
             Files.createDirectory(from);
@@ -84,7 +80,8 @@ class AtomicFilesTest {
         };
         assertThatThrownBy(() -> AtomicFiles.write(target, new byte[] {1}, refusing))
                 .hasMessage("move refused")
-                .satisfies(e -> assertThat(e.getSuppressed()).singleElement().isInstanceOf(DirectoryNotEmptyException.class));
+                .satisfies(e -> assertThat(e.getSuppressed()).singleElement()
+                        .isInstanceOf(DirectoryNotEmptyException.class));
     }
 
     /// A mover that refuses `ATOMIC_MOVE` with [AtomicMoveNotSupportedException] is called again with
@@ -125,5 +122,72 @@ class AtomicFilesTest {
         AtomicFiles.writeString(target, "new");
         assertThat(Files.readString(target)).isEqualTo("new");
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target))).isEqualTo("rw-r--r--");
+    }
+
+    /// A file moved over an `r--r--r--` target takes that mode before it is forced to the disk, and still arrives.
+    @Test
+    void aFileIsMovedOverAReadOnlyTarget() throws IOException {
+        final Path target = Files.writeString(dir.resolve("a.md"), "old");
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("r--r--r--"));
+        AtomicFiles.move(Files.writeString(dir.resolve("a.md.new"), "new"), target);
+        assertThat(target).hasContent("new");
+    }
+
+    /// A file moved over an `rw-r--r--` target takes that mode, although it was `rw-------` itself.
+    @Test
+    void aFileMovedOverTheTargetTakesItsPermissions() throws IOException {
+        final Path target = Files.writeString(dir.resolve("layout.json"), "old");
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
+        final Path source = Files.writeString(dir.resolve(".layout.tmp"), "new");
+        Files.setPosixFilePermissions(source, PosixFilePermissions.fromString("rw-------"));
+        AtomicFiles.move(source, target);
+        assertThat(Files.readString(target)).isEqualTo("new");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target))).isEqualTo("rw-r--r--");
+    }
+
+    /// A write to a link and a move over one replace the file it leads to, in that file's own folder; the link stays a
+    /// link, and no temporary file is left in either folder.
+    @Test
+    void aLinkStaysALinkAndTheFileItLeadsToIsReplaced() throws IOException {
+        final Path elsewhere = Files.createDirectory(dir.resolve("dotfiles"));
+        final Path real = Files.writeString(elsewhere.resolve("settings.json"), "old");
+        final Path link = Files.createSymbolicLink(dir.resolve("settings.json"), real);
+        AtomicFiles.writeString(link, "written");
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.readString(real)).isEqualTo("written");
+
+        AtomicFiles.move(Files.writeString(dir.resolve(".settings.tmp"), "moved"), link);
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.readString(real)).isEqualTo("moved");
+        assertThat(names()).containsExactly("dotfiles", "settings.json");
+        try (final Stream<Path> files = Files.list(elsewhere)) {
+            assertThat(files).containsExactly(real);
+        }
+    }
+
+    /// A link that leads nowhere has no file to replace: the write puts a file in the link's place.
+    @Test
+    void aLinkThatLeadsNowhereIsReplaced() throws IOException {
+        final Path link = Files.createSymbolicLink(dir.resolve("settings.json"), dir.resolve("gone.json"));
+        AtomicFiles.writeString(link, "new");
+        assertThat(Files.isSymbolicLink(link)).isFalse();
+        assertThat(Files.readString(link)).isEqualTo("new");
+        assertThat(names()).containsExactly("settings.json");
+    }
+
+    /// A target its owner made read-only refuses the write and keeps its content.
+    @Test
+    void aReadOnlyTargetRefusesTheWrite() throws IOException {
+        final Path target = Files.writeString(dir.resolve("INDEX.md"), "old");
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("r--r--r--"));
+        assertThatThrownBy(() -> AtomicFiles.writeString(target, "new")).isInstanceOf(IOException.class);
+        assertThat(Files.readString(target)).isEqualTo("old");
+        assertThat(names()).containsExactly("INDEX.md");
+    }
+
+    private List<String> names() throws IOException {
+        try (final Stream<Path> files = Files.list(dir)) {
+            return files.map(p -> p.getFileName().toString()).sorted().toList();
+        }
     }
 }

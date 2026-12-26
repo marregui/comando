@@ -19,8 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - the first folder holding a manifest is the kit's; one that does not read leaves comando without a kit, told why
 /// - manifest paths resolve under the selected root
 /// - the kit is found in `CLAUDE_CONFIG_DIR`, `~/.claude`, `~/comando-kit`, `~/.claude/comando-kit`, in that order
-/// - the brain is `COMANDO_BRAIN`, else the manifest's, else the kit's `BRAIN`, and none without a kit; a folder lies in
-///   the kit or the brain
+/// - the brain is `COMANDO_BRAIN`, else the manifest's, else the kit's `BRAIN`, and none without a kit; a folder lies
+///   in the kit or the brain
 class KitRootTest {
 
     private static final KitRoot.Manifest KIT = new KitRoot.Manifest("marregui", "BRAIN",
@@ -35,10 +35,6 @@ class KitRootTest {
         }
         return KIT;
     };
-
-    private static Path kitJson(final Path dir, final String text) throws IOException {
-        return Files.writeString(Files.createDirectories(dir).resolve(KitRoot.FILE), text);
-    }
 
     /// A non-blank explicit configuration directory wins over the user directory and loads its manifest only when its
     /// own manifest exists.
@@ -103,7 +99,8 @@ class KitRootTest {
         final KitRoot none = KitRoot.resolve(null, home, READER);
         assertThat(new KitRoot(none.dir(), none.kit(), none.userDir())).as("no kit at all, not the next folder's")
                 .isEqualTo(new KitRoot(user, Optional.empty(), user));
-        assertThat(none.refused()).as("and the user is told why").startsWith(HomeDir.shorten(user.resolve(KitRoot.FILE).toString()) + " is not used")
+        assertThat(none.refused()).as("and the user is told why")
+                .startsWith(HomeDir.shorten(user.resolve(KitRoot.FILE).toString()) + " is not used")
                 .contains("not JSON").endsWith("Correct the file, then restart comando to run on the kit");
         assertThat(none.problems()).containsExactly(none.refused());
 
@@ -111,9 +108,10 @@ class KitRootTest {
         kitJson(home.resolve(KitRoot.CLONE), "broken");
         final KitRoot clone = KitRoot.resolve(null, home, READER);
         assertThat(clone.kit()).as("~/comando-kit holds one that does not read: not the one made before").isEmpty();
-        assertThat(clone.refused()).startsWith(HomeDir.shorten(home.resolve(KitRoot.CLONE).resolve(KitRoot.FILE).toString()));
+        assertThat(clone.refused()).startsWith(HomeDir.shorten(home.resolve(KitRoot.CLONE).resolve(KitRoot.FILE)
+                .toString()));
 
-        assertThat(KitRoot.resolve(null, home, file -> {
+        assertThat(KitRoot.resolve(null, home, _ -> {
             throw new IllegalArgumentException("no name");
         }).kit()).as("a schema broken").isEmpty();
     }
@@ -143,7 +141,8 @@ class KitRootTest {
         assertThat(none.memory()).isEmpty();
 
         kitJson(home.resolve(KitRoot.CLONE), "{}");
-        assertThat(KitRoot.resolve(null, "/env/brain", home, READER).brain()).as("with a kit, the variable's").contains(Path.of("/env/brain"));
+        assertThat(KitRoot.resolve(null, "/env/brain", home, READER).brain()).as("with a kit, the variable's")
+                .contains(Path.of("/env/brain"));
     }
 
     /// A selected manifest maps its name, brain, memory, projects, and folder paths beneath the kit root only.
@@ -159,44 +158,54 @@ class KitRootTest {
         assertThat(r.projects()).isEqualTo(root.resolve("projects"));
         assertThat(r.folders()).containsExactly(
                 new FolderRoot("Memory", root.resolve("BRAIN/MEMORY").toString(), "MEMORY.md", List.of(), "memory"),
-                new FolderRoot("Scratchpad", root.resolve("BRAIN/SCRATCHPAD").toString(), "", List.of(), "scratchpad", true, "INDEX.md"));
+                new FolderRoot("Scratchpad", root.resolve("BRAIN/SCRATCHPAD").toString(), "", List.of(), "scratchpad",
+                        true, "INDEX.md"));
         assertThat(r.isRoot(root + "/")).isTrue();
         assertThat(r.isRoot(root.resolve("BRAIN").toString())).isFalse();
     }
 
-    /// The kit is found by `CLAUDE_CONFIG_DIR`, else `~/.claude` when it holds a manifest, else `~/comando-kit`, where a
-    /// new install puts it, else `~/.claude/comando-kit`, for kits made before (D10): each step is taken only when the
-    /// steps before find no manifest.
+    /// The kit is found by `CLAUDE_CONFIG_DIR`, else `~/.claude` when it holds a manifest, else `~/comando-kit`, where
+    /// a new install puts it, else `~/.claude/comando-kit`, for kits made before (D10): each step is taken only when
+    /// the steps before find no manifest.
     @Test
     void theKitIsFoundInItsFourPlacesInOrder(@TempDir final Path home) throws Exception {
         final Path user = home.resolve(".claude");
         kitJson(user.resolve(KitRoot.CLONE), "{}");
-        assertThat(KitRoot.resolve(null, home, READER).dir()).as("kits made before").isEqualTo(user.resolve(KitRoot.CLONE));
+        assertThat(KitRoot.resolve(null, home, READER).dir()).as("kits made before")
+                .isEqualTo(user.resolve(KitRoot.CLONE));
         kitJson(home.resolve(KitRoot.CLONE), "{}");
-        assertThat(KitRoot.resolve(null, home, READER).dir()).as("a new install's, over one made before").isEqualTo(home.resolve(KitRoot.CLONE));
+        assertThat(KitRoot.resolve(null, home, READER).dir()).as("a new install's, over one made before")
+                .isEqualTo(home.resolve(KitRoot.CLONE));
         kitJson(user, "{}");
-        assertThat(KitRoot.resolve(null, home, READER).dir()).as("~/.claude with a manifest, over both").isEqualTo(user);
+        assertThat(KitRoot.resolve(null, home, READER).dir()).as("~/.claude with a manifest, over both")
+                .isEqualTo(user);
         final Path named = home.resolve("kits/mine");
-        assertThat(KitRoot.resolve(named.toString(), home, READER).dir()).as("CLAUDE_CONFIG_DIR, over every other").isEqualTo(named);
+        assertThat(KitRoot.resolve(named.toString(), home, READER).dir()).as("CLAUDE_CONFIG_DIR, over every other")
+                .isEqualTo(named);
     }
 
-    /// The brain is `COMANDO_BRAIN` when comando was started with it, over the manifest's; else the manifest's, absolute,
+    /// The brain is `COMANDO_BRAIN` when comando was started with it, over the manifest's; else the manifest's,
+    /// absolute,
     /// `~/…` or relative to the kit (outside it too); else the kit's `BRAIN`. The memory follows the brain.
     @Test
     void theBrainIsTheVariableElseTheManifestsElseTheKitsBrainFolder(@TempDir final Path home) throws Exception {
         final Path kit = home.resolve(KitRoot.CLONE);
         kitJson(kit, "{}");
-        final KitRoot.Reader none = file -> manifest("", Set.of());
-        assertThat(KitRoot.resolve(null, home, none).brain()).as("none named: the kit's").contains(kit.resolve("BRAIN"));
-        assertThat(KitRoot.resolve(null, home, file -> manifest("/brains/b", Set.of())).brain()).as("absolute").contains(Path.of("/brains/b"));
-        assertThat(KitRoot.resolve(null, home, file -> manifest("~/comando-brain", Set.of())).brain()).as("in the home")
+        final KitRoot.Reader none = _ -> manifest("", Set.of());
+        assertThat(KitRoot.resolve(null, home, none).brain()).as("none named: the kit's")
+                .contains(kit.resolve("BRAIN"));
+        assertThat(KitRoot.resolve(null, home, _ -> manifest("/brains/b", Set.of())).brain()).as("absolute")
+                .contains(Path.of("/brains/b"));
+        assertThat(KitRoot.resolve(null, home, _ -> manifest("~/comando-brain", Set.of())).brain()).as("in the home")
                 .contains(Path.of(HomeDir.home(), "comando-brain"));
-        assertThat(KitRoot.resolve(null, home, file -> manifest("../comando-brain", Set.of())).brain()).as("beside the kit")
+        assertThat(KitRoot.resolve(null, home, _ -> manifest("../comando-brain", Set.of())).brain())
+                .as("beside the kit")
                 .contains(home.resolve("comando-brain"));
-        final KitRoot env = KitRoot.resolve(null, "/env/brain", home, file -> manifest("/brains/b", Set.of()));
+        final KitRoot env = KitRoot.resolve(null, "/env/brain", home, _ -> manifest("/brains/b", Set.of()));
         assertThat(env.brain()).as("COMANDO_BRAIN wins").contains(Path.of("/env/brain"));
         assertThat(env.memory()).contains(Path.of("/env/brain/MEMORY"));
-        assertThat(KitRoot.resolve(null, " ", home, none).brain()).as("a blank COMANDO_BRAIN is none").contains(kit.resolve("BRAIN"));
+        assertThat(KitRoot.resolve(null, " ", home, none).brain()).as("a blank COMANDO_BRAIN is none")
+                .contains(kit.resolve("BRAIN"));
         assertThat(KitRoot.resolve(null, "/env/brain", home, READER).brainEnv()).isEqualTo("/env/brain");
     }
 
@@ -206,17 +215,23 @@ class KitRootTest {
     void aFolderOfTheBrainMovesWithTheBrain(@TempDir final Path home) throws Exception {
         final Path kit = home.resolve(KitRoot.CLONE);
         kitJson(kit, "{}");
-        final KitRoot.Reader reader = file -> manifest("~/comando-brain", Set.of("Memory"));
+        final KitRoot.Reader reader = _ -> manifest("~/comando-brain", Set.of("Memory"));
         final List<FolderRoot> folders = KitRoot.resolve(null, home, reader).folders();
-        assertThat(folders).extracting(FolderRoot::path).containsExactly(Path.of(HomeDir.home(), "comando-brain", "MEMORY").toString(),
+        assertThat(folders).extracting(FolderRoot::path)
+                .containsExactly(Path.of(HomeDir.home(), "comando-brain", "MEMORY").toString(),
                 kit.resolve("notes").toString());
         assertThat(KitRoot.resolve(null, "/env/brain", home, reader).folders()).extracting(FolderRoot::path)
                 .containsExactly("/env/brain/MEMORY", kit.resolve("notes").toString());
     }
 
+    private static Path kitJson(final Path dir, final String text) throws IOException {
+        return Files.writeString(Files.createDirectories(dir).resolve(KitRoot.FILE), text);
+    }
+
     /// A manifest naming `brain` and two folders, `Memory` at `MEMORY` and `Notes` at `notes`, `inBrain` in the brain.
     private static KitRoot.Manifest manifest(final String brain, final Set<String> inBrain) {
-        return new KitRoot.Manifest("k", brain, List.of(new FolderRoot("Memory", "MEMORY", "", List.of()), new FolderRoot("Notes", "notes", "", List.of())),
+        return new KitRoot.Manifest("k", brain, List.of(new FolderRoot("Memory", "MEMORY", "", List.of()),
+                new FolderRoot("Notes", "notes", "", List.of())),
                 List.of(), List.of(), List.of(), List.of(), inBrain);
     }
 }

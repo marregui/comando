@@ -82,10 +82,12 @@ public final class FolderKind implements ResourceKind<FolderRoot> {
         }
         final String icon = a.getOrDefault("icon", "").strip();
         if (!icon.isEmpty() && !FolderRoot.ICONS.contains(icon)) {
-            throw new IllegalArgumentException("the icon must be one of " + String.join(", ", FolderRoot.ICONS) + ": " + icon);
+            throw new IllegalArgumentException("the icon must be one of " + String.join(", ", FolderRoot.ICONS) + ": "
+                    + icon);
         }
         final String listedIn = a.getOrDefault("listedIn", "").strip();
-        if (!listedIn.isEmpty() && (listedIn.contains("/") || listedIn.contains("\\") || listedIn.equals(".") || listedIn.equals(".."))) {
+        if (!listedIn.isEmpty() && (listedIn.contains("/") || listedIn.contains("\\") || listedIn.equals(".")
+                || listedIn.equals(".."))) {
             throw new IllegalArgumentException("the listing file must be a file name, such as INDEX.md: " + listedIn);
         }
         return new FolderRoot(

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [Threads], [Errands], and [Watchdog] supply named threads with the ownership and shutdown rules of the runtime.
 ///
 /// - strands serialise work on virtual threads
+/// - a per-task executor gives each task a virtual thread with the owner's name
 /// - closing errands interrupts active calls and rejects new ones
 /// - one platform watchdog serves all registered looks
 class ThreadKitTest {
@@ -64,6 +65,28 @@ class ThreadKitTest {
         assertThat(timed.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
     }
 
+    /// Two tasks held at once run on two virtual threads, both found by the executor's name.
+    @Test
+    void aPerTaskExecutorRunsEachTaskOnANamedVirtualThreadOfItsOwn() throws Exception {
+        final ExecutorService perTask = Threads.perTask("kit-per-task");
+        final List<Thread> threads = new CopyOnWriteArrayList<>();
+        final CountDownLatch started = new CountDownLatch(2);
+        final CountDownLatch release = new CountDownLatch(1);
+        for (int i = 0; i < 2; i++) {
+            perTask.submit(() -> {
+                threads.add(Thread.currentThread());
+                started.countDown();
+                return release.await(5, TimeUnit.SECONDS);
+            });
+        }
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(threads).hasSize(2).doesNotHaveDuplicates().allMatch(Thread::isVirtual);
+        assertThat(Threads.alive("kit-per-task")).containsExactlyInAnyOrderElementsOf(threads);
+        release.countDown();
+        perTask.shutdown();
+        assertThat(perTask.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+
     /// Closing two blocked errands interrupts and joins both within `CLOSE_WAIT`, then makes a later start return null.
     @Test
     void closingErrandsInterruptsAndWaitsForThoseRunningAndRefusesNewOnes() throws Exception {
@@ -75,7 +98,7 @@ class ThreadKitTest {
                 started.countDown();
                 try {
                     new CountDownLatch(1).await(); // blocks until interrupted
-                } catch (final InterruptedException e) {
+                } catch (final InterruptedException _) {
                     interrupted.incrementAndGet();
                     Thread.currentThread().interrupt();
                 }

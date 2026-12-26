@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.stream.Stream;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * A JSON array. A {@code null} element given to any method is stored as JSON null. The view {@link #values()} is live.
  */
@@ -124,6 +126,7 @@ public final class ArrayNode extends JsonNode {
     }
 
     /** Appends JSON null; returns this array. */
+    @TestOnly
     public ArrayNode addNull() {
         return add(NullNode.INSTANCE);
     }
@@ -136,6 +139,7 @@ public final class ArrayNode extends JsonNode {
     }
 
     /** Appends a new empty array and returns it. */
+    @TestOnly
     public ArrayNode addArray() {
         final ArrayNode child = new ArrayNode();
         add(child);

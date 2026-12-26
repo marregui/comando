@@ -38,24 +38,6 @@ class ReducerPartitionTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
-    private List<PanelId> mainTabs() {
-        return state.panels().stream().filter(p -> !p.side()).map(PanelState::id).toList();
-    }
-
-    private List<PanelId> sideTabs() {
-        return state.panels().stream().filter(PanelState::side).map(PanelState::id).toList();
-    }
-
-    private long onlyView() {
-        return state.views().getFirst().id();
-    }
-
     // ---- placing panels
 
     /// A panel sent to the side goes to the end of the side tabs, focused and saved with its side; sent back it goes
@@ -258,7 +240,8 @@ class ReducerPartitionTest {
         apply(new Intent.ShowView("work", longTitle, new ViewSpec.Markdown("one"), Placement.LOWER));
         apply(new Intent.PlaceView(onlyView(), Placement.SIDE));
 
-        final Intent.ShowView again = new Intent.ShowView("work", longTitle, new ViewSpec.Markdown("two"), Placement.LOWER);
+        final Intent.ShowView again = new Intent.ShowView("work", longTitle, new ViewSpec.Markdown("two"),
+                Placement.LOWER);
         assertThat(Reducer.shownAt(state, again)).isEqualTo(Placement.SIDE);
         apply(again);
         assertThat(state.views()).singleElement().extracting(ViewState::placement).isEqualTo(Placement.SIDE);
@@ -301,5 +284,23 @@ class ReducerPartitionTest {
 
         apply(new Intent.RefreshView("plot · one", new ViewSpec.Markdown("c")));
         assertThat(state.view(id)).map(ViewState::spec).contains(new ViewSpec.Markdown("c"));
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    private List<PanelId> mainTabs() {
+        return state.panels().stream().filter(p -> !p.side()).map(PanelState::id).toList();
+    }
+
+    private List<PanelId> sideTabs() {
+        return state.panels().stream().filter(PanelState::side).map(PanelState::id).toList();
+    }
+
+    private long onlyView() {
+        return state.views().getFirst().id();
     }
 }

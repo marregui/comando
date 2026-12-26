@@ -38,7 +38,8 @@ class KitVersionTest {
     @Test
     void theNewerReleasesComeNewestFirstEachOnceComparedByNumber() {
         assertThat(KitVersion.newerThan(Optional.of("v1.2.0"), LS_REMOTE))
-                .as("1.10 after 1.3, the peeled twin once, no candidate, no other tag").containsExactly("v1.10.0", "v1.3.1");
+                .as("1.10 after 1.3, the peeled twin once, no candidate, no other tag").containsExactly("v1.10.0",
+                        "v1.3.1");
         assertThat(KitVersion.newerThan(Optional.of("v1.10.0"), LS_REMOTE)).isEmpty();
         assertThat(KitVersion.newerThan(Optional.empty(), LS_REMOTE)).as("past no release: all of them")
                 .containsExactly("v1.10.0", "v1.3.1", "v1.2.0", "v1.1.9");
@@ -56,7 +57,8 @@ class KitVersionTest {
 
         final KitVersion latest = KitVersion.of("v1.10.0", LS_REMOTE);
         assertThat(latest.label("marregui")).isEqualTo("kit marregui v1.10.0");
-        assertThat(KitVersion.of("abc1234", "").label("marregui")).as("no release yet: the commit").isEqualTo("kit marregui abc1234");
+        assertThat(KitVersion.of("abc1234", "").label("marregui")).as("no release yet: the commit")
+                .isEqualTo("kit marregui abc1234");
         assertThat(latest.failedRemote("offline").problem()).isEqualTo("offline");
         assertThat(latest.failedRemote("offline").newer()).isEmpty();
     }

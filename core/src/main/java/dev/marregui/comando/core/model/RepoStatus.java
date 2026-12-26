@@ -14,7 +14,8 @@ import java.util.Objects;
  * @param error     why the repository could not be read, or ""
  * @param head      the commit checked out, its full hash; "" when unknown or before the first commit
  */
-public record RepoStatus(String root, String branch, List<FileChange> changes, boolean truncated, String error, String head) {
+public record RepoStatus(String root, String branch, List<FileChange> changes, boolean truncated, String error,
+        String head) {
 
     /** Changes kept per repository at most. */
     public static final int MAX_CHANGES = 2_000;
@@ -28,17 +29,18 @@ public record RepoStatus(String root, String branch, List<FileChange> changes, b
     }
 
     /** A status whose commit is unknown. */
-    public RepoStatus(final String root, final String branch, final List<FileChange> changes, final boolean truncated, final String error) {
+    public RepoStatus(final String root, final String branch, final List<FileChange> changes, final boolean truncated,
+            final String error) {
         this(root, branch, changes, truncated, error, "");
+    }
+
+    public static RepoStatus failed(final String root, final String error) {
+        return new RepoStatus(root, "", List.of(), false, error);
     }
 
     /** The commit checked out, in seven characters, as git abbreviates it; "" when unknown. */
     public String shortHead() {
         return head.length() > 7 ? head.substring(0, 7) : head;
-    }
-
-    public static RepoStatus failed(final String root, final String error) {
-        return new RepoStatus(root, "", List.of(), false, error);
     }
 
     /** The repository's folder name. */

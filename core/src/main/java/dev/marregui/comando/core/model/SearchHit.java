@@ -40,16 +40,6 @@ public record SearchHit(
     /** What joins the headings of {@link #heading}, outermost first. */
     public static final String HEADING_SEPARATOR = " › ";
 
-    /** What a hit is. */
-    public enum Kind {
-        /** A file whose name holds the text. */
-        NAME,
-        /** A line of a file. */
-        FILE,
-        /** A message of a stored conversation. */
-        CONVERSATION
-    }
-
     public SearchHit {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(source, "source");
@@ -86,5 +76,15 @@ public record SearchHit(
     public String match() {
         final int start = Math.min(matchStart, snippet.length());
         return snippet.substring(start, Math.min(start + matchLength, snippet.length()));
+    }
+
+    /** What a hit is. */
+    public enum Kind {
+        /** A file whose name holds the text. */
+        NAME,
+        /** A line of a file. */
+        FILE,
+        /** A message of a stored conversation. */
+        CONVERSATION
     }
 }

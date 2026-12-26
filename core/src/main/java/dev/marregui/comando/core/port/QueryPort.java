@@ -10,6 +10,11 @@ import dev.marregui.comando.core.model.ConnectionSpec;
 /** SQL on behalf of Claude: runs on the connection's lane like the editor's runs, returns capped text rows. */
 public interface QueryPort {
 
+    CompletableFuture<Rows> query(ConnectionSpec spec, String sql, int maxRows);
+
+    /** Columns of {@code table}: name, type, nullable. */
+    CompletableFuture<Rows> describe(ConnectionSpec spec, String table);
+
     /**
      * Rows as text; a {@code null} cell is SQL NULL, so a reader can tell it from the text {@code "null"}.
      *
@@ -23,9 +28,4 @@ public interface QueryPort {
             rows = rows.stream().map(row -> Collections.unmodifiableList(new ArrayList<>(row))).toList();
         }
     }
-
-    CompletableFuture<Rows> query(ConnectionSpec spec, String sql, int maxRows);
-
-    /** Columns of {@code table}: name, type, nullable. */
-    CompletableFuture<Rows> describe(ConnectionSpec spec, String table);
 }

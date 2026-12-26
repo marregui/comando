@@ -27,7 +27,7 @@ class BlocksTest {
     void splitsOnBlankLines() {
         final List<Blocks.Block> blocks = Blocks.all(TEXT);
         assertThat(blocks).hasSize(3);
-        assertThat(blocks.get(0).text(TEXT)).isEqualTo("SELECT 1;");
+        assertThat(blocks.getFirst().text(TEXT)).isEqualTo("SELECT 1;");
         assertThat(blocks.get(1).text(TEXT)).isEqualTo("-- second\nSELECT 2");
         assertThat(blocks.get(1).firstLine()).isEqualTo(2);
         assertThat(blocks.get(2).text(TEXT)).isEqualTo("why is it slow");
@@ -54,6 +54,7 @@ class BlocksTest {
     @Test
     void aStrayFenceJoinsNothing() {
         final String text = "```\nSELECT 1\n\nnext\n\nResult:\n```\na\n```";
-        assertThat(Blocks.all(text)).extracting(b -> b.text(text)).containsExactly("```\nSELECT 1", "next", "Result:\n```\na\n```");
+        assertThat(Blocks.all(text)).extracting(b -> b.text(text)).containsExactly("```\nSELECT 1", "next",
+                "Result:\n```\na\n```");
     }
 }

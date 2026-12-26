@@ -18,14 +18,13 @@ import java.util.regex.Pattern;
  */
 public record KitVersion(String described, List<String> newer, String problem) {
 
+    /** No version known: the root is no git checkout, or git could not be run. */
+    public static final KitVersion UNKNOWN = new KitVersion("", List.of(), "");
     private static final Pattern RELEASE = Pattern.compile("v(\\d+)\\.(\\d+)\\.(\\d+)");
     private static final Pattern DESCRIBED = Pattern.compile("(v\\d+\\.\\d+\\.\\d+)(?:-\\d+-g[0-9a-f]+)?");
     /** Newest first: by major, minor, then patch. */
     private static final Comparator<String> NEWEST_FIRST = Comparator.comparing((String t) -> parts(t)[0])
             .thenComparing(t -> parts(t)[1]).thenComparing(t -> parts(t)[2]).reversed();
-
-    /** No version known: the root is no git checkout, or git could not be run. */
-    public static final KitVersion UNKNOWN = new KitVersion("", List.of(), "");
 
     public KitVersion {
         described = described == null ? "" : described.strip();
@@ -60,20 +59,13 @@ public record KitVersion(String described, List<String> newer, String problem) {
             if (tag.endsWith("^{}")) {
                 tag = tag.substring(0, tag.length() - 3);
             }
-            if (RELEASE.matcher(tag).matches() && !out.contains(tag) && (current.isEmpty() || NEWEST_FIRST.compare(tag, current.get()) < 0)) {
+            if (RELEASE.matcher(tag).matches() && !out.contains(tag)
+                    && (current.isEmpty() || NEWEST_FIRST.compare(tag, current.get()) < 0)) {
                 out.add(tag);
             }
         }
         out.sort(NEWEST_FIRST);
         return List.copyOf(out);
-    }
-
-    private static int[] parts(final String release) {
-        final Matcher m = RELEASE.matcher(release);
-        if (!m.matches()) {
-            return new int[]{-1, -1, -1};
-        }
-        return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
     }
 
     /** The same version, with why the remote's releases are unknown. */
@@ -95,5 +87,13 @@ public record KitVersion(String described, List<String> newer, String problem) {
     public String label(final String name) {
         final String kit = "kit " + (name.isEmpty() ? "" : name + ' ') + shown();
         return newest().map(n -> kit.strip() + " → " + n + " available").orElse(kit.strip());
+    }
+
+    private static int[] parts(final String release) {
+        final Matcher m = RELEASE.matcher(release);
+        if (!m.matches()) {
+            return new int[]{-1, -1, -1};
+        }
+        return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
     }
 }

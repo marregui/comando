@@ -18,10 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Standard input reaches the program; standard error is kept apart from standard output.
 class ProcessesTest {
 
-    private static Processes.Result sh(final String script, final byte[] stdin, final Duration timeout, final int maxOut) throws Exception {
-        return Processes.run(List.of("/bin/sh", "-c", script), env -> env.put("COMANDO_TEST", "on"), null, stdin, timeout, maxOut);
-    }
-
     /// A script that prints a line, reads an added environment variable and exits 3 answers exit code 3 and its whole
     /// output, neither timed out nor cut.
     @Test
@@ -55,7 +51,8 @@ class ProcessesTest {
     /// first 1 000 bytes are kept, with `cut` set.
     @Test
     void outputPastThePipeDoesNotBlockAndIsCutAtMaxOut() throws Exception {
-        final Processes.Result r = sh("head -c 1048576 /dev/zero | tr '\\0' x; exit 0", null, Duration.ofSeconds(20), 1_000);
+        final Processes.Result r = sh("head -c 1048576 /dev/zero | tr '\\0' x; exit 0", null, Duration.ofSeconds(20),
+                1_000);
         assertThat(r.timedOut()).isFalse();
         assertThat(r.exitCode()).isZero();
         assertThat(r.stdout()).hasSize(1_000);
@@ -85,7 +82,8 @@ class ProcessesTest {
     /// The bytes given as standard input reach the program, which sees its input end once they are written.
     @Test
     void standardInputReachesTheProgram() throws Exception {
-        final Processes.Result r = sh("tr a-z A-Z", "topic of the panel".getBytes(StandardCharsets.UTF_8), Duration.ofSeconds(10), 1_024);
+        final Processes.Result r = sh("tr a-z A-Z", "topic of the panel".getBytes(StandardCharsets.UTF_8),
+                Duration.ofSeconds(10), 1_024);
         assertThat(r.exitCode()).isZero();
         assertThat(r.out()).isEqualTo("TOPIC OF THE PANEL");
     }
@@ -93,9 +91,16 @@ class ProcessesTest {
     /// What the program writes to standard error comes back as text of its own and never mixes into standard output.
     @Test
     void standardErrorIsKeptApart() throws Exception {
-        final Processes.Result r = sh("echo out; echo 'boom: no such file' >&2; exit 1", null, Duration.ofSeconds(10), 1_024);
+        final Processes.Result r = sh("echo out; echo 'boom: no such file' >&2; exit 1", null, Duration.ofSeconds(10),
+                1_024);
         assertThat(r.exitCode()).isEqualTo(1);
         assertThat(r.out()).isEqualTo("out\n");
         assertThat(r.stderr()).isEqualTo("boom: no such file\n");
+    }
+
+    private static Processes.Result sh(final String script, final byte[] stdin, final Duration timeout,
+            final int maxOut) throws Exception {
+        return Processes.run(List.of("/bin/sh", "-c", script), env -> env.put("COMANDO_TEST", "on"), null, stdin,
+                timeout, maxOut);
     }
 }

@@ -48,7 +48,8 @@ final class TurnRules {
      * it; a stopped session starts only for the user or one of its creators (record 44: stopping is the user's circuit
      * breaker, whichever tool reaches the session).
      */
-    static Transition runPrompt(final Clock clock, final AppState s, final PanelState panel, final String prompt, final String from) {
+    static Transition runPrompt(final Clock clock, final AppState s, final PanelState panel, final String prompt,
+            final String from) {
         final String subject = Notice.panel(panel.id().value());
         if (panel.session().isEmpty()) {
             return Transition.of(notice(clock, s, Notice.Level.ERROR, "Panel " + panel.title()
@@ -61,7 +62,8 @@ final class TurnRules {
         SessionState session = found.get();
         if (session.status() == Status.CLOSING) {
             // the old process still reads stdin until it exits; a start now would reuse it and lose the prompt
-            return Transition.of(notice(clock, s, Notice.Level.WARN, "Session " + session.name() + " is stopping; send the prompt again once it has stopped",
+            return Transition.of(notice(clock, s, Notice.Level.WARN, "Session " + session.name()
+                    + " is stopping; send the prompt again once it has stopped",
                     subject));
         }
         final List<Effect> effects = new ArrayList<>();
@@ -80,7 +82,8 @@ final class TurnRules {
         final String carried = session.spec().carried();
         // a command (the checkpoint, /compact) leaves the carried summary for the next prompt that is not one
         final boolean carries = !carried.isEmpty() && !prompt.strip().startsWith("/");
-        effects.add(new Effect.SendToClaude(session.name(), prompt, panel.title(), carries ? Reducer.preface(carried) : ""));
+        effects.add(new Effect.SendToClaude(session.name(), prompt, panel.title(), carries ? Reducer.preface(carried)
+                : ""));
         final long now = clock.millis();
         session = session.withTurns(session.pendingTurns() + 1, now).withActivity("sending", now);
         if (checkpoint) {
@@ -125,33 +128,36 @@ final class TurnRules {
 
     /**
      * The session_checkpoint tool, and the automatic checkpoint at the threshold: the checkpoint command runs from the
-     * session's panel and, once its turn has finished, the conversation is compacted (see {@link #turnEnded}). A summary
-     * still carried, from a checkpoint that cleared the conversation (record 86), means the conversation has had no
-     * prompt since its clear: there is nothing new to compact, and the command runs alone.
+     * session's panel and, once its turn has finished, the conversation is compacted (see {@link #turnEnded}). A
+     * summary still carried, from a checkpoint that cleared the conversation (record 86), means the conversation has
+     * had no prompt since its clear: there is nothing new to compact, and the command runs alone.
      */
     static Transition checkpoint(final Clock clock, final AppState s, final String name) {
         return checkpoint(clock, s, name, false, "");
     }
 
     /**
-     * The checkpoint; {@code automatic} adds {@link SessionSpec#AUTO_ARGUMENT} to the command, so a command that knows it
-     * asks the user nothing and leaves its decisions in its scratchpad task entry, and, once the compaction that
+     * The checkpoint; {@code automatic} adds {@link SessionSpec#AUTO_ARGUMENT} to the command, so a command that knows
+     * it asks the user nothing and leaves its decisions in its scratchpad task entry, and, once the compaction that
      * follows has ended normally, the session is prompted to carry on ({@link Reducer#CONTINUE_PROMPT}, record 129's
      * amendment).
      */
-    static Transition checkpoint(final Clock clock, final AppState s, final String name, final boolean automatic, final String from) {
+    static Transition checkpoint(final Clock clock, final AppState s, final String name, final boolean automatic,
+            final String from) {
         final Optional<SessionState> found = s.session(name);
         if (found.isEmpty()) {
             return Transition.of(s);
         }
         final String command = found.get().spec().checkpoint();
-        final Transition t = sessionCommand(clock, s, name, automatic && !command.isBlank() ? command + ' ' + SessionSpec.AUTO_ARGUMENT : command, from);
+        final Transition t = sessionCommand(clock, s, name, automatic && !command.isBlank() ? command + ' '
+                + SessionSpec.AUTO_ARGUMENT : command, from);
         final boolean sent = t.effects().stream().anyMatch(e -> e instanceof Effect.SendToClaude);
         if (!sent || !found.get().spec().carried().isEmpty()) {
             return t;
         }
         return t.state().session(name)
-                .map(x -> new Transition(t.state().withSession(x.withCheckpointCompacts(true).withCheckpointContinues(automatic)), t.effects()))
+                .map(x -> new Transition(t.state().withSession(x.withCheckpointCompacts(true)
+                        .withCheckpointContinues(automatic)), t.effects()))
                 .orElse(t);
     }
 
@@ -226,7 +232,8 @@ final class TurnRules {
     }
 
     /**
-     * Why a prompt from {@code from} in {@code panel} is not sent, as {@link #runPrompt} says it; empty when it would be.
+     * Why a prompt from {@code from} in {@code panel} is not sent, as {@link #runPrompt} says it; empty when it would
+     * be.
      */
     static Optional<String> promptRefusal(final AppState s, final PanelState panel, final String from) {
         if (panel.session().isEmpty()) {
@@ -246,7 +253,8 @@ final class TurnRules {
      * Why {@code command} from {@code from} does not reach session {@code name}, as {@link #sessionCommand} decides it;
      * empty when it would be sent.
      */
-    static Optional<String> commandRefusal(final AppState s, final String name, final String command, final String from) {
+    static Optional<String> commandRefusal(final AppState s, final String name, final String command,
+            final String from) {
         final Optional<SessionState> found = s.session(name);
         if (found.isEmpty()) {
             return Optional.of("No session called " + name);
@@ -257,7 +265,8 @@ final class TurnRules {
         if (found.get().status() == Status.CLOSING) {
             return Optional.of("Session " + name + " is stopping");
         }
-        final Optional<PanelState> panel = s.panelsBoundToSession(name).stream().findFirst().or(() -> s.closedPanelOfSession(name));
+        final Optional<PanelState> panel = s.panelsBoundToSession(name).stream().findFirst()
+                .or(() -> s.closedPanelOfSession(name));
         if (panel.isEmpty()) {
             return Optional.of("Session " + name + " has no panel; open it to send " + command);
         }
@@ -297,15 +306,18 @@ final class TurnRules {
     }
 
     /** As {@link #sessionCommand(Clock, AppState, String, String)}, sent by {@code from}: see {@link #runPrompt}. */
-    static Transition sessionCommand(final Clock clock, final AppState s, final String name, final String command, final String from) {
+    static Transition sessionCommand(final Clock clock, final AppState s, final String name, final String command,
+            final String from) {
         final Optional<SessionState> found = s.session(name);
         if (found.isEmpty() || command.isBlank() || found.get().status() == Status.CLOSING) {
             return Transition.of(s);
         }
         // its own panel, else a document attached to it, else its own panel closed: the command shows in a panel
-        final Optional<PanelState> panel = s.panelsBoundToSession(name).stream().findFirst().or(() -> s.closedPanelOfSession(name));
+        final Optional<PanelState> panel = s.panelsBoundToSession(name).stream().findFirst()
+                .or(() -> s.closedPanelOfSession(name));
         if (panel.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "Session " + name + " has no panel; open it to send "
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "Session " + name
+                    + " has no panel; open it to send "
                     + command, Notice.session(name)));
         }
         return runPrompt(clock, s, panel.get(), command, from);
@@ -321,7 +333,8 @@ final class TurnRules {
             return Transition.of(s);
         }
         if (found.get().isBusy()) {
-            return Transition.of(notice(clock, s, Notice.Level.WARN, "Session " + name + " is working; clear it once the turn has ended",
+            return Transition.of(notice(clock, s, Notice.Level.WARN, "Session " + name
+                    + " is working; clear it once the turn has ended",
                     Notice.session(name)));
         }
         return new Transition(s, List.of(new Effect.ClearTranscript(name)));
@@ -337,12 +350,12 @@ final class TurnRules {
     }
 
     /**
-     * A turn ended. The checkpoint's turn, once finished, sends {@code /compact}; the automatic checkpoint's compaction,
-     * once it has ended normally with nothing queued, sends {@link Reducer#CONTINUE_PROMPT}; a turn that leaves the
-     * context at or above {@code percent} of the session's context window (0 or below: never) runs the checkpoint, once
-     * per crossing, at the turn the session falls due (records 129, 131). A crossing starts at a turn whose last model
-     * call read less than the threshold, and the carry-on is followed by no automatic checkpoint until someone prompts
-     * the session again.
+     * A turn ended. The checkpoint's turn, once finished, sends {@code /compact}; the automatic checkpoint's
+     * compaction, once it has ended normally with nothing queued, sends {@link Reducer#CONTINUE_PROMPT}; a turn that
+     * leaves the context at or above {@code percent} of the session's context window (0 or below: never) runs the
+     * checkpoint, once per crossing, at the turn the session falls due (records 129, 131). A crossing starts at a turn
+     * whose last model call read less than the threshold, and the carry-on is followed by no automatic checkpoint until
+     * someone prompts the session again.
      */
     static Transition turnEnded(final Clock clock, AppState s, final Intent.SessionTurnEnded i, final int percent) {
         Optional<SessionState> found = s.session(i.name());
@@ -368,7 +381,8 @@ final class TurnRules {
                         i.contextWindow() > 0 ? i.contextWindow() : found.get().contextWindow(), now)
                 .withActivity("", now);
         // a context a model call read: a compaction's own count leaves out the system prompt and the tools, which the
-        // next call reads again, so neither the session falling due nor the automatic checkpoint goes by it (record 129)
+        // next call reads again, so neither the session falling due nor the automatic checkpoint goes by it (record
+        // 129)
         final boolean read = i.contextTokens() > 0 && !i.estimated();
         x = x.withReflection(x.reflection().afterTurn(read ? x.contextTokens() : -1L, x.contextWindow(), percent));
         AppState next = s.withSession(x);
@@ -376,24 +390,7 @@ final class TurnRules {
         // the user's own interrupt is an outcome, not a failure
         final boolean interrupted = i.error() && INTERRUPTED.equals(i.message());
         x = x.withLastTurnError(i.error() && !interrupted ? i.message() : "");
-        // the checkpoint has finished once nothing runs, is queued or was handed to the background; a result that made
-        // no model call and carries no text finished nothing
-        final boolean checkpointDone = x.checkpointCompacts() && !x.isBusy() && !x.isAwaitingHandOff() && (ran || !i.result().isBlank());
-        // a turn whose end reads no context is a compaction's: one held while it ran ends with it, never a second one
-        final boolean compacts = checkpointDone && read && !i.error() && !i.result().isBlank();
-        if (checkpointDone) {
-            x = x.withCheckpointCompacts(false);
-        }
-        // the automatic checkpoint's /compact has ended once nothing runs: the session carries on when it ended
-        // normally; an error or an interrupt keeps the session where it stopped (record 129's amendment)
-        final boolean compaction = found.get().checkpointContinues() && (!found.get().checkpointCompacts() || !read)
-                && !x.isBusy();
-        final boolean continues = compaction && ran && !i.error() && !x.isAwaitingHandOff() && x.status().isUsable();
-        // the automatic origin goes on to the compaction only when it is sent; every other end of the checkpoint ends it
-        final boolean compactionContinues = compacts && x.checkpointContinues();
-        if (compaction || checkpointDone) {
-            x = x.withCheckpointContinues(false);
-        }
+        final CheckpointStage stage = CheckpointStage.of(found.get(), read);
         // the turns that ended count down to the checkpoint's own, interrupted or failed alike; with nothing left to
         // run, none is under way (record 130)
         final int ended = Math.max(0, found.get().pendingTurns() - x.pendingTurns());
@@ -405,71 +402,96 @@ final class TurnRules {
         if (read && Reflection.below(x.contextTokens(), x.contextWindow(), percent)) {
             x = x.withCheckpointArmed(true);
         }
+        // nothing runs, is queued or was handed to the background
+        final boolean settled = !x.isBusy() && !x.isAwaitingHandOff();
+        final boolean ready = settled && !i.error() && x.status().isUsable();
+        // a result that made no model call and carries no text finished nothing
+        final boolean reflected = x.checkpointCompacts() && settled && (ran || !i.result().isBlank());
+        CheckpointStep step = CheckpointStep.NONE;
+        switch (stage.phase()) {
+            case IDLE -> {
+                // nothing of a checkpoint's ends with this turn
+            }
+            case REFLECTING -> {
+                if (stage.origin() == CheckpointOrigin.HAND) {
+                    // the crossing's checkpoint has run, so only its compaction follows, with no carry-on, as the
+                    // user's reflect leaves the session waiting (Miguel, 2026-11-20). Work queued behind it runs
+                    // instead, as it does after the automatic checkpoint: the reflect is done, nothing compacts and no
+                    // second checkpoint follows that work
+                    step = above && ready ? CheckpointStep.COMPACT : CheckpointStep.NONE;
+                } else if (reflected) {
+                    x = x.withCheckpointCompacts(false).withCheckpointContinues(false);
+                    step = i.error() || i.result().isBlank() ? CheckpointStep.KEEP : CheckpointStep.COMPACT;
+                }
+            }
+            case COMPACTING -> {
+                // a compaction held while this one ran ends with it, never a second one
+                if (reflected) {
+                    x = x.withCheckpointCompacts(false);
+                }
+                // over once nothing runs: the session carries on after the automatic checkpoint's when it ended
+                // normally; an error or an interrupt keeps the session where it stopped (record 129's amendment)
+                if (!x.isBusy()) {
+                    x = x.withCheckpointContinues(false);
+                }
+                if (stage.origin() == CheckpointOrigin.AUTOMATIC && ran && ready) {
+                    step = CheckpointStep.CONTINUE;
+                }
+            }
+        }
         // at the threshold, the session's own turn finished: nothing queued, no background work out, no checkpoint
         // under way, a checkpoint command to run, and since the last carry-on someone's prompt or a call below the
         // threshold
-        // a checkpoint command sent by hand (typed, Reflect, another session) whose own turn ended at or above the
-        // threshold, read by a model call: the crossing's checkpoint has run, so only its compaction follows, with no
-        // carry-on, as the user's reflect leaves the session waiting (Miguel, 2026-11-20). A compaction's own end reads
-        // no context, and the tool's and the automatic checkpoint already compact.
-        // work queued behind it runs instead, as it does after the automatic checkpoint: the reflect is done, nothing
-        // compacts and no second checkpoint follows that work
-        final boolean handCompacts = above && read && !i.error()
-                && found.get().checkpointTurns() > 0 && x.checkpointTurns() == 0
-                && !found.get().checkpointCompacts() && !found.get().checkpointContinues() && !checkpointDone
-                && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable();
-        final boolean automatic = !i.estimated() && !handCompacts && above && x.awaitsCheckpoint()
-                && !checkpointDone && !x.checkpointCompacts() && !i.error()
-                && !x.isBusy() && !x.isAwaitingHandOff() && x.status().isUsable();
+        final boolean due = !i.estimated() && above && ready && x.awaitsCheckpoint()
+                && !found.get().checkpointCompacts() && step != CheckpointStep.COMPACT;
+        if (due && step == CheckpointStep.NONE) {
+            step = CheckpointStep.CHECKPOINT;
+        }
         next = next.withSession(x);
         if (interrupted) {
             next = notice(clock, next, Notice.Level.INFO, i.name() + ": interrupted", Notice.session(i.name()));
         } else if (i.error()) {
             next = notice(clock, next, Notice.Level.ERROR, i.name() + ": " + i.message(), Notice.session(i.name()));
-        } else if (checkpointDone && !compacts && read) {
-            // a compaction's own end reads no context: one held during it ends with it and warns of nothing
-            next = notice(clock, next, Notice.Level.WARN, i.name() + ": the checkpoint ended without a summary; the conversation is kept",
+        } else if (step == CheckpointStep.KEEP) {
+            next = notice(clock, next, Notice.Level.WARN, i.name() + ": the checkpoint ended without a summary; the "
+                    + "conversation is kept",
                     Notice.session(i.name()));
         } else {
             next = clear(next, Notice.session(i.name()));
         }
         // the compaction, or the automatic checkpoint, runs from the session's panel as the Compact and Checkpoint
         // buttons do: the Session tab shows it
-        final Transition follow = compacts || handCompacts
-                ? sessionCommand(clock, next, i.name(), SessionSpec.COMPACT_COMMAND)
-                : continues ? sessionCommand(clock, next, i.name(), Reducer.CONTINUE_PROMPT)
-                : automatic ? checkpoint(clock, next, i.name(), true, "") : null;
-        if (follow != null) {
-            next = follow.state();
-            effects.addAll(follow.effects());
-            x = next.session(i.name()).orElse(x);
-            if (automatic) {
-                // sent or refused (no panel to send it from), this crossing has had its checkpoint
-                x = x.withCheckpointArmed(false);
-                next = next.withSession(x);
-            }
-            if (continues) {
-                // sent or refused, the next automatic checkpoint waits for a prompt of the user's or another session's
-                x = x.withCarriedOn(true);
-                next = next.withSession(x);
-            }
-            if (handCompacts) {
-                // this crossing has had its checkpoint; the compaction locks the session until it ends
-                x = x.withCheckpointArmed(false).withCheckpointTurns(x.pendingTurns());
-                next = next.withSession(x);
-            }
-            if (compacts) {
-                // the compaction is the checkpoint's last turn: the session stays locked until it ends; the automatic
-                // checkpoint's carries on after it
-                x = x.withCheckpointTurns(x.pendingTurns()).withCheckpointContinues(compactionContinues);
-                next = next.withSession(x);
-            }
+        final Transition follow = switch (step) {
+            case NONE, KEEP -> Transition.of(next);
+            case COMPACT -> sessionCommand(clock, next, i.name(), SessionSpec.COMPACT_COMMAND);
+            case CONTINUE -> sessionCommand(clock, next, i.name(), Reducer.CONTINUE_PROMPT);
+            case CHECKPOINT -> checkpoint(clock, next, i.name(), true, "");
+        };
+        next = follow.state();
+        effects.addAll(follow.effects());
+        x = next.session(i.name()).orElse(x);
+        if (step == CheckpointStep.COMPACT) {
+            // the compaction is the checkpoint's last turn: the session stays locked until it ends
+            x = x.withCheckpointTurns(x.pendingTurns());
+            x = stage.origin() == CheckpointOrigin.HAND
+                    ? x.withCheckpointArmed(false) // this crossing has had its checkpoint
+                    : x.withCheckpointContinues(stage.origin() == CheckpointOrigin.AUTOMATIC);
         }
+        if (step == CheckpointStep.CONTINUE) {
+            // sent or refused, the next automatic checkpoint waits for a prompt of the user's or another session's
+            x = x.withCarriedOn(true);
+        }
+        if (due) {
+            // sent or refused (no panel to send it from), this crossing has had its checkpoint
+            x = x.withCheckpointArmed(false);
+        }
+        next = next.withSession(x);
         if (!x.isBusy()) {
             // a turn that hands work to the background has not finished it: the turn Claude Code starts when the work
             // ends notifies; a later turn that ends while older work runs on has finished; a failure always notifies
             if (!interrupted && (i.error() || ran && !x.isAwaitingHandOff())) {
-                effects.add(new Effect.DesktopNotify(i.name(), i.error() ? "Turn failed: " + i.message() : "Turn finished"));
+                effects.add(new Effect.DesktopNotify(i.name(), i.error() ? "Turn failed: " + i.message()
+                        : "Turn finished"));
             }
             // the same outcome for the user to read; an interrupt is one too, though nothing tells the desktop of it
             if (i.error() && !interrupted || ran && !x.isAwaitingHandOff()) {
@@ -499,7 +521,8 @@ final class TurnRules {
         }
         final Optional<PanelState> home = s.homePanel(i.session());
         if (home.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "Session " + i.session() + " has no open panel for the prompt from " + i.from(),
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "Session " + i.session()
+                    + " has no open panel for the prompt from " + i.from(),
                     Notice.session(i.session())));
         }
         final PanelId panel = home.get().id();
@@ -510,7 +533,8 @@ final class TurnRules {
         if (breaker.isPresent()) {
             return Transition.of(notice(clock, s, Notice.Level.WARN, breaker.get(), Notice.panel(panel.value())));
         }
-        final Transition edited = PanelRules.editPanel(clock, s, new Intent.EditPanel(panel, i.text(), EditMode.APPEND, i.from()));
+        final Transition edited = PanelRules.editPanel(clock, s, new Intent.EditPanel(panel, i.text(), EditMode.APPEND,
+                i.from()));
         final Transition ran = QueryRules.runText(clock, edited.state(),
                 new Intent.RunText(panel, i.text(), Target.CLAUDE, i.from()));
         final List<Effect> effects = new ArrayList<>(edited.effects());
@@ -577,5 +601,30 @@ final class TurnRules {
                 && x.startedMillis() == run.startedMillis() && Engine.of(x.spec().model()) == run.engine()).isPresent();
         return current ? Optional.empty()
                 : Optional.of("provider changed before dispatch [session=" + i.session() + ']');
+    }
+
+    /** What a checkpoint is at: its own command's turn, or the {@code /compact} that follows it. */
+    private enum CheckpointPhase { IDLE, REFLECTING, COMPACTING }
+
+    /** Who started a checkpoint: a command sent by hand, the {@code session_checkpoint} tool, or the threshold. */
+    private enum CheckpointOrigin { HAND, TOOL, AUTOMATIC }
+
+    /** What the end of a turn sends next; {@code KEEP} sends nothing and says the conversation was not compacted. */
+    private enum CheckpointStep { NONE, KEEP, COMPACT, CONTINUE, CHECKPOINT }
+
+    /** The checkpoint a session is in as one of its turns ends; an {@code IDLE} one's origin says nothing. */
+    private record CheckpointStage(CheckpointPhase phase, CheckpointOrigin origin) {
+
+        /** {@code read} false for a turn whose end reads no context, as a compaction's. */
+        static CheckpointStage of(final SessionState x, final boolean read) {
+            final CheckpointOrigin origin = x.checkpointContinues() ? CheckpointOrigin.AUTOMATIC
+                    : x.checkpointCompacts() ? CheckpointOrigin.TOOL : CheckpointOrigin.HAND;
+            if (origin == CheckpointOrigin.HAND && x.checkpointTurns() == 0) {
+                return new CheckpointStage(CheckpointPhase.IDLE, origin);
+            }
+            // the automatic checkpoint's own command still has its compaction to come
+            final boolean reflecting = read && (x.checkpointCompacts() || origin == CheckpointOrigin.HAND);
+            return new CheckpointStage(reflecting ? CheckpointPhase.REFLECTING : CheckpointPhase.COMPACTING, origin);
+        }
     }
 }

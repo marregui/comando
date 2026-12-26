@@ -39,36 +39,11 @@ public record Reflection(boolean due, boolean armed, boolean quiet) {
     }
 
     /**
-     * A turn ended with {@code tokens} of context in a window of {@code window}, the threshold at {@code percent} of
-     * the window; an unknown window, or a threshold of 0 or below, changes nothing.
-     */
-    public Reflection afterTurn(final long tokens, final long window, final int percent) {
-        if (window <= 0L || tokens < 0L || percent <= 0) {
-            return this;
-        }
-        // below the blink band the command sent no longer quiets it: the next rise into the band blinks again
-        final boolean stillQuiet = quiet && !below(tokens, window, percent - BLINK_POINTS);
-        if (!above(tokens, window, percent)) {
-            return new Reflection(due, true, stillQuiet);
-        }
-        return armed ? new Reflection(true, false, stillQuiet) : new Reflection(due, armed, stillQuiet);
-    }
-
-    /**
      * The checkpoint command was sent: not due, and not armed until a turn ends below the threshold, as the automatic
      * checkpoint is not, so both fall due at the same crossing.
      */
     public static Reflection checkpointed() {
         return new Reflection(false, false, true);
-    }
-
-    /**
-     * Whether Reflect blinks with {@code tokens} of context in a window of {@code window}, the threshold at
-     * {@code percent}: while the session is due, a compaction since included, or while the context reaches
-     * {@link #BLINK_POINTS} below the threshold and the command has not been sent since it last came into that band.
-     */
-    public boolean blinks(final long tokens, final long window, final int percent) {
-        return due || !quiet && above(tokens, window, percent - BLINK_POINTS);
     }
 
     /** {@code percent} as the window's threshold: at least {@link #MIN_PERCENT}, at most 100. */
@@ -87,5 +62,30 @@ public record Reflection(boolean due, boolean armed, boolean quiet) {
     /** Whether the context is known to sit below the threshold; an unknown window or no threshold is neither. */
     public static boolean below(final long tokens, final long window, final int percent) {
         return window > 0L && percent > 0 && !above(tokens, window, percent);
+    }
+
+    /**
+     * A turn ended with {@code tokens} of context in a window of {@code window}, the threshold at {@code percent} of
+     * the window; an unknown window, or a threshold of 0 or below, changes nothing.
+     */
+    public Reflection afterTurn(final long tokens, final long window, final int percent) {
+        if (window <= 0L || tokens < 0L || percent <= 0) {
+            return this;
+        }
+        // below the blink band the command sent no longer quiets it: the next rise into the band blinks again
+        final boolean stillQuiet = quiet && !below(tokens, window, percent - BLINK_POINTS);
+        if (!above(tokens, window, percent)) {
+            return new Reflection(due, true, stillQuiet);
+        }
+        return armed ? new Reflection(true, false, stillQuiet) : new Reflection(due, armed, stillQuiet);
+    }
+
+    /**
+     * Whether Reflect blinks with {@code tokens} of context in a window of {@code window}, the threshold at
+     * {@code percent}: while the session is due, a compaction since included, or while the context reaches
+     * {@link #BLINK_POINTS} below the threshold and the command has not been sent since it last came into that band.
+     */
+    public boolean blinks(final long tokens, final long window, final int percent) {
+        return due || !quiet && above(tokens, window, percent - BLINK_POINTS);
     }
 }

@@ -28,33 +28,15 @@ import static dev.marregui.comando.core.reduce.Shared.notice;
  */
 final class ViewRules {
 
-    private ViewRules() {
-    }
-
     /** Longest view title kept; a session's title past it is clipped, so a tab never fills the window. */
     static final int VIEW_TITLE_CHARS = 80;
+
+    private ViewRules() {
+    }
 
     /** Where {@code shown} lands: where the view it replaces is now, else where it asks (record 141). */
     static Placement shownAt(final AppState s, final Intent.ShowView shown) {
         return replaced(s, clipped(shown)).map(ViewState::placement).orElse(shown.placement());
-    }
-
-    /** {@code shown} with its title clipped to {@link #VIEW_TITLE_CHARS}. */
-    private static Intent.ShowView clipped(final Intent.ShowView shown) {
-        return shown.title().length() <= VIEW_TITLE_CHARS ? shown
-                : new Intent.ShowView(shown.session(), Clip.keepStart(shown.title(), VIEW_TITLE_CHARS), shown.spec(),
-                        shown.placement());
-    }
-
-    /** The view {@code i}, its title clipped, replaces: unpinned, same title and session, placed there first. */
-    private static Optional<ViewState> replaced(final AppState s, final Intent.ShowView i) {
-        for (final ViewState v : s.views()) {
-            if (!v.pinned() && v.title().equals(i.title()) && v.session().equals(i.session())
-                    && v.home() == i.placement()) {
-                return Optional.of(v);
-            }
-        }
-        return Optional.empty();
     }
 
     /**
@@ -81,7 +63,8 @@ final class ViewRules {
         if (i.placement() == Placement.LOWER && lookingAt) {
             return Transition.of(next.withLowerTab(LowerTab.view(id)));
         }
-        return Transition.of(lookingAt ? next : notice(clock, next, Notice.Level.INFO, i.session() + " opened " + i.title()));
+        return Transition.of(lookingAt ? next : notice(clock, next, Notice.Level.INFO, i.session() + " opened "
+                + i.title()));
     }
 
     /**
@@ -127,7 +110,8 @@ final class ViewRules {
             return Transition.of(s);
         }
         final String undo = panes ? " (Restore layout in the palette undoes it)" : "";
-        return new Transition(notice(clock, next, Notice.Level.INFO, i.session() + " " + String.join(", ", done) + undo), effects);
+        return new Transition(notice(clock, next, Notice.Level.INFO, i.session() + " " + String.join(", ", done)
+                + undo), effects);
     }
 
     /**
@@ -144,10 +128,6 @@ final class ViewRules {
             case LOWER -> next.withLowerTab(LowerTab.view(i.id()));
             case SIDE -> isLowerTab(s, i.id()) ? next.withLowerTab(LowerTab.SESSION) : next;
         });
-    }
-
-    private static boolean isLowerTab(final AppState s, final long id) {
-        return s.lowerTab().kind() == LowerTab.Kind.VIEW && s.lowerTab().viewId() == id;
     }
 
     static Transition closeView(final AppState s, final long id) {
@@ -169,18 +149,10 @@ final class ViewRules {
         return new Transition(next, effects);
     }
 
-    private static List<ViewState> replaceView(final List<ViewState> views, final ViewState view) {
-        final List<ViewState> next = new ArrayList<>(views.size());
-        for (final ViewState v : views) {
-            next.add(v.id() == view.id() ? view : v);
-        }
-        return next;
-    }
-
     static Transition sessionFocus(final AppState s, final Intent.SessionFocus i) {
         return Transition.of(s.panel(i.panel())
                 .filter(p -> p.session().equals(i.session()))
-                .map(p -> i.tab() == null ? s.withFocused(i.panel()) : s.withFocused(i.panel()).withLowerTab(i.tab()))
+                .map(_ -> i.tab() == null ? s.withFocused(i.panel()) : s.withFocused(i.panel()).withLowerTab(i.tab()))
                 .orElse(s)); // rebound or closed while the user typed: the request no longer holds
     }
 
@@ -221,37 +193,8 @@ final class ViewRules {
         }
         final String dir = s.panel(panel).flatMap(p -> s.session(p.session())).map(x -> x.spec().workDir())
                 .orElse(HomeDir.home());
-        return runCommand(clock, s, "gradle " + tasks, panel == null ? "" : panel.value(), id -> new Effect.RunGradle(id, dir, tasks));
-    }
-
-    /**
-     * Opens a console view for a new run and starts it. Running the same command again replaces the
-     * previous run's view, unless it is pinned, and stops that run when it still runs.
-     */
-    private static Transition runCommand(final Clock clock, final AppState s, final String title, final String panel, final LongFunction<Effect> start) {
-        final long runId = s.nextId();
-        final List<Effect> effects = new ArrayList<>();
-        for (final ViewState v : s.views()) {
-            if (!v.pinned() && v.title().equals(title) && v.home() == Placement.LOWER
-                    && v.spec() instanceof ViewSpec.Console c) {
-                if (c.state() == ViewSpec.RunState.RUNNING) {
-                    effects.add(new Effect.CancelCommand(c.runId()));
-                }
-                effects.add(new Effect.ForgetCommand(c.runId()));
-            }
-        }
-        Transition shown = showView(clock, s.withIdTaken(), new Intent.ShowView("", title, ViewSpec.Console.running(runId, title, panel), Placement.LOWER));
-        // a re-run replaces its view in place, which keeps the tab; the user asked for this run, so show it, in the
-        // lower panel unless the user moved the view to the side
-        final AppState placed = shown.state();
-        final AppState withTab = placed.views().stream()
-                .filter(v -> v.spec() instanceof ViewSpec.Console c && c.runId() == runId
-                        && v.placement() == Placement.LOWER)
-                .findFirst()
-                .map(v -> placed.withLowerTab(LowerTab.view(v.id()))).orElse(placed);
-        shown = new Transition(withTab, shown.effects());
-        effects.add(start.apply(runId));
-        return new Transition(shown.state(), effects);
+        return runCommand(clock, s, "gradle " + tasks, panel == null ? "" : panel.value(),
+                id -> new Effect.RunGradle(id, dir, tasks));
     }
 
     static Transition commandFinished(final AppState s, final Intent.CommandFinished i) {
@@ -259,10 +202,12 @@ final class ViewRules {
             if (v.spec() instanceof ViewSpec.Console c && c.runId() == i.runId()) {
                 final ViewSpec.RunState state = i.cancelled() ? ViewSpec.RunState.CANCELLED
                         : i.exitCode() == 0 ? ViewSpec.RunState.PASSED : ViewSpec.RunState.FAILED;
-                final ViewSpec.Console done = new ViewSpec.Console(c.runId(), c.command(), state, i.exitCode(), i.millis(), i.tests(), i.failures(), c.panel());
+                final ViewSpec.Console done = new ViewSpec.Console(c.runId(), c.command(), state, i.exitCode(),
+                        i.millis(), i.tests(), i.failures(), c.panel());
                 final AppState next = s.withViews(replaceView(s.views(), v.replaced(done)));
                 final List<Effect> effects = i.millis() >= LONG_RUN_MILLIS && !i.cancelled()
-                        ? List.of(new Effect.DesktopNotify(c.command(), (state == ViewSpec.RunState.PASSED ? "passed" : "failed")
+                        ? List.of(new Effect.DesktopNotify(c.command(), (state == ViewSpec.RunState.PASSED ? "passed"
+                                : "failed")
                         + " in " + i.millis() / 1000 + " s")) : List.of();
                 return new Transition(next, effects);
             }
@@ -281,5 +226,67 @@ final class ViewRules {
 
     static Transition dismissNotice(final AppState s, final Intent.DismissNotice i) {
         return Transition.of(s.withNotice(Notice.NONE));
+    }
+
+    /** {@code shown} with its title clipped to {@link #VIEW_TITLE_CHARS}. */
+    private static Intent.ShowView clipped(final Intent.ShowView shown) {
+        return shown.title().length() <= VIEW_TITLE_CHARS ? shown
+                : new Intent.ShowView(shown.session(), Clip.keepStart(shown.title(), VIEW_TITLE_CHARS), shown.spec(),
+                        shown.placement());
+    }
+
+    /** The view {@code i}, its title clipped, replaces: unpinned, same title and session, placed there first. */
+    private static Optional<ViewState> replaced(final AppState s, final Intent.ShowView i) {
+        for (final ViewState v : s.views()) {
+            if (!v.pinned() && v.title().equals(i.title()) && v.session().equals(i.session())
+                    && v.home() == i.placement()) {
+                return Optional.of(v);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isLowerTab(final AppState s, final long id) {
+        return s.lowerTab().kind() == LowerTab.Kind.VIEW && s.lowerTab().viewId() == id;
+    }
+
+    private static List<ViewState> replaceView(final List<ViewState> views, final ViewState view) {
+        final List<ViewState> next = new ArrayList<>(views.size());
+        for (final ViewState v : views) {
+            next.add(v.id() == view.id() ? view : v);
+        }
+        return next;
+    }
+
+    /**
+     * Opens a console view for a new run and starts it. Running the same command again replaces the
+     * previous run's view, unless it is pinned, and stops that run when it still runs.
+     */
+    private static Transition runCommand(final Clock clock, final AppState s, final String title, final String panel,
+            final LongFunction<Effect> start) {
+        final long runId = s.nextId();
+        final List<Effect> effects = new ArrayList<>();
+        for (final ViewState v : s.views()) {
+            if (!v.pinned() && v.title().equals(title) && v.home() == Placement.LOWER
+                    && v.spec() instanceof ViewSpec.Console c) {
+                if (c.state() == ViewSpec.RunState.RUNNING) {
+                    effects.add(new Effect.CancelCommand(c.runId()));
+                }
+                effects.add(new Effect.ForgetCommand(c.runId()));
+            }
+        }
+        Transition shown = showView(clock, s.withIdTaken(),
+                new Intent.ShowView("", title, ViewSpec.Console.running(runId, title, panel), Placement.LOWER));
+        // a re-run replaces its view in place, which keeps the tab; the user asked for this run, so show it, in the
+        // lower panel unless the user moved the view to the side
+        final AppState placed = shown.state();
+        final AppState withTab = placed.views().stream()
+                .filter(v -> v.spec() instanceof ViewSpec.Console c && c.runId() == runId
+                        && v.placement() == Placement.LOWER)
+                .findFirst()
+                .map(v -> placed.withLowerTab(LowerTab.view(v.id()))).orElse(placed);
+        shown = new Transition(withTab, shown.effects());
+        effects.add(start.apply(runId));
+        return new Transition(shown.state(), effects);
     }
 }

@@ -6,6 +6,10 @@ import java.util.Objects;
 /** The user's answer to an approval card. */
 public sealed interface ApprovalDecision {
 
+    static ApprovalDecision allowOnce() {
+        return new Allow(Scope.ONCE);
+    }
+
     /**
      * Scope of an allow: this call only, the rest of the session, or a rule saved in local settings; the rule is the
      * one {@link PermissionRules} derives. On {@code ExitPlanMode}, SESSION or ALWAYS means "approve the plan and
@@ -35,9 +39,5 @@ public sealed interface ApprovalDecision {
         public Answer(final Map<String, String> answers) {
             this(answers, Map.of());
         }
-    }
-
-    static ApprovalDecision allowOnce() {
-        return new Allow(Scope.ONCE);
     }
 }

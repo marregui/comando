@@ -126,7 +126,7 @@ public record DayIndex(Path kit, Path brain, Duration timeout) {
             return "";
         } catch (final IOException e) {
             return "task-index could not start: " + e.getMessage();
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return "the regeneration was interrupted";
         }
@@ -151,7 +151,7 @@ public record DayIndex(Path kit, Path brain, Duration timeout) {
      * file it writes; empty when there is none.
      */
     private Optional<String> newestDay() {
-        try (Stream<Path> folders = Files.list(scratchpad())) {
+        try (final Stream<Path> folders = Files.list(scratchpad())) {
             return folders.filter(Files::isDirectory).map(p -> p.getFileName().toString())
                     .filter(n -> DAY.matcher(n).matches()).max(String::compareTo);
         } catch (final IOException _) {

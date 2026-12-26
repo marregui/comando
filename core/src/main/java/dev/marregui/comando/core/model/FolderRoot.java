@@ -35,8 +35,8 @@ import java.util.Set;
  *                  capitals, and the folders inside that row when the group has more than one (record 118); empty when
  *                  none
  */
-public record FolderRoot(String name, String path, String index, List<String> excludes, String icon, boolean deletable, String listedIn,
-                         String group) {
+public record FolderRoot(String name, String path, String index, List<String> excludes, String icon, boolean deletable,
+        String listedIn, String group) {
 
     /** The plain folder icon, the default. */
     public static final String FOLDER = "folder";
@@ -46,24 +46,36 @@ public record FolderRoot(String name, String path, String index, List<String> ex
     /** Build output and dependencies, left out of every folder: large, generated, and never a document. */
     public static final Set<String> ALWAYS_EXCLUDED = Set.of("node_modules", "build", "target", "__pycache__", "out");
 
+    /**
+     * Claude Code's own data under {@code ~/.claude} that a user does not read as documents: transcripts, history,
+     * caches and per-session state. Left out of the default folder, so its tree stays small enough to read every
+     * few seconds.
+     */
+    public static final List<String> CLAUDE_STATE = List.of("projects", "file-history", "shell-snapshots",
+            "session-env", "sessions", "todos", "statsig", "telemetry", "debug", "cache", "paste-cache", "backups",
+            "ide", "downloads");
+
     public FolderRoot {
         // a missing field (a hand-edited file) is empty: the folder's rules then leave out the entry, not the file
         name = name == null ? "" : name;
         path = path == null ? "" : path;
         index = index == null ? "" : index.strip();
-        excludes = excludes == null ? List.of() : excludes.stream().map(String::strip).filter(e -> !e.isEmpty()).toList();
+        excludes = excludes == null ? List.of() : excludes.stream().map(String::strip).filter(e -> !e.isEmpty())
+                .toList();
         icon = icon == null || icon.isBlank() ? FOLDER : icon.strip();
         listedIn = listedIn == null ? "" : listedIn.strip();
         group = group == null ? "" : group.strip();
     }
 
     /** A folder in no group. */
-    public FolderRoot(final String name, final String path, final String index, final List<String> excludes, final String icon, final boolean deletable, final String listedIn) {
+    public FolderRoot(final String name, final String path, final String index, final List<String> excludes,
+            final String icon, final boolean deletable, final String listedIn) {
         this(name, path, index, excludes, icon, deletable, listedIn, "");
     }
 
     /** A folder whose entries stay where they are. */
-    public FolderRoot(final String name, final String path, final String index, final List<String> excludes, final String icon) {
+    public FolderRoot(final String name, final String path, final String index, final List<String> excludes,
+            final String icon) {
         this(name, path, index, excludes, icon, false, "");
     }
 
@@ -73,33 +85,11 @@ public record FolderRoot(String name, String path, String index, List<String> ex
     }
 
     /**
-     * Claude Code's own data under {@code ~/.claude} that a user does not read as documents: transcripts, history,
-     * caches and per-session state. Left out of the default folder, so its tree stays small enough to read every
-     * few seconds.
-     */
-    public static final List<String> CLAUDE_STATE = List.of("projects", "file-history", "shell-snapshots", "session-env", "sessions",
-            "todos", "statsig", "telemetry", "debug", "cache", "paste-cache", "backups", "ide", "downloads");
-
-    /**
      * A user who never configured a folder sees Claude Code's own ({@link HomeDir#claudeDir}), opening its
      * {@code CLAUDE.md}.
      */
     public static List<FolderRoot> defaults(final Path claudeDir) {
         return List.of(new FolderRoot("Claude", claudeDir.toString(), "CLAUDE.md", CLAUDE_STATE));
-    }
-
-    public boolean excludes(final String entry) {
-        final String lower = entry.toLowerCase(Locale.ROOT);
-        return ALWAYS_EXCLUDED.contains(lower) || excludes.stream().anyMatch(e -> e.toLowerCase(Locale.ROOT).equals(lower));
-    }
-
-    public Optional<Path> indexFile() {
-        return index.isEmpty() ? Optional.empty() : Optional.of(Path.of(path).resolve(index));
-    }
-
-    /** Whether {@code file}, a full path, is in this folder. */
-    public boolean contains(final Path file) {
-        return !path.isEmpty() && file.normalize().startsWith(Path.of(path).normalize());
     }
 
     /**
@@ -110,7 +100,8 @@ public record FolderRoot(String name, String path, String index, List<String> ex
      */
     public static List<FolderRoot> groupRoots(final List<FolderRoot> folders) {
         final Map<String, List<FolderRoot>> groups = new LinkedHashMap<>();
-        folders.stream().filter(f -> !f.group().isEmpty() && !f.path().isEmpty()).forEach(f -> groups.computeIfAbsent(f.group(), g -> new ArrayList<>()).add(f));
+        folders.stream().filter(f -> !f.group().isEmpty() && !f.path().isEmpty())
+                .forEach(f -> groups.computeIfAbsent(f.group(), _ -> new ArrayList<>()).add(f));
         final List<FolderRoot> out = new ArrayList<>();
         groups.forEach((group, members) -> {
             final String name = group.toUpperCase(Locale.ROOT);
@@ -119,7 +110,8 @@ public record FolderRoot(String name, String path, String index, List<String> ex
                     || !members.stream().allMatch(m -> parent.equals(Path.of(m.path()).normalize().getParent()))) {
                 return;
             }
-            final List<String> inside = members.stream().map(m -> Path.of(m.path()).normalize().getFileName().toString()).toList();
+            final List<String> inside = members.stream().map(m -> Path.of(m.path()).normalize().getFileName()
+                    .toString()).toList();
             out.add(new FolderRoot(name, parent.toString(), "", inside, FOLDER, false, "", group));
         });
         return out;
@@ -130,6 +122,21 @@ public record FolderRoot(String name, String path, String index, List<String> ex
         final List<FolderRoot> out = new ArrayList<>(folders);
         out.addAll(groupRoots(folders));
         return List.copyOf(out);
+    }
+
+    public boolean excludes(final String entry) {
+        final String lower = entry.toLowerCase(Locale.ROOT);
+        return ALWAYS_EXCLUDED.contains(lower) || excludes.stream().anyMatch(e -> e.toLowerCase(Locale.ROOT)
+                .equals(lower));
+    }
+
+    public Optional<Path> indexFile() {
+        return index.isEmpty() ? Optional.empty() : Optional.of(Path.of(path).resolve(index));
+    }
+
+    /** Whether {@code file}, a full path, is in this folder. */
+    public boolean contains(final Path file) {
+        return !path.isEmpty() && file.normalize().startsWith(Path.of(path).normalize());
     }
 
     public FolderRoot withName(final String newName) {

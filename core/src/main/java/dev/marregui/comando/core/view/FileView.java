@@ -88,9 +88,10 @@ public record FileView(Path path, String title, ViewSpec spec, boolean binary) {
         try {
             text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (final CharacterCodingException e) {
+        } catch (final CharacterCodingException _) {
             return new FileView(path, title, new ViewSpec.Text(path.toString(),
-                    path.getFileName() + " is a binary file of " + bytes.length + " bytes; only text files are shown.", "", 0), true);
+                    path.getFileName() + " is a binary file of " + bytes.length + " bytes; only text files are shown.",
+                    "", 0), true);
         }
         final ViewSpec spec = (ext.equals("md") || ext.equals("markdown")) && line <= 0
                 ? new ViewSpec.Markdown(text, path.toString())

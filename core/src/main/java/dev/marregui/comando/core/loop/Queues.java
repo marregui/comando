@@ -34,6 +34,45 @@ public final class Queues {
     private Queues() {
     }
 
+    /** A new gauge for a queue made under {@code name}; read under that name while it is the newest of the name. */
+    public static Gauge gauge(final String name) {
+        return add(new Gauge(name, MADE.incrementAndGet(), null));
+    }
+
+    /**
+     * A new gauge for a queue made under {@code name} that counts itself, {@code size} answering what it holds: its
+     * peak is the most {@link Gauge#sample} and the reads found. For a queue comando cannot count as tasks join and
+     * leave it (a timed strand's, which the JDK keeps and empties itself on cancel and shutdown).
+     */
+    public static Gauge sampled(final String name, final IntSupplier size) {
+        return add(new Gauge(name, MADE.incrementAndGet(), Objects.requireNonNull(size, "size")));
+    }
+
+    /** Queue {@code name} has ended: its own gauge goes; a queue made since under the same name keeps its own. */
+    public static void drop(final String name, final Gauge gauge) {
+        GAUGES.remove(gauge);
+    }
+
+    /**
+     * Every queue's reading, by name; each peak starts again from the depth read. Of the queues of one name, the newest
+     * is read: the one before it is ending and takes no more work.
+     */
+    public static List<Reading> read() {
+        final Map<String, Gauge> newest = new HashMap<>();
+        for (final Gauge g : GAUGES) {
+            newest.merge(g.name, g, (a, b) -> a.made > b.made ? a : b);
+        }
+        final List<Reading> out = new ArrayList<>(newest.size());
+        newest.forEach((name, g) -> out.add(new Reading(name, g.depth(), g.takePeak())));
+        out.sort(Comparator.comparing(Reading::name));
+        return List.copyOf(out);
+    }
+
+    private static Gauge add(final Gauge g) {
+        GAUGES.add(g);
+        return g;
+    }
+
     /** One queue's count: what it holds now, and the most since the last read. */
     public static final class Gauge {
 
@@ -82,44 +121,5 @@ public final class Queues {
      * @param peak  the most it held since the reading before
      */
     public record Reading(String name, int depth, int peak) {
-    }
-
-    /** A new gauge for a queue made under {@code name}; read under that name while it is the newest of the name. */
-    public static Gauge gauge(final String name) {
-        return add(new Gauge(name, MADE.incrementAndGet(), null));
-    }
-
-    /**
-     * A new gauge for a queue made under {@code name} that counts itself, {@code size} answering what it holds: its
-     * peak is the most {@link Gauge#sample} and the reads found. For a queue comando cannot count as tasks join and
-     * leave it (a timed strand's, which the JDK keeps and empties itself on cancel and shutdown).
-     */
-    public static Gauge sampled(final String name, final IntSupplier size) {
-        return add(new Gauge(name, MADE.incrementAndGet(), Objects.requireNonNull(size, "size")));
-    }
-
-    private static Gauge add(final Gauge g) {
-        GAUGES.add(g);
-        return g;
-    }
-
-    /** Queue {@code name} has ended: its own gauge goes; a queue made since under the same name keeps its own. */
-    public static void drop(final String name, final Gauge gauge) {
-        GAUGES.remove(gauge);
-    }
-
-    /**
-     * Every queue's reading, by name; each peak starts again from the depth read. Of the queues of one name, the newest
-     * is read: the one before it is ending and takes no more work.
-     */
-    public static List<Reading> read() {
-        final Map<String, Gauge> newest = new HashMap<>();
-        for (final Gauge g : GAUGES) {
-            newest.merge(g.name, g, (a, b) -> a.made > b.made ? a : b);
-        }
-        final List<Reading> out = new ArrayList<>(newest.size());
-        newest.forEach((name, g) -> out.add(new Reading(name, g.depth(), g.takePeak())));
-        out.sort(Comparator.comparing(Reading::name));
-        return List.copyOf(out);
     }
 }

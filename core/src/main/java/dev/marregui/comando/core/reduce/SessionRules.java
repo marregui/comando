@@ -45,6 +45,9 @@ import static dev.marregui.comando.core.reduce.Shared.sessionSpecs;
  */
 final class SessionRules {
 
+    /** The latest instant a timebox reads as: year 9999, far inside a {@code long} of milliseconds. */
+    private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59Z");
+
     private SessionRules() {
     }
 
@@ -65,16 +68,6 @@ final class SessionRules {
     }
 
     /**
-     * A save refused: why, in the words of the reducer's notice, and the notice's subject.
-     *
-     * @param subject the session the notice is about ({@link Notice#session}), empty when it concerns none of them: the
-     *                saved session's own when a new one is refused, the edited one's when its edit is, none when the
-     *                edited session is gone or the new name is another session's
-     */
-    record Refusal(String reason, String subject) {
-    }
-
-    /**
      * Why {@code i} is refused, in the words of the reducer's notice: a name another session has, or a title another
      * panel has (a session's name is its own panel's title, record 88), a running session renamed or moved to the other
      * engine, or a conversation given to the engine that did not make it (ADR 0197); empty when it is saved.
@@ -87,8 +80,10 @@ final class SessionRules {
                 return Optional.of(new Refusal("A session called " + spec.name() + " exists", subject));
             }
             if (s.titleTaken(spec.name()) && Stream.concat(s.panels().stream(), s.closed().stream())
-                    .noneMatch(p -> !p.document() && p.session().isEmpty() && p.title().equalsIgnoreCase(spec.name()))) {
-                return Optional.of(new Refusal("A panel called " + spec.name() + " exists; a session's name is its own panel's title", subject));
+                    .noneMatch(p -> !p.document() && p.session().isEmpty() && p.title()
+                            .equalsIgnoreCase(spec.name()))) {
+                return Optional.of(new Refusal("A panel called " + spec.name()
+                        + " exists; a session's name is its own panel's title", subject));
             }
             return conversationRefusal(holder(s, spec.claudeSessionId()), spec).map(r -> new Refusal(r, subject));
         }
@@ -107,7 +102,8 @@ final class SessionRules {
         }
         // its own panel takes the new name: no other panel may have it
         if (renamed && Stream.concat(s.panels().stream(), s.closed().stream())
-                .anyMatch(p -> p.title().equalsIgnoreCase(spec.name()) && !(!p.document() && p.session().equals(i.previousName())))) {
+                .anyMatch(p -> p.title().equalsIgnoreCase(spec.name())
+                        && !(!p.document() && p.session().equals(i.previousName())))) {
             return Optional.of(new Refusal("A panel called " + spec.name() + " exists", edited));
         }
         return engineRefusal(s, old, spec).map(r -> new Refusal(r, edited));
@@ -117,60 +113,6 @@ final class SessionRules {
     static Optional<String> modelRefusal(final AppState s, final String name, final String model) {
         return model.isBlank() ? Optional.empty()
                 : s.session(name).flatMap(x -> engineRefusal(s, x, x.spec().withModel(model)));
-    }
-
-    /**
-     * Why {@code x} cannot become {@code spec} for its engine: it moves to the other one while its process runs, which
-     * would write its conversation's id back into the session, or {@link #conversationRefusal}. Empty when it can.
-     */
-    private static Optional<String> engineRefusal(final AppState s, final SessionState x, final SessionSpec spec) {
-        final Engine from = Engine.of(x.spec().model());
-        final Engine to = Engine.of(spec.model());
-        if (from != to && x.status() != Status.CLOSED && x.status() != Status.FAILED) {
-            return Optional.of("Session " + x.name() + " runs on " + from.title() + "; stop it before moving it to "
-                    + to.title());
-        }
-        final String id = spec.claudeSessionId();
-        return conversationRefusal(x.spec().claudeSessionId().equals(id) ? Optional.of(x) : holder(s, id), spec);
-    }
-
-    /** The first session on conversation {@code id}; one that starts a new conversation holds none, whatever its id. */
-    private static Optional<SessionState> holder(final AppState s, final String id) {
-        return s.sessions().stream().filter(x -> x.spec().startMode() != StartMode.NEW
-                && x.spec().claudeSessionId().equals(id)).findFirst();
-    }
-
-    /**
-     * Why {@code spec}'s engine cannot take the conversation it continues or copies: it is the other engine's (ADR
-     * 0197). It is the engine's of {@code holder}, the session on it; one no session holds was picked among the stored
-     * ones, which are Claude Code's alone. Empty when it can, for a new conversation, whose start replaces the id, and
-     * when the holder failed without its engine ever reporting the conversation: its model may be the wrong one, and
-     * this puts it right.
-     */
-    private static Optional<String> conversationRefusal(final Optional<SessionState> holder, final SessionSpec spec) {
-        final String id = spec.claudeSessionId();
-        final Engine to = Engine.of(spec.model());
-        if (spec.startMode() == StartMode.NEW || id.isEmpty()
-                || holder.map(x -> Engine.of(x.spec().model())).orElse(Engine.CLAUDE) == to
-                || holder.filter(x -> x.status() == Status.FAILED && !x.info().claudeSessionId().equals(id))
-                .isPresent()) {
-            return Optional.empty();
-        }
-        final String why = holder.map(x -> "the conversation is " + Engine.of(x.spec().model()).title() + "'s")
-                .orElse("no session holds the conversation, and the stored ones are Claude Code's");
-        return Optional.of("Session " + spec.name() + " cannot run on " + to.title() + ": " + why
-                + "; pick a new conversation in its settings, or make a new session");
-    }
-
-    /**
-     * {@code x} saved as {@code spec}. Moved to the other engine it keeps nothing of the former one: not the id a new
-     * conversation would replace, which the settings would offer again as its own, nor what its last run reported.
-     */
-    private static SessionState saved(final SessionState x, final SessionSpec spec) {
-        if (Engine.of(x.spec().model()) == Engine.of(spec.model())) {
-            return x.withSpec(spec);
-        }
-        return x.withSpec(spec.startMode() == StartMode.NEW ? spec.restarted() : spec).withInfo(SessionInfo.NONE);
     }
 
     static Transition saveSession(final Clock clock, final AppState s, final Intent.SaveSession i) {
@@ -193,7 +135,8 @@ final class SessionRules {
             }
             // a session comes with its own panel, titled with its name (record 88)
             final Shared.Fresh fresh = freshPanel(next);
-            final Transition opened = PanelRules.openSession(clock, fresh.state(), new Intent.OpenSession(spec.name(), fresh.state().focused(), fresh.id()));
+            final Transition opened = PanelRules.openSession(clock, fresh.state(),
+                    new Intent.OpenSession(spec.name(), fresh.state().focused(), fresh.id()));
             effects.addAll(opened.effects());
             return new Transition(opened.state(), effects);
         }
@@ -209,7 +152,8 @@ final class SessionRules {
                     ? saved(x, spec.withCarried(x.spec().carried()).withCreatedBy(x.spec().createdBy())
                     .withFamily(x.spec().family()).withUnread(x.spec().unreadMillis())
                     .withPlanMode(x.spec().planMode()))
-                    : renamed && x.spec().createdBy().equals(i.previousName()) ? x.withSpec(x.spec().withCreatedBy(spec.name())) : x);
+                    : renamed && x.spec().createdBy().equals(i.previousName())
+                    ? x.withSpec(x.spec().withCreatedBy(spec.name())) : x);
         }
         AppState next = s.withSessions(sessions);
         final List<Effect> effects = new ArrayList<>();
@@ -224,7 +168,8 @@ final class SessionRules {
             }
         }
         if (old.status().isUsable() && !old.spec().withUnread(0L).equals(spec.withUnread(0L))) {
-            next = notice(clock, next, Notice.Level.INFO, "Session " + spec.name() + ": changes apply at the next start", Notice.session(spec.name()));
+            next = notice(clock, next, Notice.Level.INFO, "Session " + spec.name()
+                    + ": changes apply at the next start", Notice.session(spec.name()));
         }
         return new Transition(next, effects);
     }
@@ -255,13 +200,15 @@ final class SessionRules {
             effects.add(new Effect.StopClaude(name));
         }
         effects.add(new Effect.ForgetSession(name));
-        AppState next = clear(ApprovalRules.withdrawApprovals(s, name, "session removed", effects), Notice.session(name));
-        // the sessions it made pass to its own creator, so a removal cuts no creation family (rule 1); those of a family's
-        // root, which the user made, then have no creator, and keep the family by recording its root
+        AppState next = clear(ApprovalRules.withdrawApprovals(s, name, "session removed", effects),
+                Notice.session(name));
+        // the sessions it made pass to its own creator, so a removal cuts no creation family (rule 1); those of a
+        // family's root, which the user made, then have no creator, and keep the family by recording its root
         final String creator = session.get().spec().createdBy();
         final String family = creator.isEmpty() ? next.familyRoot(name) : "";
         next = next.withSessions(next.sessions().stream().filter(x -> !x.name().equals(name))
-                .map(x -> x.spec().createdBy().equals(name) ? x.withSpec(orphaned(x.spec().withCreatedBy(creator), family)) : x).toList());
+                .map(x -> x.spec().createdBy().equals(name)
+                        ? x.withSpec(orphaned(x.spec().withCreatedBy(creator), family)) : x).toList());
         next = rebindSession(next, name, "");
         if (own.isPresent() || closedOwn.isPresent()) {
             next = notice(clock, next, Notice.Level.INFO, "Removed session " + name + " and its panel");
@@ -269,11 +216,6 @@ final class SessionRules {
         effects.add(new Effect.SaveSessions(sessionSpecs(next)));
         effects.add(savePanels(next));
         return new Transition(next, effects);
-    }
-
-    /** {@code spec}, its creator removed, of the family whose root was {@code family}; as it is when that is empty. */
-    private static SessionSpec orphaned(final SessionSpec spec, final String family) {
-        return family.isEmpty() ? spec : spec.withFamily(family);
     }
 
     static Transition importSessions(final Clock clock, final AppState s, final List<SessionSpec> specs) {
@@ -287,7 +229,8 @@ final class SessionRules {
         final List<Effect> effects = new ArrayList<>();
         int added = 0;
         for (final SessionSpec spec : specs) {
-            if (names.contains(spec.name()) || (!spec.claudeSessionId().isEmpty() && ids.contains(spec.claudeSessionId()))) {
+            if (names.contains(spec.name()) || (!spec.claudeSessionId().isEmpty()
+                    && ids.contains(spec.claudeSessionId()))) {
                 continue;
             }
             names.add(spec.name());
@@ -304,17 +247,21 @@ final class SessionRules {
             // the usual "import, then talk": one conversation, opened in its own panel
             final String name = next.sessions().getLast().name();
             final Shared.Fresh fresh = freshPanel(next);
-            final Transition opened = PanelRules.openSession(clock, fresh.state(), new Intent.OpenSession(name, fresh.state().focused(), fresh.id()));
+            final Transition opened = PanelRules.openSession(clock, fresh.state(),
+                    new Intent.OpenSession(name, fresh.state().focused(), fresh.id()));
             effects.addAll(opened.effects());
-            return new Transition(notice(clock, opened.state(), Notice.Level.INFO, "Imported " + name + " and opened it in its own panel"), effects);
+            return new Transition(notice(clock, opened.state(), Notice.Level.INFO, "Imported " + name
+                    + " and opened it in its own panel"), effects);
         }
-        return new Transition(notice(clock, next, Notice.Level.INFO, "Imported " + added + " of " + specs.size() + " sessions"), effects);
+        return new Transition(notice(clock, next, Notice.Level.INFO, "Imported " + added + " of " + specs.size()
+                + " sessions"), effects);
     }
 
     static Transition startSession(final AppState s, final String name) {
         return s.session(name)
                 .filter(x -> !x.status().isUsable() && x.status() != Status.CLOSING)
-                .map(x -> new Transition(s.withSession(x.withStatus(Status.OPENING, "")), List.of(new Effect.StartClaude(x.spec()))))
+                .map(x -> new Transition(s.withSession(x.withStatus(Status.OPENING, "")),
+                        List.of(new Effect.StartClaude(x.spec()))))
                 .orElse(Transition.of(s));
     }
 
@@ -323,22 +270,26 @@ final class SessionRules {
      * old.
      */
     static Transition startFresh(final Clock clock, final AppState s, final String name) {
-        final Optional<SessionState> found = s.session(name).filter(x -> !x.status().isUsable() && x.status() != Status.CLOSING);
+        final Optional<SessionState> found = s.session(name).filter(x -> !x.status().isUsable()
+                && x.status() != Status.CLOSING);
         if (found.isEmpty()) {
             return Transition.of(s);
         }
         final SessionState x = found.get();
         final String previous = x.spec().claudeSessionId();
         // a new conversation has nothing to reflect on yet
-        final SessionState fresh = x.withSpec(x.spec().restarted()).withStatus(Status.OPENING, "").withReflection(Reflection.FRESH)
+        final SessionState fresh = x.withSpec(x.spec().restarted()).withStatus(Status.OPENING, "")
+                .withReflection(Reflection.FRESH)
                 // a new conversation: due and the automatic checkpoint arm together (record 129)
                 .withCheckpointArmed(true);
         AppState next = s.withSession(fresh);
         if (!previous.isEmpty()) {
-            next = notice(clock, next, Notice.Level.INFO, "Session " + name + ": new conversation; the previous one (" + previous
+            next = notice(clock, next, Notice.Level.INFO, "Session " + name + ": new conversation; the previous one ("
+                    + previous
                     + ") can be imported again", Notice.session(name));
         }
-        return new Transition(next, List.of(new Effect.SaveSessions(sessionSpecs(next)), new Effect.StartClaude(fresh.spec())));
+        return new Transition(next, List.of(new Effect.SaveSessions(sessionSpecs(next)),
+                new Effect.StartClaude(fresh.spec())));
     }
 
     /** The named sessions first, in the order given; the rest after them as they were. Saved, so a restart keeps it. */
@@ -367,7 +318,8 @@ final class SessionRules {
                 .orElse(Transition.of(s));
     }
 
-    static Transition sessionSetting(final Clock clock, final AppState s, final String name, final String value, final boolean model) {
+    static Transition sessionSetting(final Clock clock, final AppState s, final String name, final String value,
+            final boolean model) {
         final Optional<SessionState> found = s.session(name);
         if (found.isEmpty() || value.isBlank()) {
             return Transition.of(s);
@@ -401,7 +353,8 @@ final class SessionRules {
         final String id = i.info().claudeSessionId();
         final String previous = x.spec().claudeSessionId();
         // a resumed conversation that reports another id was left for a new one: /clear, under -p too
-        final boolean cleared = !id.isEmpty() && !previous.isEmpty() && !id.equals(previous) && x.spec().startMode() == StartMode.RESUME;
+        final boolean cleared = !id.isEmpty() && !previous.isEmpty() && !id.equals(previous) && x.spec()
+                .startMode() == StartMode.RESUME;
         if (!id.isEmpty() && (!id.equals(previous) || x.spec().startMode() != StartMode.RESUME)) {
             x = x.withSpec(x.spec().resumable(id));
         }
@@ -410,8 +363,10 @@ final class SessionRules {
         AppState next = s.withSession(cleared ? x.withReflection(Reflection.FRESH).withCheckpointArmed(true)
                 .withUsage(x.costUsd(), 0L, x.contextWindow(), clock.millis()) : x);
         if (cleared) {
-            final String carried = x.spec().carried().isEmpty() ? "" : "; the checkpoint's summary goes in front of the next prompt";
-            next = notice(clock, next, Notice.Level.INFO, "Session " + x.name() + ": new conversation; the previous one (" + previous
+            final String carried = x.spec().carried().isEmpty() ? ""
+                    : "; the checkpoint's summary goes in front of the next prompt";
+            next = notice(clock, next, Notice.Level.INFO, "Session " + x.name()
+                    + ": new conversation; the previous one (" + previous
                     + ") can be imported again" + carried, Notice.session(x.name()));
         }
         if (!x.spec().equals(found.get().spec())) {
@@ -452,28 +407,12 @@ final class SessionRules {
         return new Transition(next, effects);
     }
 
-    /** The session's own panel, open or closed, titled with its name. */
-    private static AppState retitleOwnPanel(final AppState s, final String name) {
-        final List<PanelState> panels = s.panels().stream().map(p -> !p.document() && p.session().equals(name) ? p.withTitle(name) : p).toList();
-        final List<PanelState> closed = s.closed().stream().map(p -> !p.document() && p.session().equals(name) ? p.withTitle(name) : p).toList();
-        return s.withPanels(panels, s.focused()).withClosed(closed);
-    }
-
-    private static AppState rebindSession(final AppState s, final String from, final String to) {
-        final List<PanelState> panels = new ArrayList<>(s.panels().size());
-        for (final PanelState p : s.panels()) {
-            panels.add(p.session().equals(from) ? p.withSession(to) : p);
-        }
-        // closed panels keep their bindings, so they follow renames and removals too
-        final List<PanelState> closed = s.closed().stream().map(p -> p.session().equals(from) ? p.withSession(to) : p).toList();
-        return s.withPanels(panels, s.focused()).withClosed(closed);
-    }
-
     /** A sub-agent's conversation sits beside its session's, so a session without one has none to show. */
     static Transition openSubagent(final Clock clock, final AppState s, final Intent.OpenSubagent i) {
         final String conversation = s.session(i.session()).map(x -> x.spec().claudeSessionId()).orElse("");
         if (conversation.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.INFO, "Session " + i.session() + ": the session has no conversation yet",
+            return Transition.of(notice(clock, s, Notice.Level.INFO, "Session " + i.session()
+                    + ": the session has no conversation yet",
                     Notice.session(i.session())));
         }
         return new Transition(s, List.of(new Effect.ShowSubagent(i.session(), conversation, i.toolUseId())));
@@ -481,7 +420,8 @@ final class SessionRules {
 
     static Transition sessionRanAt(final AppState s, final Intent.SessionRanAt i) {
         return s.session(i.name())
-                .map(x -> Transition.of(s.withSession(x.withInfo(x.info().ranAt(i.model(), i.effort(), i.firstOfTurn())))))
+                .map(x -> Transition.of(s.withSession(x.withInfo(
+                        x.info().ranAt(i.model(), i.effort(), i.firstOfTurn())))))
                 .orElse(Transition.of(s));
     }
 
@@ -491,8 +431,8 @@ final class SessionRules {
 
     /**
      * The session's estimate, each part due {@code minutes} from now; a part with no text or no minutes is cleared.
-     * Kept until the next estimate replaces it, with the run and the turn history it had; see {@link #estimate}. A timebox
-     * given at a time {@link #boxGivenAt} cannot read, or a percent out of range, leaves the state as it is;
+     * Kept until the next estimate replaces it, with the run and the turn history it had; see {@link #estimate}. A
+     * timebox given at a time {@link #boxGivenAt} cannot read, or a percent out of range, leaves the state as it is;
      * {@link Reducer#refusal} says why.
      */
     static Transition sessionEta(final Clock clock, final AppState s, final Intent.SessionEta i) {
@@ -502,62 +442,6 @@ final class SessionRules {
             return Transition.of(s);
         }
         return Transition.of(s.withSession(i.name(), x -> x.withEta(estimate(i, x, given.getAsLong(), nowMillis))));
-    }
-
-    /**
-     * Session {@code x}'s next estimate and run. A task is its timebox's time, else its goal: the same one again goes
-     * on, from its start and with its last percent unless {@code i} gives one; another starts at the timebox's time,
-     * else at the turn's start, with no percent. A timebox repeated with no time keeps the time it was given at. A call
-     * with no goal and no timebox but a percent reports progress on the running task, whose goal and timebox it keeps;
-     * one with neither and no percent ends it. A percent of 100 ends the run; a turn's run goes on to the turn's end.
-     */
-    private static SessionEta estimate(final Intent.SessionEta i, final SessionState x, final long givenMillis,
-                                       final long nowMillis) {
-        final SessionEta prev = x.eta();
-        final SessionEta.Run old = prev.run();
-        final boolean task = old.running() && old.source() != SessionEta.Run.Source.DEFAULT;
-        final boolean step = !i.step().isBlank() && i.stepMinutes() > 0;
-        final boolean goal = !i.goal().isBlank() && i.goalMinutes() > 0;
-        final boolean box = i.boxMinutes() > 0;
-        final int percent = i.percent();
-        final String stepText = step ? i.step().strip() : "";
-        final long stepAtMillis = step ? nowMillis + i.stepMinutes() * 60_000L : 0L;
-        if (!goal && !box && percent >= 0 && task) {
-            final SessionEta.Run progress = percent == 100 ? old.withPercent(percent, nowMillis).endedAt(nowMillis)
-                    : old.withPercent(percent, nowMillis);
-            return new SessionEta(stepText, stepAtMillis, prev.goal(), prev.goalAtMillis(), prev.boxMinutes(),
-                    prev.boxGivenAtMillis(), nowMillis, progress, prev.turnMillis());
-        }
-        final boolean sameBox = box && task && old.source() == SessionEta.Run.Source.BOX && prev.boxMinutes() == i.boxMinutes()
-                && i.boxGiven().isBlank();
-        final long boxGivenMillis = sameBox ? prev.boxGivenAtMillis() : givenMillis;
-        final SessionEta kept = new SessionEta(stepText, stepAtMillis, goal ? i.goal().strip() : "",
-                goal ? nowMillis + i.goalMinutes() * 60_000L : 0L, box ? i.boxMinutes() : 0, box ? boxGivenMillis : 0L,
-                nowMillis, old, prev.turnMillis());
-        SessionEta.Run next;
-        if (kept.hasTask()) {
-            final boolean same = task && (box ? old.source() == SessionEta.Run.Source.BOX
-                    && kept.boxGivenAtMillis() == prev.boxGivenAtMillis()
-                    : old.source() == SessionEta.Run.Source.ESTIMATE && kept.goal().equals(prev.goal()));
-            final long startedMillis = box ? kept.boxGivenAtMillis()
-                    : same ? old.startedMillis()
-                    : old.running() && old.source() == SessionEta.Run.Source.DEFAULT ? old.startedMillis()
-                    : x.turnStartedMillis() > 0L ? x.turnStartedMillis() : nowMillis;
-            final long deadlineMillis = box ? kept.boxGivenAtMillis() + kept.boxMinutes() * 60_000L : kept.goalAtMillis();
-            final SessionEta.Run.Source source = box ? SessionEta.Run.Source.BOX : SessionEta.Run.Source.ESTIMATE;
-            next = percent >= 0 ? new SessionEta.Run(startedMillis, deadlineMillis, source, percent, nowMillis, 0L)
-                    : same ? new SessionEta.Run(startedMillis, deadlineMillis, source, old.percent(), old.percentAtMillis(), 0L)
-                    : new SessionEta.Run(startedMillis, deadlineMillis, source, -1, 0L, 0L);
-        } else {
-            next = old.running() && percent >= 0 ? old.withPercent(percent, nowMillis) : old;
-            if (task && percent < 0) {
-                next = next.endedAt(nowMillis);
-            }
-        }
-        if (next.running() && percent == 100) {
-            next = next.endedAt(nowMillis);
-        }
-        return kept.withRun(next);
     }
 
     /**
@@ -572,9 +456,6 @@ final class SessionRules {
         return boxGivenAt(i, Long.MAX_VALUE).isPresent() ? Optional.empty()
                 : Optional.of("box_given_utc \"" + i.boxGiven() + "\" is neither HH:mm in UTC nor an ISO-8601 instant");
     }
-
-    /** The latest instant a timebox reads as: year 9999, far inside a {@code long} of milliseconds. */
-    private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59Z");
 
     /**
      * When the timebox was given: now for an empty text, the last {@code HH:mm} in UTC at or before now, or an
@@ -631,5 +512,153 @@ final class SessionRules {
                     && Reflection.below(known.contextTokens(), known.contextWindow(), percent);
             return below ? known.withCheckpointArmed(true).withCarriedOn(false) : known;
         }));
+    }
+
+    /**
+     * Why {@code x} cannot become {@code spec} for its engine: it moves to the other one while its process runs, which
+     * would write its conversation's id back into the session, or {@link #conversationRefusal}. Empty when it can.
+     */
+    private static Optional<String> engineRefusal(final AppState s, final SessionState x, final SessionSpec spec) {
+        final Engine from = Engine.of(x.spec().model());
+        final Engine to = Engine.of(spec.model());
+        if (from != to && x.status() != Status.CLOSED && x.status() != Status.FAILED) {
+            return Optional.of("Session " + x.name() + " runs on " + from.title() + "; stop it before moving it to "
+                    + to.title());
+        }
+        final String id = spec.claudeSessionId();
+        return conversationRefusal(x.spec().claudeSessionId().equals(id) ? Optional.of(x) : holder(s, id), spec);
+    }
+
+    /** The first session on conversation {@code id}; one that starts a new conversation holds none, whatever its id. */
+    private static Optional<SessionState> holder(final AppState s, final String id) {
+        return s.sessions().stream().filter(x -> x.spec().startMode() != StartMode.NEW
+                && x.spec().claudeSessionId().equals(id)).findFirst();
+    }
+
+    /**
+     * Why {@code spec}'s engine cannot take the conversation it continues or copies: it is the other engine's (ADR
+     * 0197). It is the engine's of {@code holder}, the session on it; one no session holds was picked among the stored
+     * ones, which are Claude Code's alone. Empty when it can, for a new conversation, whose start replaces the id, and
+     * when the holder failed without its engine ever reporting the conversation: its model may be the wrong one, and
+     * this puts it right.
+     */
+    private static Optional<String> conversationRefusal(final Optional<SessionState> holder, final SessionSpec spec) {
+        final String id = spec.claudeSessionId();
+        final Engine to = Engine.of(spec.model());
+        if (spec.startMode() == StartMode.NEW || id.isEmpty()
+                || holder.map(x -> Engine.of(x.spec().model())).orElse(Engine.CLAUDE) == to
+                || holder.filter(x -> x.status() == Status.FAILED && !x.info().claudeSessionId().equals(id))
+                .isPresent()) {
+            return Optional.empty();
+        }
+        final String why = holder.map(x -> "the conversation is " + Engine.of(x.spec().model()).title() + "'s")
+                .orElse("no session holds the conversation, and the stored ones are Claude Code's");
+        return Optional.of("Session " + spec.name() + " cannot run on " + to.title() + ": " + why
+                + "; pick a new conversation in its settings, or make a new session");
+    }
+
+    /**
+     * {@code x} saved as {@code spec}. Moved to the other engine it keeps nothing of the former one: not the id a new
+     * conversation would replace, which the settings would offer again as its own, nor what its last run reported.
+     */
+    private static SessionState saved(final SessionState x, final SessionSpec spec) {
+        if (Engine.of(x.spec().model()) == Engine.of(spec.model())) {
+            return x.withSpec(spec);
+        }
+        return x.withSpec(spec.startMode() == StartMode.NEW ? spec.restarted() : spec).withInfo(SessionInfo.NONE);
+    }
+
+    /** {@code spec}, its creator removed, of the family whose root was {@code family}; as it is when that is empty. */
+    private static SessionSpec orphaned(final SessionSpec spec, final String family) {
+        return family.isEmpty() ? spec : spec.withFamily(family);
+    }
+
+    /** The session's own panel, open or closed, titled with its name. */
+    private static AppState retitleOwnPanel(final AppState s, final String name) {
+        final List<PanelState> panels = s.panels().stream().map(p -> !p.document() && p.session().equals(name)
+                ? p.withTitle(name) : p).toList();
+        final List<PanelState> closed = s.closed().stream().map(p -> !p.document() && p.session().equals(name)
+                ? p.withTitle(name) : p).toList();
+        return s.withPanels(panels, s.focused()).withClosed(closed);
+    }
+
+    private static AppState rebindSession(final AppState s, final String from, final String to) {
+        final List<PanelState> panels = new ArrayList<>(s.panels().size());
+        for (final PanelState p : s.panels()) {
+            panels.add(p.session().equals(from) ? p.withSession(to) : p);
+        }
+        // closed panels keep their bindings, so they follow renames and removals too
+        final List<PanelState> closed = s.closed().stream().map(p -> p.session().equals(from) ? p.withSession(to) : p)
+                .toList();
+        return s.withPanels(panels, s.focused()).withClosed(closed);
+    }
+
+    /**
+     * Session {@code x}'s next estimate and run. A task is its timebox's time, else its goal: the same one again goes
+     * on, from its start and with its last percent unless {@code i} gives one; another starts at the timebox's time,
+     * else at the turn's start, with no percent. A timebox repeated with no time keeps the time it was given at. A call
+     * with no goal and no timebox but a percent reports progress on the running task, whose goal and timebox it keeps;
+     * one with neither and no percent ends it. A percent of 100 ends the run; a turn's run goes on to the turn's end.
+     */
+    private static SessionEta estimate(final Intent.SessionEta i, final SessionState x, final long givenMillis,
+                                       final long nowMillis) {
+        final SessionEta prev = x.eta();
+        final SessionEta.Run old = prev.run();
+        final boolean task = old.running() && old.source() != SessionEta.Run.Source.DEFAULT;
+        final boolean step = !i.step().isBlank() && i.stepMinutes() > 0;
+        final boolean goal = !i.goal().isBlank() && i.goalMinutes() > 0;
+        final boolean box = i.boxMinutes() > 0;
+        final int percent = i.percent();
+        final String stepText = step ? i.step().strip() : "";
+        final long stepAtMillis = step ? nowMillis + i.stepMinutes() * 60_000L : 0L;
+        if (!goal && !box && percent >= 0 && task) {
+            final SessionEta.Run progress = percent == 100 ? old.withPercent(percent, nowMillis).endedAt(nowMillis)
+                    : old.withPercent(percent, nowMillis);
+            return new SessionEta(stepText, stepAtMillis, prev.goal(), prev.goalAtMillis(), prev.boxMinutes(),
+                    prev.boxGivenAtMillis(), nowMillis, progress, prev.turnMillis());
+        }
+        final boolean sameBox = box && task && old.source() == SessionEta.Run.Source.BOX
+                && prev.boxMinutes() == i.boxMinutes()
+                && i.boxGiven().isBlank();
+        final long boxGivenMillis = sameBox ? prev.boxGivenAtMillis() : givenMillis;
+        final SessionEta kept = new SessionEta(stepText, stepAtMillis, goal ? i.goal().strip() : "",
+                goal ? nowMillis + i.goalMinutes() * 60_000L : 0L, box ? i.boxMinutes() : 0, box ? boxGivenMillis : 0L,
+                nowMillis, old, prev.turnMillis());
+        SessionEta.Run next;
+        if (kept.hasTask()) {
+            final boolean same = task && (box ? old.source() == SessionEta.Run.Source.BOX
+                    && kept.boxGivenAtMillis() == prev.boxGivenAtMillis()
+                    : old.source() == SessionEta.Run.Source.ESTIMATE && kept.goal().equals(prev.goal()));
+            final long startedMillis = box ? kept.boxGivenAtMillis()
+                    : same ? old.startedMillis()
+                    : old.running() && old.source() == SessionEta.Run.Source.DEFAULT ? old.startedMillis()
+                    : x.turnStartedMillis() > 0L ? x.turnStartedMillis() : nowMillis;
+            final long deadlineMillis = box ? kept.boxGivenAtMillis() + kept.boxMinutes() * 60_000L
+                    : kept.goalAtMillis();
+            final SessionEta.Run.Source source = box ? SessionEta.Run.Source.BOX : SessionEta.Run.Source.ESTIMATE;
+            next = percent >= 0 ? new SessionEta.Run(startedMillis, deadlineMillis, source, percent, nowMillis, 0L)
+                    : same ? new SessionEta.Run(startedMillis, deadlineMillis, source, old.percent(),
+                            old.percentAtMillis(), 0L)
+                    : new SessionEta.Run(startedMillis, deadlineMillis, source, -1, 0L, 0L);
+        } else {
+            next = old.running() && percent >= 0 ? old.withPercent(percent, nowMillis) : old;
+            if (task && percent < 0) {
+                next = next.endedAt(nowMillis);
+            }
+        }
+        if (next.running() && percent == 100) {
+            next = next.endedAt(nowMillis);
+        }
+        return kept.withRun(next);
+    }
+
+    /**
+     * A save refused: why, in the words of the reducer's notice, and the notice's subject.
+     *
+     * @param subject the session the notice is about ({@link Notice#session}), empty when it concerns none of them: the
+     *                saved session's own when a new one is refused, the edited one's when its edit is, none when the
+     *                edited session is gone or the new name is another session's
+     */
+    record Refusal(String reason, String subject) {
     }
 }

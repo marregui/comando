@@ -16,21 +16,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - duplicate folder names exclude the kit entry
 class KitFoldersTest {
 
-    private static FolderRoot folder(final String name, final Path path) {
-        return new FolderRoot(name, path.toString(), "", List.of());
-    }
-
     /// Startup prepends kit folders only when none is already shown, retaining user folders and omitting kit names
     /// already taken.
     @Test
-    void atStartTheKitsFoldersGoFirstWhenTheTabShowsNoneOfThemAndTheUsersStay(@TempDir final Path tmp) throws Exception {
+    void atStartTheKitsFoldersGoFirstWhenTheTabShowsNoneOfThemAndTheUsersStay(@TempDir final Path tmp)
+            throws Exception {
         final Path root = Files.createDirectories(tmp.resolve("kit"));
         final FolderRoot memory = folder("Memory", Files.createDirectories(root.resolve("BRAIN/MEMORY")));
         final FolderRoot skills = folder("Skills", Files.createDirectories(root.resolve("skills")));
         final FolderRoot repo = folder("Plans", Files.createDirectories(root.resolve("plans")));
         final FolderRoot notes = folder("Notes", Files.createDirectories(tmp.resolve("notes")));
 
-        assertThat(KitFolders.atStart(List.of(repo, notes), List.of(memory, skills))).containsExactly(memory, skills, repo, notes);
+        assertThat(KitFolders.atStart(List.of(repo, notes), List.of(memory, skills))).containsExactly(memory, skills,
+                repo, notes);
         assertThat(KitFolders.atStart(List.of(), List.of(memory, skills))).containsExactly(memory, skills);
         assertThat(KitFolders.atStart(List.of(skills, repo), List.of(memory, skills)))
                 .as("one shown already: the user's list stands, the other was taken out").containsExactly(skills, repo);
@@ -46,9 +44,11 @@ class KitFoldersTest {
         final FolderRoot kit = folder("Memory", brainMemory);
         final FolderRoot kb = folder("KB", Files.createDirectories(tmp.resolve("claude/BRAIN/KB")));
 
-        assertThat(KitFolders.atStart(List.of(mine), List.of(kit, kb))).as("the link counts: nothing added").containsExactly(mine);
+        assertThat(KitFolders.atStart(List.of(mine), List.of(kit, kb))).as("the link counts: nothing added")
+                .containsExactly(mine);
         assertThat(KitFolders.missing(List.of(mine), List.of(kit, kb))).containsExactly(kb);
-        assertThat(KitFolders.use(List.of(mine), List.of(kit, kb))).as("the action adds what is missing, first").containsExactly(kb, mine);
+        assertThat(KitFolders.use(List.of(mine), List.of(kit, kb))).as("the action adds what is missing, first")
+                .containsExactly(kb, mine);
     }
 
     /// A user folder with the kit folder's name blocks that kit entry, and path comparison ignores case after
@@ -59,8 +59,14 @@ class KitFoldersTest {
         final FolderRoot kit = folder("Memory", Files.createDirectories(tmp.resolve("kit/BRAIN/MEMORY")));
         final FolderRoot kb = folder("KB", Files.createDirectories(tmp.resolve("kit/BRAIN/KB")));
 
-        assertThat(KitFolders.atStart(List.of(elsewhere), List.of(kit, kb))).as("names are unique in folders.json").containsExactly(kb, elsewhere);
-        assertThat(KitFolders.missing(List.of(folder("x", Path.of("/u/KIT/brain/memory"))), List.of(folder("Memory", Path.of("/u/kit/BRAIN/MEMORY")))))
+        assertThat(KitFolders.atStart(List.of(elsewhere), List.of(kit, kb))).as("names are unique in folders.json")
+                .containsExactly(kb, elsewhere);
+        assertThat(KitFolders.missing(List.of(folder("x", Path.of("/u/KIT/brain/memory"))),
+                List.of(folder("Memory", Path.of("/u/kit/BRAIN/MEMORY")))))
                 .as("case ignored, as the volume compares names").isEmpty();
+    }
+
+    private static FolderRoot folder(final String name, final Path path) {
+        return new FolderRoot(name, path.toString(), "", List.of());
     }
 }

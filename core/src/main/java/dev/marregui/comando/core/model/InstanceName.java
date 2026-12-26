@@ -67,7 +67,8 @@ public final class InstanceName {
      * its own for a named one.
      */
     public static String prefsNode(final String name) {
-        return name == null || name.isBlank() ? "dev/marregui/comando" : "dev/marregui/comando-" + name.replaceAll("[^A-Za-z0-9_.-]", "_");
+        return name == null || name.isBlank() ? "dev/marregui/comando" : "dev/marregui/comando-"
+                + name.replaceAll("[^A-Za-z0-9_.-]", "_");
     }
 
     /**

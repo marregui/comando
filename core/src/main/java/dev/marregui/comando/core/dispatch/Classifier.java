@@ -28,9 +28,13 @@ public final class Classifier {
             shape("INSERT", "INSERT\\s+(ATOMIC\\s+|BATCH\\s+\\d+\\s+)?INTO\\s"),
             shape("UPDATE", "UPDATE\\s+\\S+\\s+SET\\s"),
             shape("DELETE", "DELETE\\s+FROM\\s"),
-            shape("CREATE", "CREATE\\s+(OR\\s+REPLACE\\s+)?(TABLE|INDEX|VIEW|MATERIALIZED|USER|GROUP|SERVICE|TYPE|SCHEMA|DATABASE|FUNCTION|EXTENSION|SEQUENCE)\\b"),
+            shape("CREATE",
+                    "CREATE\\s+(OR\\s+REPLACE\\s+)?(TABLE|INDEX|VIEW|MATERIALIZED|USER|GROUP|SERVICE|TYPE|SCHEMA"
+                            + "|DATABASE|FUNCTION|EXTENSION|SEQUENCE)\\b"),
             shape("ALTER", "ALTER\\s+(TABLE|INDEX|VIEW|MATERIALIZED|USER|SERVICE|GROUP|SCHEMA|DATABASE|SEQUENCE)\\b"),
-            shape("DROP", "DROP\\s+(TABLE|INDEX|VIEW|MATERIALIZED|USER|SERVICE|GROUP|SCHEMA|DATABASE|ALL|SEQUENCE|FUNCTION|TYPE)\\b"),
+            shape("DROP",
+                    "DROP\\s+(TABLE|INDEX|VIEW|MATERIALIZED|USER|SERVICE|GROUP|SCHEMA|DATABASE|ALL"
+                            + "|SEQUENCE|FUNCTION|TYPE)\\b"),
             shape("TRUNCATE", "TRUNCATE\\s+TABLE\\s"),
             shape("EXPLAIN", "EXPLAIN\\s+(ANALYZE\\s+)?(SELECT|WITH|INSERT|UPDATE|DELETE)\\b"),
             shape("SHOW", "SHOW\\s+\\w+"),
@@ -55,11 +59,9 @@ public final class Classifier {
 
     private static final Pattern LEADING_WORD = Pattern.compile("^([A-Za-z]+)");
 
-    private Classifier() {
-    }
+    private static final List<String> DDL = List.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME");
 
-    /** The target and the text to send, with any marker line removed. */
-    public record Classification(Target target, String text) {
+    private Classifier() {
     }
 
     public static Classification classify(final String raw) {
@@ -93,7 +95,8 @@ public final class Classifier {
     public static boolean isDdl(final String sql) {
         final String head = stripLeadingComments(sql == null ? "" : sql).toUpperCase(Locale.ROOT);
         for (final String k : DDL) {
-            if (head.startsWith(k) && (head.length() == k.length() || !Character.isLetterOrDigit(head.charAt(k.length())))) {
+            if (head.startsWith(k) && (head.length() == k.length()
+                    || !Character.isLetterOrDigit(head.charAt(k.length())))) {
                 return true;
             }
         }
@@ -104,8 +107,6 @@ public final class Classifier {
     public static boolean anyDdl(final String sql) {
         return Statements.split(sql).stream().anyMatch(Classifier::isDdl);
     }
-
-    private static final List<String> DDL = List.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME");
 
     /** Removes a marker first line, if any, for text whose target is forced by a key. */
     public static String stripMarker(final String raw) {
@@ -136,18 +137,23 @@ public final class Classifier {
 
     /** Removes leading {@code --} line comments and {@code /* *\/} block comments. */
     static String stripLeadingComments(final String text) {
-        String s = text.strip();
-        while (true) {
-            if (s.startsWith("--")) {
-                final int eol = Statements.lineCommentEnd(s, 0);
-                s = eol < 0 ? "" : s.substring(eol + 1).strip();
-            } else if (s.startsWith("/*")) {
-                final int end = s.indexOf("*/");
-                s = end < 0 ? "" : s.substring(end + 2).strip();
+        // by index, with one copy at the end: a copy per comment makes a long block of them quadratic
+        final int n = text.length();
+        int i = 0;
+        while (i < n) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                i++;
+            } else if (text.startsWith("--", i)) {
+                final int eol = Statements.lineCommentEnd(text, i);
+                i = eol < 0 ? n : eol + 1;
+            } else if (text.startsWith("/*", i)) {
+                final int end = Statements.blockCommentEnd(text, i);
+                i = end < 0 ? n : end;
             } else {
-                return s;
+                break;
             }
         }
+        return text.substring(i).strip();
     }
 
     /**
@@ -168,8 +174,8 @@ public final class Classifier {
                 final int eol = Statements.lineCommentEnd(body, i);
                 i = eol < 0 ? n : eol;
             } else if (c == '/' && i + 1 < n && body.charAt(i + 1) == '*') {
-                final int close = body.indexOf("*/", i + 2);
-                i = close < 0 ? n : close + 2;
+                final int close = Statements.blockCommentEnd(body, i);
+                i = close < 0 ? n : close;
             } else if (Character.isLetter(c) || c == '_') {
                 final int start = i;
                 while (i < n && isWordChar(body.charAt(i))) {
@@ -182,7 +188,8 @@ public final class Classifier {
                         i++;
                     }
                 }
-                final boolean qualified = (start > 0 && body.charAt(start - 1) == '.') || (i < n && body.charAt(i) == '.' && i + 1 < n
+                final boolean qualified = (start > 0 && body.charAt(start - 1) == '.')
+                        || (i < n && body.charAt(i) == '.' && i + 1 < n
                         && isWordChar(body.charAt(i + 1)));
                 if (!qualified && isProse(body.substring(start, i))) {
                     return true;
@@ -207,5 +214,9 @@ public final class Classifier {
 
     private static Map.Entry<String, Pattern> shape(final String keyword, final String regex) {
         return Map.entry(keyword, Pattern.compile(regex, Pattern.CASE_INSENSITIVE));
+    }
+
+    /** The target and the text to send, with any marker line removed. */
+    public record Classification(Target target, String text) {
     }
 }

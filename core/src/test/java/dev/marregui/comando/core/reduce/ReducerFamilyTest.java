@@ -27,26 +27,17 @@ class ReducerFamilyTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
-    private SessionSpec spec(final String name) {
-        return state.session(name).orElseThrow().spec();
-    }
-
     /// The user's `lead` made `b` and `c`, and `b` made `d`; the user removes `lead`. `b`, `c` and `d` are still one
-    /// family, so none answers another's card, while the user's own `work` is of none of theirs; the sessions saved carry
-    /// the family. A session `c` makes afterwards joins it.
+    /// family, so none answers another's card, while the user's own `work` is of none of theirs; the sessions saved
+    /// carry the family. A session `c` makes afterwards joins it.
     @Test
     void siblingsAndCousinsStayOneFamilyWhenTheUserRemovesTheirCreator() {
         apply(new Intent.SaveSession("", SessionSpec.fresh("lead", "/tmp")));
         apply(new Intent.SaveSession("", SessionSpec.fresh("b", "/tmp").withCreatedBy("lead")));
         apply(new Intent.SaveSession("", SessionSpec.fresh("c", "/tmp").withCreatedBy("lead")));
         apply(new Intent.SaveSession("", SessionSpec.fresh("d", "/tmp").withCreatedBy("b")));
-        assertThat(List.of(state.sameFamily("b", "c"), state.sameFamily("d", "c"))).as("before the removal").containsOnly(true);
+        assertThat(List.of(state.sameFamily("b", "c"), state.sameFamily("d", "c"))).as("before the removal")
+                .containsOnly(true);
 
         apply(new Intent.RemoveSession("lead"));
 
@@ -117,5 +108,15 @@ class ReducerFamilyTest {
         assertThat(state.creators("x")).containsExactly("y", "x");
         assertThat(state.sameFamily("x", "y")).isTrue();
         assertThat(state.sameFamily("x", "s0")).isFalse();
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    private SessionSpec spec(final String name) {
+        return state.session(name).orElseThrow().spec();
     }
 }

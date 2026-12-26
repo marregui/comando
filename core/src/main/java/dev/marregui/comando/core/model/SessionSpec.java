@@ -5,8 +5,8 @@ import java.util.Objects;
 
 /**
  * Configuration of one Claude Code session. Empty strings mean "the CLI's configured default". How Claude asks before a
- * tool, and which folders it may reach, is not a session's: the kit's {@code settings.json} rules hold for every session
- * (record 7), so a session an agent creates has its creator's permissions by construction. The one exception is
+ * tool, and which folders it may reach, is not a session's: the kit's {@code settings.json} rules hold for every
+ * session (record 7), so a session an agent creates has its creator's permissions by construction. The one exception is
  * plan mode, which narrows the kit's rules and never widens them. Machine pairing set it on a session that answered
  * another machine (record 189); nothing sets it since instances run in isolation (record 199), and it is kept so a
  * session saved with it does not gain rights at its next start.
@@ -53,8 +53,8 @@ public record SessionSpec(
     /** The checkpoint command of a session that never set one: what Reflect sends. */
     public static final String DEFAULT_CHECKPOINT = "/reflect";
     /**
-     * The argument the automatic checkpoint adds to the checkpoint command ({@code /reflect --auto}), so the command can
-     * tell it from one the user started: it asks the user nothing and leaves its decisions
+     * The argument the automatic checkpoint adds to the checkpoint command ({@code /reflect --auto}), so the command
+     * can tell it from one the user started: it asks the user nothing and leaves its decisions
      * in its scratchpad task entry.
      */
     public static final String AUTO_ARGUMENT = "--auto";
@@ -87,10 +87,11 @@ public record SessionSpec(
         }
         if (!Double.isFinite(budgetUsd) || budgetUsd < 0.0) {
             // NaN or Infinity would pass a sign check and leave the session without its spending cap
-            throw new IllegalArgumentException("budgetUsd must be a finite amount, 0 or more [budgetUsd=" + budgetUsd + ']');
+            throw new IllegalArgumentException("budgetUsd must be a finite amount, 0 or more [budgetUsd=" + budgetUsd
+                    + ']');
         }
         if (startMode != StartMode.NEW && claudeSessionId.isEmpty()) {
-            throw new IllegalArgumentException("startMode " + startMode + " needs a claudeSessionId");
+            throw new IllegalArgumentException("startMode needs a claudeSessionId [startMode=" + startMode + ']');
         }
     }
 
@@ -167,20 +168,20 @@ public record SessionSpec(
     }
 
     /**
+     * A conversation imported from Claude Code's files. It may still be open in a terminal, so its first
+     * start forks it: two processes never write one conversation. The fork's own id is resumed after that.
+     */
+    public static SessionSpec imported(final String name, final String workDir, final String claudeSessionId) {
+        return new SessionSpec(name, workDir, "", "", 0.0, claudeSessionId, StartMode.FORK, DEFAULT_CHECKPOINT, "");
+    }
+
+    /**
      * The same session on a new conversation: the next start creates one; the old conversation stays on disk. A carried
      * summary still waits for the next prompt.
      */
     public SessionSpec restarted() {
         return new SessionSpec(name, workDir, model, effort, budgetUsd, "", StartMode.NEW, checkpoint, carried,
                 createdBy, family, unreadMillis, planMode);
-    }
-
-    /**
-     * A conversation imported from Claude Code's files. It may still be open in a terminal, so its first
-     * start forks it: two processes never write one conversation. The fork's own id is resumed after that.
-     */
-    public static SessionSpec imported(final String name, final String workDir, final String claudeSessionId) {
-        return new SessionSpec(name, workDir, "", "", 0.0, claudeSessionId, StartMode.FORK, DEFAULT_CHECKPOINT, "");
     }
 
     public SessionSpec withName(final String newName) {

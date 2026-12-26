@@ -39,10 +39,6 @@ class MappedTest {
     @TempDir
     Path dir;
 
-    private Path file(final String text) throws IOException {
-        return Files.writeString(dir.resolve("file.txt"), text);
-    }
-
     /// The text and the bytes of a file are what was written, UTF-8 included.
     @Test
     void theWholeFileReadsAsWritten() throws IOException {
@@ -137,7 +133,9 @@ class MappedTest {
     @Test
     void aFifoOrAFolderIsRefusedWithoutBeingOpened() throws Exception {
         final Path fifo = dir.resolve("pipe");
-        assertThat(new ProcessBuilder("mkfifo", fifo.toString()).start().waitFor()).isZero();
+        final Process mkfifo = new ProcessBuilder("mkfifo", fifo.toString()).start();
+        assertThat(mkfifo.waitFor(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        assertThat(mkfifo.exitValue()).isZero();
         final CompletableFuture<Throwable> outcome = new CompletableFuture<>();
         final Thread reader = Threads.fork("mapped-test-fifo", () -> {
             try (final Mapped _ = Mapped.open(fifo)) {
@@ -164,5 +162,9 @@ class MappedTest {
         Files.write(file, new byte[]{'c', 'a', 'f', (byte) 0xe9, '\n'});
         assertThatThrownBy(() -> Mapped.text(file)).isInstanceOf(CharacterCodingException.class);
         assertThatThrownBy(() -> Mapped.lines(file)).isInstanceOf(CharacterCodingException.class);
+    }
+
+    private Path file(final String text) throws IOException {
+        return Files.writeString(dir.resolve("file.txt"), text);
     }
 }

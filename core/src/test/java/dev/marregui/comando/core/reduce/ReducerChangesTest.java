@@ -30,16 +30,6 @@ class ReducerChangesTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
-    private long changesView() {
-        return state.views().stream().filter(v -> v.spec() instanceof ViewSpec.Changes).map(ViewState::id).findFirst().orElseThrow();
-    }
-
     /// Adding folders and opening or closing the Changes view emits `WatchRepos` with the current folders and
     /// active-view flag only when either changes.
     @Test
@@ -53,7 +43,8 @@ class ReducerChangesTest {
         assertThat(effects).containsExactly(new Effect.WatchRepos(List.of(kb), true));
 
         apply(new Intent.FoldersRead(List.of(kb, notes)));
-        assertThat(effects).as("open: a folder added is watched").containsExactly(new Effect.WatchRepos(List.of(kb, notes), true));
+        assertThat(effects).as("open: a folder added is watched")
+                .containsExactly(new Effect.WatchRepos(List.of(kb, notes), true));
 
         apply(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
         assertThat(effects).as("shown again: already watched").isEmpty();
@@ -71,7 +62,8 @@ class ReducerChangesTest {
         apply(new Intent.FoldersRead(List.of(kb)));
         apply(new Intent.SaveFolders(List.of(notes, kb), List.of(kb)));
         assertThat(state.folders()).containsExactly(notes, kb);
-        assertThat(effects).containsExactly(new Effect.SaveFolders(List.of(notes, kb)), new Effect.WatchRepos(List.of(notes, kb), false));
+        assertThat(effects).containsExactly(new Effect.SaveFolders(List.of(notes, kb)),
+                new Effect.WatchRepos(List.of(notes, kb), false));
         assertThat(state.notice().text()).isEqualTo("Saved the sidebar's folders");
 
         apply(new Intent.SaveFolders(List.of(kb), List.of(kb)));
@@ -88,7 +80,8 @@ class ReducerChangesTest {
     @Test
     void reposAndChangesPassToTheirPortsAndLeaveTheStateAsItWas() {
         final AppState before = state;
-        final RepoStatus repo = new RepoStatus("/r", "main", List.of(new RepoStatus.FileChange("a", "", RepoStatus.Kind.MODIFIED)), false, "");
+        final RepoStatus repo = new RepoStatus("/r", "main",
+                List.of(new RepoStatus.FileChange("a", "", RepoStatus.Kind.MODIFIED)), false, "");
         apply(new Intent.ReposLoaded(List.of(repo)));
         assertThat(effects).containsExactly(new Effect.ShowRepos(List.of(repo)));
 
@@ -124,5 +117,16 @@ class ReducerChangesTest {
         apply(new Intent.RollBack("relative", List.of(a)));
         assertThat(effects).noneMatch(Effect.RollBack.class::isInstance);
         assertThat(state.notice().text()).contains("no repository's top folder");
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    private long changesView() {
+        return state.views().stream().filter(v -> v.spec() instanceof ViewSpec.Changes).map(ViewState::id).findFirst()
+                .orElseThrow();
     }
 }

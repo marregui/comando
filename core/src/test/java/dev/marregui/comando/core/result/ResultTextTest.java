@@ -17,23 +17,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - A page is a window of rows over a chosen set of columns, clamped to the rows the caller read.
 class ResultTextTest {
 
-    private static FakeResult result(final List<List<Object>> rows) {
-        return new FakeResult(1, List.of("id", "name"), List.of(ColumnKind.LONG, ColumnKind.TEXT), rows);
-    }
-
-    private static FakeResult fiveRows() {
-        return new FakeResult(
-                1,
-                List.of("id", "name", "score"),
-                List.of(ColumnKind.LONG, ColumnKind.TEXT, ColumnKind.DOUBLE),
-                List.of(
-                        Arrays.asList(0L, "a", 0.5),
-                        Arrays.asList(1L, "b", 1.5),
-                        Arrays.asList(2L, null, 2.5),
-                        Arrays.asList(3L, "d", 3.5),
-                        Arrays.asList(4L, "e", 4.5)));
-    }
-
     /// A NULL cell becomes a null cell, the text `null` stays the string `"null"`, and other cells take their
     /// [ResultView#format] text.
     @Test
@@ -90,5 +73,22 @@ class ResultTextTest {
         final FakeResult r = fiveRows();
         assertThat(ResultText.page(r, r.rowCount(), 3, Integer.MAX_VALUE, new int[] {0}))
                 .containsExactly(List.of("3"), List.of("4"));
+    }
+
+    private static FakeResult result(final List<List<Object>> rows) {
+        return new FakeResult(1, List.of("id", "name"), List.of(ColumnKind.LONG, ColumnKind.TEXT), rows);
+    }
+
+    private static FakeResult fiveRows() {
+        return new FakeResult(
+                1,
+                List.of("id", "name", "score"),
+                List.of(ColumnKind.LONG, ColumnKind.TEXT, ColumnKind.DOUBLE),
+                List.of(
+                        Arrays.asList(0L, "a", 0.5),
+                        Arrays.asList(1L, "b", 1.5),
+                        Arrays.asList(2L, null, 2.5),
+                        Arrays.asList(3L, "d", 3.5),
+                        Arrays.asList(4L, "e", 4.5)));
     }
 }

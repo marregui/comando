@@ -22,8 +22,9 @@ import java.util.function.BooleanSupplier;
  */
 public final class Watchdog {
 
-    private static final System.Logger LOG = System.getLogger(Watchdog.class.getName());
+    /** Ten wake-ups a second for every look together (records 66, 82); chosen, not measured. */
     public static final long PERIOD_MILLIS = 100;
+    private static final System.Logger LOG = System.getLogger(Watchdog.class.getName());
     private static final Watchdog SHARED = new Watchdog();
 
     private final CopyOnWriteArrayList<Runnable> looks = new CopyOnWriteArrayList<>();
@@ -58,7 +59,7 @@ public final class Watchdog {
             while (true) {
                 try {
                     Thread.sleep(PERIOD_MILLIS);
-                } catch (final InterruptedException e) {
+                } catch (final InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return;
                 }
@@ -123,7 +124,8 @@ public final class Watchdog {
 
         /**
          * As {@link #failed(Object, String, String, Throwable, long)}, recording nothing unless {@code live}, which is
-         * read under the lock {@link #forget} takes: a key its owner removed before forgetting it is not recorded again.
+         * read under the lock {@link #forget} takes: a key its owner removed before forgetting it is not recorded
+         * again.
          */
         void failed(final Object key, final String what, final String context, final Throwable e, final long nowNanos,
                 final BooleanSupplier live) {
@@ -189,7 +191,8 @@ public final class Watchdog {
         }
 
         private void tell(final String what, final String context, final long times, final String last) {
-            log.log(System.Logger.Level.ERROR, what + " again [" + context + ", times=" + times + ", last=" + last + ']');
+            log.log(System.Logger.Level.ERROR, what + " again [" + context + ", times=" + times + ", last=" + last
+                    + ']');
         }
 
         /** A key failing in one way: the exception's class and the frame that threw it ({@code null} for none). */

@@ -24,7 +24,8 @@ public sealed interface ViewSpec {
             rows = rows.stream().map(r -> Collections.unmodifiableList(new ArrayList<>(r))).toList();
             for (final List<String> row : rows) {
                 if (row.size() != columns.size()) {
-                    throw new IllegalArgumentException("row width " + row.size() + " differs from column count " + columns.size());
+                    throw new IllegalArgumentException("row width differs from column count [width=" + row.size()
+                            + ", columns=" + columns.size() + ']');
                 }
             }
         }
@@ -40,7 +41,8 @@ public sealed interface ViewSpec {
         public Series {
             Objects.requireNonNull(name, "name");
             if (x.length != y.length) {
-                throw new IllegalArgumentException("series '" + name + "': x has " + x.length + " points, y has " + y.length);
+                throw new IllegalArgumentException("x and y differ in length [series=" + name + ", x=" + x.length
+                        + ", y=" + y.length + ']');
             }
             x = x.clone();
             y = y.clone();
@@ -171,10 +173,12 @@ public sealed interface ViewSpec {
         /** The label of the entry that ends a folder read only in part. */
         public static final String MORE = "…";
         /**
-         * The detail of the {@link #MORE} entry that is all a folder holds when it was not read: the folder holding it is
-         * closed in the folder tabs (Kit, Brain). It goes once that folder is open and read.
+         * The detail of the {@link #MORE} entry that is all a folder holds when it was not read: the folder holding it
+         * is closed in the folder tabs (Kit, Brain). It goes once that folder is open and read.
          */
         public static final String NOT_READ = "not read while the folder holding it is closed";
+
+        public static final TreeNode NONE = new TreeNode("", "", "", List.of());
 
         public TreeNode {
             Objects.requireNonNull(label, "label");
@@ -186,8 +190,6 @@ public sealed interface ViewSpec {
         public TreeNode(final String label, final String detail, final List<TreeNode> children) {
             this(label, detail, "", children);
         }
-
-        public static final TreeNode NONE = new TreeNode("", "", "", List.of());
 
         /** The link that opens {@code path} at {@code line} (0 for none). */
         public static String fileLink(final String path, final int line) {

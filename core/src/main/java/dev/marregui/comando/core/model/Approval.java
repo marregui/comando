@@ -15,7 +15,8 @@ import java.util.Objects;
  * @param toolUseId     the transcript's tool call the request holds up, empty when Claude Code did not say (a
  *                      statement from {@code db_run_sql} holds up that tool's own call)
  */
-public record Approval(long id, String session, ApprovalKind kind, String toolName, String inputJson, String summary, long createdMillis,
+public record Approval(long id, String session, ApprovalKind kind, String toolName, String inputJson, String summary,
+        long createdMillis,
                        String toolUseId) {
 
     public Approval {
@@ -27,7 +28,8 @@ public record Approval(long id, String session, ApprovalKind kind, String toolNa
         toolUseId = toolUseId == null ? "" : toolUseId;
     }
 
-    public Approval(final long id, final String session, final ApprovalKind kind, final String toolName, final String inputJson, final String summary, final long createdMillis) {
+    public Approval(final long id, final String session, final ApprovalKind kind, final String toolName,
+            final String inputJson, final String summary, final long createdMillis) {
         this(id, session, kind, toolName, inputJson, summary, createdMillis, "");
     }
 }

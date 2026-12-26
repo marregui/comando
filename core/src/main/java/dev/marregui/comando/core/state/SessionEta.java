@@ -48,7 +48,8 @@ public record SessionEta(String step, long stepAtMillis, String goal, long goalA
                     + ", setAtMillis=" + setAtMillis + "]");
         }
         if (turnMillis.size() > TURN_HISTORY) {
-            throw new IllegalArgumentException("too many turn lengths [size=" + turnMillis.size() + ", max=" + TURN_HISTORY + "]");
+            throw new IllegalArgumentException("too many turn lengths [size=" + turnMillis.size() + ", max="
+                    + TURN_HISTORY + "]");
         }
     }
 
@@ -59,17 +60,21 @@ public record SessionEta(String step, long stepAtMillis, String goal, long goalA
     }
 
     public SessionEta withRun(final Run newRun) {
-        return new SessionEta(step, stepAtMillis, goal, goalAtMillis, boxMinutes, boxGivenAtMillis, setAtMillis, newRun, turnMillis);
+        return new SessionEta(step, stepAtMillis, goal, goalAtMillis, boxMinutes, boxGivenAtMillis, setAtMillis, newRun,
+                turnMillis);
     }
 
-    /** This estimate with a turn of {@code millis} added to the history, the oldest dropped past {@link #TURN_HISTORY}. */
+    /**
+     * This estimate with a turn of {@code millis} added to the history, the oldest dropped past {@link #TURN_HISTORY}.
+     */
     public SessionEta withTurn(final long millis) {
         final List<Long> next = new ArrayList<>(turnMillis);
         next.add(Math.max(0L, millis));
         while (next.size() > TURN_HISTORY) {
             next.removeFirst();
         }
-        return new SessionEta(step, stepAtMillis, goal, goalAtMillis, boxMinutes, boxGivenAtMillis, setAtMillis, run, next);
+        return new SessionEta(step, stepAtMillis, goal, goalAtMillis, boxMinutes, boxGivenAtMillis, setAtMillis, run,
+                next);
     }
 
     /**
@@ -92,24 +97,27 @@ public record SessionEta(String step, long stepAtMillis, String goal, long goalA
     /**
      * One run of work, including the times shown on the session bar and the session's progress reports.
      *
-     * @param startedMillis   when it started: the user's go (the timebox's time) for a task, the prompt's send for a turn; 0 for {@link #NONE}
+     * @param startedMillis   when it started: the user's go (the timebox's time) for a task, the prompt's send for a
+     *                        turn; 0 for {@link #NONE}
      * @param deadlineMillis  when it is due: the timebox's end, else the goal's ETA, else the turn's default
      * @param source          where the deadline came from
      * @param percent         how far the session says it is, 0 to 100; -1 before it says
      * @param percentAtMillis when it said so, 0 before it did
      * @param endedMillis     when it ended, 0 while it runs
      */
-    public record Run(long startedMillis, long deadlineMillis, Source source, int percent, long percentAtMillis, long endedMillis) {
+    public record Run(long startedMillis, long deadlineMillis, Source source, int percent, long percentAtMillis,
+            long endedMillis) {
 
         /** No run yet. */
         public static final Run NONE = new Run(0L, 0L, Source.DEFAULT, -1, 0L, 0L);
 
         public Run {
             Objects.requireNonNull(source, "source");
-            if (startedMillis < 0L || deadlineMillis < 0L || percentAtMillis < 0L || endedMillis < 0L || percent < -1 || percent > 100) {
-                throw new IllegalArgumentException("a run is out of range [startedMillis=" + startedMillis + ", deadlineMillis="
-                        + deadlineMillis + ", percent=" + percent + ", percentAtMillis=" + percentAtMillis + ", endedMillis="
-                        + endedMillis + "]");
+            if (startedMillis < 0L || deadlineMillis < 0L || percentAtMillis < 0L || endedMillis < 0L || percent < -1
+                    || percent > 100) {
+                throw new IllegalArgumentException("a run is out of range [startedMillis=" + startedMillis
+                        + ", deadlineMillis=" + deadlineMillis + ", percent=" + percent
+                        + ", percentAtMillis=" + percentAtMillis + ", endedMillis=" + endedMillis + "]");
             }
         }
 

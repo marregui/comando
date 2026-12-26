@@ -16,14 +16,37 @@ public final class Statements {
 
     /**
      * The index of the line break that ends a {@code --} comment started before {@code from}, or -1 when the text ends
-     * first. PostgreSQL's lexer ends the comment at a carriage return as well as at a line feed, so a scanner that waits
-     * for {@code \n} alone takes a statement after a lone {@code \r} for comment text the server runs.
+     * first. PostgreSQL's lexer ends the comment at a carriage return as well as at a line feed, so a scanner that
+     * waits for {@code \n} alone takes a statement after a lone {@code \r} for comment text the server runs.
      */
     public static int lineCommentEnd(final String sql, final int from) {
         for (int i = from; i < sql.length(); i++) {
             final char c = sql.charAt(i);
             if (c == '\n' || c == '\r') {
                 return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The index after the block comment that opens at {@code open}, or -1 when the text ends first. Block comments nest
+     * in PostgreSQL's lexer, so the comment ends at the close that matches its own opening, not at the first one.
+     */
+    public static int blockCommentEnd(final String sql, final int open) {
+        int depth = 1;
+        int i = open + 2;
+        while (i + 1 < sql.length()) {
+            if (sql.startsWith("*/", i)) {
+                i += 2;
+                if (--depth == 0) {
+                    return i;
+                }
+            } else if (sql.startsWith("/*", i)) {
+                i += 2;
+                depth++;
+            } else {
+                i++;
             }
         }
         return -1;
@@ -70,8 +93,8 @@ public final class Statements {
                 final int eol = lineCommentEnd(sql, i);
                 i = eol < 0 ? n : eol + 1;
             } else if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
-                final int end = sql.indexOf("*/", i + 2);
-                i = end < 0 ? n : end + 2;
+                final int end = blockCommentEnd(sql, i);
+                i = end < 0 ? n : end;
             } else if (c == ';') {
                 add(out, sql.substring(start, i));
                 start = i + 1;

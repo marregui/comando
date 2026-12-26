@@ -29,7 +29,8 @@ class QueuesTest {
             g.added();
             g.removed();
             assertThat(Queues.read()).contains(new Queues.Reading("test-gauge", 2, 3));
-            assertThat(Queues.read()).as("the peak starts again at the depth").contains(new Queues.Reading("test-gauge", 2, 2));
+            assertThat(Queues.read()).as("the peak starts again at the depth")
+                    .contains(new Queues.Reading("test-gauge", 2, 2));
         } finally {
             Queues.drop("test-gauge", g);
         }
@@ -47,7 +48,7 @@ class QueuesTest {
             running.countDown();
             try {
                 release.await(10, TimeUnit.SECONDS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
         });
@@ -85,7 +86,8 @@ class QueuesTest {
             });
             assertThat(running.await(10, TimeUnit.SECONDS)).isTrue();
             again.execute(() -> { });
-            assertThat(Queues.read()).as("the new strand of " + name + " holds a task queued").contains(new Queues.Reading(name, 1, 1));
+            assertThat(Queues.read()).as("the new strand of " + name + " holds a task queued")
+                    .contains(new Queues.Reading(name, 1, 1));
         } finally {
             hold.countDown();
             again.shutdown();
@@ -118,7 +120,7 @@ class QueuesTest {
     private static void await(final CountDownLatch latch) {
         try {
             latch.await(10, TimeUnit.SECONDS);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }

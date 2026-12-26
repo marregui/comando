@@ -9,10 +9,6 @@ final class LongNode extends NumericNode {
         this.value = value;
     }
 
-    long value() {
-        return value;
-    }
-
     @Override
     public boolean isIntegralNumber() {
         return true;
@@ -94,6 +90,10 @@ final class LongNode extends NumericNode {
     @Override
     public int hashCode() {
         return Long.hashCode(value);
+    }
+
+    long value() {
+        return value;
     }
 
     @Override

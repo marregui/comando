@@ -44,19 +44,7 @@ class ReducerNoticeAndLayoutTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
     // ---- notices
-
-    /** A second session, "other", whose own panel is p2: set as stored, as the reducer keeps it. */
-    private void otherOnP2() {
-        state = state.withSessions(List.of(state.session("work").orElseThrow(), SessionState.closed(SessionSpec.fresh("other", "/tmp"))))
-                .withPanel(state.panel(P2).orElseThrow().withSession("other"));
-    }
 
     /// A refused save names the session it is about: a new one by its own name; an edit by the edited session, unless
     /// that session is gone or the new name is another session's, which leaves the notice about none of them.
@@ -236,12 +224,12 @@ class ReducerNoticeAndLayoutTest {
     void aTurnClockRunsWhileTheSessionIsBusy() {
         clock.advance(1000);
         apply(new Intent.RunText(P1, "explain", Target.CLAUDE));
-        final long started = state.session("work").orElseThrow().turnStartedMillis();
-        assertThat(started).isEqualTo(clock.millis());
+        final long startedMillis = state.session("work").orElseThrow().turnStartedMillis();
+        assertThat(startedMillis).isEqualTo(clock.millis());
 
         clock.advance(500);
         apply(new Intent.RunText(P1, "and more", Target.CLAUDE));
-        assertThat(state.session("work").orElseThrow().turnStartedMillis()).isEqualTo(started);
+        assertThat(state.session("work").orElseThrow().turnStartedMillis()).isEqualTo(startedMillis);
 
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10L, 100L, false, ""));
         assertThat(state.session("work").orElseThrow().turnStartedMillis()).isZero();
@@ -299,7 +287,8 @@ class ReducerNoticeAndLayoutTest {
     /// becomes the lower tab.
     @Test
     void aViewFromASessionTheUserIsNotLookingAtDoesNotTakeTheLowerPanel() {
-        state = state.withSessions(List.of(state.session("work").orElseThrow(), SessionState.closed(SessionSpec.fresh("other", "/tmp"))));
+        state = state.withSessions(List.of(state.session("work").orElseThrow(),
+                SessionState.closed(SessionSpec.fresh("other", "/tmp"))));
         apply(new Intent.ShowView("other", "plot", new ViewSpec.Markdown("x"), Placement.LOWER));
 
         assertThat(state.lowerTab()).as("the tab it had: the first, Session").isEqualTo(LowerTab.SESSION);
@@ -357,16 +346,20 @@ class ReducerNoticeAndLayoutTest {
         // the reducer does not focus the panel: the shell does, once the user pauses typing
         apply(new Intent.SessionLayout("other", P2, null, null));
         assertThat(state.focused()).isEqualTo(P1);
-        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.KEEP, Layout.Toggle.KEEP, Double.NaN, P2, null, "other")));
+        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.KEEP, Layout.Toggle.KEEP,
+                Double.NaN, P2, null, "other")));
         assertThat(state.notice().text()).isEqualTo("other will focus two once you pause typing");
         apply(new Intent.FocusPanel(P2));
 
         apply(new Intent.SessionLayout("work", null, LowerTab.TERMINAL, null));
         assertThat(state.lowerTab()).isEqualTo(LowerTab.SESSION);
 
-        apply(new Intent.SessionLayout("other", null, null, new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, Double.NaN)));
-        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, Double.NaN)));
-        assertThat(state.notice().text()).isEqualTo("other arranged the panes (Restore layout in the palette undoes it)");
+        apply(new Intent.SessionLayout("other", null, null, new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP,
+                Double.NaN)));
+        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP,
+                Double.NaN)));
+        assertThat(state.notice().text())
+                .isEqualTo("other arranged the panes (Restore layout in the palette undoes it)");
     }
 
     /// A session focus request remains pending for the shell and combines its panel focus and pane toggles in one
@@ -379,8 +372,10 @@ class ReducerNoticeAndLayoutTest {
         apply(new Intent.SessionLayout("work", P1, null, hide));
 
         assertThat(state.focused()).isEqualTo(P2);
-        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, Double.NaN, P1, null, "work")));
-        assertThat(state.notice().text()).isEqualTo("work will focus one once you pause typing, arranged the panes (Restore layout in the palette undoes it)");
+        assertThat(effects).containsExactly(new Effect.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP,
+                Double.NaN, P1, null, "work")));
+        assertThat(state.notice().text()).isEqualTo("work will focus one once you pause typing, arranged the panes "
+                + "(Restore layout in the palette undoes it)");
 
         // the transcript's side rides on the same arrange as the focus (record 144)
         apply(new Intent.SessionLayout("work", P1, null, new Layout(
@@ -409,7 +404,8 @@ class ReducerNoticeAndLayoutTest {
     void aPromptToASessionWhoseStartFailedRaisesOneErrorOnly() {
         apply(new Intent.RunText(P1, "explain", Target.CLAUDE));
         assertThat(effects).contains(new Effect.StartClaude(States.WORK));
-        apply(new Intent.SessionExited("work", -1, "cannot start claude: not found; install Claude Code, or set COMANDO_CLAUDE to its path"));
+        apply(new Intent.SessionExited("work", -1, "cannot start claude: not found; install Claude Code, or set "
+                + "COMANDO_CLAUDE to its path"));
         final Notice failed = state.notice();
         assertThat(failed.text()).startsWith("Session work could not start").contains("COMANDO_CLAUDE");
         assertThat(effects).containsExactly(new Effect.DesktopNotify("comando", failed.text()));
@@ -492,7 +488,8 @@ class ReducerNoticeAndLayoutTest {
         assertThat(state.notice()).isEqualTo(Notice.NONE);
 
         apply(new Intent.RunText(P1, "go", Target.CLAUDE));
-        apply(new Intent.ApprovalRequested(new Approval(9L, "work", ApprovalKind.SQL_WRITE, "db_run_sql", "{}", "Run on local: DROP", 2L)));
+        apply(new Intent.ApprovalRequested(new Approval(9L, "work", ApprovalKind.SQL_WRITE, "db_run_sql", "{}",
+                "Run on local: DROP", 2L)));
         assertThat(state.notice().subject()).isEqualTo(Notice.approval(9L));
         apply(new Intent.SessionTurnEnded("work", 0, 0.1, 10L, 100L, false, ""));
         assertThat(state.approvals()).isEmpty();
@@ -524,7 +521,8 @@ class ReducerNoticeAndLayoutTest {
         apply(new Intent.SqlCompleted(1L, 0, 1L, false, 1, 0, 1));
         assertThat(effects).contains(new Effect.LoadSchema(States.LOCAL, false));
 
-        apply(new Intent.ShowView("", Effect.LoadSchema.viewTitle("local"), new ViewSpec.Markdown("tree"), Placement.SIDE));
+        apply(new Intent.ShowView("", Effect.LoadSchema.viewTitle("local"), new ViewSpec.Markdown("tree"),
+                Placement.SIDE));
         apply(new Intent.RunText(P1, "-- new\nDROP TABLE b", Target.SQL));
         apply(new Intent.SqlStarted(3L));
         apply(new Intent.SqlCompleted(3L, 0, 0L, false, 1, 0, 1));
@@ -538,7 +536,8 @@ class ReducerNoticeAndLayoutTest {
         apply(new Intent.SchemaChanged("local"));
         assertThat(effects).containsExactly(new Effect.LoadSchema(States.LOCAL, false));
 
-        apply(new Intent.ShowView("", Effect.LoadSchema.viewTitle("local"), new ViewSpec.Markdown("tree"), Placement.SIDE));
+        apply(new Intent.ShowView("", Effect.LoadSchema.viewTitle("local"), new ViewSpec.Markdown("tree"),
+                Placement.SIDE));
         apply(new Intent.SchemaChanged("local"));
         assertThat(effects).containsExactly(new Effect.LoadSchema(States.LOCAL, true));
 
@@ -575,5 +574,18 @@ class ReducerNoticeAndLayoutTest {
         assertThat(effects).isEmpty();
         assertThat(state.runOf(P1)).isEmpty();
         assertThat(state.notice().text()).isEqualTo("Nothing to run: the block holds only comments");
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
+    }
+
+    /** A second session, "other", whose own panel is p2: set as stored, as the reducer keeps it. */
+    private void otherOnP2() {
+        state = state.withSessions(List.of(state.session("work").orElseThrow(),
+                SessionState.closed(SessionSpec.fresh("other", "/tmp"))))
+                .withPanel(state.panel(P2).orElseThrow().withSession("other"));
     }
 }

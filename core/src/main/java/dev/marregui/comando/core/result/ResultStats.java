@@ -96,6 +96,7 @@ public record ResultStats(int rowCount, int scanned, List<Column> columns) {
             case LONG -> r.getLong(row, column);
             case TIMESTAMP -> r.timestampKey(row, column);
             case DOUBLE -> r.getDouble(row, column);
+            case DECIMAL -> DecimalKey.of(r.getText(row, column));
             case BOOLEAN -> r.getBoolean(row, column);
             case TEXT -> r.getText(row, column);
         };
@@ -106,6 +107,7 @@ public record ResultStats(int rowCount, int scanned, List<Column> columns) {
         return switch (kind) {
             case LONG, TIMESTAMP -> Long.compare((Long) a, (Long) b);
             case DOUBLE -> Double.compare((Double) a, (Double) b);
+            case DECIMAL -> ((DecimalKey) a).compareTo((DecimalKey) b);
             case BOOLEAN -> Boolean.compare((Boolean) a, (Boolean) b);
             case TEXT -> ((String) a).compareTo((String) b);
         };

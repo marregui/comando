@@ -34,14 +34,15 @@ public final class Reducer {
 
     /**
      * The prompt an automatic checkpoint sends from the session's panel once its compaction has ended normally, so the
-     * session carries on with the work the checkpoint paused (Miguel, 2026-11-01: after an automatic checkpoint, not the
-     * button's). Generic: comando knows no kit.
+     * session carries on with the work the checkpoint paused (Miguel, 2026-11-01: after an automatic checkpoint, not
+     * the button's). Generic: comando knows no kit.
      */
-    public static final String CONTINUE_PROMPT = "Continue the work the checkpoint paused, from the summary above: its next step first.";
-
-    private final Clock clock;
+    public static final String CONTINUE_PROMPT = "Continue the work the checkpoint paused, from the summary above: its "
+            + "next step first.";
     /** The threshold of a reducer whose sessions never fall due: tests and tools only. */
     private static final IntSupplier NEVER = () -> 0;
+
+    private final Clock clock;
 
     /**
      * The checkpoint threshold in force, in percent of each session's context window, read at each turn's end, where
@@ -62,13 +63,109 @@ public final class Reducer {
         this.checkpointThreshold = checkpointThreshold;
     }
 
-    /** The threshold this turn's end runs at: the window's setting within 10–100 %, or 0 for a reducer that never checkpoints. */
-    private int threshold() {
-        return checkpointThreshold == NEVER ? 0 : Reflection.clamp(checkpointThreshold.getAsInt());
+    /** Where {@code shown} lands once reduced: where the view it replaces is now, else where it asks (record 141). */
+    public static Placement shownAt(final AppState s, final Intent.ShowView shown) {
+        return ViewRules.shownAt(s, shown);
+    }
+
+    /**
+     * Whether {@code intent} acts on a session whose checkpoint runs and is therefore refused (record 130): the
+     * reducer drops it, so a caller that is not the window, an agent's action tool, asks first and answers "locked". A
+     * checkpoint can begin between the tool's question and the intent's turn in the queue: the reducer then posts a
+     * notice naming the agent the intent came from, where the intent names one.
+     */
+    public static boolean refusedWhileCheckpointing(final AppState s, final Intent intent) {
+        return TurnRules.refused(s, intent);
+    }
+
+    /**
+     * The notice for {@code intent} when it asks for a checkpoint while the session's runs, empty otherwise. A tool
+     * that refuses such a request before sending it posts this notice, so the user sees it as the reducer's own refusal
+     * shows it (Miguel, 2026-11-30: no checkpoint interrupts or follows another, whoever asks).
+     */
+    public static Optional<String> checkpointRefusal(final AppState s, final Intent intent) {
+        return TurnRules.checkpointRefusal(s, intent);
+    }
+
+    /**
+     * Why the reducer would refuse {@code intent} on {@code s}, in the words of its notice; empty when it would apply
+     * it. An agent's action tool asks before it sends, so a refusal is the tool's answer and not only a notice the
+     * agent never reads: the checkpoint lock (record 130), a session, panel or connection name taken (record 88), a
+     * session moved to the other engine with its conversation (ADR 0197), an edited session or connection that is
+     * gone, a stopped session that another session would start (record 44), a command with nothing to send, the last
+     * panel of the main tabs sent to the side (record 141).
+     * The answer holds for {@code s}; intents queued before this one may still change the outcome.
+     */
+    public static Optional<String> refusal(final AppState s, final Intent intent) {
+        final Optional<String> checkpoint = TurnRules.checkpointRefusal(s, intent);
+        if (checkpoint.isPresent()) {
+            return checkpoint;
+        }
+        if (TurnRules.refused(s, intent)) {
+            return Optional.of("the session is running its checkpoint (record 130); only session_interrupt or "
+                    + "session_stop act on it until "
+                    + "the checkpoint and its compaction end");
+        }
+        return switch (intent) {
+            case Intent.SaveSession i -> SessionRules.saveRefusal(s, i).map(SessionRules.Refusal::reason);
+            case Intent.SetSessionModel i -> SessionRules.modelRefusal(s, i.name(), i.model());
+            case Intent.SaveConnection i -> QueryRules.saveRefusal(s, i);
+            case Intent.Checkpoint i -> TurnRules.commandRefusal(s, i.name(), s.session(i.name())
+                    .map(x -> x.spec().checkpoint()).orElse(""), i.from());
+            // a /compact held for the running checkpoint's end sends nothing now, so nothing about sending refuses it
+            case Intent.SessionCommand i -> TurnRules.locked(s, i.name()) && TurnRules.isCompact(i.command())
+                    ? Optional.empty()
+                    : TurnRules.commandRefusal(s, i.name(), i.command(), i.from());
+            case Intent.RunText i -> QueryRules.promptRefusal(s, i);
+            case Intent.PromptSession i -> TurnRules.promptSessionRefusal(s, i);
+            case Intent.PlacePanel i -> PanelRules.placeRefusal(s, i);
+            case Intent.ClosePanel i -> PanelRules.closeRefusal(s, i);
+            case Intent.SessionEta i -> SessionRules.etaRefusal(i);
+            case Intent.AddPanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.RemovePanel _, Intent.RenamePanel _,
+                    Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _, Intent.BindConnection _,
+                    Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _, Intent.RefreshView _,
+                    Intent.ReloadView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
+                    Intent.SqlCompleted _,
+                    Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _, Intent.RemoveConnection _,
+                    Intent.AddFolder _, Intent.SaveFolders _, Intent.FoldersRead _,
+                    Intent.OpenConnection _, Intent.CloseConnection _, Intent.TestConnection _,
+                    Intent.ConnectionOpened _, Intent.ConnectionClosed _, Intent.ConnectionFailed _,
+                    Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _, Intent.ConnectionTested _,
+                    Intent.RemoveSession _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
+                    Intent.StartFresh _, Intent.OrderSessions _, Intent.InterruptSession _, Intent.ClearTranscript _,
+                    Intent.SetSessionEffort _, Intent.SessionStarted _, Intent.SessionRanAt _,
+                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
+                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
+                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionContext _,
+                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
+                    Intent.ShowView _, Intent.CloseView _,
+                    Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _, Intent.SessionLayout _,
+                    Intent.SessionFocus _, Intent.EditPanel _, Intent.OpenFile _,
+                    Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _, Intent.CancelCommand _,
+                    Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _, Intent.ReposLoaded _,
+                    Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _, Intent.RollBack _,
+                    Intent.RemoveFiles _, Intent.Unstage _, Intent.PlanUsageRead _,
+                    Intent.EffectFailed _, Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
+        };
     }
 
     public Transition apply(final AppState s, final Intent intent) {
         return withDesktopError(s, withRepoWatch(s, withUnread(s, reduce(s, intent))));
+    }
+
+    /** What goes to Claude in front of the first prompt after a checkpoint cleared the conversation. */
+    static String preface(final String carried) {
+        return "Context carried over from the previous conversation of this session: the summary its checkpoint wrote "
+                + "before "
+                + "the conversation was cleared.\n\n" + carried.strip() + "\n\n---\n\n";
+    }
+
+    /** The prompt is the checkpoint command, alone or followed by arguments ({@code /reflect now}). */
+    static boolean isCheckpoint(final String prompt, final String checkpoint) {
+        final String p = prompt.strip();
+        final String c = checkpoint.strip();
+        return !c.isEmpty() && p.startsWith(c) && (p.length() == c.length()
+                || Character.isWhitespace(p.charAt(c.length())));
     }
 
     /**
@@ -136,88 +233,12 @@ public final class Reducer {
         return new Transition(t.state(), effects);
     }
 
-    /** Where {@code shown} lands once reduced: where the view it replaces is now, else where it asks (record 141). */
-    public static Placement shownAt(final AppState s, final Intent.ShowView shown) {
-        return ViewRules.shownAt(s, shown);
-    }
-
     /**
-     * Whether {@code intent} acts on a session whose checkpoint runs and is therefore refused (record 130): the
-     * reducer drops it, so a caller that is not the window, an agent's action tool, asks first and answers "locked". A
-     * checkpoint can begin between the tool's question and the intent's turn in the queue: the reducer then posts a
-     * notice naming the agent the intent came from, where the intent names one.
+     * The threshold this turn's end runs at: the window's setting within 10–100 %, or 0 for a reducer that never
+     * checkpoints.
      */
-    public static boolean refusedWhileCheckpointing(final AppState s, final Intent intent) {
-        return TurnRules.refused(s, intent);
-    }
-
-    /**
-     * The notice for {@code intent} when it asks for a checkpoint while the session's runs, empty otherwise. A tool
-     * that refuses such a request before sending it posts this notice, so the user sees it as the reducer's own refusal
-     * shows it (Miguel, 2026-11-30: no checkpoint interrupts or follows another, whoever asks).
-     */
-    public static Optional<String> checkpointRefusal(final AppState s, final Intent intent) {
-        return TurnRules.checkpointRefusal(s, intent);
-    }
-
-    /**
-     * Why the reducer would refuse {@code intent} on {@code s}, in the words of its notice; empty when it would apply
-     * it. An agent's action tool asks before it sends, so a refusal is the tool's answer and not only a notice the agent
-     * never reads: the checkpoint lock (record 130), a session, panel or connection name taken (record 88), a
-     * session moved to the other engine with its conversation (ADR 0197), an edited session or connection that is
-     * gone, a stopped session that another session would start (record 44), a command with nothing to send, the last
-     * panel of the main tabs sent to the side (record 141).
-     * The answer holds for {@code s}; intents queued before this one may still change the outcome.
-     */
-    public static Optional<String> refusal(final AppState s, final Intent intent) {
-        final Optional<String> checkpoint = TurnRules.checkpointRefusal(s, intent);
-        if (checkpoint.isPresent()) {
-            return checkpoint;
-        }
-        if (TurnRules.refused(s, intent)) {
-            return Optional.of("the session is running its checkpoint (record 130); only session_interrupt or session_stop act on it until "
-                    + "the checkpoint and its compaction end");
-        }
-        return switch (intent) {
-            case Intent.SaveSession i -> SessionRules.saveRefusal(s, i).map(SessionRules.Refusal::reason);
-            case Intent.SetSessionModel i -> SessionRules.modelRefusal(s, i.name(), i.model());
-            case Intent.SaveConnection i -> QueryRules.saveRefusal(s, i);
-            case Intent.Checkpoint i -> TurnRules.commandRefusal(s, i.name(), s.session(i.name()).map(x -> x.spec().checkpoint()).orElse(""), i.from());
-            // a /compact held for the running checkpoint's end sends nothing now, so nothing about sending refuses it
-            case Intent.SessionCommand i -> TurnRules.locked(s, i.name()) && TurnRules.isCompact(i.command())
-                    ? Optional.empty()
-                    : TurnRules.commandRefusal(s, i.name(), i.command(), i.from());
-            case Intent.RunText i -> QueryRules.promptRefusal(s, i);
-            case Intent.PromptSession i -> TurnRules.promptSessionRefusal(s, i);
-            case Intent.PlacePanel i -> PanelRules.placeRefusal(s, i);
-            case Intent.ClosePanel i -> PanelRules.closeRefusal(s, i);
-            case Intent.SessionEta i -> SessionRules.etaRefusal(i);
-            case Intent.AddPanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.RemovePanel _, Intent.RenamePanel _,
-                    Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _, Intent.BindConnection _,
-                    Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _, Intent.RefreshView _,
-                    Intent.ReloadView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
-                    Intent.SqlCompleted _,
-                    Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _, Intent.RemoveConnection _,
-                    Intent.AddFolder _, Intent.SaveFolders _, Intent.FoldersRead _,
-                    Intent.OpenConnection _, Intent.CloseConnection _, Intent.TestConnection _,
-                    Intent.ConnectionOpened _, Intent.ConnectionClosed _, Intent.ConnectionFailed _,
-                    Intent.ExploreSchema _, Intent.SchemaChanged _, Intent.ConnectionLost _, Intent.ConnectionTested _,
-                    Intent.RemoveSession _, Intent.ImportSessions _, Intent.StartSession _, Intent.StopSession _,
-                    Intent.StartFresh _, Intent.OrderSessions _, Intent.InterruptSession _, Intent.ClearTranscript _,
-                    Intent.SetSessionEffort _, Intent.SessionStarted _, Intent.SessionRanAt _,
-                    Intent.SessionInit _, Intent.SessionActivity _, Intent.SessionTasksChanged _,
-                    Intent.SessionTurnRunning _, Intent.SessionTurnEnded _, Intent.SessionExited _,
-                    Intent.SessionBranch _, Intent.SessionSubjectRead _, Intent.SessionContext _,
-                    Intent.ApprovalRequested _, Intent.ApprovalAnswered _, Intent.ApprovalWithdrawn _,
-                    Intent.ShowView _, Intent.CloseView _,
-                    Intent.PinView _, Intent.SelectLowerTab _, Intent.Arrange _, Intent.SessionLayout _,
-                    Intent.SessionFocus _, Intent.EditPanel _, Intent.OpenFile _,
-                    Intent.OpenSubagent _, Intent.RunGradle _, Intent.CommandFinished _, Intent.CancelCommand _,
-                    Intent.BrowseFolders _, Intent.WatchFolders _, Intent.FolderLoaded _, Intent.ReposLoaded _,
-                    Intent.OpenChange _, Intent.ChangeRead _, Intent.DeleteFiles _, Intent.RollBack _,
-                    Intent.RemoveFiles _, Intent.Unstage _, Intent.PlanUsageRead _,
-                    Intent.Notify _, Intent.DismissNotice _ -> Optional.empty();
-        };
+    private int threshold() {
+        return checkpointThreshold == NEVER ? 0 : Reflection.clamp(checkpointThreshold.getAsInt());
     }
 
     private Transition reduce(final AppState s, final Intent intent) {
@@ -230,7 +251,8 @@ public final class Reducer {
                 return Transition.of(Shared.notice(clock, s, Notice.Level.WARN, checkpoint.get(), ""));
             }
             return Transition.of(from.isEmpty() ? s : Shared.notice(clock, s, Notice.Level.WARN, from + ": "
-                    + intent.getClass().getSimpleName() + " not applied: the session is running its checkpoint (record 130)", ""));
+                    + intent.getClass().getSimpleName()
+                    + " not applied: the session is running its checkpoint (record 130)", ""));
         }
         return switch (intent) {
             case Intent.AddPanel i -> PanelRules.addPanel(s, i);
@@ -335,21 +357,9 @@ public final class Reducer {
             case Intent.RunGradle i -> ViewRules.runGradle(clock, s, i);
             case Intent.CommandFinished i -> ViewRules.commandFinished(s, i);
             case Intent.CancelCommand i -> ViewRules.cancelCommand(s, i);
+            case Intent.EffectFailed i -> EffectRules.effectFailed(clock, s, i, threshold());
             case Intent.Notify i -> ViewRules.showNotice(clock, s, i);
             case Intent.DismissNotice i -> ViewRules.dismissNotice(s, i);
         };
-    }
-
-    /** What goes to Claude in front of the first prompt after a checkpoint cleared the conversation. */
-    static String preface(final String carried) {
-        return "Context carried over from the previous conversation of this session: the summary its checkpoint wrote before "
-                + "the conversation was cleared.\n\n" + carried.strip() + "\n\n---\n\n";
-    }
-
-    /** The prompt is the checkpoint command, alone or followed by arguments ({@code /reflect now}). */
-    static boolean isCheckpoint(final String prompt, final String checkpoint) {
-        final String p = prompt.strip();
-        final String c = checkpoint.strip();
-        return !c.isEmpty() && p.startsWith(c) && (p.length() == c.length() || Character.isWhitespace(p.charAt(c.length())));
     }
 }

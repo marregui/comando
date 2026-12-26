@@ -14,8 +14,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// [ResultStats] summarises the given columns of a result's first rows.
 ///
-/// - Each kind is ordered by its value: longs and timestamps as numbers, doubles with NaN largest, false below true,
-///   text by `String.compareTo`; min and max come back as display text, null for a column with no value.
+/// - Each kind is ordered by its value: longs, decimals and timestamps as numbers, doubles with NaN largest, false
+///   below true, text by `String.compareTo`; min and max come back as display text, null for a column with no value.
 /// - Distinct values are exact below [ResultStats#DISTINCT_CAP] and reported as the cap above it.
 /// - Only the first `rows` rows are read, and a passed deadline stops the scan at the first clock read.
 class ResultStatsTest {
@@ -44,6 +44,18 @@ class ResultStatsTest {
                 new Column("d", "DOUBLE", 1, "-0.5", "NaN", 3),
                 new Column("b", "BOOLEAN", 1, "false", "true", 2),
                 new Column("t", "TIMESTAMP", 1, "1970-01-01T00:00:00.000000Z", "1970-01-01T00:00:02.000000Z", 3));
+    }
+
+    /// A decimal column's min and max are by value, not by text, and shown as the database wrote them; two texts of one
+    /// value count once, and `NaN` is the largest, above `Infinity`.
+    @Test
+    void decimalsAreOrderedAndCountedByValue() {
+        final FakeResult r = new FakeResult(1, List.of("n", "s"), List.of(ColumnKind.DECIMAL, ColumnKind.DECIMAL),
+                List.of(List.of("100", "Infinity"), List.of("9.0", "-Infinity"), Arrays.asList(null, "NaN"),
+                        List.of("9.00", "0"), List.of("-20", "0.0")));
+        assertThat(ResultStats.of(r, r.rowCount(), new int[] {0, 1}, far()).columns()).containsExactly(
+                new Column("n", "DECIMAL", 1, "-20", "100", 3),
+                new Column("s", "DECIMAL", 0, "-Infinity", "NaN", 4));
     }
 
     /// A column whose every cell is NULL has no min, no max and no distinct value, and counts every row as a null.

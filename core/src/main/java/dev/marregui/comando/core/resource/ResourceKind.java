@@ -13,6 +13,19 @@ import dev.marregui.comando.core.state.AppState;
  */
 public interface ResourceKind<S> {
 
+    /** "a, b and c". */
+    static String sentence(final List<String> parts) {
+        if (parts.size() <= 1) {
+            return String.join("", parts);
+        }
+        return String.join(", ", parts.subList(0, parts.size() - 1)) + " and " + parts.getLast();
+    }
+
+    /** "1 panel", "2 panels". */
+    static String count(final int n, final String noun) {
+        return n + " " + noun + (n == 1 ? "" : "s");
+    }
+
     /** "connection", "session", "folder". */
     String noun();
 
@@ -61,18 +74,5 @@ public interface ResourceKind<S> {
     /** A warning about what the form's values will do, or empty. */
     default String advice(final Map<String, String> values) {
         return "";
-    }
-
-    /** "a, b and c". */
-    static String sentence(final List<String> parts) {
-        if (parts.size() <= 1) {
-            return String.join("", parts);
-        }
-        return String.join(", ", parts.subList(0, parts.size() - 1)) + " and " + parts.getLast();
-    }
-
-    /** "1 panel", "2 panels". */
-    static String count(final int n, final String noun) {
-        return n + " " + noun + (n == 1 ? "" : "s");
     }
 }

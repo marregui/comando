@@ -17,16 +17,13 @@ class SessionEtaTest {
 
     private static final long MINUTE_MILLIS = 60_000L;
 
-    private static SessionState session() {
-        return SessionState.closed(SessionSpec.fresh("s", "/tmp"));
-    }
-
     /// No history: five minutes. Quick turns: never below a minute. Four turns: the upper of the two middle ones.
     @Test
     void theDefaultIsTheUpperMedianOfTheHistoryAndAtLeastAMinute() {
         assertThat(SessionEta.NONE.defaultTurnMillis()).isEqualTo(SessionEta.DEFAULT_TURN_MILLIS);
         assertThat(SessionEta.NONE.withTurn(1_000L).withTurn(2_000L).defaultTurnMillis()).isEqualTo(MINUTE_MILLIS);
-        final SessionEta four = SessionEta.NONE.withTurn(4 * MINUTE_MILLIS).withTurn(MINUTE_MILLIS).withTurn(3 * MINUTE_MILLIS)
+        final SessionEta four = SessionEta.NONE.withTurn(4 * MINUTE_MILLIS).withTurn(MINUTE_MILLIS)
+                .withTurn(3 * MINUTE_MILLIS)
                 .withTurn(2 * MINUTE_MILLIS);
         assertThat(four.defaultTurnMillis()).isEqualTo(3 * MINUTE_MILLIS);
     }
@@ -46,7 +43,8 @@ class SessionEtaTest {
     @Test
     void aBusyStretchStartsAndEndsADefaultRun() {
         SessionState x = session().withTurns(1, 1_000L);
-        final SessionEta.Run run = new SessionEta.Run(1_000L, 1_000L + SessionEta.DEFAULT_TURN_MILLIS, Source.DEFAULT, -1, 0L, 0L);
+        final SessionEta.Run run = new SessionEta.Run(1_000L, 1_000L + SessionEta.DEFAULT_TURN_MILLIS, Source.DEFAULT,
+                -1, 0L, 0L);
         assertThat(x.eta().run()).isEqualTo(run);
         x = x.withTurns(2, 30_000L);
         assertThat(x.eta().run()).as("a queued prompt is the same stretch").isEqualTo(run);
@@ -78,5 +76,9 @@ class SessionEtaTest {
         final SessionEta old = new SessionEta("build", 1L, "shipped", 2L, 30, 3L, 4L, null, null);
         assertThat(old.run()).isEqualTo(SessionEta.Run.NONE);
         assertThat(old.turnMillis()).isEmpty();
+    }
+
+    private static SessionState session() {
+        return SessionState.closed(SessionSpec.fresh("s", "/tmp"));
     }
 }

@@ -59,7 +59,7 @@ public final class ConnectionKind implements ResourceKind<ConnectionSpec> {
         int port;
         try {
             port = Integer.parseInt(a.getOrDefault("port", "").strip());
-        } catch (final NumberFormatException e) {
+        } catch (final NumberFormatException _) {
             throw new IllegalArgumentException("port is not a number: " + a.get("port"));
         }
         return new ConnectionSpec(
