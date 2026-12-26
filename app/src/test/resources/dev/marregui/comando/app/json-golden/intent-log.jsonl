@@ -24,4 +24,6 @@
 {"at":"2026-11-14T00:00:00Z","type":"RefreshSql","intent":{"panel":{"value":"p1"},"sql":"SELECT 1"}}
 {"at":"2026-11-14T00:00:00Z","type":"EditPanel","intent":{"panel":null,"text":"text","mode":"APPEND","session":""}}
 {"at":"2026-11-14T00:00:00Z","type":"CommandFinished","intent":{"runId":4,"exitCode":1,"millis":10,"cancelled":false,"tests":{"label":"","detail":"","link":"","children":[]},"failures":{"A.b":"boom"}}}
+{"at":"2026-11-14T00:00:00Z","type":"EffectFailed","intent":{"effect":{"@type":"dev.marregui.comando.core.effect.Effect$OpenDb","spec":{"name":"lab","host":"h","port":8812,"database":"qdb","user":"u","password":"","prod":true,"sslMode":"require"}},"message":"adapter down"}}
+{"at":"2026-11-14T00:00:00Z","type":"EffectFailed","intent":{"effect":{"@type":"dev.marregui.comando.core.effect.Effect$SendToClaude","name":"eden","text":"why?","origin":"one","preface":"","delivered":false},"message":"adapter down"}}
 {"at":"2026-11-14T00:00:00Z","type":"Notify","intent":{"level":"WARN","text":"careful","desktop":true,"subject":""}}

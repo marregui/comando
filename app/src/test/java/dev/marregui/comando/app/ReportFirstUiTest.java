@@ -1,18 +1,12 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
 import java.awt.Cursor;
-import java.awt.Frame;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JFrame;
 import javax.swing.JViewport;
-import javax.swing.SwingUtilities;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -31,6 +25,9 @@ import dev.marregui.comando.ui.widgets.transcript.TranscriptView;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A session's transcript read report first, in the real window. Opens the window, so this runs in
@@ -74,7 +71,7 @@ class ReportFirstUiTest {
                 return null;
             });
             loop.dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
-            final TranscriptCanvas canvas = await(TranscriptCanvas.class,
+            final TranscriptCanvas canvas = awaitInFrame(TranscriptCanvas.class,
                     c -> c.contentHeight() > 0 && c.reportTop() >= 0);
 
             final int row = onEdt(() -> rowOf(canvas));
@@ -168,61 +165,5 @@ class ReportFirstUiTest {
         canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, 40, y, 1, false,
                 MouseEvent.BUTTON1));
         return null;
-    }
-
-    private static <T extends Component> T await(final Class<T> type, final Predicate<T> which) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), type, c -> c.isShowing() && which.test(c))));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

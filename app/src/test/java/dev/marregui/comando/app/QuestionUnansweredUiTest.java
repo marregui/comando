@@ -1,7 +1,6 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Frame;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -12,12 +11,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JRadioButton;
 import javax.swing.JTabbedPane;
-import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 
 import org.awaitility.Awaitility;
@@ -38,6 +35,9 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A question card nobody answers before the approval timeout, in the real window. Opens the window, so this runs in
@@ -65,7 +65,7 @@ class QuestionUnansweredUiTest {
             app.start();
             final StateLoop loop = app.loop();
             Awaitility.await("the window").atMost(Duration.ofSeconds(20))
-                    .until(() -> loop.state().focused() != null && onEdt(() -> first(Frame.class, f -> true)) != null);
+                    .until(() -> loop.state().focused() != null && onEdt(() -> first(Frame.class, _ -> true)) != null);
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("work", home.toString())));
             Awaitility.await("the session").atMost(Duration.ofSeconds(10))
                     .until(() -> loop.state().session("work").isPresent());
@@ -95,7 +95,7 @@ class QuestionUnansweredUiTest {
             app.start();
             final StateLoop loop = app.loop();
             Awaitility.await("the window").atMost(Duration.ofSeconds(20))
-                    .until(() -> loop.state().focused() != null && onEdt(() -> first(Frame.class, f -> true)) != null);
+                    .until(() -> loop.state().focused() != null && onEdt(() -> first(Frame.class, _ -> true)) != null);
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("work", home.toString()).withModel("sol")));
             Awaitility.await("the Codex session").atMost(Duration.ofSeconds(10))
                     .until(() -> loop.state().homePanel("work").isPresent());
@@ -162,7 +162,7 @@ class QuestionUnansweredUiTest {
         final List<JTabbedPane> panes = new ArrayList<>();
         for (final Frame f : Frame.getFrames()) {
             if (f.isVisible()) {
-                collect(f, JTabbedPane.class, t -> true, panes);
+                collect(f, JTabbedPane.class, _ -> true, panes);
             }
         }
         for (final JTabbedPane t : panes) {
@@ -173,52 +173,5 @@ class QuestionUnansweredUiTest {
             }
         }
         return null;
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(
-            final Component c,
-            final Class<T> type,
-            final Predicate<T> which,
-            final List<T> out
-    ) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
-    }
-
-    @FunctionalInterface
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

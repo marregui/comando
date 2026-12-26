@@ -2,13 +2,11 @@ package dev.marregui.comando.app;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
-import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 
@@ -27,6 +25,8 @@ import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Closing what a double click opened gives the keyboard back to what opened it, in the real window. Opens the window,
@@ -78,20 +78,23 @@ class FocusBackUiTest {
                     .until(() -> loop.state().focused().equals(a) && keyboardIn(a));
 
             // the keyboard in the sidebar's session list, outside every panel: closing the file gives it back there
-            final Component list = onEdt(() -> find(frame(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName())));
+            final Component list = onEdt(() ->
+                    find(frame(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName())));
             assertThat(list).isNotNull();
             keyboardTo(list);
             final PanelId d = open(loop, work.resolve("d.txt"));
             keyboardTo(editorOf(d));
             loop.dispatch(new Intent.ClosePanel(d));
-            Awaitility.await("the keyboard back in the list").atMost(WAIT).until(() -> onEdt(() -> frame().getMostRecentFocusOwner()) == list);
+            Awaitility.await("the keyboard back in the list").atMost(WAIT)
+                    .until(() -> onEdt(() -> frame().getMostRecentFocusOwner()) == list);
         }
     }
 
     /// A file opened again from a second panel comes forward and, closed, returns to that second panel; with the review
     /// panel in front and the keyboard left behind in main, the opening counts as the review panel's.
     @Test
-    void aFileAlreadyOpenFromAnotherPanelGoesBackToTheOneThatOpenedItLastAndAKeyboardLeftBehindCountsAsTheFront() throws Exception {
+    void aFileAlreadyOpenFromAnotherPanelGoesBackToTheOneThatOpenedItLastAndAKeyboardLeftBehindCountsAsTheFront()
+            throws Exception {
         final Path work = Files.createDirectories(home.resolve("work"));
         for (final String n : new String[]{"main.txt", "review.txt", "report.txt", "other.txt"}) {
             Files.writeString(work.resolve(n), n + "\n");
@@ -125,7 +128,8 @@ class FocusBackUiTest {
             Awaitility.await("review in front").atMost(WAIT).until(() -> loop.state().focused().equals(review));
             final PanelId other = open(loop, work.resolve("other.txt"));
             loop.dispatch(new Intent.ClosePanel(other));
-            Awaitility.await("back to the review panel").atMost(WAIT).until(() -> loop.state().focused().equals(review));
+            Awaitility.await("back to the review panel").atMost(WAIT)
+                    .until(() -> loop.state().focused().equals(review));
         }
     }
 
@@ -146,9 +150,11 @@ class FocusBackUiTest {
             // a session comes with its own panel (record 88): reviews, then main at its right
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("reviews", work.toString())));
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("main", work.toString())));
-            Awaitility.await("both panels").atMost(WAIT).until(() -> panelOf(loop, "reviews") != null && panelOf(loop, "main") != null);
+            Awaitility.await("both panels").atMost(WAIT)
+                    .until(() -> panelOf(loop, "reviews") != null && panelOf(loop, "main") != null);
             final PanelId reviews = panelOf(loop, "reviews");
-            app.transcripts().of("reviews").append(new Block.AssistantText("m1", 0, "See report.md for the findings.", false, ""));
+            app.transcripts().of("reviews")
+                    .append(new Block.AssistantText("m1", 0, "See report.md for the findings.", false, ""));
             app.transcripts().of("reviews").changed();
 
             loop.dispatch(new Intent.FocusPanel(reviews));
@@ -159,12 +165,14 @@ class FocusBackUiTest {
 
             // the double click on the document in the Session tab
             loop.dispatch(new Intent.OpenFile("reviews", "report.md", 0));
-            Awaitility.await("the report in front").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("report.md"));
+            Awaitility.await("the report in front").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("report.md"));
             final PanelId report = loop.state().focused();
             loop.dispatch(new Intent.ClosePanel(report));
 
             Awaitility.await("the reviews panel in front, its Session tab with the keyboard").atMost(WAIT)
-                    .until(() -> loop.state().focused().equals(reviews) && loop.state().lowerTab().equals(LowerTab.SESSION)
+                    .until(() -> loop.state().focused().equals(reviews)
+                            && loop.state().lowerTab().equals(LowerTab.SESSION)
                             && onEdt(() -> frame().getMostRecentFocusOwner()) == canvas);
         }
     }
@@ -215,13 +223,14 @@ class FocusBackUiTest {
     }
 
     private static PanelId panelOf(final StateLoop loop, final String session) {
-        return loop.state().panels().stream().filter(p -> p.session().equals(session)).map(PanelState::id).findFirst().orElse(null);
+        return loop.state().panels().stream().filter(p -> p.session().equals(session)).map(PanelState::id).findFirst()
+                .orElse(null);
     }
 
     private static <T extends Component> T await(final Class<T> type) {
         final AtomicReference<T> out = new AtomicReference<>();
         Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), type, c -> true)));
+            out.set(onEdt(() -> find(frame(), type, _ -> true)));
             return out.get() != null;
         });
         return out.get();
@@ -231,8 +240,10 @@ class FocusBackUiTest {
     private static PanelId open(final StateLoop loop, final Path file) {
         loop.dispatch(new Intent.OpenFile("", file.toString(), 0));
         final String title = file.getFileName().toString();
-        Awaitility.await(title + " in front").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals(title));
-        return loop.state().panels().stream().filter(p -> p.title().equals(title)).map(PanelState::id).findFirst().orElseThrow();
+        Awaitility.await(title + " in front").atMost(WAIT)
+                .until(() -> loop.state().focusedPanel().title().equals(title));
+        return loop.state().panels().stream().filter(p -> p.title().equals(title)).map(PanelState::id).findFirst()
+                .orElseThrow();
     }
 
     private static Component editorOf(final PanelId id) throws Exception {
@@ -257,18 +268,10 @@ class FocusBackUiTest {
     private static boolean keyboardIn(final PanelId id) throws Exception {
         return onEdt(() -> {
             final Component owner = frame().getMostRecentFocusOwner();
-            final EditorPanel p = owner == null ? null : (EditorPanel) SwingUtilities.getAncestorOfClass(EditorPanel.class, owner);
+            final EditorPanel p = owner == null ? null
+                    : (EditorPanel) SwingUtilities.getAncestorOfClass(EditorPanel.class, owner);
             return p != null && p.panel().id().equals(id) && owner == p.editor().area();
         });
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
     }
 
     private static EditorPanel panelOf(final Component c, final PanelId id) {
@@ -299,25 +302,5 @@ class FocusBackUiTest {
             }
         }
         return null;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
     }
 }

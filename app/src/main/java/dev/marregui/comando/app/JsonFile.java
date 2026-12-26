@@ -31,7 +31,6 @@ import dev.marregui.comando.core.model.AtomicFiles;
  */
 public final class JsonFile<T> {
 
-    private static final System.Logger LOG = System.getLogger(JsonFile.class.getName());
     /**
      * The mapping of every file comando keeps, the format its files have always had: records by their accessors, in
      * declaration order, a null primitive read as its default, enums by name, unknown properties ignored; a stored
@@ -40,6 +39,7 @@ public final class JsonFile<T> {
     public static final Binder BINDER = Binder.builder().omitNulls(Store.StoredPanel.class).build();
     /** The field every store file names its schema's version in. */
     static final String VERSION = "version";
+    private static final System.Logger LOG = System.getLogger(JsonFile.class.getName());
 
     private final Path path;
     private final String key;
@@ -48,9 +48,9 @@ public final class JsonFile<T> {
     /** Why the file is neither read nor written: a later version, or a read that failed; empty while neither. */
     private volatile String refused = "";
     /**
-     * The bytes this run last wrote and the file's stamp right after; null until a write. Written and read by the thread
-     * that writes this file ({@code Store}'s writer, its secrets writer for {@code connections.json}); volatile so a write
-     * handed to another of them still sees the last one.
+     * The bytes this run last wrote and the file's stamp right after; null until a write. Written and read by the
+     * thread that writes this file ({@code Store}'s writer, its secrets writer for {@code connections.json}); volatile
+     * so a write handed to another of them still sees the last one.
      */
     private volatile Written lastWritten;
 
@@ -60,6 +60,11 @@ public final class JsonFile<T> {
         this.key = key;
         this.version = version;
         this.type = type;
+    }
+
+    /** The UTF-8 bytes of {@code node} as comando writes its files: indented two spaces, no line feed at the end. */
+    public static byte[] pretty(final JsonNode node) {
+        return Json.prettyBytes(node);
     }
 
     Path path() {
@@ -123,7 +128,8 @@ public final class JsonFile<T> {
             try {
                 Files.move(path, aside);
             } catch (final IOException moveFailed) {
-                LOG.log(System.Logger.Level.ERROR, "cannot move the unreadable file aside [file=" + path + ']', moveFailed);
+                LOG.log(System.Logger.Level.ERROR, "cannot move the unreadable file aside [file=" + path + ']',
+                        moveFailed);
             }
             return null;
         } catch (final IOException e) {
@@ -133,41 +139,6 @@ public final class JsonFile<T> {
             LOG.log(System.Logger.Level.ERROR, "cannot read a store file, kept and not written [file=" + path + ']', e);
             return null;
         }
-    }
-
-    /** The file's list, of version 1 when it is a bare array or names no version. */
-    private T content(final JsonNode root) throws IOException {
-        if (root == null || root.isMissingNode() || root.isNull()) {
-            throw new NotAStoreFile("empty");
-        }
-        if (root.isArray()) {
-            return bind(root);
-        }
-        if (!root.isObject()) {
-            throw new NotAStoreFile("neither a JSON object nor a list");
-        }
-        final JsonNode v = root.path(VERSION);
-        final int read = v.isMissingNode() ? 1 : v.asInt(-1);
-        if (read < 1) {
-            throw new NotAStoreFile("\"version\" is " + v + ", not a schema version");
-        }
-        if (read > version) {
-            throw new LaterVersion(path.getFileName() + " is of version " + read + ", written by a later comando; this one reads version " + version
-                    + ". It is kept as it is and nothing is saved to it until a comando that reads it runs");
-        }
-        final JsonNode list = root.path(key);
-        return list.isMissingNode() || list.isNull() ? null : bind(list);
-    }
-
-    /** {@code node} as the file's list type. */
-    @SuppressWarnings("unchecked") // the binder builds a value of the type the reference captured, which is T's
-    private T bind(final JsonNode node) {
-        return (T) BINDER.fromTree(node, type.type());
-    }
-
-    /** The UTF-8 bytes of {@code node} as comando writes its files: indented two spaces, no line feed at the end. */
-    public static byte[] pretty(final JsonNode node) {
-        return Json.prettyBytes(node);
     }
 
     /**
@@ -194,12 +165,43 @@ public final class JsonFile<T> {
         lastWritten = after == Stamp.NONE ? null : new Written(bytes, after);
     }
 
+    /** The file's list, of version 1 when it is a bare array or names no version. */
+    private T content(final JsonNode root) throws IOException {
+        if (root == null || root.isMissingNode() || root.isNull()) {
+            throw new NotAStoreFile("empty");
+        }
+        if (root.isArray()) {
+            return bind(root);
+        }
+        if (!root.isObject()) {
+            throw new NotAStoreFile("neither a JSON object nor a list");
+        }
+        final JsonNode v = root.path(VERSION);
+        final int read = v.isMissingNode() ? 1 : v.asInt(-1);
+        if (read < 1) {
+            throw new NotAStoreFile("\"version\" is " + v + ", not a schema version");
+        }
+        if (read > version) {
+            throw new LaterVersion(path.getFileName() + " is of version " + read
+                    + ", written by a later comando; this one reads version " + version
+                    + ". It is kept as it is and nothing is saved to it until a comando that reads it runs");
+        }
+        final JsonNode list = root.path(key);
+        return list.isMissingNode() || list.isNull() ? null : bind(list);
+    }
+
+    /** {@code node} as the file's list type. */
+    @SuppressWarnings("unchecked") // the binder builds a value of the type the reference captured, which is T's
+    private T bind(final JsonNode node) {
+        return (T) BINDER.fromTree(node, type.type());
+    }
+
     /** The file's modification time and size, or {@link Stamp#NONE} when it cannot be read. */
     private Stamp stamp() {
         try {
             final BasicFileAttributes a = Files.readAttributes(path, BasicFileAttributes.class);
             return new Stamp(a.lastModifiedTime(), a.size());
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return Stamp.NONE;
         }
     }

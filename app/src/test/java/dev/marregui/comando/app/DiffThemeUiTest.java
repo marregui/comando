@@ -1,14 +1,8 @@
 package dev.marregui.comando.app;
 
 import java.awt.Color;
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Window;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.JEditorPane;
@@ -29,10 +23,13 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The comparison window on the theme, in the real window. Opens the window, so this runs in `./gradlew :app:uiTest`.
-/// - a theme chosen before its first open, as the saved one is at startup, is the one it opens on, texts and pages alike
+/// - a theme chosen before its first open, as the saved one is at startup, is the one it opens on, texts and pages
+///   alike
 /// - a theme chosen with it open reaches it too
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
 class DiffThemeUiTest {
@@ -86,53 +83,5 @@ class DiffThemeUiTest {
     private ChangeTexts texts() {
         final RepoStatus.FileChange change = new RepoStatus.FileChange("notes.md", "", RepoStatus.Kind.MODIFIED);
         return new ChangeTexts(home.toString(), change, "# Notes\n\nKept.\n", "# Notes\n\nKept.\n\ngained\n", "");
-    }
-
-    private static <T extends Component> T await(final Class<T> type, final Predicate<T> which) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> {
-                for (final Window w : Window.getWindows()) {
-                    final T found = find(w, type, c -> c.isShowing() && which.test(c));
-                    if (found != null) {
-                        return found;
-                    }
-                }
-                return null;
-            }));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
     }
 }

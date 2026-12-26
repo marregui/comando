@@ -11,7 +11,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JSlider;
@@ -30,6 +29,7 @@ import dev.marregui.comando.ui.kit.media.OnePlaying;
 import dev.marregui.comando.ui.kit.media.VideoPlayer;
 import dev.marregui.comando.ui.widgets.video.VideoWidget;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -277,12 +277,6 @@ class VideoPlayerUiTest {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
     }
 
-    private static <T> T onEdt(final Supplier<T> read) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> out.set(read.get()));
-        return out.get();
-    }
-
     /// Loads `video` and waits until it can play, returning its length; on a machine that cannot decode it, other than
     /// macOS, the test is skipped once the view says why.
     private Duration readyOrAbort(final Path video) throws Exception {
@@ -292,7 +286,7 @@ class VideoPlayerUiTest {
         });
         try {
             return ready.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (final ExecutionException e) {
+        } catch (final ExecutionException _) {
             // the future fails on the JavaFX thread; the view's reason reaches the EDT after it
             Awaitility.await().atMost(WAIT)
                     .until(() -> onEdt(() -> player.message().startsWith("Cannot play this video: ")));

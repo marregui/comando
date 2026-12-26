@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.json.bind.TypeRef;
 import dev.marregui.comando.core.loop.ExecutorStop;
 import dev.marregui.comando.core.loop.Threads;
@@ -132,26 +134,42 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
 
     /** Whether {@link #onNotice} was called; guarded by {@link #early}. */
     private boolean listening;
+    /**
+     * Where notices go. Written by the thread that builds the application; read by the threads that raise one: the
+     * writer, the store-secrets thread and the one that starts comando.
+     */
     private volatile Consumer<String> notices = this::keep;
-    private volatile Consumer<Outside> outsideChanges = change -> {
+    /** Takes a panel's text written outside comando. Written as the window is built; read by the writer thread. */
+    private volatile Consumer<Outside> outsideChanges = _ -> {
     };
-    private volatile Consumer<Deleted> deletions = deleted -> {
-    };
-    /** Where {@code folders.json} goes when the user changed it; the folder tabs follow. */
-    private volatile Consumer<List<FolderRoot>> foldersChanged = f -> {
+    /** Takes a panel whose file was deleted. Written as the window is built; read by the writer thread. */
+    private volatile Consumer<Deleted> deletions = _ -> {
     };
     /**
-     * {@code folders.json} as the store last read or wrote it; null while it is missing. Writer thread, and the start.
+     * Where {@code folders.json} goes when the user changed it; the folder tabs follow. Written by the thread that
+     * builds the application; read by the writer thread.
      */
-    private volatile Stamp foldersSeen;
-    /** Whether the last {@link #loadFolders} found no folders file and returned the default list. */
+    private volatile Consumer<List<FolderRoot>> foldersChanged = _ -> {
+    };
+    /**
+     * {@code folders.json} as the store last read or wrote it; null while it is missing. Written by the start and by
+     * the writer thread; read by the writer thread.
+     */
+    private volatile FileStamp foldersSeen;
+    /**
+     * Whether the last {@link #loadFolders} found no folders file and returned the default list. Written and read by
+     * the thread that starts comando.
+     */
     private volatile boolean foldersDefaulted;
+    /** The open panels, as last saved. Written by the start and the state loop's thread; read by the writer thread. */
     private volatile List<PanelState> panelMeta = List.of();
+    /** The closed panels, as last saved; written and read as {@link #panelMeta}. */
     private volatile List<PanelState> closedMeta = List.of();
+    /** Written by the thread that closes the store; read by every thread that saves and by the writer thread. */
     private volatile boolean closed;
     /**
-     * Each connection's account in the secret store ({@link #account}), by its name, as of the load and then of the last
-     * save; written at the load, before any save, and then by the store-secrets thread only.
+     * Each connection's account in the secret store ({@link #account}), by its name, as of the load and then of the
+     * last save; written at the load, before any save, and then by the store-secrets thread only.
      */
     private Map<String, String> secretAccounts = new HashMap<>();
 
@@ -185,7 +203,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
             // (record 133): nothing is moved, written or deleted there while it is
             secretsWriter.execute(() -> write(connections,
                     secrets.available() && connections.refused().isEmpty() ? toSecretStore(copy) : copy));
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             LOG.log(System.Logger.Level.WARNING, "store closed, connections write dropped");
         }
     }
@@ -199,7 +217,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     public void saveFolders(final List<FolderRoot> specs) {
         submit(() -> {
             write(folders, List.copyOf(specs));
-            foldersSeen = Stamp.of(folders.path());
+            foldersSeen = foldersStamp();
             createIndexes(specs, indexRoots(KitRoot.current()))
                     .forEach(f -> LOG.log(System.Logger.Level.INFO, "created the index [file=" + f + ']'));
         });
@@ -228,12 +246,23 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     /**
      * The panel closed. A panel of comando's own keeps its text here and its file; the save that follows writes what
      * changed. A document's last text reaches its file, and comando lets go of it. The reducer forgets a panel before
-     * it drops it from the list, so its title is known.
+     * it drops it from the list, so its title is known; a panel no list names, open or closed, never reached one (it
+     * was forgotten as it opened), and comando lets go of it too, unless it holds unsaved edits.
      */
     @Override
     public void forget(final PanelId panel) {
         final String id = panel.value();
         if (!files.document(id)) {
+            submit(() -> {
+                if (named(panel)) {
+                    return;
+                }
+                opening.remove(id);
+                if (!dirty.contains(id)) {
+                    texts.remove(id);
+                    edits.remove(id);
+                }
+            });
             schedulePanels();
             return;
         }
@@ -270,6 +299,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 failing.remove(id);
                 opening.remove(id);
                 texts.remove(id);
+                edits.remove(id);
             }
         });
         schedulePanels();
@@ -373,7 +403,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     done.complete(Opened.refused(reason(e)));
                 }
             });
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             done.complete(Opened.refused("comando is closing"));
         }
         return done;
@@ -395,7 +425,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     done.complete(reason(e));
                 }
             });
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             done.complete("comando is closing");
         }
         return done;
@@ -418,7 +448,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     done.complete(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 }
             });
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             done.complete("comando is closing");
         }
         return done;
@@ -576,7 +606,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
             if (p.session().isEmpty() || first.putIfAbsent(p.session(), p.title()) == null) {
                 out.add(p);
             } else {
-                detached.computeIfAbsent(p.session(), k -> new ArrayList<>()).add(p.title());
+                detached.computeIfAbsent(p.session(), _ -> new ArrayList<>()).add(p.title());
                 out.add(p.withSession(""));
             }
         }
@@ -610,7 +640,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     List<FolderRoot> loadFolders(final Path claudeDir) {
         final List<FolderRoot> read = folders.read();
         tellRefused(folders);
-        foldersSeen = Stamp.of(folders.path());
+        foldersSeen = foldersStamp();
         foldersDefaulted = read == null;
         if (read == null) {
             return FolderRoot.defaults(claudeDir);
@@ -757,7 +787,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return CompletableFuture.runAsync(this::checkFiles, writer);
     }
 
-    /** The writer thread ran its last task and ended; for tests. */
+    /** The writer thread ran its last task and ended. */
+    @TestOnly
     boolean writerTerminated() {
         return writer.isTerminated();
     }
@@ -777,7 +808,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     private static boolean sameFile(final Path a, final Path b) {
         try {
             return Files.exists(a) && Files.isSameFile(a, b);
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return false;
         }
     }
@@ -814,6 +845,11 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
     /** An exception's message, else its type's name. */
     private static String reason(final Exception e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
+    /** {@code e} as the failure of a save: itself, or the cause of one with its reason. */
+    private static IOException io(final Exception e) {
+        return e instanceof final IOException io ? io : new IOException(reason(e), e);
     }
 
     private static <T> List<T> orEmpty(final List<T> list) {
@@ -1030,7 +1066,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
      * them silently.
      */
     private void checkFolders() {
-        final Stamp now = Stamp.of(folders.path());
+        final FileStamp now = foldersStamp();
         if (now == null || now.equals(foldersSeen)) {
             return;
         }
@@ -1046,11 +1082,21 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         foldersChanged.accept(valid(orEmpty(read)));
     }
 
+    /** The stamp of {@code folders.json}, to know it changed without reading it; null when it is missing. */
+    private FileStamp foldersStamp() {
+        try {
+            return FileStamp.of(folders.path());
+        } catch (final IOException _) {
+            return null;
+        }
+    }
+
     /** Checks open panels' files and {@code folders.json} each second on the writer thread: no check races a write. */
     private void pollFiles() {
         try {
-            writer.scheduleWithFixedDelay(this::checkFiles, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
-        } catch (final RejectedExecutionException e) {
+            writer.scheduleWithFixedDelay(Periodic.guarded("panel-files", this::checkFiles), POLL_MILLIS, POLL_MILLIS,
+                    TimeUnit.MILLISECONDS);
+        } catch (final RejectedExecutionException _) {
             LOG.log(System.Logger.Level.WARNING, "store closed, panel files not watched");
         }
     }
@@ -1091,7 +1137,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     continue;
                 }
                 final long seen = edits.getOrDefault(id, 0L);
-                files.outside(id).ifPresent(o -> outsideChanges.accept(new Outside(p.id(), name, o.text(), () -> take(id, o, seen))));
+                files.outside(id).ifPresent(o ->
+                        outsideChanges.accept(new Outside(p.id(), name, o.text(), () -> take(id, o, seen))));
             } catch (final IOException | RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "cannot check the panel's file [panel=" + p.title() + ']', e);
             }
@@ -1119,10 +1166,16 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         if (panelsPending.compareAndSet(false, true)) {
             try {
                 writer.schedule(this::writePanels, delayMillis, TimeUnit.MILLISECONDS);
-            } catch (final RejectedExecutionException e) {
+            } catch (final RejectedExecutionException _) {
                 panelsPending.set(false);
             }
         }
+    }
+
+    /** Whether the last lists the state loop gave name {@code panel}, open or closed. */
+    private boolean named(final PanelId panel) {
+        return panelMeta.stream().anyMatch(p -> p.id().equals(panel))
+                || closedMeta.stream().anyMatch(p -> p.id().equals(panel));
     }
 
     /** The ids whose file names are taken: the given ones and the closed panels still to be written. Writer thread. */
@@ -1168,25 +1221,28 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 name = files.name(id, p.title(), open);
                 if (dirty.remove(id) || files.unwritten(id)) {
                     final String text = texts.getOrDefault(id, "");
+                    content = text;
                     try {
                         files.write(id, text);
-                    } catch (final IOException e) {
-                        dirty.add(id);
-                        content = text;
-                        throw e;
+                        content = null;
+                    } finally {
+                        if (content != null) {
+                            dirty.add(id); // whatever stopped the write, an Error included, the text is still unsaved
+                        }
                     }
                 }
                 failing.remove(id);
-            } catch (final IOException e) {
+            } catch (final IOException | RuntimeException e) {
                 LOG.log(System.Logger.Level.ERROR, "cannot save the panel's file [panel=" + p.title() + ']', e);
                 if (failing.add(id)) {
-                    notices.accept("Cannot write " + (name == null ? "the file of " + p.title() : name) + ": " + reason(e)
+                    notices.accept("Cannot write " + (name == null ? "the file of " + p.title() : name) + ": "
+                            + reason(e)
                             + "; the text is kept in panels.json and tried again every few seconds");
                 }
                 if (content == null && dirty.contains(id)) {
                     content = texts.getOrDefault(id, "");
                 }
-                failed = failed == null ? e : failed;
+                failed = failed == null ? io(e) : failed;
             }
             out.add(new StoredPanel(id, p.title(), p.connection(), p.session(), name, content, isClosed, side(p)));
         }
@@ -1196,10 +1252,10 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 files.name(u.id(), u.title(), open);
                 files.write(u.id(), u.content());
                 it.remove();
-            } catch (final IOException e) {
+            } catch (final IOException | RuntimeException e) {
                 out.add(new StoredPanel(u.id(), u.title(), u.connection(), u.session(),
                         files.storedName(u.id()).orElse(null), u.content(), null, u.side()));
-                failed = failed == null ? e : failed;
+                failed = failed == null ? io(e) : failed;
             }
         }
         try {
@@ -1208,12 +1264,13 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 panels.write(out);
             }
             failing.remove(PANELS_JSON);
-        } catch (final IOException e) {
+        } catch (final IOException | RuntimeException e) {
             LOG.log(System.Logger.Level.ERROR, "cannot save [file=" + panels.path() + ']', e);
             if (failing.add(PANELS_JSON)) {
-                notices.accept("Cannot write panels.json: " + reason(e) + "; the panel list is tried again every few seconds");
+                notices.accept("Cannot write panels.json: " + reason(e)
+                        + "; the panel list is tried again every few seconds");
             }
-            failed = failed == null ? e : failed;
+            failed = failed == null ? io(e) : failed;
         }
         if (failed != null) {
             if (!closed) {
@@ -1229,7 +1286,7 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         }
         try {
             writer.execute(task);
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             LOG.log(System.Logger.Level.WARNING, "store closed, write dropped");
         }
     }
@@ -1246,7 +1303,8 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
             file.write(value);
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.ERROR, "cannot save [file=" + file.path() + ']', e);
-            notices.accept("Cannot write " + file.path().getFileName() + ": " + reason(e) + "; it is written again with the next change");
+            notices.accept("Cannot write " + file.path().getFileName() + ": " + reason(e)
+                    + "; it is written again with the next change");
         }
     }
 
@@ -1342,17 +1400,6 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         private static boolean recordable(final String text) {
             return text.indexOf('\t') < 0 && text.indexOf('\n') < 0 && text.indexOf('\r') < 0
                     && text.strip().equals(text);
-        }
-    }
-
-    /** A file's size and time of change, to know it changed without reading it. */
-    private record Stamp(long modified, long size) {
-        static Stamp of(final Path file) {
-            try {
-                return new Stamp(Files.getLastModifiedTime(file).toMillis(), Files.size(file));
-            } catch (final IOException e) {
-                return null;
-            }
         }
     }
 }

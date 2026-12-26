@@ -1,8 +1,6 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
@@ -14,8 +12,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
-import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
@@ -23,7 +19,6 @@ import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.Popup;
 import javax.swing.PopupFactory;
-import javax.swing.SwingUtilities;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -38,6 +33,9 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The Sessions tab's multiple selection in the real window, under a dark and a light theme: a right click inside a
@@ -203,46 +201,6 @@ class SessionsMultiSelectUiTest {
         return out.get();
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
-    }
-
     /// Three sessions, the first two selected: a right click on the second opens the group's menu, one on the third
     /// its own; each is checked for icons and for the theme's ground.
     private void rightClicks(final String name, final Ground ground, final Tint tint, final boolean light)
@@ -302,9 +260,5 @@ class SessionsMultiSelectUiTest {
             throw e;
         }
         return app;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

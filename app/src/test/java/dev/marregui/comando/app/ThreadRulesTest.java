@@ -53,14 +53,14 @@ class ThreadRulesTest {
                 .check(ComandoClasses.MAIN);
     }
 
-    /// No class but [Threads] and its nested classes (its measured strand) calls `Thread.ofVirtual`, an `Executors`
-    /// factory other than `newVirtualThreadPerTaskExecutor`, or constructs a `ThreadPoolExecutor` or a `java.util.Timer`.
+    /// No class but [Threads] and its nested classes (its measured strand) calls `Thread.ofVirtual` or an `Executors`
+    /// factory, or constructs a `ThreadPoolExecutor` or a `java.util.Timer`.
     @Test
     void virtualThreadsAndExecutorsComeFromTheThreadKit() {
         noClasses().that().doNotHaveFullyQualifiedName(Threads.class.getName())
                 .and().haveNameNotMatching(Pattern.quote(Threads.class.getName() + "$") + ".*")
                 .should().callMethod(Thread.class, "ofVirtual")
-                .orShould().callMethodWhere(target(owner(assignableTo(Executors.class))).and(target(name("newVirtualThreadPerTaskExecutor")).negate()))
+                .orShould().callMethodWhere(target(owner(assignableTo(Executors.class))))
                 .orShould().callConstructorWhere(target(owner(assignableTo(ThreadPoolExecutor.class))))
                 .orShould().callConstructorWhere(target(owner(assignableTo(Timer.class))))
                 .check(ComandoClasses.MAIN);
@@ -72,13 +72,16 @@ class ThreadRulesTest {
     /// belong to no kind and no owner; work spread over the cores goes to forks from [Threads].
     @Test
     void nothingRunsOnTheSharedForkJoinPool() {
-        noClasses().should().callMethodWhere(target(name("parallelStream")).and(target(owner(assignableTo(Collection.class)))))
+        noClasses().should().callMethodWhere(target(name("parallelStream"))
+                .and(target(owner(assignableTo(Collection.class)))))
                 .orShould().callMethodWhere(target(name("parallel")).and(target(owner(assignableTo(BaseStream.class)))))
-                .orShould().callMethodWhere(target(owner(assignableTo(StreamSupport.class))).and(lastParameterIs(boolean.class)))
+                .orShould().callMethodWhere(target(owner(assignableTo(StreamSupport.class)))
+                        .and(lastParameterIs(boolean.class)))
                 .orShould().callMethodWhere(target(owner(assignableTo(Arrays.class))).and(nameStartsWith("parallel")))
                 .orShould().callMethodWhere(target(owner(assignableTo(ForkJoinPool.class))))
                 .orShould().callMethodWhere(target(owner(assignableTo(ForkJoinTask.class))))
-                .orShould().callMethodWhere(target(owner(assignableTo(CompletableFuture.class))).and(nameEndsWith("Async"))
+                .orShould().callMethodWhere(target(owner(assignableTo(CompletableFuture.class)))
+                        .and(nameEndsWith("Async"))
                         .and(lastParameterIs(Executor.class).negate()))
                 .check(ComandoClasses.MAIN);
     }

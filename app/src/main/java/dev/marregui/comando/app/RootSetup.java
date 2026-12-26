@@ -38,7 +38,8 @@ final class RootSetup implements Setup {
             return Status.NONE;
         }
         final Optional<Path> brain = root.brain();
-        return new Status(git.version(root.dir()), brain.isPresent() && git.canBackUp(brain.get()), git.canBackUp(root.dir()));
+        return new Status(git.version(root.dir()), brain.isPresent() && git.canBackUp(brain.get()),
+                git.canBackUp(root.dir()));
     }
 
     @Override
@@ -61,7 +62,8 @@ final class RootSetup implements Setup {
     @Override
     public List<String> repairKit() throws IOException {
         // the problems the window showed, read at start: an entry the user did not see is not removed
-        return KitJson.repair(root.dir().resolve(KitRoot.FILE), root.kit().map(KitRoot.Manifest::problems).orElse(List.of()));
+        return KitJson.repair(root.dir().resolve(KitRoot.FILE),
+                root.kit().map(KitRoot.Manifest::problems).orElse(List.of()));
     }
 
     @Override

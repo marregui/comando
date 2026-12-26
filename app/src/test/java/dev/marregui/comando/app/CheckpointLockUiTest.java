@@ -2,14 +2,11 @@ package dev.marregui.comando.app;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 
@@ -25,9 +22,21 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.FakeClaude;
 import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.FakeClaude.COUNT;
+import static dev.marregui.comando.testkit.FakeClaude.compaction;
+import static dev.marregui.comando.testkit.FakeClaude.fromTheSecond;
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
+import static dev.marregui.comando.testkit.FakeClaude.say;
+import static dev.marregui.comando.testkit.FakeClaude.text;
+import static dev.marregui.comando.testkit.FakeClaude.waitFor;
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A session locks while its checkpoint runs (record 130), in the real window against a stand-in for `claude -p`.
@@ -52,52 +61,15 @@ class CheckpointLockUiTest {
         final Path stdin = home.resolve("stdin.jsonl");
         final Path reflectGo = home.resolve("reflect.go");
         final Path compactGo = home.resolve("compact.go");
-        final Path claude = home.resolve("fake-claude.sh");
-        final String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-1\",\"model\":\"fake\","
-                + "\"cwd\":\"/tmp\",\"claude_code_version\":\"0.0.1\",\"permissionMode\":\"default\","
-                + "\"capabilities\":[]}";
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p: the first /reflect runs until interrupted, the second until
-                # reflect.go exists; /compact compacts once compact.go exists; the rest pong
-                n=0
-                r=0
-                while IFS= read -r line; do
-                  printf '%%s\\n' "$line" >> '%1$s'
-                  case "$line" in
-                    *'"subtype":"interrupt"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","stop_reason":null,"terminal_reason":"aborted_streaming","total_cost_usd":0,"duration_ms":1,"num_turns":1}'
-                      ;;
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"content":"/compact"'*)
-                      while [ ! -f '%3$s' ]; do sleep 0.05; done
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":"compacting"}'
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":null,"compact_result":"success"}'
-                      printf '%%s\\n' '%4$s'
-                      printf '%%s\\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":30,"post_tokens":5}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":0}'
-                      ;;
-                    *'"content":"/reflect"'*)
-                      r=$((r+1))
-                      printf '%%s\\n' '%4$s'
-                      if [ "$r" -gt 1 ]; then
-                        while [ ! -f '%2$s' ]; do sleep 0.05; done
-                        printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"r'$r'","content":[{"type":"text","text":"## Reflected"}],"usage":{"input_tokens":10}}}'
-                        printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"## Reflected","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
-                      fi
-                      ;;
-                    *'"type":"user"'*)
-                      n=$((n+1))
-                      printf '%%s\\n' '%4$s'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'","content":[{"type":"text","text":"pong '$n'"}],"usage":{"input_tokens":10}}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"pong","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
-                      ;;
-                  esac
-                done
-                """.formatted(stdin, reflectGo, compactGo, init));
-        claude.toFile().setExecutable(true);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh")).keepingInput(stdin)
+                .onInterrupt(say("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,"
+                        + "\"result\":\"\",\"stop_reason\":null,\"terminal_reason\":\"aborted_streaming\","
+                        + "\"total_cost_usd\":0,\"duration_ms\":1,\"num_turns\":1}"))
+                .onPrompt("/compact", waitFor(compactGo), compaction("fake-1", 30, 5))
+                .onPrompt("/reflect", init("fake-1"), fromTheSecond(waitFor(reflectGo),
+                        text("r" + COUNT, "## Reflected"), result("## Reflected")))
+                .onAnyPrompt(init("fake-1"), text("m" + COUNT, "pong " + COUNT), result("pong"))
+                .write();
         final AppConfig config = new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
                 false);
         try (final App app = new App(config, "lock", () -> {
@@ -204,47 +176,5 @@ class CheckpointLockUiTest {
                 b -> name.equals(b.getAccessibleContext().getAccessibleName()) && b.isVisible(), out);
         assertThat(out).as("a visible %s button", name).isNotEmpty();
         return out.getFirst();
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which,
-            final List<T> out) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

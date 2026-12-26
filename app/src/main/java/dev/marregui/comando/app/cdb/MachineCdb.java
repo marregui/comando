@@ -557,6 +557,60 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         }
     }
 
+    /**
+     * The jar cdb's server class is loaded from: a runtime dependency of comando, found by name, as {@code app} does
+     * not compile against {@code cdb}.
+     */
+    static Path cdbJar() throws IOException {
+        final Path source;
+        try {
+            source = Path.of(Class.forName(CDB_SERVE).getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (final ClassNotFoundException | URISyntaxException | RuntimeException e) {
+            throw new IOException("cannot locate cdb's jar [class=" + CDB_SERVE + ']', e);
+        }
+        if (!Files.isRegularFile(source)) {
+            throw new IOException("cdb is not loaded from a jar [source=" + source + ']');
+        }
+        return source;
+    }
+
+    /**
+     * The copy's name, {@code cdb-<12 hex>.jar} after the first bytes of the jar's SHA-256: a new build gets a new
+     * copy, while a build or {@code :app:run} that deletes the jar comando runs from leaves the server its copy.
+     */
+    static String jarName(final Path source) throws IOException {
+        try {
+            final byte[] digest = MessageDigest.getInstance("SHA-256").digest(Mapped.bytes(source));
+            return "cdb-" + HexFormat.of().formatHex(digest, 0, 6) + ".jar";
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IOException("no SHA-256 in this runtime", e);
+        }
+    }
+
+    /**
+     * {@link #prepare} when comando's own jar is gone (an install a {@code clean} removed): the newest copy in
+     * {@code lib}, else {@code why}.
+     */
+    Prepared fromCopy(final Path lib, final IOException why) throws IOException {
+        final Path newest;
+        try (final DirectoryStream<Path> copies = Files.newDirectoryStream(lib, "cdb-*.jar")) {
+            Path best = null;
+            for (final Path p : copies) {
+                if (best == null || Files.getLastModifiedTime(p).compareTo(Files.getLastModifiedTime(best)) > 0) {
+                    best = p;
+                }
+            }
+            newest = best;
+        }
+        if (newest == null) {
+            throw why;
+        }
+        final Prepared prepared = onCopy(newest.getFileName().toString());
+        LOG.log(System.Logger.Level.WARNING, "cdb's jar is gone; the server starts from its copy [copy=" + newest
+                + ']', why);
+        return prepared;
+    }
+
     /** A process answers a TCP connect on {@code port} on loopback within {@link #PORT_PROBE}. */
     private static boolean answers(final int port) {
         try (final Socket s = new Socket()) {
@@ -687,8 +741,8 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      * for it; one that exited is reported at once.
      */
     private String awaitUp(final long pid) throws InterruptedException {
-        final long deadline = System.nanoTime() + UP_WITHIN.toNanos();
-        while (deadline - System.nanoTime() > 0) {
+        final long deadlineNanos = System.nanoTime() + UP_WITHIN.toNanos();
+        while (deadlineNanos - System.nanoTime() > 0) {
             if (exec(ports.http(), "SELECT 1", LIVE_WITHIN, secret()) != null) {
                 return "";
             }
@@ -704,36 +758,6 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
     /** The answer to an agent's start or stop while another, a restart or a move is under way. */
     private String busyNow() {
         return "cdb is " + (doing.isEmpty() ? "busy" : doing) + "; try again when that ends";
-    }
-
-    /**
-     * The jar cdb's server class is loaded from: a runtime dependency of comando, found by name, as {@code app} does
-     * not compile against {@code cdb}.
-     */
-    static Path cdbJar() throws IOException {
-        final Path source;
-        try {
-            source = Path.of(Class.forName(CDB_SERVE).getProtectionDomain().getCodeSource().getLocation().toURI());
-        } catch (final ClassNotFoundException | URISyntaxException | RuntimeException e) {
-            throw new IOException("cannot locate cdb's jar [class=" + CDB_SERVE + ']', e);
-        }
-        if (!Files.isRegularFile(source)) {
-            throw new IOException("cdb is not loaded from a jar [source=" + source + ']');
-        }
-        return source;
-    }
-
-    /**
-     * The copy's name, {@code cdb-<12 hex>.jar} after the first bytes of the jar's SHA-256: a new build gets a new
-     * copy, while a build or {@code :app:run} that deletes the jar comando runs from leaves the server its copy.
-     */
-    static String jarName(final Path source) throws IOException {
-        try {
-            final byte[] digest = MessageDigest.getInstance("SHA-256").digest(Mapped.bytes(source));
-            return "cdb-" + HexFormat.of().formatHex(digest, 0, 6) + ".jar";
-        } catch (final NoSuchAlgorithmException e) {
-            throw new IOException("no SHA-256 in this runtime", e);
-        }
     }
 
     /** {@code source}, cdb's jar, copied to {@code jar}: beside it first, then moved into place. */
@@ -901,7 +925,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
      * and is waited for the same way.
      */
     private FileLock lock(final FileChannel channel) throws IOException, InterruptedException {
-        final long deadline = System.nanoTime() + LOCK_WITHIN.toNanos();
+        final long deadlineNanos = System.nanoTime() + LOCK_WITHIN.toNanos();
         while (true) {
             try {
                 final FileLock lock = channel.tryLock();
@@ -911,7 +935,7 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             } catch (final OverlappingFileLockException _) {
                 // held in this JVM: waited for as another process's lock is
             }
-            if (deadline - System.nanoTime() <= 0) {
+            if (deadlineNanos - System.nanoTime() <= 0) {
                 return null;
             }
             Thread.sleep(POLL_EVERY);
@@ -1073,30 +1097,6 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         AtomicFiles.writeString(script, text);
         OwnerOnly.executable(script);
         return new Prepared(script, name);
-    }
-
-    /**
-     * {@link #prepare} when comando's own jar is gone (an install a {@code clean} removed): the newest copy in
-     * {@code lib}, else {@code why}.
-     */
-    Prepared fromCopy(final Path lib, final IOException why) throws IOException {
-        final Path newest;
-        try (final DirectoryStream<Path> copies = Files.newDirectoryStream(lib, "cdb-*.jar")) {
-            Path best = null;
-            for (final Path p : copies) {
-                if (best == null || Files.getLastModifiedTime(p).compareTo(Files.getLastModifiedTime(best)) > 0) {
-                    best = p;
-                }
-            }
-            newest = best;
-        }
-        if (newest == null) {
-            throw why;
-        }
-        final Prepared prepared = onCopy(newest.getFileName().toString());
-        LOG.log(System.Logger.Level.WARNING, "cdb's jar is gone; the server starts from its copy [copy=" + newest
-                + ']', why);
-        return prepared;
     }
 
     /** {@link #prepare} for the copy {@code name} already in {@code lib}. */
@@ -1311,12 +1311,6 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
         } finally {
             here.unlock();
         }
-    }
-
-    /** Work done under {@code start.lock}. */
-    @FunctionalInterface
-    private interface Locked {
-        Outcome run() throws IOException, InterruptedException;
     }
 
     /** This folder's stop on purpose ended when {@code live} is another server than the one it stopped. */
@@ -1558,6 +1552,12 @@ public final class MachineCdb implements ServerToggle, ServerSwitch, MetricsEndp
             intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.WARN, "cdb table " + table
                     + " is still suspended after a restart; see " + stdout(), null));
         }
+    }
+
+    /** Work done under {@code start.lock}. */
+    @FunctionalInterface
+    private interface Locked {
+        Outcome run() throws IOException, InterruptedException;
     }
 
     /**

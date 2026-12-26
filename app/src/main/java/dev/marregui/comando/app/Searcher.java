@@ -90,10 +90,6 @@ public final class Searcher implements SearchPort, AutoCloseable {
             this.sink = sink;
         }
 
-        private boolean ended() {
-            return generation.get() != mine;
-        }
-
         @Override
         public void run() {
             if (ended()) {
@@ -118,6 +114,10 @@ public final class Searcher implements SearchPort, AutoCloseable {
             } catch (final RejectedExecutionException _) {
                 LOG.log(System.Logger.Level.DEBUG, "ended search on close");
             }
+        }
+
+        private boolean ended() {
+            return generation.get() != mine;
         }
 
         /** What {@code source} could not read; a source that fails as a whole counts as one. */

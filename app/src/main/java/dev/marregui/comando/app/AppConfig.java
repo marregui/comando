@@ -18,23 +18,15 @@ import dev.marregui.comando.core.model.KitRoot;
 public record AppConfig(Path home, String claudeExecutable, KitRoot root, boolean recordIntents, boolean keychain) {
 
     /** For tests and tools: Claude Code's folder holds {@code claudeProjects}, without a kit; no keychain. */
-    public AppConfig(final Path home, final String claudeExecutable, final Path claudeProjects, final boolean recordIntents) {
-        this(home, claudeExecutable, KitRoot.plain(claudeProjects.toAbsolutePath().normalize().getParent()), recordIntents, false);
+    public AppConfig(final Path home, final String claudeExecutable, final Path claudeProjects,
+            final boolean recordIntents) {
+        this(home, claudeExecutable, KitRoot.plain(claudeProjects.toAbsolutePath().normalize().getParent()),
+                recordIntents, false);
     }
 
     /** A configuration for tests and tools on {@code root}: no keychain. */
     public AppConfig(final Path home, final String claudeExecutable, final KitRoot root, final boolean recordIntents) {
         this(home, claudeExecutable, root, recordIntents, false);
-    }
-
-    /**
-     * The data root as asked: {@code -Dcomando.home}, else {@code COMANDO_HOME}, else {@code ~/.comando}; a leading
-     * {@code ~} is the home folder, as in {@code CLAUDE_CONFIG_DIR}, so a quoted {@code ~/x} is not a folder named
-     * {@code ~} under the working directory.
-     */
-    static Path dataRoot(final String prop, final String env) {
-        final String chosen = prop != null && !prop.isBlank() ? prop : env != null && !env.isBlank() ? env : null;
-        return chosen != null ? Path.of(HomeDir.expand(chosen.strip())) : Path.of(System.getProperty("user.home"), ".comando");
     }
 
     public static AppConfig fromEnvironment() {
@@ -50,15 +42,6 @@ public record AppConfig(Path home, String claudeExecutable, KitRoot root, boolea
                 keychain(System.getProperty("comando.keychain"), home, standard));
     }
 
-    /**
-     * Whether passwords go to the OS secret store: as {@code -Dcomando.keychain} says when it is set (any value but
-     * {@code true}, an empty one included, is no), else only on the standard data root, so a test root never writes the
-     * user's keychain.
-     */
-    static boolean keychain(final String property, final Path home, final Path standard) {
-        return property != null ? Boolean.parseBoolean(property) : home.equals(standard);
-    }
-
     public Path runDir() {
         return home.resolve("run");
     }
@@ -69,5 +52,25 @@ public record AppConfig(Path home, String claudeExecutable, KitRoot root, boolea
 
     public Path auditDir() {
         return home.resolve("audit");
+    }
+
+    /**
+     * The data root as asked: {@code -Dcomando.home}, else {@code COMANDO_HOME}, else {@code ~/.comando}; a leading
+     * {@code ~} is the home folder, as in {@code CLAUDE_CONFIG_DIR}, so a quoted {@code ~/x} is not a folder named
+     * {@code ~} under the working directory.
+     */
+    static Path dataRoot(final String prop, final String env) {
+        final String chosen = prop != null && !prop.isBlank() ? prop : env != null && !env.isBlank() ? env : null;
+        return chosen != null ? Path.of(HomeDir.expand(chosen.strip()))
+                : Path.of(System.getProperty("user.home"), ".comando");
+    }
+
+    /**
+     * Whether passwords go to the OS secret store: as {@code -Dcomando.keychain} says when it is set (any value but
+     * {@code true}, an empty one included, is no), else only on the standard data root, so a test root never writes the
+     * user's keychain.
+     */
+    static boolean keychain(final String property, final Path home, final Path standard) {
+        return property != null ? Boolean.parseBoolean(property) : home.equals(standard);
     }
 }

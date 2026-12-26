@@ -47,7 +47,7 @@ final class NativeThreads {
             return "no native view of the threads [os=" + os + "]\n";
         } catch (final IOException | RuntimeException e) {
             return "cannot read the native view of the threads [cause=" + e + "]\n";
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return "interrupted while reading the native view of the threads\n";
         }
@@ -122,7 +122,7 @@ final class NativeThreads {
     private static String procNames() throws IOException {
         final TreeMap<String, Integer> names = new TreeMap<>();
         final List<Path> tasks = new ArrayList<>();
-        try (Stream<Path> listed = Files.list(Path.of("/proc/self/task"))) {
+        try (final Stream<Path> listed = Files.list(Path.of("/proc/self/task"))) {
             listed.forEach(tasks::add);
         }
         for (final Path task : tasks) {

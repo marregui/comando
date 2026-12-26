@@ -3,7 +3,6 @@ package dev.marregui.comando.app;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.Point;
@@ -22,13 +21,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import java.util.prefs.Preferences;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JFrame;
 import javax.swing.JLayeredPane;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
@@ -63,6 +59,9 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.panels.theme.ThemeChooser;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The console style in the real window, off screen, on a data root and a preferences node of its own. Opens the
@@ -121,7 +120,8 @@ class ConsoleStyleUiTest {
     void aPlainThemeAfterAConsoleOneLeavesTheWindowAsItWas() throws Exception {
         try (final App app = start("console-plain")) {
             feed(app.loop(), home);
-            assertThat(onEdt(() -> NamedTheme.of(Theme.groundChosen(), Theme.tint()))).contains(NamedTheme.GRAPHITE_GOLD);
+            assertThat(onEdt(() -> NamedTheme.of(Theme.groundChosen(), Theme.tint())))
+                    .contains(NamedTheme.GRAPHITE_GOLD);
             assertThat(onEdt(Theme::style)).isEqualTo(Style.PLAIN);
             assertThat(onEdt(ConsoleStyleUiTest::bracketInsets)).as("the brackets' room under a plain theme")
                     .allSatisfy(i -> assertThat(i).isEqualTo(NONE));
@@ -237,20 +237,6 @@ class ConsoleStyleUiTest {
         }
     }
 
-    /// A window on its own data root, laid out.
-    private App start(final String version) throws Exception {
-        final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
-                home.resolve("projects"), false), version, () -> {
-        });
-        app.start();
-        final StateLoop loop = app.loop();
-        Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
-                -> loop.state().focused() != null && onEdt(() -> frame() != null));
-        // Taller than the window's minimum, so its regions are laid out, as the other window tests wait
-        Awaitility.await("laid out").atMost(WAIT).until(() -> onEdt(() -> frame().getHeight()) > 400);
-        return app;
-    }
-
     /// What the bars and the regions show: a session "work" in front, its context at half its window past the
     /// default checkpoint threshold of 40 %, a read of Claude's plan at 40 % and 96 %, and a view on the right side.
     /// The session is never started, so its turn's end runs no automatic checkpoint.
@@ -335,7 +321,8 @@ class ConsoleStyleUiTest {
 
     /// The component that carries the region `name`'s frame. EDT only.
     private static JComponent framed(final String name) {
-        return frameOf(name).orElseThrow(() -> new AssertionError("no bracket frame round the " + name));
+        return frameOf(name)
+                .orElseThrow(() -> new AssertionError("no bracket frame round the region [name=" + name + ']'));
     }
 
     /// The insets of every bracket frame on a component showing in the window. EDT only.
@@ -594,15 +581,6 @@ class ConsoleStyleUiTest {
         return find(frame(), JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
     /// Every component of `type` under `root` that is showing, in the order the tree holds them; none for a null root.
     private static <T extends Component> List<T> showing(final Component root, final Class<T> type) {
         final List<T> out = new ArrayList<>();
@@ -619,41 +597,17 @@ class ConsoleStyleUiTest {
         return out;
     }
 
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
+    /// A window on its own data root, laid out.
+    private App start(final String version) throws Exception {
+        final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
+                home.resolve("projects"), false), version, () -> {
         });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
+        app.start();
+        final StateLoop loop = app.loop();
+        Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
+                -> loop.state().focused() != null && onEdt(() -> frame() != null));
+        // Taller than the window's minimum, so its regions are laid out, as the other window tests wait
+        Awaitility.await("laid out").atMost(WAIT).until(() -> onEdt(() -> frame().getHeight()) > 400);
+        return app;
     }
 }

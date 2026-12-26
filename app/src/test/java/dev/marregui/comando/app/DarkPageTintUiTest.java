@@ -49,7 +49,8 @@ class DarkPageTintUiTest {
 
             SwingUtilities.invokeAndWait(() -> frame.get().remove(pane));
             SwingUtilities.invokeAndWait(() -> Theme.tint(Tint.YELLOW));
-            assertThat(headingColour(pane)).as("out of its window, it no longer listens").isEqualTo(Tint.CHAMPAGNE.body);
+            assertThat(headingColour(pane)).as("out of its window, it no longer listens")
+                    .isEqualTo(Tint.CHAMPAGNE.body);
         } finally {
             SwingUtilities.invokeAndWait(() -> {
                 Theme.tint(Tint.TREASURE);

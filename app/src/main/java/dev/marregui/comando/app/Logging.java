@@ -53,7 +53,7 @@ final class Logging {
     static void uncaught(final Thread t, final Throwable e) {
         try {
             Logger.getLogger("dev.marregui.comando.Uncaught").log(Level.SEVERE, "uncaught in thread " + t.getName(), e);
-        } catch (final Throwable logging) {
+        } catch (final Throwable _) {
             // a logger that cannot load or write still leaves the trace on stderr
             e.printStackTrace();
         }

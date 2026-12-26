@@ -25,7 +25,8 @@ class MainTest {
     @Test
     void aSecondInstanceSaysTheFirstMayStillBeClosing() {
         assertThat(Main.lockedMessage(Path.of("/w/.comando")))
-                .isEqualTo("comando is already running on /w/.comando, or still closing; switch to its window, or try again in a few seconds.");
+                .isEqualTo("comando is already running on /w/.comando, or still closing; switch to its window, or try "
+                        + "again in a few seconds.");
     }
 
     /// The data root's `instance.json` names the instance; a missing, unreadable or nameless file names none.
@@ -52,7 +53,8 @@ class MainTest {
 
                 public class Locker {
                     public static void main(final String[] args) throws Exception {
-                        try (FileChannel c = FileChannel.open(Path.of(args[0]), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                        try (FileChannel c = FileChannel.open(Path.of(args[0]), StandardOpenOption.CREATE, \
+                StandardOpenOption.WRITE);
                              var held = c.lock()) {
                             System.out.println("locked");
                             System.out.flush();
@@ -62,9 +64,11 @@ class MainTest {
                 }
                 """);
         final String java = ProcessHandle.current().info().command().orElseThrow();
-        final Process p = new ProcessBuilder(java, locker.toString(), home.resolve("comando.lock").toString()).redirectErrorStream(true).start();
+        final Process p = new ProcessBuilder(java, locker.toString(),
+                home.resolve("comando.lock").toString()).redirectErrorStream(true).start();
         try {
-            final BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            final BufferedReader out = new BufferedReader(new InputStreamReader(p.getInputStream(),
+                    StandardCharsets.UTF_8));
             assertThat(CompletableFuture.supplyAsync(() -> {
                 try {
                     return out.readLine();

@@ -67,7 +67,8 @@ final class FileViewReloads implements AutoCloseable {
 
     /** Starts looking at the files every {@link #EVERY}. */
     void start() {
-        strand.scheduleWithFixedDelay(this::tick, EVERY.toMillis(), EVERY.toMillis(), TimeUnit.MILLISECONDS);
+        strand.scheduleWithFixedDelay(Periodic.guarded("file-view-reloads", this::tick), EVERY.toMillis(),
+                EVERY.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /** One look at every followed file, as the strand takes each {@link #EVERY}; the strand's alone once started. */

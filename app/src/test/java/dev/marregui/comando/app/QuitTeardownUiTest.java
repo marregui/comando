@@ -7,12 +7,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
@@ -24,10 +22,12 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.shell.ClosingSteps;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Quitting in the real window when a step of closing throws, or the teardown or the close itself. Opens the window,
-/// so this runs in `./gradlew :app:uiTest`; the window is off screen. Each test fails when one guard alone is taken out.
+/// so this runs in `./gradlew :app:uiTest`; the window is off screen. Each test fails when one guard alone is taken
+/// out.
 /// - a step of the window's teardown that throws does not stop the quit: the steps after it still run, the
 ///   application is still told to close, and the window's errands still running are interrupted
 /// - a step of the window's close that throws leaves the steps after it to run and the window disposed
@@ -40,11 +40,6 @@ class QuitTeardownUiTest {
 
     @TempDir
     Path home;
-
-    /// What a quit with one failing name did: how often the application was told to close, whether the held errand
-    /// was interrupted, the names the hook was told in order, and whether the window was disposed.
-    private record Quit(int quits, boolean interrupted, List<String> seen, boolean disposed) {
-    }
 
     /// The terminals' step of the teardown throws at quit: the steps after it still run, the application's quit is
     /// still called, once, and an errand still running when the application closes is interrupted.
@@ -85,6 +80,17 @@ class QuitTeardownUiTest {
         assertThat(q.interrupted()).as("the held errand interrupted").isTrue();
     }
 
+    /** The comando window showing that is not among {@code before}; null while there is none. */
+    private static JFrame frame(final Set<Frame> before) {
+        for (final Frame f : Frame.getFrames()) {
+            if (f instanceof JFrame j && !before.contains(f) && f.isDisplayable()
+                    && f.getTitle().startsWith("comando")) {
+                return j;
+            }
+        }
+        return null;
+    }
+
     /// Quits the window by its close button with the hook throwing at {@code failing}, and tells what happened once
     /// the held errand was interrupted or {@link #WAIT} passed.
     private Quit quitWithAFailing(final String failing) throws Exception {
@@ -92,7 +98,8 @@ class QuitTeardownUiTest {
         final List<String> seen = new CopyOnWriteArrayList<>();
         final App[] app = new App[1];
         // as the launcher does: the application closes on a thread of its own once the window has quit
-        app[0] = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(), home.resolve("projects"), false),
+        app[0] = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
+                home.resolve("projects"), false),
                 "quit-" + failing, () -> {
                     quits.incrementAndGet();
                     Thread.ofPlatform().name("exit").start(app[0]::close);
@@ -109,13 +116,13 @@ class QuitTeardownUiTest {
             ClosingSteps.beforeEach(app[0].ui(), step -> {
                 seen.add(step);
                 if (step.equals(failing)) {
-                    throw new IllegalStateException("simulated failure of " + step);
+                    throw new IllegalStateException("simulated failure [step=" + step + ']');
                 }
             });
             UiErrands.start("held", () -> {
                 try {
                     release.await(30, TimeUnit.SECONDS);
-                } catch (final InterruptedException e) {
+                } catch (final InterruptedException _) {
                     interrupted.countDown();
                 }
             });
@@ -138,30 +145,8 @@ class QuitTeardownUiTest {
         }
     }
 
-    /** The comando window showing that is not among {@code before}; null while there is none. */
-    private static JFrame frame(final Set<Frame> before) {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && !before.contains(f) && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    /// What `call` returns, run on the EDT; its failure is thrown here.
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
+    /// What a quit with one failing name did: how often the application was told to close, whether the held errand
+    /// was interrupted, the names the hook was told in order, and whether the window was disposed.
+    private record Quit(int quits, boolean interrupted, List<String> seen, boolean disposed) {
     }
 }

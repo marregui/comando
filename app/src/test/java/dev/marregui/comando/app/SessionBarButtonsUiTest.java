@@ -3,7 +3,6 @@ package dev.marregui.comando.app;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -12,8 +11,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.Icon;
 import javax.swing.JComponent;
@@ -39,6 +36,9 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The session bar's Reflect, Compact and Clear and its popups in the real window, under a dark and a light theme.
@@ -97,16 +97,21 @@ class SessionBarButtonsUiTest {
             final JLabel eta = Awaitility.await("the ETA on the bar").atMost(WAIT)
                     .until(() -> onEdt(() -> named(bar(), JLabel.class, "ETA")), Objects::nonNull);
             onEdt(() -> {
-                eta.dispatchEvent(new MouseEvent(eta, MouseEvent.MOUSE_ENTERED, System.currentTimeMillis(), 0, 2, 2, 0, false));
+                eta.dispatchEvent(new MouseEvent(eta, MouseEvent.MOUSE_ENTERED, System.currentTimeMillis(), 0, 2, 2, 0,
+                        false));
                 return null;
             });
             Awaitility.await("the card, after a rest").atMost(WAIT)
-                    .until(() -> onEdt(() -> first(JLabel.class, l -> l.isShowing() && "ETA · work".equals(l.getText())) != null));
-            assertThat(onEdt(() -> first(JLabel.class, l -> l.isShowing() && l.getText() != null && l.getText().startsWith("30 min, given at "))))
+                    .until(() -> onEdt(() ->
+                            first(JLabel.class, l -> l.isShowing() && "ETA · work".equals(l.getText())) != null));
+            assertThat(onEdt(() -> first(JLabel.class,
+                    l -> l.isShowing() && l.getText() != null && l.getText().startsWith("30 min, given at "))))
                     .as("the timebox's fact").isNotNull();
             loop.dispatch(new Intent.SessionEta("work", "deploy", 5, "shipped", 25, 30, "", -1));
             Awaitility.await("the open card, with the new step").atMost(WAIT)
-                    .until(() -> onEdt(() -> first(JLabel.class, l -> l.isShowing() && l.getText() != null && l.getText().startsWith("deploy · due ")) != null));
+                    .until(() -> onEdt(() ->
+                            first(JLabel.class, l -> l.isShowing() && l.getText() != null
+                                    && l.getText().startsWith("deploy · due ")) != null));
             loop.dispatch(new Intent.SessionEta("work", "", 0, "", 0, 0, "", -1));
             Awaitility.await("the step gone once the ETA is cleared").atMost(WAIT)
                     .until(() -> onEdt(() -> first(JLabel.class, l -> l.isShowing() && l.getText() != null
@@ -115,11 +120,13 @@ class SessionBarButtonsUiTest {
                     .as("the card stays: the ETA always has something to say").isNotNull();
             assertThat(onEdt(eta::isShowing)).as("the line stays on the bar").isTrue();
             onEdt(() -> {
-                eta.dispatchEvent(new MouseEvent(eta, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, 400, 400, 0, false));
+                eta.dispatchEvent(new MouseEvent(eta, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, 400, 400,
+                        0, false));
                 return null;
             });
             Awaitility.await("closed after the pointer left").atMost(WAIT)
-                    .until(() -> onEdt(() -> first(JLabel.class, l -> l.isShowing() && "ETA · work".equals(l.getText())) == null));
+                    .until(() -> onEdt(() ->
+                            first(JLabel.class, l -> l.isShowing() && "ETA · work".equals(l.getText())) == null));
         }
     }
 
@@ -185,48 +192,6 @@ class SessionBarButtonsUiTest {
     /** The focused window's editor panel, or null before the window shows one. */
     private static EditorPanel editor() throws Exception {
         return onEdt(() -> first(EditorPanel.class, Component::isShowing));
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(
-            final Component c,
-            final Class<T> type,
-            final Predicate<T> which,
-            final List<T> out
-    ) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
     }
 
     private void inTheme(final NamedTheme theme) throws Exception {
@@ -309,9 +274,5 @@ class SessionBarButtonsUiTest {
                 }
             }
         }
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

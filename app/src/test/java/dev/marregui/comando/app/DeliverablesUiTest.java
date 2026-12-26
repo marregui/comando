@@ -2,8 +2,6 @@ package dev.marregui.comando.app;
 
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,11 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JTree;
-import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 
 import org.awaitility.Awaitility;
@@ -34,6 +29,9 @@ import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The Files written view in the real window (record 143): the files the session with the keyboard wrote, in the side
@@ -146,51 +144,6 @@ class DeliverablesUiTest {
         });
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T extends Component> T find(
-            final Component c,
-            final Class<? super T> type,
-            final Predicate<T> which
-    ) {
-        if (type.isInstance(c) && which.test((T) c)) {
-            return (T) c;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
-    }
-
     /// A window whose session with the keyboard wrote `first`, read `second`, wrote `second`, and wrote `first` again.
     private App start(final Path first, final Path second) throws Exception {
         final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
@@ -220,9 +173,5 @@ class DeliverablesUiTest {
             throw e;
         }
         return app;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
     }
 }

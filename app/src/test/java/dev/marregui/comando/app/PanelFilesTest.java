@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.ui.PanelTexts;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,16 +29,6 @@ class PanelFilesTest {
     @TempDir
     Path home;
 
-    private Path dir() {
-        return home.resolve("panels");
-    }
-
-    private List<String> names() throws Exception {
-        try (final Stream<Path> files = Files.list(dir())) {
-            return files.map(p -> p.getFileName().toString()).sorted().toList();
-        }
-    }
-
     /// Each panel's text is saved as a Markdown file in the panels folder named after its title, `panels.json` names
     /// the file and holds no text, and a fresh start reads titles, text and file paths back.
     @Test
@@ -46,7 +37,8 @@ class PanelFilesTest {
         final PanelId notes = new PanelId("b");
         try (final Store store = new Store(home)) {
             store.load();
-            store.savePanels(List.of(new PanelState(spec, "lane spec", "", ""), new PanelState(notes, "notes", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(spec, "lane spec", "", ""), new PanelState(notes, "notes", "", "")),
+                    List.of());
             store.changed(spec, "# Lane\n\nSELECT 1;\n");
             store.changed(notes, "todo");
             assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
@@ -77,7 +69,8 @@ class PanelFilesTest {
             assertThat(store.load(new PanelId("p"))).isEqualTo("SELECT 42;");
         }
         assertThat(Files.readString(dir().resolve("main.md"))).isEqualTo("SELECT 42;");
-        assertThat(Files.readString(home.resolve("panels.json"))).contains("\"file\" : \"main.md\"").doesNotContain("content");
+        assertThat(Files.readString(home.resolve("panels.json"))).contains("\"file\" : \"main.md\"")
+                .doesNotContain("content");
     }
 
     /// Titles equal but for case get numbered file names, and renaming a panel moves its file to the name its new title
@@ -88,14 +81,16 @@ class PanelFilesTest {
         final PanelId two = new PanelId("2");
         try (final Store store = new Store(home)) {
             store.load();
-            store.savePanels(List.of(new PanelState(one, "Draft", "", ""), new PanelState(two, "draft", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(one, "Draft", "", ""), new PanelState(two, "draft", "", "")),
+                    List.of());
             store.changed(one, "first");
             store.changed(two, "second");
             store.saveNow().get(5, TimeUnit.SECONDS);
             // case-insensitive, as APFS is by default
             assertThat(names()).containsExactly("Draft.md", "draft 2.md");
 
-            store.savePanels(List.of(new PanelState(one, "spec: a/b", "", ""), new PanelState(two, "draft", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(one, "spec: a/b", "", ""), new PanelState(two, "draft", "", "")),
+                    List.of());
             store.saveNow().get(5, TimeUnit.SECONDS);
             assertThat(names()).containsExactly("draft 2.md", "spec- a-b.md");
             assertThat(Files.readString(dir().resolve("spec- a-b.md"))).isEqualTo("first");
@@ -140,7 +135,8 @@ class PanelFilesTest {
         }
         assertThat(Files.readString(dir().resolve("spec.md"))).isEqualTo("comando's next text");
         assertThat(names()).hasSize(2).anyMatch(n -> n.startsWith("spec (outside comando ") && n.endsWith(".md"));
-        final Path aside = dir().resolve(names().stream().filter(n -> n.startsWith("spec (outside")).findFirst().orElseThrow());
+        final Path aside = dir()
+                .resolve(names().stream().filter(n -> n.startsWith("spec (outside")).findFirst().orElseThrow());
         assertThat(Files.readString(aside)).isEqualTo("edited in the IDE");
         assertThat(notices).singleElement().asString().startsWith("spec.md changed outside comando");
     }
@@ -153,7 +149,8 @@ class PanelFilesTest {
         final PanelId blank = new PanelId("b");
         try (final Store store = new Store(home)) {
             store.load();
-            store.savePanels(List.of(new PanelState(full, "full", "", ""), new PanelState(blank, "blank", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(full, "full", "", ""), new PanelState(blank, "blank", "", "")),
+                    List.of());
             store.changed(full, "saved");
             store.changed(blank, "x");
             store.saveNow().get(5, TimeUnit.SECONDS);
@@ -163,7 +160,8 @@ class PanelFilesTest {
             // the reducer's order on close: forget, then the lists with the panel among the closed ones
             store.forget(full);
             store.forget(blank);
-            store.savePanels(List.of(), List.of(new PanelState(full, "full", "", ""), new PanelState(blank, "blank", "", "")));
+            store.savePanels(List.of(),
+                    List.of(new PanelState(full, "full", "", ""), new PanelState(blank, "blank", "", "")));
             store.saveNow().get(5, TimeUnit.SECONDS);
             assertThat(store.file(full)).as("known after closing, for reopening").contains(dir().resolve("full.md"));
             assertThat(store.load(full)).as("kept in memory while closed").isEqualTo("typed just before closing");
@@ -201,8 +199,10 @@ class PanelFilesTest {
             });
             store.saveNow().get(5, TimeUnit.SECONDS);
         }
-        assertThat(notices).containsExactly("reviews.md has no panel; listed as closed under the sessions, without a session");
-        assertThat(Files.readString(home.resolve("panels.json"))).contains("\"file\" : \"reviews.md\"").contains("\"closed\" : true");
+        assertThat(notices)
+                .containsExactly("reviews.md has no panel; listed as closed under the sessions, without a session");
+        assertThat(Files.readString(home.resolve("panels.json"))).contains("\"file\" : \"reviews.md\"")
+                .contains("\"closed\" : true");
     }
 
     /// A stored file name that differs only in case from the file on disk still finds its file, so every file of the
@@ -222,17 +222,10 @@ class PanelFilesTest {
             all.addAll(loaded.closed());
             for (final String name : names()) {
                 final Path f = dir().resolve(name);
-                assertThat(all).as(name + " has a panel").anyMatch(p -> store.file(p.id()).map(x -> same(x, f)).orElse(false));
+                assertThat(all).as(name + " has a panel")
+                        .anyMatch(p -> store.file(p.id()).map(x -> same(x, f)).orElse(false));
             }
             assertThat(all).as("the typed text is reachable").anyMatch(p -> store.load(p.id()).equals("typed"));
-        }
-    }
-
-    private static boolean same(final Path a, final Path b) {
-        try {
-            return Files.exists(a) && Files.isSameFile(a, b);
-        } catch (final IOException e) {
-            return false;
         }
     }
 
@@ -292,7 +285,8 @@ class PanelFilesTest {
         Files.writeString(home.resolve("connections.json"), "[]");
         Files.writeString(home.resolve("sessions.json"), "[]");
         Files.writeString(home.resolve("panels.json"), """
-                [{"id":"d","title":"PLAN","connection":"","session":"","file":"%s","content":"typed, never written"}]""".formatted(doc));
+                [{"id":"d","title":"PLAN","connection":"","session":"","file":"%s","content":"typed, never \
+                written"}]""".formatted(doc));
         final Set<PosixFilePermission> readable = Files.getPosixFilePermissions(doc);
         Files.setPosixFilePermissions(doc, PosixFilePermissions.fromString("---------"));
         try (final Store store = new Store(home)) {
@@ -404,7 +398,7 @@ class PanelFilesTest {
     @Test
     void aStoredNameReachingOutOfTheFolderIsADocumentAndIsNeverDeleted() throws Exception {
         final Path outside = Files.writeString(home.resolve("victim.md"), "keep");
-        final PanelFiles files = new PanelFiles(dir(), notice -> { });
+        final PanelFiles files = new PanelFiles(dir(), _ -> { });
         assertThat(files.read("x", "victim", "../victim.md")).isEqualTo("keep");
         assertThat(files.document("x")).isTrue();
         files.remove("x");
@@ -445,7 +439,8 @@ class PanelFilesTest {
             store.saveNow().get(5, TimeUnit.SECONDS);
         }
         assertThat(notices).containsExactly("closed.md was deleted while comando was closed; its panel is gone");
-        assertThat(Files.readString(dir().resolve("open.md"))).as("a blank panel of an older comando gets its file").isEmpty();
+        assertThat(Files.readString(dir().resolve("open.md"))).as("a blank panel of an older comando gets its file")
+                .isEmpty();
     }
 
     /// Opening a file from the panels folder binds it under its own name and saves into it, while a file that no longer
@@ -458,21 +453,18 @@ class PanelFilesTest {
             store.load();
             // put in the folder while comando runs: loose until the next start, so ⌘O binds it
             Files.writeString(Files.createDirectories(dir()).resolve("Release plan.md"), "# Release");
-            assertThat(store.open(new PanelId("g"), dir().resolve("gone.md")).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.refused("gone.md no longer exists"));
-            assertThat(store.open(id, dir().resolve("Release plan.md")).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.BOUND);
+            assertThat(store.open(new PanelId("g"), dir().resolve("gone.md")).get(5, TimeUnit.SECONDS))
+                    .isEqualTo(PanelTexts.Opened.refused("gone.md no longer exists"));
+            assertThat(store.open(id, dir().resolve("Release plan.md")).get(5, TimeUnit.SECONDS))
+                    .isEqualTo(PanelTexts.Opened.BOUND);
             assertThat(store.load(id)).isEqualTo("# Release");
-            store.savePanels(List.of(new PanelState(id, PanelFiles.title(dir().resolve("Release plan.md")), "", "")), List.of());
+            store.savePanels(List.of(new PanelState(id, PanelFiles.title(dir().resolve("Release plan.md")), "", "")),
+                    List.of());
             store.changed(id, "# Release\n\nmore");
             store.saveNow().get(5, TimeUnit.SECONDS);
         }
         assertThat(names()).containsExactly("Release plan.md");
         assertThat(Files.readString(dir().resolve("Release plan.md"))).isEqualTo("# Release\n\nmore");
-    }
-
-    /** Writes a file as another editor would, with a modification time comando has not seen. */
-    private static void writeOutside(final Path f, final String text) throws Exception {
-        Files.writeString(f, text);
-        Files.setLastModifiedTime(f, FileTime.fromMillis(Files.getLastModifiedTime(f).toMillis() + 2_000));
     }
 
     /// An outside edit is reported once, never for comando's own writes, and taking it makes the outside version the
@@ -565,7 +557,8 @@ class PanelFilesTest {
         try (final Store store = new Store(home)) {
             store.onDeleted(deleted::add);
             store.load();
-            store.savePanels(List.of(new PanelState(open, "spec", "", "")), List.of(new PanelState(shut, "old", "", "")));
+            store.savePanels(List.of(new PanelState(open, "spec", "", "")),
+                    List.of(new PanelState(shut, "old", "", "")));
             store.changed(open, "kept");
             store.changed(shut, "old text");
             store.saveNow().get(5, TimeUnit.SECONDS);
@@ -574,7 +567,8 @@ class PanelFilesTest {
             Files.delete(dir().resolve("old.md"));
             store.checkFilesNow().get(5, TimeUnit.SECONDS);
             store.checkFilesNow().get(5, TimeUnit.SECONDS);
-            assertThat(deleted).extracting(d -> d.panel().value() + " " + d.file()).containsExactlyInAnyOrder("d spec.md", "s old.md");
+            assertThat(deleted).extracting(d -> d.panel().value() + " " + d.file())
+                    .containsExactlyInAnyOrder("d spec.md", "s old.md");
             assertThat(deleted).as("no edits since: the panels go").allMatch(d -> d.remove().getAsBoolean());
             store.saveNow().get(5, TimeUnit.SECONDS);
             assertThat(dir().resolve("old.md")).as("not written again while its panel is being removed").doesNotExist();
@@ -582,7 +576,8 @@ class PanelFilesTest {
             assertThat(deleted.getFirst().panel().equals(open) ? deleted.getFirst() : deleted.getLast())
                     .as("edits typed since keep the panel").matches(d -> !d.remove().getAsBoolean());
             store.saveNow().get(5, TimeUnit.SECONDS);
-            assertThat(Files.readString(dir().resolve("spec.md"))).as("their save writes the file again").isEqualTo("typed after the report");
+            assertThat(Files.readString(dir().resolve("spec.md"))).as("their save writes the file again")
+                    .isEqualTo("typed after the report");
         }
     }
 
@@ -622,7 +617,8 @@ class PanelFilesTest {
             store.onDeleted(deleted::add);
             store.load();
             assertThat(store.open(id, doc).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.BOUND);
-            store.savePanels(List.of(new PanelState(id, "ALPHA", "", ""), new PanelState(own, "spec", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(id, "ALPHA", "", ""), new PanelState(own, "spec", "", "")),
+                    List.of());
             store.changed(own, "mine");
             store.saveNow().get(5, TimeUnit.SECONDS);
 
@@ -676,10 +672,12 @@ class PanelFilesTest {
             store.saveNow().get(5, TimeUnit.SECONDS);
 
             // the reducer's order on close: the panel is still listed when forget runs, then it is among the closed
-            store.savePanels(List.of(new PanelState(kept, "kept", "", ""), new PanelState(quick, "quick", "", "")), List.of());
+            store.savePanels(List.of(new PanelState(kept, "kept", "", ""), new PanelState(quick, "quick", "", "")),
+                    List.of());
             store.changed(quick, "typed and closed within 800 ms");
             store.forget(quick);
-            store.savePanels(List.of(new PanelState(kept, "kept", "", "")), List.of(new PanelState(quick, "quick", "", "")));
+            store.savePanels(List.of(new PanelState(kept, "kept", "", "")),
+                    List.of(new PanelState(quick, "quick", "", "")));
             store.saveNow().get(5, TimeUnit.SECONDS);
         }
         assertThat(Files.readString(dir().resolve("quick.md"))).isEqualTo("typed and closed within 800 ms");
@@ -702,7 +700,8 @@ class PanelFilesTest {
                 store.changed(id, "typed while panels/ refuses writes");
                 assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).as("⌘S says it failed").isNotNull();
             }
-            assertThat(notices).as("the failure is not only in the log").anyMatch(n -> n.startsWith("Cannot write spec.md"));
+            assertThat(notices).as("the failure is not only in the log")
+                    .anyMatch(n -> n.startsWith("Cannot write spec.md"));
         } finally {
             Files.setPosixFilePermissions(dir(), writable);
         }
@@ -727,7 +726,8 @@ class PanelFilesTest {
             store.changed(closing, "v2 typed just before closing");
             store.forget(closing);
             store.savePanels(List.of(), List.of(spec));
-            assertThat(store.open(new PanelId("r"), dir().resolve("spec.md")).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.alreadyOpen("spec.md"));
+            assertThat(store.open(new PanelId("r"), dir().resolve("spec.md")).get(5, TimeUnit.SECONDS))
+                    .isEqualTo(PanelTexts.Opened.alreadyOpen("spec.md"));
             store.savePanels(List.of(spec), List.of());
             assertThat(store.load(closing)).isEqualTo("v2 typed just before closing");
             store.saveNow().get(5, TimeUnit.SECONDS);
@@ -746,13 +746,15 @@ class PanelFilesTest {
         try {
             try (final Store store = new Store(home)) {
                 store.load();
-                store.savePanels(List.of(new PanelState(kept, "kept", "", ""), new PanelState(closing, "closing", "", "")), List.of());
+                store.savePanels(List.of(new PanelState(kept, "kept", "", ""),
+                        new PanelState(closing, "closing", "", "")), List.of());
                 store.changed(closing, "v1");
                 store.saveNow().get(5, TimeUnit.SECONDS);
                 Files.setPosixFilePermissions(dir(), PosixFilePermissions.fromString("r-xr-xr-x"));
                 store.changed(closing, "typed, then closed while panels/ refuses writes");
                 store.forget(closing);
-                store.savePanels(List.of(new PanelState(kept, "kept", "", "")), List.of(new PanelState(closing, "closing", "", "")));
+                store.savePanels(List.of(new PanelState(kept, "kept", "", "")),
+                        List.of(new PanelState(closing, "closing", "", "")));
                 store.saveNow().get(5, TimeUnit.SECONDS);
             }
         } finally {
@@ -774,7 +776,8 @@ class PanelFilesTest {
             // put in the folder while comando runs: loose until the next start, so ⌘O binds it
             final Path spec = Files.writeString(Files.createDirectories(dir()).resolve("spec.md"), "# spec");
             assertThat(store.open(new PanelId("a"), spec).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.BOUND);
-            assertThat(store.open(new PanelId("b"), spec).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.alreadyOpen("spec.md"));
+            assertThat(store.open(new PanelId("b"), spec).get(5, TimeUnit.SECONDS))
+                    .isEqualTo(PanelTexts.Opened.alreadyOpen("spec.md"));
         }
     }
 
@@ -798,7 +801,8 @@ class PanelFilesTest {
             } finally {
                 Files.setPosixFilePermissions(dir(), writable);
             }
-            store.savePanels(List.of(new PanelState(fresh, "spec", "", "")), List.of(new PanelState(closed, "spec", "", "")));
+            store.savePanels(List.of(new PanelState(fresh, "spec", "", "")),
+                    List.of(new PanelState(closed, "spec", "", "")));
             store.changed(fresh, "the new panel's text");
             store.saveNow().get(5, TimeUnit.SECONDS);
             store.saveNow().get(5, TimeUnit.SECONDS);
@@ -890,11 +894,8 @@ class PanelFilesTest {
 
             Files.delete(home.resolve("panels.json").resolve("keep"));
             Files.delete(home.resolve("panels.json"));
-            final long deadline = System.currentTimeMillis() + Store.RETRY_MILLIS + 3_000;
-            while (!Files.isRegularFile(home.resolve("panels.json")) && System.currentTimeMillis() < deadline) {
-                Thread.sleep(100);
-            }
-            assertThat(home.resolve("panels.json")).as("tried again without another edit").isRegularFile();
+            Await.until("panels.json, tried again without another edit",
+                    () -> Files.isRegularFile(home.resolve("panels.json")));
             assertThat(Files.readString(home.resolve("panels.json"))).contains("spec.md");
         }
     }
@@ -936,7 +937,8 @@ class PanelFilesTest {
         assertThat(doc).as("blank, but not comando's to delete").exists();
         assertThat(Files.readString(home.resolve("panels.json"))).doesNotContain("READ-01-X");
         try (final Stream<Path> files = Files.list(day)) {
-            assertThat(files.map(p -> p.getFileName().toString())).as("no temporary files left").containsExactly("READ-01-X.md");
+            assertThat(files.map(p -> p.getFileName().toString())).as("no temporary files left")
+                    .containsExactly("READ-01-X.md");
         }
     }
 
@@ -944,7 +946,8 @@ class PanelFilesTest {
     /// copied into the panels folder.
     @Test
     void aPanelOnAFileElsewhereComesBackOnThatFileAfterARestart() throws Exception {
-        final Path doc = Files.writeString(Files.createDirectories(home.resolve("SCRATCHPAD")).resolve("PLAN.md"), "# plan");
+        final Path doc = Files.writeString(Files.createDirectories(home.resolve("SCRATCHPAD")).resolve("PLAN.md"),
+                "# plan");
         final PanelId id = new PanelId("p");
         try (final Store store = new Store(home)) {
             store.load();
@@ -961,14 +964,194 @@ class PanelFilesTest {
         assertThat(Files.notExists(dir()) || !names().contains("PLAN.md")).as("nothing copied into panels/").isTrue();
     }
 
+    /// A save of a document keeps its permissions, and so does a write from the diff window: a script stays executable.
+    @Test
+    void aSaveKeepsTheDocumentsPermissions() throws Exception {
+        final Set<PosixFilePermission> mode = PosixFilePermissions.fromString("rwxr-xr-x");
+        final Path script = Files.writeString(Files.createDirectories(home.resolve("bin")).resolve("run.sh"), "one");
+        Files.setPosixFilePermissions(script, mode);
+        final PanelId id = new PanelId("d");
+        try (final Store store = new Store(home)) {
+            store.load();
+            store.open(id, script).get(5, TimeUnit.SECONDS);
+            store.savePanels(List.of(new PanelState(id, "run.sh", "", "")), List.of());
+            store.changed(id, "two");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(Files.readString(script)).isEqualTo("two");
+            assertThat(Files.getPosixFilePermissions(script)).isEqualTo(mode);
+
+            assertThat(store.write(script, "three").get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(Files.readString(script)).isEqualTo("three");
+            assertThat(Files.getPosixFilePermissions(script)).isEqualTo(mode);
+        }
+    }
+
+    /// A document opened through a symbolic link is saved into the file the link names, and the link stays a link; an
+    /// outside version of it is kept beside that file.
+    @Test
+    void aSaveThroughALinkWritesTheFileItNames() throws Exception {
+        final Path real = Files.writeString(Files.createDirectories(home.resolve("real")).resolve("PLAN.md"), "one");
+        final Path links = Files.createDirectories(home.resolve("links"));
+        final Path link = Files.createSymbolicLink(links.resolve("PLAN.md"), real);
+        final PanelId id = new PanelId("d");
+        try (final Store store = new Store(home)) {
+            store.load();
+            store.open(id, link).get(5, TimeUnit.SECONDS);
+            store.savePanels(List.of(new PanelState(id, "PLAN", "", "")), List.of());
+            store.changed(id, "two");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(link).isSymbolicLink();
+            assertThat(Files.readString(real)).isEqualTo("two");
+
+            store.changed(id, "three");
+            writeOutside(real, "outside");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(link).isSymbolicLink();
+            assertThat(Files.readString(real)).isEqualTo("three");
+            try (final Stream<Path> files = Files.list(real.getParent())) {
+                assertThat(files.filter(p -> !p.equals(real)).toList()).singleElement().satisfies(aside -> {
+                    assertThat(aside.getFileName().toString()).startsWith("PLAN (outside comando ");
+                    assertThat(Files.readString(aside)).isEqualTo("outside");
+                });
+            }
+        }
+    }
+
+    /// A text holding half of a surrogate pair is written by neither writer, never with a `?` in its place: the notice
+    /// names the character and where it is, the file stays as it was, and the text is saved once the character is gone.
+    @Test
+    void aTextWithHalfAPairIsRefusedByBothWritersAndTheUserIsToldWhere() throws Exception {
+        final String half = String.valueOf((char) 0xD83D);
+        final Path doc = Files.writeString(Files.createDirectories(home.resolve("docs")).resolve("A.md"), "kept");
+        final PanelId id = new PanelId("s");
+        final List<String> notices = new CopyOnWriteArrayList<>();
+        try (final Store store = new Store(home)) {
+            store.onNotice(notices::add);
+            store.load();
+            store.open(id, doc).get(5, TimeUnit.SECONDS);
+            store.savePanels(List.of(new PanelState(id, "A", "", "")), List.of());
+            store.changed(id, "first line\nab" + half + "c");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).contains("U+D83D", "line 2, column 3");
+            assertThat(notices).singleElement().asString().contains("A.md", "U+D83D", "line 2, column 3");
+            assertThat(store.write(doc, half).get(5, TimeUnit.SECONDS)).contains("U+D83D", "line 1, column 1");
+            assertThat(Files.readString(doc)).isEqualTo("kept");
+
+            final String whole = "a whole pair " + Character.toString(0x1F600);
+            store.changed(id, whole);
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(Files.readString(doc)).isEqualTo(whole);
+        }
+    }
+
+    /// A save that ends in an unchecked exception leaves its panel unsaved: the other panels are still written, and the
+    /// next save writes the text.
+    @Test
+    void aSaveThatFailsWithAnUncheckedExceptionIsTriedAgain() throws Exception {
+        final PanelId one = new PanelId("1");
+        final PanelId two = new PanelId("2");
+        try (final Store store = new Store(home)) {
+            store.onNotice(text -> {
+                if (text.contains("changed outside comando")) {
+                    throw new IllegalStateException("the listener failed");
+                }
+            });
+            store.load();
+            store.savePanels(List.of(new PanelState(one, "one", "", ""),
+                    new PanelState(two, "two", "", "")), List.of());
+            store.changed(one, "saved");
+            store.saveNow().get(5, TimeUnit.SECONDS);
+
+            store.changed(one, "mine");
+            store.changed(two, "other");
+            writeOutside(dir().resolve("one.md"), "outside");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).contains("the listener failed");
+            assertThat(Files.readString(dir().resolve("two.md"))).isEqualTo("other");
+
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(Files.readString(dir().resolve("one.md"))).isEqualTo("mine");
+        }
+    }
+
+    /// A panel opened on a file of the panels folder and forgotten before any list named it lets go of the file: its
+    /// text is dropped, and another panel opens the file.
+    @Test
+    void aPanelForgottenBeforeItWasListedLetsGoOfItsFile() throws Exception {
+        final PanelId dropped = new PanelId("dropped");
+        final PanelId next = new PanelId("next");
+        try (final Store store = new Store(home)) {
+            store.load();
+            // put in the folder while comando runs: at the start it would become a closed panel
+            final Path file = Files.writeString(Files.createDirectories(dir()).resolve("spec.md"), "text");
+            assertThat(store.open(dropped, file).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.BOUND);
+            store.forget(dropped);
+            assertThat(store.open(next, file).get(5, TimeUnit.SECONDS)).isEqualTo(PanelTexts.Opened.BOUND);
+            assertThat(store.load(dropped)).isEmpty();
+            assertThat(store.load(next)).isEqualTo("text");
+        }
+    }
+
+    /// A closed document's count of edits goes with its text: a deletion reported before the close removes nothing
+    /// after it.
+    @Test
+    void aClosedDocumentsCountOfEditsIsDropped() throws Exception {
+        final Path doc = Files.writeString(Files.createDirectories(home.resolve("docs")).resolve("A.md"), "one");
+        final PanelId id = new PanelId("d");
+        final List<PanelTexts.Deleted> reports = new CopyOnWriteArrayList<>();
+        try (final Store store = new Store(home)) {
+            store.onDeleted(reports::add);
+            store.load();
+            store.open(id, doc).get(5, TimeUnit.SECONDS);
+            store.savePanels(List.of(new PanelState(id, "A", "", "")), List.of());
+            store.changed(id, "two");
+            store.saveNow().get(5, TimeUnit.SECONDS);
+            Files.delete(doc);
+            store.checkNow().get(5, TimeUnit.SECONDS);
+            assertThat(reports).hasSize(1);
+            assertThat(reports.getFirst().remove().getAsBoolean()).isTrue();
+
+            store.forget(id);
+            store.savePanels(List.of(), List.of());
+            store.saveNow().get(5, TimeUnit.SECONDS);
+            assertThat(reports.getFirst().remove().getAsBoolean()).isFalse();
+        }
+    }
+
     /// A title becomes a safe file name: separators and colons turn into `-`, leading dots and edge spaces go, tabs
-    /// become `-`, a blank title becomes `panel`, and the length is capped.
+    /// become `-`, a blank title becomes `panel`, and the length is capped, between characters and never inside one.
     @Test
     void titlesBecomeSafeFileNames() {
+        final String smile = Character.toString(0x1F600);
+        final String upToTheCap = "a".repeat(PanelFiles.NAME_CHARS - 1);
+        assertThat(PanelFiles.safe(upToTheCap + smile)).isEqualTo(upToTheCap);
+        assertThat(PanelFiles.safe(upToTheCap.substring(1) + smile + "b")).isEqualTo(upToTheCap.substring(1) + smile);
         assertThat(PanelFiles.safe("a/b\\c:d")).isEqualTo("a-b-c-d");
         assertThat(PanelFiles.safe("  ..hidden  ")).isEqualTo("hidden");
         assertThat(PanelFiles.safe("tab\there")).isEqualTo("tab-here");
         assertThat(PanelFiles.safe("   ")).isEqualTo("panel");
         assertThat(PanelFiles.safe("x".repeat(200))).hasSize(PanelFiles.NAME_CHARS);
+    }
+
+    private static boolean same(final Path a, final Path b) {
+        try {
+            return Files.exists(a) && Files.isSameFile(a, b);
+        } catch (final IOException _) {
+            return false;
+        }
+    }
+
+    /** Writes a file as another editor would, with a modification time comando has not seen. */
+    private static void writeOutside(final Path f, final String text) throws Exception {
+        Files.writeString(f, text);
+        Files.setLastModifiedTime(f, FileTime.fromMillis(Files.getLastModifiedTime(f).toMillis() + 2_000));
+    }
+
+    private Path dir() {
+        return home.resolve("panels");
+    }
+
+    private List<String> names() throws Exception {
+        try (final Stream<Path> files = Files.list(dir())) {
+            return files.map(p -> p.getFileName().toString()).sorted().toList();
+        }
     }
 }

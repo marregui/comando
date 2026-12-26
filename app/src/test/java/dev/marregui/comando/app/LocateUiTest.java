@@ -1,15 +1,12 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
-import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
@@ -27,6 +24,10 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.ViewSpec;
+
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 
 /// A panel's Locate button in the real window (record 119). Opens the window, so this runs in `./gradlew :app:uiTest`.
 /// - on a document's panel it brings the tab that holds the file to the front with it selected, its closed folders
@@ -48,7 +49,8 @@ class LocateUiTest {
         final Path doc = notes.resolve("plan.md");
         Files.writeString(doc, "# Plan\n");
         final Path data = Files.createDirectories(home.resolve("data"));
-        Files.writeString(data.resolve("folders.json"), "[{\"name\": \"Notes\", \"path\": \"" + home.resolve("notes") + "\"}]");
+        Files.writeString(data.resolve("folders.json"),
+                "[{\"name\": \"Notes\", \"path\": \"" + home.resolve("notes") + "\"}]");
         try (final App app = new App(new AppConfig(data, home.resolve("no-claude").toString(),
                 home.resolve("projects"), false), "locate", () -> {
         })) {
@@ -57,28 +59,36 @@ class LocateUiTest {
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
                     -> loop.state().focused() != null && onEdt(() -> frame() != null));
             loop.dispatch(new Intent.OpenFile("", doc.toString(), 0));
-            Awaitility.await("its panel").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("plan.md"));
+            Awaitility.await("its panel").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("plan.md"));
 
-            final AbstractButton locate = await(AbstractButton.class, "Show in Files", b -> "Show in Files".equals(b.getAccessibleContext().getAccessibleName()));
+            final AbstractButton locate = await(AbstractButton.class, "Show in Files",
+                    b -> "Show in Files".equals(b.getAccessibleContext().getAccessibleName()));
             SwingUtilities.invokeAndWait(locate::doClick);
             final JTree files = await(JTree.class, "the Kit tree",
                     t -> "Kit".equals(t.getAccessibleContext().getAccessibleName()));
             Awaitility.await("the file selected").atMost(WAIT).until(() -> onEdt(() -> {
                 final TreePath p = files.getSelectionPath();
-                return p != null && ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n
+                return p != null && ((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject()
+                        instanceof ViewSpec.TreeNode n
                         && n.label().equals("plan.md") && files.isVisible(p);
             }));
 
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("helper", home.toString())));
             // a new session comes with its own panel (record 88)
-            Awaitility.await("the session's panel").atMost(WAIT).until(() -> loop.state().panels().stream().anyMatch(p -> p.session().equals("helper")));
-            final PanelId own = loop.state().panels().stream().filter(p -> p.session().equals("helper")).findFirst().orElseThrow().id();
+            Awaitility.await("the session's panel").atMost(WAIT)
+                    .until(() -> loop.state().panels().stream().anyMatch(p -> p.session().equals("helper")));
+            final PanelId own = loop.state().panels().stream().filter(p -> p.session().equals("helper")).findFirst()
+                    .orElseThrow().id();
             loop.dispatch(new Intent.FocusPanel(own));
-            final AbstractButton toSession = await(AbstractButton.class, "Show in Sessions", b -> "Show in Sessions".equals(b.getAccessibleContext().getAccessibleName()));
+            final AbstractButton toSession = await(AbstractButton.class, "Show in Sessions",
+                    b -> "Show in Sessions".equals(b.getAccessibleContext().getAccessibleName()));
             SwingUtilities.invokeAndWait(toSession::doClick);
             @SuppressWarnings("unchecked")
-            final JList<Object> sessions = await(JList.class, "the Sessions list", l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
-            Awaitility.await("the session selected").atMost(WAIT).until(() -> onEdt(() -> selectedName(sessions).equals("helper")));
+            final JList<Object> sessions = await(JList.class, "the Sessions list",
+                    l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+            Awaitility.await("the session selected").atMost(WAIT)
+                    .until(() -> onEdt(() -> selectedName(sessions).equals("helper")));
         }
     }
 
@@ -93,53 +103,6 @@ class LocateUiTest {
             out.set(onEdt(() -> find(frame(), type, c -> c.isShowing() && which.test(c))));
             return out.get() != null;
         });
-        return out.get();
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
         return out.get();
     }
 }

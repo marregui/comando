@@ -29,14 +29,14 @@ import org.junit.platform.launcher.LauncherSessionListener;
  */
 public final class UiTestLock implements LauncherSessionListener {
 
-    private static final System.Logger LOG = System.getLogger(UiTestLock.class.getName());
-    private static final Set<PosixFilePermission> ANYONE_FOLDER = PosixFilePermissions.fromString("rwxrwxrwx");
-    private static final Set<PosixFilePermission> ANYONE_FILE = PosixFilePermissions.fromString("rw-rw-rw-");
     /**
      * How long a uiTest JVM waits for another to end before it fails: the whole suite took 6 min on 2026-11-10 (Apple
      * silicon), so a holder past five times that is hung, and the wait ends as a failure that names the lock.
      */
     static final Duration PATIENCE = Duration.ofMinutes(30);
+    private static final System.Logger LOG = System.getLogger(UiTestLock.class.getName());
+    private static final Set<PosixFilePermission> ANYONE_FOLDER = PosixFilePermissions.fromString("rwxrwxrwx");
+    private static final Set<PosixFilePermission> ANYONE_FILE = PosixFilePermissions.fromString("rw-rw-rw-");
     /** Between two tries of a lock held by another JVM; a wait is logged again after {@link #LOG_EVERY}. */
     private static final long RETRY_MILLIS = 250L;
     private static final Duration LOG_EVERY = Duration.ofSeconds(30);

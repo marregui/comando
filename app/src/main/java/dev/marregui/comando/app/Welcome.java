@@ -9,7 +9,8 @@ final class Welcome {
             -- SQL goes to the panel's connection, anything else to the panel's Claude session.
             -- ⌘⇧⏎ forces Claude, ⌥⏎ forces SQL, ⌘. stops. ⌘⇧P lists what can run now; ⌘⇧/ shows the keys.
             -- First: start the machine's cdb (the database button at the tab row's right end), then add a
-            -- Claude session with ⌘⇧K and pick it from the panel's "no session ▾" chip. Help ▸ Tutorial walks through it.
+            -- Claude session with ⌘⇧K and pick it from the panel's "no session ▾" chip. Help ▸ Tutorial walks through \
+            it.
 
             SELECT now();
 

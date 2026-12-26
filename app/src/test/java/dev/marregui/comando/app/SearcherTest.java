@@ -39,75 +39,6 @@ class SearcherTest {
         searchers.forEach(Searcher::close);
     }
 
-    /// What a sink heard, in order.
-    private static final class Heard implements SearchPort.Sink {
-        final List<SearchHit> hits = new CopyOnWriteArrayList<>();
-        final List<Integer> batches = new CopyOnWriteArrayList<>();
-        final List<String> ends = new CopyOnWriteArrayList<>();
-        /// Written by the searcher's thread in the sink; read by the test thread once the search ended.
-        volatile boolean hitAfterEnd;
-
-        @Override
-        public void hits(final List<SearchHit> found) {
-            hitAfterEnd |= !ends.isEmpty();
-            hits.addAll(found);
-            batches.add(found.size());
-        }
-
-        @Override
-        public void done(final boolean cut, final int failed) {
-            ends.add(cut + "/" + failed);
-        }
-
-        void awaitEnd() {
-            Awaitility.await("the end").atMost(WAIT).until(() -> !ends.isEmpty());
-        }
-    }
-
-    private Searcher searcher(final SearchPort.Source... sources) {
-        final Searcher s = new Searcher(List.of(sources));
-        searchers.add(s);
-        return s;
-    }
-
-    private static SearchHit hit(final String source) {
-        return new SearchHit(SearchHit.Kind.FILE, source, "", "Notes", 1, "plan", 0, 4, 0L);
-    }
-
-    /// A source that hands `count` hits named `name` and reports `failed` things not read.
-    private static SearchPort.Source giving(final String name, final int count, final int failed) {
-        return (query, found, ended) -> {
-            for (int i = 0; i < count && found.test(hit(name)); i++) {
-                assertThat(ended.getAsBoolean()).isFalse();
-            }
-            return failed;
-        };
-    }
-
-    /// A source that gives one hit, then waits to be ended or released; it counts down `reading` once it is in.
-    private static final class Waiting implements SearchPort.Source {
-        final CountDownLatch reading = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
-        final AtomicBoolean sawTheEnd = new AtomicBoolean();
-
-        @Override
-        public int scan(final SearchQuery query, final Predicate<SearchHit> found, final BooleanSupplier ended) {
-            found.test(hit("first"));
-            reading.countDown();
-            try {
-                while (!ended.getAsBoolean() && !release.await(5L, TimeUnit.MILLISECONDS)) {
-                    Thread.onSpinWait();
-                }
-            } catch (final InterruptedException _) {
-                Thread.currentThread().interrupt();
-            }
-            sawTheEnd.set(ended.getAsBoolean());
-            // a source slow to look at `ended` hands on: its later hits must go nowhere
-            found.test(hit("late"));
-            return 3;
-        }
-    }
-
     /// The sources run in the order given, and the sink hears every hit in that order, then the failures summed.
     @Test
     void sourcesRunInTurnAndTheEndFollowsEveryHit() {
@@ -153,7 +84,7 @@ class SearcherTest {
     void aSecondSearchDropsTheFirstsHitsNotYetHandedOver() throws Exception {
         final CountDownLatch holding = new CountDownLatch(1);
         final CountDownLatch go = new CountDownLatch(1);
-        final Searcher searcher = searcher((query, found, ended) -> {
+        final Searcher searcher = searcher((query, found, _) -> {
             if (query.text().equals("plan")) {
                 found.test(hit("unsent"));
                 holding.countDown();
@@ -202,7 +133,7 @@ class SearcherTest {
         final AtomicBoolean ran = new AtomicBoolean();
         final Heard heard = new Heard();
 
-        searcher(giving("files", Searcher.MAX_HITS + 500, 0), (query, found, ended) -> {
+        searcher(giving("files", Searcher.MAX_HITS + 500, 0), (_, _, _) -> {
             ran.set(true);
             return 0;
         }).search(QUERY, heard);
@@ -258,7 +189,7 @@ class SearcherTest {
     void aSourceThatFailsCountsAsOneAndTheNextRuns() {
         final Heard heard = new Heard();
 
-        searcher((query, found, ended) -> {
+        searcher((_, _, _) -> {
             throw new IllegalStateException("no such store");
         }, giving("conversations", 1, 0)).search(QUERY, heard);
 
@@ -297,5 +228,74 @@ class SearcherTest {
         Awaitility.await("no thread left").atMost(WAIT)
                 .until(() -> Threads.alive("search-scan").isEmpty() && Threads.alive("search-hits").isEmpty());
         assertThat(heard.ends).isEmpty();
+    }
+
+    private static SearchHit hit(final String source) {
+        return new SearchHit(SearchHit.Kind.FILE, source, "", "Notes", 1, "plan", 0, 4, 0L);
+    }
+
+    /// A source that hands `count` hits named `name` and reports `failed` things not read.
+    private static SearchPort.Source giving(final String name, final int count, final int failed) {
+        return (_, found, ended) -> {
+            for (int i = 0; i < count && found.test(hit(name)); i++) {
+                assertThat(ended.getAsBoolean()).isFalse();
+            }
+            return failed;
+        };
+    }
+
+    private Searcher searcher(final SearchPort.Source... sources) {
+        final Searcher s = new Searcher(List.of(sources));
+        searchers.add(s);
+        return s;
+    }
+
+    /// What a sink heard, in order.
+    private static final class Heard implements SearchPort.Sink {
+        final List<SearchHit> hits = new CopyOnWriteArrayList<>();
+        final List<Integer> batches = new CopyOnWriteArrayList<>();
+        final List<String> ends = new CopyOnWriteArrayList<>();
+        /// Written by the searcher's thread in the sink; read by the test thread once the search ended.
+        volatile boolean hitAfterEnd;
+
+        @Override
+        public void hits(final List<SearchHit> found) {
+            hitAfterEnd |= !ends.isEmpty();
+            hits.addAll(found);
+            batches.add(found.size());
+        }
+
+        @Override
+        public void done(final boolean cut, final int failed) {
+            ends.add(cut + "/" + failed);
+        }
+
+        void awaitEnd() {
+            Awaitility.await("the end").atMost(WAIT).until(() -> !ends.isEmpty());
+        }
+    }
+
+    /// A source that gives one hit, then waits to be ended or released; it counts down `reading` once it is in.
+    private static final class Waiting implements SearchPort.Source {
+        final CountDownLatch reading = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicBoolean sawTheEnd = new AtomicBoolean();
+
+        @Override
+        public int scan(final SearchQuery query, final Predicate<SearchHit> found, final BooleanSupplier ended) {
+            found.test(hit("first"));
+            reading.countDown();
+            try {
+                while (!ended.getAsBoolean() && !release.await(5L, TimeUnit.MILLISECONDS)) {
+                    Thread.onSpinWait();
+                }
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+            sawTheEnd.set(ended.getAsBoolean());
+            // a source slow to look at `ended` hands on: its later hits must go nowhere
+            found.test(hit("late"));
+            return 3;
+        }
     }
 }

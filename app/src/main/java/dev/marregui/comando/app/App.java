@@ -89,14 +89,11 @@ import dev.marregui.comando.ui.shell.Setup;
  */
 public final class App implements AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(App.class.getName());
     /**
      * How long a card waits for the user before it is denied, nothing of it kept: under the MCP server timeout Claude
      * Code is given (24 h 5 min), so comando answers first (Miguel, 2026-11-10: a card waits while its session waits).
      */
     static final Duration APPROVAL_TIMEOUT = McpGateway.APPROVAL_TIMEOUT;
-
-    private final Deque<AutoCloseable> owned = new ArrayDeque<>();
     /**
      * How often the open folders of the folder tabs (Kit, Brain) are read for changes: often enough to
      * follow a session writing.
@@ -116,6 +113,11 @@ public final class App implements AutoCloseable {
      * no metrics are kept, and the toggle works on a folder in the data root, never on the machine's.
      */
     static final String METRICS_PROPERTY = "comando.metrics";
+    /** A part closing this long or longer is named in the log. */
+    static final long SLOW_CLOSE_MILLIS = 100;
+    private static final System.Logger LOG = System.getLogger(App.class.getName());
+
+    private final Deque<AutoCloseable> owned = new ArrayDeque<>();
     private final StateLoop loop;
     private final TranscriptRegistry transcripts;
     private final McpServer mcp;
@@ -136,6 +138,7 @@ public final class App implements AutoCloseable {
     private final MetricsLog metrics;
     /** The queues' last reading written; the kit-check strand's own. */
     private List<Queues.Reading> queuesWritten = List.of();
+    /** Written and read by {@link #close}'s callers, the quit's thread and the shutdown hook's. */
     private volatile boolean closed;
 
     public App(final AppConfig config, final String version, final Runnable onQuit) {
@@ -172,8 +175,10 @@ public final class App implements AutoCloseable {
             final AtomicInteger checkpointThreshold = new AtomicInteger(Reflection.DEFAULT_PERCENT);
             // the log is owned before the loop, so it closes after it and records the intents of the shutdown; it
             // records the threshold too, which the reducer reads, and each change of it
-            final IntentLog log = config.recordIntents() ? own(new IntentLog(config.logDir(), initial, checkpointThreshold::get)) : null;
-            loop = new StateLoop(initial, new Reducer(Clock.SYSTEM, appliedThreshold(log, checkpointThreshold::get)), effects);
+            final IntentLog log = config.recordIntents()
+                    ? own(new IntentLog(config.logDir(), initial, checkpointThreshold::get)) : null;
+            loop = new StateLoop(initial, new Reducer(Clock.SYSTEM, appliedThreshold(log, checkpointThreshold::get)),
+                    effects);
             owned.push(loop);
             store.onNotice(text -> loop.dispatch(new Intent.Notify(Notice.Level.WARN, text, false)));
             store.onFoldersChanged(folders -> loop.dispatch(new Intent.FoldersRead(folders)));
@@ -183,7 +188,8 @@ public final class App implements AutoCloseable {
                 loop.dispatch(new Intent.Notify(Notice.Level.WARN, root.refused(), false));
             }
             for (final String problem : root.kit().map(KitRoot.Manifest::problems).orElse(List.of())) {
-                loop.dispatch(new Intent.Notify(Notice.Level.WARN, KitRoot.FILE + ": " + problem + "; left out. Kit ▸ Repair "
+                loop.dispatch(new Intent.Notify(Notice.Level.WARN,
+                        KitRoot.FILE + ": " + problem + "; left out. Kit ▸ Repair "
                         + KitRoot.FILE + "… rewrites the file without it", false));
             }
             if (log != null) {
@@ -213,9 +219,11 @@ public final class App implements AutoCloseable {
             own(LocalImages::shutdown);
             McpTools mcpTools;
             try {
-                mcpTools = new McpTools(loop, loop::state, transcripts, db, new AuditLog(config.auditDir()), Clock.SYSTEM, APPROVAL_TIMEOUT);
+                mcpTools = new McpTools(loop, loop::state, transcripts, db, new AuditLog(config.auditDir()),
+                        Clock.SYSTEM, APPROVAL_TIMEOUT);
                 mcpTools.results(results);
-                mcpTools.readOnly(panel -> store.document(panel) && store.file(panel).map(PanelTexts::isLog).orElse(false));
+                mcpTools.readOnly(panel -> store.document(panel)
+                        && store.file(panel).map(PanelTexts::isLog).orElse(false));
                 // the user's grants to callers: who may run destructive actions (record 121)
                 mcpTools.agentsFile(config.home().resolve("agents.json"));
                 // the kit's day index, regenerated before a file view shows it: the kit this window resolved
@@ -246,14 +254,16 @@ public final class App implements AutoCloseable {
                     name -> loop.state().session(name).map(SessionState::awaitsCheckpoint).orElse(false));
             mcpTools.waits(metrics);
             claude.checkpointByComando();
-            final ToolsAdapter devTools = own(new ToolsAdapter(loop, consoles, ToolSettings::now, DesktopTrash::moveToTrash));
+            final ToolsAdapter devTools = own(new ToolsAdapter(loop, consoles, ToolSettings::now,
+                    DesktopTrash::moveToTrash));
             tools = devTools;
             // agents start and stop cdb as the toggle does (record 121)
             mcpTools.servers(List.of(cdb));
             final SessionCatalogue catalogue = new SessionCatalogue(root.projects());
             ui = new ComandoUi(new ComandoUi.Dependencies(
                     loop, loop::state, loop, transcripts, results, consoles, schemas, store,
-                    () -> catalogue.scan(500).stream().map(e -> new StoredConversation(e.sessionId(), e.cwd(), e.branch(), e.title(),
+                    () -> catalogue.scan(500).stream()
+                            .map(e -> new StoredConversation(e.sessionId(), e.cwd(), e.branch(), e.title(),
                             e.lastPrompt(), e.modifiedMillis(), e.sizeBytes())).toList(),
                     cdb, setup, version, config.home(), config.logDir(), onQuit));
             // the tabs' topics: one reader, one Haiku process at a time, whatever the number of panels
@@ -263,6 +273,7 @@ public final class App implements AutoCloseable {
                     new TranscriptSearch(root.projects())))));
             ui.checkpointThreshold(checkpointThreshold::set);
             ui.dayIndex(DayIndex.of(root));
+            loop.onStopped(ui::loopStopped);
             // agents reach the panels' Terminals through the window, which refuses them until it is built (record 148)
             mcpTools.terminals(ui.terminals());
             // and the HTML pages the panels render, as the user sees them (record 190)
@@ -319,9 +330,37 @@ public final class App implements AutoCloseable {
             }
         });
         if (root.kit().isPresent()) {
-            kitCheck.scheduleWithFixedDelay(this::checkKit, 0, KIT_EVERY.toMillis(), TimeUnit.MILLISECONDS);
+            kitCheck.scheduleWithFixedDelay(Periodic.guarded("kit-version", this::checkKit), 0, KIT_EVERY.toMillis(),
+                    TimeUnit.MILLISECONDS);
         }
-        kitCheck.scheduleWithFixedDelay(this::readQueues, QUEUES_EVERY.toMillis(), QUEUES_EVERY.toMillis(), TimeUnit.MILLISECONDS);
+        kitCheck.scheduleWithFixedDelay(Periodic.guarded("queues", this::readQueues), QUEUES_EVERY.toMillis(),
+                QUEUES_EVERY.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    public StateLoop loop() {
+        return loop;
+    }
+
+    /** Closes everything in reverse order of creation; a failure in one does not stop the others. */
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        final long start = System.nanoTime();
+        try {
+            // the comparison window's edits are saved before the parts behind the window close: on the shutdown hook's
+            // path no quit flow ran, and the window itself closes last; a start that failed before the window was built
+            // rolls back through here with no window
+            if (ui != null) {
+                ui.saveEdits();
+            }
+            closeAll(owned);
+        } finally {
+            LOG.log(System.Logger.Level.INFO,
+                    "comando closed [millis=" + (System.nanoTime() - start) / 1_000_000 + ']');
+        }
     }
 
     /**
@@ -347,42 +386,10 @@ public final class App implements AutoCloseable {
             return new SessionKind.Defaults(s.path("model").asString(""), s.path("effortLevel").asString(""),
                     s.path("permissions").path("defaultMode").asString(""));
         } catch (final IOException | JsonException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the kit's settings [file=" + file + ", cause=" + e.getMessage() + ']');
+            LOG.log(System.Logger.Level.WARNING,
+                    "cannot read the kit's settings [file=" + file + ", cause=" + e.getMessage() + ']');
             return SessionKind.Defaults.NONE;
         }
-    }
-
-    /**
-     * Reads the unbounded queues' depths and peaks ({@link Queues}) and writes them to the metrics log when they differ
-     * from the last reading written, so an idle window writes nothing; measured first, each queue is bounded later from
-     * how it is used.
-     */
-    private void readQueues() {
-        // an exception escaping a periodic task cancels every later run
-        try {
-            final List<Queues.Reading> now = Queues.read();
-            if (!now.equals(queuesWritten)) {
-                metrics.queues(now);
-                queuesWritten = now;
-            }
-        } catch (final RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the queues", e);
-        }
-    }
-
-    /** Reads the kit's version, its remote's newer releases, and whether the brain can be backed up, for the window. */
-    private void checkKit() {
-        // an exception escaping a periodic task cancels every later run
-        try {
-            final Setup.Status status = setup.status();
-            ui.kitStatus(status);
-        } catch (final RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the kit's version", e);
-        }
-    }
-
-    public StateLoop loop() {
-        return loop;
     }
 
     @TestOnly
@@ -390,7 +397,8 @@ public final class App implements AutoCloseable {
         return mcp;
     }
 
-    /** The sessions' transcripts; for tests. */
+    /** The sessions' transcripts. */
+    @TestOnly
     TranscriptRegistry transcripts() {
         return transcripts;
     }
@@ -437,35 +445,6 @@ public final class App implements AutoCloseable {
         }
     }
 
-    /** A part closing this long or longer is named in the log. */
-    static final long SLOW_CLOSE_MILLIS = 100;
-
-    private <T extends AutoCloseable> T own(final T resource) {
-        owned.push(resource);
-        return resource;
-    }
-
-    /** Closes everything in reverse order of creation; a failure in one does not stop the others. */
-    @Override
-    public synchronized void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
-        final long start = System.nanoTime();
-        try {
-            // the comparison window's edits are saved before the parts behind the window close: on the shutdown hook's
-            // path no quit flow ran, and the window itself closes last; a start that failed before the window was built
-            // rolls back through here with no window
-            if (ui != null) {
-                ui.saveEdits();
-            }
-            closeAll(owned);
-        } finally {
-            LOG.log(System.Logger.Level.INFO, "comando closed [millis=" + (System.nanoTime() - start) / 1_000_000 + ']');
-        }
-    }
-
     /**
      * Closes and takes out every part of {@code owned}, the last pushed first. A part that throws is logged and the
      * rest still close: an {@link Exception} as a warning; an {@link Error} too, the first rethrown once every part has
@@ -482,7 +461,8 @@ public final class App implements AutoCloseable {
             } catch (final Exception e) {
                 LOG.log(System.Logger.Level.WARNING, "close failed [part=" + c.getClass().getSimpleName() + ']', e);
             } catch (final Error e) {
-                LOG.log(System.Logger.Level.ERROR, "close failed, the other parts still close [part=" + c.getClass().getSimpleName() + ']', e);
+                LOG.log(System.Logger.Level.ERROR,
+                        "close failed, the other parts still close [part=" + c.getClass().getSimpleName() + ']', e);
                 if (failed == null) {
                     failed = e;
                 } else {
@@ -492,7 +472,8 @@ public final class App implements AutoCloseable {
             final long millis = (System.nanoTime() - partStart) / 1_000_000;
             if (millis >= SLOW_CLOSE_MILLIS) {
                 // a quit that takes long says which part held it
-                LOG.log(System.Logger.Level.INFO, "closed slowly [part=" + c.getClass().getSimpleName() + ", millis=" + millis + ']');
+                LOG.log(System.Logger.Level.INFO,
+                        "closed slowly [part=" + c.getClass().getSimpleName() + ", millis=" + millis + ']');
             }
         }
         if (failed != null) {
@@ -500,8 +481,33 @@ public final class App implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads the unbounded queues' depths and peaks ({@link Queues}) and writes them to the metrics log when they differ
+     * from the last reading written, so an idle window writes nothing; measured first, each queue is bounded later from
+     * how it is used.
+     */
+    private void readQueues() {
+        final List<Queues.Reading> now = Queues.read();
+        if (!now.equals(queuesWritten)) {
+            metrics.queues(now);
+            queuesWritten = now;
+        }
+    }
+
+    /** Reads the kit's version, its remote's newer releases, and whether the brain can be backed up, for the window. */
+    private void checkKit() {
+        final Setup.Status status = setup.status();
+        ui.kitStatus(status);
+    }
+
+    private <T extends AutoCloseable> T own(final T resource) {
+        owned.push(resource);
+        return resource;
+    }
+
     /** The reducer needs its effect handler before the adapters that implement it exist. */
     static final class DeferredEffects implements StateLoop.EffectHandler {
+        /** Written once by the thread that builds the application; read by the state loop's thread. */
         volatile StateLoop.EffectHandler target;
 
         @Override
