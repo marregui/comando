@@ -41,10 +41,17 @@ public final class BracketBorder extends AbstractBorder {
         }
     }
 
+    @Override
+    public Insets getBorderInsets(final Component c, final Insets insets) {
+        final int room = Theme.style() == Style.CONSOLE ? INSET : 0;
+        insets.set(room, room, room, room);
+        return insets;
+    }
+
     /**
      * The four corner brackets of the box at {@code x}, {@code y}, {@code width} by {@code height}, each arm
-     * {@code arm} long and one pixel wide, in the colour {@code g} has. Filled, not stroked: a one-pixel rectangle stays
-     * on its pixels with antialiasing on.
+     * {@code arm} long and one pixel wide, in the colour {@code g} has. Filled, not stroked: a one-pixel rectangle
+     * stays on its pixels with antialiasing on.
      */
     static void brackets(final Graphics2D g,
                          final int x,
@@ -62,12 +69,5 @@ public final class BracketBorder extends AbstractBorder {
         g.fillRect(x, bottom - arm + 1, 1, arm);
         g.fillRect(right - arm + 1, bottom, arm, 1);
         g.fillRect(right, bottom - arm + 1, 1, arm);
-    }
-
-    @Override
-    public Insets getBorderInsets(final Component c, final Insets insets) {
-        final int room = Theme.style() == Style.CONSOLE ? INSET : 0;
-        insets.set(room, room, room, room);
-        return insets;
     }
 }

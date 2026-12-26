@@ -14,15 +14,9 @@ import java.util.regex.Pattern;
  */
 public final class TextLinks {
 
-    /**
-     * A link in a text: its character range, what it opens, and the text to show for it where the text is rendered
-     * rather than kept as written (a wiki link's label, without its brackets).
-     */
-    public record Ref(int start, int end, String href, String label) {
-    }
-
     static final Pattern WEB = Pattern.compile("(?i)\\bhttps?://[^\\s<>\"'`\\[\\]{}|\\\\^]+");
-    static final Pattern WIKI = Pattern.compile("\\[\\[([^\\[\\]\\n|#]+?)(?:#([^\\[\\]\\n|]*))?(?:\\|([^\\[\\]\\n]*))?]]");
+    static final Pattern WIKI =
+            Pattern.compile("\\[\\[([^\\[\\]\\n|#]+?)(?:#([^\\[\\]\\n|]*))?(?:\\|([^\\[\\]\\n]*))?]]");
     static final Pattern MARKDOWN = Pattern.compile("(?<!!)\\[([^\\[\\]\\n]+)]\\(<?([^)<>\\s]+)>?\\)");
 
     private TextLinks() {
@@ -87,26 +81,28 @@ public final class TextLinks {
      * closing bracket it did not open, as in "(see https://x.y/z)".
      */
     static int trimEnd(final CharSequence text, final int start, int end) {
+        // counted once: only closing brackets are dropped below, each taking one off
+        int unopened = 0;
+        for (int i = start; i < end; i++) {
+            final char c = text.charAt(i);
+            unopened += c == ')' ? 1 : c == '(' ? -1 : 0;
+        }
         while (end > start) {
             final char c = text.charAt(end - 1);
-            if (".,;:!?'\"*_".indexOf(c) >= 0) {
-                end--;
-            } else if (c == ')' && count(text, start, end, '(') < count(text, start, end, ')')) {
-                end--;
-            } else {
+            if (c == ')' && unopened > 0) {
+                unopened--;
+            } else if (".,;:!?'\"*_".indexOf(c) < 0) {
                 break;
             }
+            end--;
         }
         return end;
     }
 
-    private static int count(final CharSequence text, final int start, final int end, final char c) {
-        int n = 0;
-        for (int i = start; i < end; i++) {
-            if (text.charAt(i) == c) {
-                n++;
-            }
-        }
-        return n;
+    /**
+     * A link in a text: its character range, what it opens, and the text to show for it where the text is rendered
+     * rather than kept as written (a wiki link's label, without its brackets).
+     */
+    public record Ref(int start, int end, String href, String label) {
     }
 }

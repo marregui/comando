@@ -17,7 +17,8 @@ public final class TintBarBorder extends AbstractBorder implements UIResource {
     static final int BAR = 3;
 
     @Override
-    public void paintBorder(final Component c, final Graphics g0, final int x, final int y, final int width, final int height) {
+    public void paintBorder(final Component c, final Graphics g0, final int x, final int y, final int width,
+                            final int height) {
         final Graphics2D g = (Graphics2D) g0.create();
         try {
             g.setColor(Theme.CARD_BORDER);

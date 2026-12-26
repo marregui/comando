@@ -2,6 +2,7 @@ package dev.marregui.comando.ui.kit.vcs;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class OpenedFilesTest {
         o.add(Path.of("/a/x.md"));
         o.add(Path.of("/a/b/../y.md"));
         o.add(Path.of("/a/x.md"));
-        o.written().join();
+        o.written().get(10, TimeUnit.SECONDS);
         assertThat(Files.readAllLines(store)).as("its version, then normalized, once each, oldest first")
                 .containsExactly("# comando opened-files, version 1", "/a/x.md", "/a/y.md");
         assertThat(store.resolveSibling("opened-files.tmp")).doesNotExist();
@@ -48,10 +49,11 @@ class OpenedFilesTest {
         final Path newer = Files.writeString(dir.resolve("newer"), later);
         final OpenedFiles o = OpenedFiles.load(newer);
         assertThat(OpenedFiles.load(old).refusal()).isEmpty();
-        assertThat(o.refusal()).as("what the user is told once").startsWith("newer is of version 2, written by a later comando")
+        assertThat(o.refusal()).as("what the user is told once")
+                .startsWith("newer is of version 2, written by a later comando")
                 .contains("nothing is saved to it");
         o.add(Path.of("/a/y.md"));
-        o.written().join();
+        o.written().get(10, TimeUnit.SECONDS);
         assertThat(Files.readString(newer)).isEqualTo(later);
     }
 

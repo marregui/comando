@@ -17,10 +17,6 @@ import org.fife.ui.rsyntaxtextarea.TokenTypes;
  */
 public final class Highlighter {
 
-    /** Characters {@code [start, end)} take colour {@code color}. */
-    public record Run(int start, int end, Color color) {
-    }
-
     private Highlighter() {
     }
 
@@ -41,7 +37,8 @@ public final class Highlighter {
                 lineEnd++;
             }
             final Segment seg = new Segment(chars, lineStart, lineEnd - lineStart);
-            for (Token t = maker.getTokenList(seg, state, lineStart); t != null && t.isPaintable(); t = t.getNextToken()) {
+            for (Token t = maker.getTokenList(seg, state, lineStart); t != null && t.isPaintable();
+                    t = t.getNextToken()) {
                 final Color c = Editors.colorOf(t.getType());
                 if (c != null && t.length() > 0) {
                     out.add(new Run(t.getTextOffset(), t.getTextOffset() + t.length(), c));
@@ -51,5 +48,9 @@ public final class Highlighter {
             lineStart = lineEnd + 1;
         }
         return out;
+    }
+
+    /** Characters {@code [start, end)} take colour {@code color}. */
+    public record Run(int start, int end, Color color) {
     }
 }

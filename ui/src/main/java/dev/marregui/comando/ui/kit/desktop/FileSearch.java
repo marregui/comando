@@ -20,11 +20,12 @@ import java.util.Set;
  */
 public final class FileSearch {
 
-    /** How deep under a root a match is looked for. */
+    /** How deep under a root a match is looked for. Chosen, not measured: a source file of a Maven tree is in reach. */
     static final int MAX_DEPTH = 8;
-    /** How many files and folders a search visits at most, over every root. */
+    /** How many files and folders a search visits at most, over every root. Chosen, not measured: it ends the walk. */
     static final int MAX_VISITED = 100_000;
-    private static final Set<String> SKIPPED = Set.of(".git", "node_modules", "build", ".gradle", "target", "out", ".idea");
+    private static final Set<String> SKIPPED = Set.of(".git", "node_modules", "build", ".gradle", "target",
+            "out", ".idea");
 
     private FileSearch() {
     }
@@ -34,7 +35,7 @@ public final class FileSearch {
         Path suffix;
         try {
             suffix = Path.of(relative).normalize();
-        } catch (final InvalidPathException e) {
+        } catch (final InvalidPathException _) {
             return Optional.empty();
         }
         if (suffix.isAbsolute() || suffix.getNameCount() == 0 || suffix.startsWith("..")) {
@@ -89,7 +90,7 @@ public final class FileSearch {
                     return FileVisitResult.CONTINUE;
                 }
             });
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             // a root that cannot be walked holds nothing found
         }
         return Optional.ofNullable(best[0]);

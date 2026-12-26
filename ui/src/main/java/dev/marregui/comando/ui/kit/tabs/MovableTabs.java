@@ -8,6 +8,8 @@ import java.awt.event.MouseEvent;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.ui.kit.theme.Theme;
 
 /**
@@ -16,16 +18,10 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class MovableTabs extends JTabbedPane {
 
-    /** Where a dragged tab lands: the tab at {@code from} goes to {@code to}, counted after it leaves its place. */
-    @FunctionalInterface
-    public interface Move {
-        void move(int from, int to);
-    }
-
     /** How far the mouse moves with the button down before a press becomes a drag. */
     private static final int DRAG_SLOP = 5;
 
-    private Move move = (from, to) -> {
+    private Move move = (_, _) -> {
     };
     private int pressed = -1;
     private Point pressedAt;
@@ -38,6 +34,23 @@ public final class MovableTabs extends JTabbedPane {
         this.move = move;
     }
 
+    /** The drop line over the tabs, which a scrolling tab row paints in a child of the pane. */
+    @Override
+    public void paint(final Graphics g) {
+        super.paint(g);
+        final int n = getTabCount();
+        if (gap < 0 || n == 0) {
+            return;
+        }
+        final Rectangle r = getBoundsAt(Math.min(gap, n - 1));
+        if (r == null) {
+            return;
+        }
+        final int x = gap < n ? r.x : r.x + r.width;
+        g.setColor(Theme.tint().body);
+        g.fillRect(Math.max(0, x - 1), r.y, 2, r.height);
+    }
+
     @Override
     protected void processMouseEvent(final MouseEvent e) {
         if (e.getID() == MouseEvent.MOUSE_CLICKED && dropped) {
@@ -47,7 +60,8 @@ public final class MovableTabs extends JTabbedPane {
         }
         if (e.getID() == MouseEvent.MOUSE_PRESSED) {
             dropped = false;
-            pressed = SwingUtilities.isLeftMouseButton(e) && !e.isPopupTrigger() ? indexAtLocation(e.getX(), e.getY()) : -1;
+            pressed = SwingUtilities.isLeftMouseButton(e) && !e.isPopupTrigger()
+                    ? indexAtLocation(e.getX(), e.getY()) : -1;
             pressedAt = e.getPoint();
         } else if (e.getID() == MouseEvent.MOUSE_RELEASED) {
             final int from = pressed;
@@ -68,7 +82,8 @@ public final class MovableTabs extends JTabbedPane {
 
     @Override
     protected void processMouseMotionEvent(final MouseEvent e) {
-        if (e.getID() == MouseEvent.MOUSE_DRAGGED && pressed >= 0 && (gap >= 0 || e.getPoint().distance(pressedAt) >= DRAG_SLOP)) {
+        if (e.getID() == MouseEvent.MOUSE_DRAGGED && pressed >= 0
+                && (gap >= 0 || e.getPoint().distance(pressedAt) >= DRAG_SLOP)) {
             final int next = gapAt(e.getX());
             if (next != gap) {
                 gap = next;
@@ -80,6 +95,7 @@ public final class MovableTabs extends JTabbedPane {
     }
 
     /** The gap a drag would drop into, for tests; -1 while no drag runs. */
+    @TestOnly
     int gap() {
         return gap;
     }
@@ -102,20 +118,9 @@ public final class MovableTabs extends JTabbedPane {
         return n;
     }
 
-    /** The drop line over the tabs, which a scrolling tab row paints in a child of the pane. */
-    @Override
-    public void paint(final Graphics g) {
-        super.paint(g);
-        final int n = getTabCount();
-        if (gap < 0 || n == 0) {
-            return;
-        }
-        final Rectangle r = getBoundsAt(Math.min(gap, n - 1));
-        if (r == null) {
-            return;
-        }
-        final int x = gap < n ? r.x : r.x + r.width;
-        g.setColor(Theme.tint().body);
-        g.fillRect(Math.max(0, x - 1), r.y, 2, r.height);
+    /** Where a dragged tab lands: the tab at {@code from} goes to {@code to}, counted after it leaves its place. */
+    @FunctionalInterface
+    public interface Move {
+        void move(int from, int to);
     }
 }

@@ -21,20 +21,17 @@ import dev.marregui.comando.ui.kit.text.NoteLinks;
  */
 public final class Links {
 
-    /** Opens a file of this machine in a panel, at the heading named after {@code #} when not null. */
-    @FunctionalInterface
-    public interface Opener {
-        void open(Path file, String heading);
-    }
-
-    private static volatile Opener files = (f, heading) -> {
+    // files, notices, sessionFolders: written by the thread that installs the shell; read by the EDT as it follows a
+    // link or shows a session's text
+    private static volatile Opener files = (_, _) -> {
     };
-    private static volatile Consumer<String> notices = text -> {
+    private static volatile Consumer<String> notices = _ -> {
     };
+    // written only by tests, read by whichever thread follows a link
     private static volatile Consumer<String> browser = Browser::open;
     // written only by tests, read by whichever thread follows a link
     private static volatile Consumer<Path> pages = Browser::openFile;
-    private static volatile Function<String, Path> sessionFolders = session -> null;
+    private static volatile Function<String, Path> sessionFolders = _ -> null;
 
     private Links() {
     }
@@ -43,7 +40,8 @@ public final class Links {
      * How files open, how a link that names no file is told, and the folder a session's links are read from (its
      * working directory): the shell's, once.
      */
-    public static void install(final Opener opener, final Consumer<String> notice, final Function<String, Path> sessionFolder) {
+    public static void install(final Opener opener, final Consumer<String> notice,
+                               final Function<String, Path> sessionFolder) {
         files = opener;
         notices = notice;
         sessionFolders = sessionFolder;
@@ -98,7 +96,8 @@ public final class Links {
             final String heading = NoteLinks.heading(href);
             UiErrands.start("note-link", () -> {
                 final Optional<Path> file = NoteLinks.resolve(folder, name);
-                final String missing = "No file for [[" + name + "]]" + (folder == null ? "" : " under " + NoteLinks.rootOf(folder));
+                final String missing = "No file for [[" + name + "]]"
+                        + (folder == null ? "" : " under " + NoteLinks.rootOf(folder));
                 Edt.later(() -> file.ifPresentOrElse(f -> opener.open(f, heading), () -> notices.accept(missing)));
             });
             return true;
@@ -115,5 +114,11 @@ public final class Links {
     public static String heading(final String href) {
         final int hash = href.indexOf('#');
         return hash < 0 || hash == href.length() - 1 ? null : href.substring(hash + 1);
+    }
+
+    /** Opens a file of this machine in a panel, at the heading named after {@code #} when not null. */
+    @FunctionalInterface
+    public interface Opener {
+        void open(Path file, String heading);
     }
 }

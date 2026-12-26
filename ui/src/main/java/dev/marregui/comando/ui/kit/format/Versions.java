@@ -30,7 +30,9 @@ public final class Versions {
         return (version.startsWith("v") ? version.substring(1) : version).split("\\.");
     }
 
-    /** The leading digits of part {@code i}, 0 when it has none or is missing; a number past a long's range is capped. */
+    /**
+     * The leading digits of part {@code i}, 0 when it has none or is missing; a number past a long's range is capped.
+     */
     private static long number(final String[] parts, final int i) {
         if (i >= parts.length) {
             return 0;

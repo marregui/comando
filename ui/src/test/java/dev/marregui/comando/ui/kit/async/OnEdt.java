@@ -14,7 +14,8 @@ import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 public final class OnEdt implements InvocationInterceptor {
 
     @Override
-    public void interceptTestMethod(final Invocation<Void> invocation, final ReflectiveInvocationContext<Method> invocationContext,
+    public void interceptTestMethod(final Invocation<Void> invocation,
+                                    final ReflectiveInvocationContext<Method> invocationContext,
                                     final ExtensionContext extensionContext) throws Throwable {
         final AtomicReference<Throwable> failure = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> {

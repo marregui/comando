@@ -16,7 +16,7 @@ public final class ToolButton {
         b.getAccessibleContext().setAccessibleName(tip);
         b.putClientProperty("JButton.buttonType", "toolBarButton");
         b.setFocusable(false);
-        b.addActionListener(e -> r.run());
+        b.addActionListener(_ -> r.run());
         return b;
     }
 }

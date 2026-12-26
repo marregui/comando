@@ -46,7 +46,7 @@ class FlashTest {
         SwingUtilities.invokeAndWait(() -> {
             Flash.start(owner, c -> alphas.add(c.getAlpha()), () -> done.add("first"));
             assertThat(alphas).as("painted at once").containsExactly(Flash.START_ALPHA);
-            Flash.start(owner, c -> {
+            Flash.start(owner, _ -> {
             }, () -> {
                 done.add("second");
                 ended.countDown();
@@ -72,7 +72,7 @@ class FlashTest {
             assertThat(now).hasSize(before[0] + 1);
             assertThat(now[now.length - 1].getStartOffset()).as("the line of the offset").isEqualTo(4);
             assertThat(now[now.length - 1].getEndOffset()).isEqualTo(8);
-            Flash.start(area, c -> {
+            Flash.start(area, _ -> {
             }, () -> {
             });
             assertThat(area.getHighlighter().getHighlights()).as("ended by the newer flash").hasSize(before[0]);

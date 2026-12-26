@@ -33,7 +33,8 @@ class FrontMatterTest {
         assertThat(split.facts()).extracting(FrontMatter.Fact::key)
                 .containsExactly("name", "description", "metadata.node_type", "metadata.type", "metadata.modified");
         assertThat(split.value("name")).isEqualTo("reference-video-transcripts");
-        assertThat(split.value("description")).as("quotes dropped, the colon in it kept").isEqualTo("How to get a transcript: the route that works");
+        assertThat(split.value("description")).as("quotes dropped, the colon in it kept")
+                .isEqualTo("How to get a transcript: the route that works");
         assertThat(split.value("metadata.modified")).isEqualTo("2026-10-23T13:27:57.642Z");
     }
 
@@ -51,7 +52,8 @@ class FrontMatterTest {
     /// A block list and a flow list join their items with `, `, quotes dropped.
     @Test
     void listsJoinTheirItems() {
-        final FrontMatter.Split split = FrontMatter.split("---\ntags:\n  - a\n  - 'b c'\naliases: [x, \"y\"]\n---\nText");
+        final FrontMatter.Split split =
+                FrontMatter.split("---\ntags:\n  - a\n  - 'b c'\naliases: [x, \"y\"]\n---\nText");
         assertThat(split.value("tags")).isEqualTo("a, b c");
         assertThat(split.value("aliases")).isEqualTo("x, y");
     }
@@ -59,7 +61,8 @@ class FrontMatterTest {
     /// A setext heading between rules, a block not at the top, an unclosed block and an empty block give no facts.
     @Test
     void aRuleAndAHeadingAreNotFrontMatter() {
-        assertThat(FrontMatter.split("---\nA heading of words\n---\ntext").any()).as("a setext heading under a rule").isFalse();
+        assertThat(FrontMatter.split("---\nA heading of words\n---\ntext").any())
+                .as("a setext heading under a rule").isFalse();
         assertThat(FrontMatter.split("# Title\n---\nname: x\n---").any()).as("not at the top").isFalse();
         assertThat(FrontMatter.split("---\nname: x\n").any()).as("never closed").isFalse();
         assertThat(FrontMatter.split("---\n---\n").any()).as("empty").isFalse();

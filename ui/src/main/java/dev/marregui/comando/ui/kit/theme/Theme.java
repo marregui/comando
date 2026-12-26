@@ -130,8 +130,8 @@ public final class Theme {
     /** The look and feel's arcs that the console style squares beside the three it puts itself (record 151). */
     static final List<String> SQUARE_UNDER_CONSOLE = List.of("TabbedPane.cardTabArc", "TabbedPane.buttonArc",
             "TabbedPane.tabArc", "TabbedPane.tabSelectionArc", "CheckBox.arc", "MenuItem.selectionArc",
-            "MenuBar.selectionArc", "List.selectionArc", "Tree.selectionArc", "ComboBox.selectionArc", "ProgressBar.arc",
-            "Popup.borderCornerRadius", "ToolTip.borderCornerRadius");
+            "MenuBar.selectionArc", "List.selectionArc", "Tree.selectionArc", "ComboBox.selectionArc",
+            "ProgressBar.arc", "Popup.borderCornerRadius", "ToolTip.borderCornerRadius");
     /** The technical face's families, in the order tried: the DIN faces macOS ships. */
     static final String[] TECHNICAL = {"DIN Condensed", "DIN Alternate"};
     /**
@@ -150,7 +150,9 @@ public final class Theme {
     private static final List<Runnable> TINT_LISTENERS = new CopyOnWriteArrayList<>();
 
     private static Font mono = new Font(Font.MONOSPACED, Font.PLAIN, 13);
+    /** Written on the EDT by a choice; read on the EDT at paint and layout, and by any thread that asks a colour. */
     private static volatile Tint tint = Tint.TREASURE;
+    /** Written and read as {@link #tint}. */
     private static volatile Ground ground = Ground.GRAPHITE;
     /** Written on the EDT by {@link #applyChoice}; read on the EDT at paint and layout, and by tests. */
     private static volatile Style style = Style.PLAIN;
@@ -301,8 +303,8 @@ public final class Theme {
 
     /**
      * Chooses the tint: the look and feel is set up again so its focus marks take it, then everything listening
-     * ({@link #onTint}) lays itself out or recolours in it; what reads {@link #tint()} as it paints, the tooltips' bar and
-     * the focus ring among them, takes it at its next paint. EDT only.
+     * ({@link #onTint}) lays itself out or recolours in it; what reads {@link #tint()} as it paints, the tooltips' bar
+     * and the focus ring among them, takes it at its next paint. EDT only.
      */
     public static void tint(final Tint chosen) {
         if (tint == chosen) {
@@ -372,7 +374,7 @@ public final class Theme {
                 // registered, so that rendered Markdown's style sheet can name it
                 GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(created);
                 return created.deriveFont(Font.BOLD, 13f);
-            } catch (final FontFormatException | IOException e) {
+            } catch (final FontFormatException | IOException _) {
                 // not a font this Java reads: the next face
             }
         }

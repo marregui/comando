@@ -46,6 +46,11 @@ final class EditorThemes {
         }
     }
 
+    /** The scheme of the palette chosen now. */
+    static SyntaxScheme scheme() {
+        return theme(dev.marregui.comando.ui.kit.theme.Theme.content()).scheme;
+    }
+
     /** {@code area}, its gutter and the gutter's columns in the palette chosen now; the font is the theme's base. */
     private static void restyle(final RSyntaxTextArea area) {
         final ContentPalette p = dev.marregui.comando.ui.kit.theme.Theme.content();
@@ -60,11 +65,6 @@ final class EditorThemes {
                 c.setBackground(theme.gutterBackgroundColor);
             }
         }
-    }
-
-    /** The scheme of the palette chosen now. */
-    static SyntaxScheme scheme() {
-        return theme(dev.marregui.comando.ui.kit.theme.Theme.content()).scheme;
     }
 
     private static Theme theme(final ContentPalette p) {

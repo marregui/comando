@@ -70,13 +70,6 @@ public final class SidebarLook {
         });
     }
 
-    private static String selection(final Tint t) {
-        final String band = Theme.hex(t.tableHeadGround());
-        final String name = Theme.hex(t.highlight);
-        return "selectionBackground: " + band + "; selectionForeground: " + name + "; selectionInactiveBackground: " + band
-                + "; selectionInactiveForeground: " + name;
-    }
-
     /** The report's bar, along the tint's ramp, down the left edge of the row at {@code row}. */
     public static void bar(final Graphics g0, final Rectangle row) {
         final Graphics2D g = (Graphics2D) g0.create();
@@ -111,8 +104,40 @@ public final class SidebarLook {
         return Theme.style() == Style.CONSOLE ? Theme.technical() : plainHeaderFont(base);
     }
 
+    /**
+     * Runs {@code apply} now and each time another tint is chosen, while {@code c} is in a window, shown or not, as
+     * {@code addNotify} and {@code removeNotify} bound it: a component in a tab behind takes a theme chosen with the
+     * rest, so the first frame that shows it is in that theme. Listening only while shown, as an ancestor listener
+     * does, left it in the theme before until a later event after its tab came forward: one frame of the old ground,
+     * a blink (record 127).
+     */
+    public static void whileShown(final JComponent c, final Runnable apply) {
+        apply.run();
+        final Runnable[] stop = {c.isDisplayable() ? Theme.onTint(apply) : () -> { }};
+        c.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.DISPLAYABILITY_CHANGED) == 0) {
+                return;
+            }
+            stop[0].run();
+            stop[0] = () -> { };
+            if (c.isDisplayable()) {
+                apply.run();
+                stop[0] = Theme.onTint(apply);
+            }
+        });
+    }
+
+    private static String selection(final Tint t) {
+        final String band = Theme.hex(t.tableHeadGround());
+        final String name = Theme.hex(t.highlight);
+        return "selectionBackground: " + band + "; selectionForeground: " + name
+                + "; selectionInactiveBackground: " + band
+                + "; selectionInactiveForeground: " + name;
+    }
+
     private static Font plainHeaderFont(final Font base) {
-        return Theme.font(base, Theme.TextSize.CAPTION).deriveFont(Font.BOLD).deriveFont(Map.of(TextAttribute.TRACKING, 0.12f));
+        return Theme.font(base, Theme.TextSize.CAPTION).deriveFont(Font.BOLD)
+                .deriveFont(Map.of(TextAttribute.TRACKING, 0.12f));
     }
 
     /**
@@ -136,28 +161,5 @@ public final class SidebarLook {
         Font plainFont() {
             return super.getFont();
         }
-    }
-
-    /**
-     * Runs {@code apply} now and each time another tint is chosen, while {@code c} is in a window, shown or not, as
-     * {@code addNotify} and {@code removeNotify} bound it: a component in a tab behind takes a theme chosen with the
-     * rest, so the first frame that shows it is in that theme. Listening only while shown, as an ancestor listener
-     * does, left it in the theme before until a later event after its tab came forward: one frame of the old ground,
-     * a blink (record 127).
-     */
-    public static void whileShown(final JComponent c, final Runnable apply) {
-        apply.run();
-        final Runnable[] stop = {c.isDisplayable() ? Theme.onTint(apply) : () -> { }};
-        c.addHierarchyListener(e -> {
-            if ((e.getChangeFlags() & HierarchyEvent.DISPLAYABILITY_CHANGED) == 0) {
-                return;
-            }
-            stop[0].run();
-            stop[0] = () -> { };
-            if (c.isDisplayable()) {
-                apply.run();
-                stop[0] = Theme.onTint(apply);
-            }
-        });
     }
 }

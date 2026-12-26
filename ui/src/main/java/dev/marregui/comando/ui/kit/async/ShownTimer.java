@@ -36,7 +36,7 @@ public final class ShownTimer {
         this.own = own;
         this.clock = clock;
         if (own != null) {
-            own.addActionListener(e -> tick.run());
+            own.addActionListener(_ -> tick.run());
         }
         owner.addHierarchyListener(e -> {
             if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {

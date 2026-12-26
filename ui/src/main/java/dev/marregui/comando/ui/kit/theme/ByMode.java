@@ -23,11 +23,6 @@ final class ByMode extends Color {
         return Theme.groundChosen().light ? light : dark;
     }
 
-    /** The value on a light ground, or on a dark one, whichever is chosen: a plain colour that never changes. */
-    Color in(final boolean onLight) {
-        return new Color(onLight ? light : dark);
-    }
-
     @Override
     public boolean equals(final Object o) {
         return o instanceof Color c && c.getRGB() == getRGB();
@@ -36,5 +31,10 @@ final class ByMode extends Color {
     @Override
     public int hashCode() {
         return getRGB();
+    }
+
+    /** The value on a light ground, or on a dark one, whichever is chosen: a plain colour that never changes. */
+    Color in(final boolean onLight) {
+        return new Color(onLight ? light : dark);
     }
 }

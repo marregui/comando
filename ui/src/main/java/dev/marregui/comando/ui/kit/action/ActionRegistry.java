@@ -38,9 +38,28 @@ public final class ActionRegistry {
     /** The commands that are one choice of several, by id: whether each is the one chosen now. */
     private final Map<String, BooleanSupplier> choices = new HashMap<>();
 
+    /** The Swing action of {@code c}: enabled while the command can run, with its key as the accelerator. */
+    public static Action action(final Command c) {
+        final AbstractAction a = new AbstractAction(c.label(), c.icon() == null ? null : Icons.get(c.icon())) {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                if (c.enabled().getAsBoolean()) {
+                    c.run().run();
+                }
+            }
+
+            @Override
+            public boolean isEnabled() {
+                return c.enabled().getAsBoolean();
+            }
+        };
+        a.putValue(Action.ACCELERATOR_KEY, c.key());
+        return a;
+    }
+
     public void register(final Command command) {
         if (commands.putIfAbsent(command.id(), command) != null) {
-            throw new IllegalArgumentException("command registered twice: " + command.id());
+            throw new IllegalArgumentException("command registered twice [id=" + command.id() + "]");
         }
     }
 
@@ -110,7 +129,8 @@ public final class ActionRegistry {
      *
      * @throws IllegalArgumentException when an entry names no registered command, or a command is placed twice
      */
-    public JMenuBar menuBar(final List<MenuEntry.Menu> menus, final Function<String, String> tips, final Function<String, String> menuTips) {
+    public JMenuBar menuBar(final List<MenuEntry.Menu> menus, final Function<String, String> tips,
+                            final Function<String, String> menuTips) {
         final JMenuBar bar = new JMenuBar();
         final Set<String> placed = new HashSet<>();
         for (final MenuEntry.Menu m : menus) {
@@ -121,7 +141,7 @@ public final class ActionRegistry {
 
     /** The menu bar of {@code menus}, without tooltips. */
     public JMenuBar menuBar(final List<MenuEntry.Menu> menus) {
-        return menuBar(menus, id -> null, title -> null);
+        return menuBar(menus, _ -> null, _ -> null);
     }
 
     /**
@@ -143,11 +163,27 @@ public final class ActionRegistry {
             }
         }
         if (!nowhere.isEmpty()) {
-            throw new IllegalStateException("commands in no menu and no area: " + nowhere);
+            throw new IllegalStateException("commands in no menu and no area [ids=" + nowhere + "]");
         }
     }
 
-    private JMenu build(final MenuEntry.Menu spec, final String path, final Set<String> placed, final Function<String, String> tips,
+    /**
+     * Sets every menu item's enabled state from its command now. The macOS menu bar answers a key equivalent
+     * from the state it last saw, so the shell calls this when the focus or the state changes: a key whose
+     * command cannot run then reaches the focused component instead of a disabled item.
+     */
+    public void refresh() {
+        for (final JMenuItem item : built) {
+            final boolean enabled = item.getAction().isEnabled();
+            if (item.isEnabled() != enabled) {
+                item.setEnabled(enabled);
+            }
+        }
+        syncChoices(built);
+    }
+
+    private JMenu build(final MenuEntry.Menu spec, final String path, final Set<String> placed,
+                        final Function<String, String> tips,
                         final Function<String, String> menuTips) {
         final JMenu menu = new JMenu(spec.title());
         if (spec.icon() != null) {
@@ -164,16 +200,17 @@ public final class ActionRegistry {
                 case MenuEntry.Item i -> {
                     Command c = commands.get(i.id());
                     if (c == null) {
-                        throw new IllegalArgumentException("the menu names no command: " + i.id());
+                        throw new IllegalArgumentException("the menu names no command [id=" + i.id() + "]");
                     }
                     if (!placed.add(i.id())) {
-                        throw new IllegalArgumentException("command placed twice in the menus: " + i.id());
+                        throw new IllegalArgumentException("command placed twice in the menus [id=" + i.id() + "]");
                     }
                     inMenus.add(i.id());
                     c = c.withGroup(path);
                     commands.put(c.id(), c);
                     final BooleanSupplier chosen = choices.get(c.id());
-                    final JMenuItem item = chosen == null ? new JMenuItem(action(c)) : new JRadioButtonMenuItem(action(c));
+                    final JMenuItem item = chosen == null ? new JMenuItem(action(c))
+                            : new JRadioButtonMenuItem(action(c));
                     item.putClientProperty(ID, c.id());
                     if (chosen != null) {
                         group.add(item);
@@ -210,21 +247,6 @@ public final class ActionRegistry {
         return menu;
     }
 
-    /**
-     * Sets every menu item's enabled state from its command now. The macOS menu bar answers a key equivalent
-     * from the state it last saw, so the shell calls this when the focus or the state changes: a key whose
-     * command cannot run then reaches the focused component instead of a disabled item.
-     */
-    public void refresh() {
-        for (final JMenuItem item : built) {
-            final boolean enabled = item.getAction().isEnabled();
-            if (item.isEnabled() != enabled) {
-                item.setEnabled(enabled);
-            }
-        }
-        syncChoices(built);
-    }
-
     /** Ticks each radio item of {@code items} whose choice is the one chosen now, and only those. */
     private void syncChoices(final List<JMenuItem> items) {
         for (final JMenuItem item : items) {
@@ -235,24 +257,5 @@ public final class ActionRegistry {
                 }
             }
         }
-    }
-
-    /** The Swing action of {@code c}: enabled while the command can run, with its key as the accelerator. */
-    public static Action action(final Command c) {
-        final AbstractAction a = new AbstractAction(c.label(), c.icon() == null ? null : Icons.get(c.icon())) {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                if (c.enabled().getAsBoolean()) {
-                    c.run().run();
-                }
-            }
-
-            @Override
-            public boolean isEnabled() {
-                return c.enabled().getAsBoolean();
-            }
-        };
-        a.putValue(Action.ACCELERATOR_KEY, c.key());
-        return a;
     }
 }

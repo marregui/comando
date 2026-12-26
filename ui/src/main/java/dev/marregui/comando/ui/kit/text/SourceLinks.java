@@ -16,14 +16,15 @@ import dev.marregui.comando.core.view.ViewSpec;
 public final class SourceLinks {
 
     public static final String SCHEME = ViewSpec.TreeNode.FILE_SCHEME;
+    /**
+     * At most 200 folders and 200 dotted parts, more than any real path has: the matcher calls itself once per repeat
+     * of a group, and a word of 16,000 overflowed the stack.
+     */
     static final Pattern REF = Pattern.compile(
-            "(?<![\\w/.\\-~:@])((?:/|~/)?(?:[\\w.\\-]+/)*[\\w\\-]+(?:\\.[\\w\\-]+)*\\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\\d{1,6}))?(?![\\w/])");
+            "(?<![\\w/.\\-~:@])((?:/|~/)?(?:[\\w.\\-]+/){0,200}[\\w\\-]+(?:\\.[\\w\\-]+){0,200}"
+                    + "\\.[A-Za-z][A-Za-z0-9]{0,7})(?::(\\d{1,6}))?(?![\\w/])");
 
     private SourceLinks() {
-    }
-
-    /** A file reference in plain text: its character range and the link it opens. */
-    public record Ref(int start, int end, String href) {
     }
 
     /** The file references in {@code text}, in order. */
@@ -52,8 +53,12 @@ public final class SourceLinks {
         final int hash = href.lastIndexOf('#');
         try {
             return hash < 0 ? 0 : Integer.parseInt(href.substring(hash + 1));
-        } catch (final NumberFormatException e) {
+        } catch (final NumberFormatException _) {
             return 0;
         }
+    }
+
+    /** A file reference in plain text: its character range and the link it opens. */
+    public record Ref(int start, int end, String href) {
     }
 }

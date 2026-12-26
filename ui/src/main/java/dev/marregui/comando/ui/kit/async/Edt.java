@@ -37,11 +37,11 @@ public final class Edt {
         try {
             future.get(bound.toNanos(), TimeUnit.NANOSECONDS);
             return true;
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             future.cancel(false);
             Thread.currentThread().interrupt();
             return false;
-        } catch (final TimeoutException e) {
+        } catch (final TimeoutException _) {
             future.cancel(false);
             return false;
         } catch (final ExecutionException e) {

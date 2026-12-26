@@ -15,19 +15,15 @@ import java.util.Locale;
  */
 public final class Platform {
 
-    private static final boolean MAC = isMac(System.getProperty("os.name", ""));
     /** Chooses the keys of macOS ({@code mac}) or of the other desktops ({@code linux}) on any desktop; for tests. */
     public static final String KEYS_PROPERTY = "comando.keys";
+    private static final boolean MAC = isMac(System.getProperty("os.name", ""));
 
     private Platform() {
     }
 
     public static boolean isMac() {
         return MAC;
-    }
-
-    static boolean isMac(final String osName) {
-        return osName.toLowerCase(Locale.ROOT).contains("mac");
     }
 
     /**
@@ -50,13 +46,17 @@ public final class Platform {
                 : Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
     }
 
-    static int menuShortcutMask(final boolean mac) {
-        return mac ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK;
-    }
-
     /** {@code program} in each folder of the PATH, in the PATH's order; the caller checks which exist. */
     public static List<Path> onPath(final String program) {
         return onPath(program, System.getenv("PATH"));
+    }
+
+    static boolean isMac(final String osName) {
+        return osName.toLowerCase(Locale.ROOT).contains("mac");
+    }
+
+    static int menuShortcutMask(final boolean mac) {
+        return mac ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK;
     }
 
     static List<Path> onPath(final String program, final String path) {

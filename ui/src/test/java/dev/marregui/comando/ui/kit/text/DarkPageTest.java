@@ -33,8 +33,10 @@ class DarkPageTest {
         assertThat(dark.getForeground(dark.getRule("th"))).isEqualTo(Tint.TREASURE.highlight);
         assertThat(dark.getForeground(dark.getRule("body"))).isEqualTo(Theme.TRANSCRIPT_TEXT);
         assertThat(dark.getFont(dark.getRule("h1")).getFamily()).isEqualTo(Theme.serif().getFamily());
-        assertThat(dark.getForeground(dark.getRule("code"))).as("one code rule: the palette's code colour, not Claude's orange").isEqualTo(Theme.content().code);
-        assertThat(dark.getForeground(dark.getRule("blockquote"))).as("one quote rule: ivory").isEqualTo(Theme.TRANSCRIPT_TEXT);
+        assertThat(dark.getForeground(dark.getRule("code")))
+                .as("one code rule: the palette's code colour, not Claude's orange").isEqualTo(Theme.content().code);
+        assertThat(dark.getForeground(dark.getRule("blockquote"))).as("one quote rule: ivory")
+                .isEqualTo(Theme.TRANSCRIPT_TEXT);
         final int body = dark.getFont(dark.getRule("body")).getSize();
         final int h1 = dark.getFont(dark.getRule("h1")).getSize();
         final int h2 = dark.getFont(dark.getRule("h2")).getSize();
@@ -43,7 +45,8 @@ class DarkPageTest {
                 Math.round(body * Theme.headingScale()[0]), Math.round(body * Theme.headingScale()[1]),
                 Math.round(body * Theme.headingScale()[2]));
         Theme.tint(Tint.TROPICAL_FOREST);
-        assertThat(HtmlPane.styles().getForeground(HtmlPane.styles().getRule("h2"))).isEqualTo(Tint.TROPICAL_FOREST.body);
+        assertThat(HtmlPane.styles().getForeground(HtmlPane.styles().getRule("h2")))
+                .isEqualTo(Tint.TROPICAL_FOREST.body);
     }
 
     /// Panes share one sheet while the rules stay the same, and a tint change builds a new one: the rules are parsed
@@ -72,7 +75,8 @@ class DarkPageTest {
         final String c = Character.toString(lacked);
         final String html = "<h2 id=\"x\">A " + c + c + " B <code>" + c + "</code> &amp; C</h2><p>" + c + "</p>";
         assertThat(HtmlPane.fallBackInHeadings(html, serif)).isEqualTo(
-                "<h2 id=\"x\">A <span style=\"font-family: Dialog\">" + c + c + "</span> B <code>" + c + "</code> &amp; C</h2><p>" + c + "</p>");
+                "<h2 id=\"x\">A <span style=\"font-family: Dialog\">" + c + c + "</span> B <code>" + c
+                + "</code> &amp; C</h2><p>" + c + "</p>");
         assertThat(HtmlPane.fallBackInHeadings("<h2>All here</h2>", serif)).isEqualTo("<h2>All here</h2>");
     }
 }

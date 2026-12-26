@@ -13,6 +13,8 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -103,8 +105,19 @@ public final class Overlay extends JPanel {
     }
 
     /** The empty or loading message shown, or empty; for tests. */
+    @TestOnly
     public String messageText() {
         return showing.equals(MESSAGE) ? messageText : "";
+    }
+
+    /** Whether the loading bar animates; for tests. */
+    @TestOnly
+    boolean animating() {
+        return progress.isIndeterminate();
+    }
+
+    private static String escape(final String s) {
+        return MarkdownHtml.escape(s).replace("\n", "<br>");
     }
 
     private void show(final String text, final String icon, final boolean loading, final Color color) {
@@ -122,14 +135,5 @@ public final class Overlay extends JPanel {
             progress.setIndeterminate(on);
         }
         progress.setVisible(on);
-    }
-
-    /** Whether the loading bar animates; for tests. */
-    boolean animating() {
-        return progress.isIndeterminate();
-    }
-
-    private static String escape(final String s) {
-        return MarkdownHtml.escape(s).replace("\n", "<br>");
     }
 }

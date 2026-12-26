@@ -2,7 +2,10 @@ package dev.marregui.comando.ui.kit.text;
 
 import java.util.regex.Pattern;
 
-/** Tooltip text: the theme draws every tooltip as a card (the transcript's ground, the tint's bar); this shapes its text. */
+/**
+ * Tooltip text: the theme draws every tooltip as a card (the transcript's ground, the tint's bar); this shapes its
+ * text.
+ */
 public final class Tooltips {
 
     /** Characters on a tooltip line before it wraps, about the 520 px the wrapping width allows. */

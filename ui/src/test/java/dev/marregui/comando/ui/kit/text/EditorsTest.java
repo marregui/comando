@@ -33,7 +33,8 @@ class EditorsTest {
         SwingUtilities.invokeAndWait(() -> {
             try {
                 final ContentPalette p = Theme.content();
-                assertThat(Editors.colorOf(TokenTypes.RESERVED_WORD)).as("keywords in the tint").isEqualTo(Theme.tint().body);
+                assertThat(Editors.colorOf(TokenTypes.RESERVED_WORD)).as("keywords in the tint")
+                        .isEqualTo(Theme.tint().body);
                 assertThat(Editors.colorOf(TokenTypes.LITERAL_STRING_DOUBLE_QUOTE)).isEqualTo(p.string);
                 assertThat(Editors.colorOf(TokenTypes.LITERAL_NUMBER_DECIMAL_INT)).isEqualTo(p.number);
                 assertThat(Editors.colorOf(TokenTypes.COMMENT_EOL)).isEqualTo(Theme.MUTED);
@@ -57,7 +58,8 @@ class EditorsTest {
         assertThat(Editors.styleFor(Path.of("/s/rig.PY"))).isEqualTo(SyntaxConstants.SYNTAX_STYLE_PYTHON);
         assertThat(Editors.styleFor(Path.of("/s/Makefile"))).isEqualTo(SyntaxConstants.SYNTAX_STYLE_MAKEFILE);
         assertThat(Editors.styleFor(Path.of("/s/notes.txt"))).isEqualTo(SyntaxConstants.SYNTAX_STYLE_NONE);
-        assertThat(Editors.styleFor("python")).as("a code fence's language name").isEqualTo(SyntaxConstants.SYNTAX_STYLE_PYTHON);
+        assertThat(Editors.styleFor("python")).as("a code fence's language name")
+                .isEqualTo(SyntaxConstants.SYNTAX_STYLE_PYTHON);
     }
 
     /// A viewer and a command editor start with the caret hidden and its blink stopped: a running caret blink is a
@@ -67,7 +69,8 @@ class EditorsTest {
     void anAreaNeverFocusedRunsNoCaretTimer() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             for (final RSyntaxTextArea a : List.of(Editors.viewer("java"), Editors.command())) {
-                assertThat(a.getCaret().isVisible()).as("caret of an unfocused %s", a.isEditable() ? "editor" : "viewer").isFalse();
+                assertThat(a.getCaret().isVisible())
+                        .as("caret of an unfocused %s", a.isEditable() ? "editor" : "viewer").isFalse();
                 assertThat(a.getCaret().getBlinkRate()).as("the blink rate is kept for the first focus").isPositive();
             }
         });

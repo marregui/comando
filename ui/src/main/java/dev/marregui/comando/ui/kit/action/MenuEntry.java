@@ -10,6 +10,16 @@ import java.util.Objects;
  */
 public sealed interface MenuEntry {
 
+    MenuEntry SEPARATOR = new Separator();
+
+    /**
+     * A menu of {@code entries}: a {@code String} is a command id, {@link #SEPARATOR} a line, a {@link Menu} a submenu.
+     */
+    static Menu menu(final String title, final String icon, final Object... entries) {
+        return new Menu(title, icon, Arrays.stream(entries)
+                .map(e -> e instanceof MenuEntry m ? m : new Item((String) e)).toList());
+    }
+
     /** A command, by its id. */
     record Item(String id) implements MenuEntry {
         public Item {
@@ -31,14 +41,5 @@ public sealed interface MenuEntry {
             Objects.requireNonNull(title, "title");
             entries = List.copyOf(entries);
         }
-    }
-
-    MenuEntry SEPARATOR = new Separator();
-
-    /**
-     * A menu of {@code entries}: a {@code String} is a command id, {@link #SEPARATOR} a line, a {@link Menu} a submenu.
-     */
-    static Menu menu(final String title, final String icon, final Object... entries) {
-        return new Menu(title, icon, Arrays.stream(entries).map(e -> e instanceof MenuEntry m ? m : new Item((String) e)).toList());
     }
 }

@@ -50,9 +50,18 @@ public final class CommandPalette {
         this.registry = registry;
     }
 
+    /**
+     * A key as the desktop writes it: with macOS's keys its modifiers ⌃⌥⇧⌘ in that order, then the key ("⇧⌘⏎",
+     * "⌃1"); with the others' Ctrl, Alt, Shift, Super, then the key ("Ctrl+Shift+Enter", "Alt+1").
+     */
+    public static String keyText(final KeyStroke k) {
+        return Platform.macKeys() ? macText(k) : otherText(k);
+    }
+
     public void show(final Window owner) {
         // judged now, with the window's focus: once the palette has the keyboard, "the editor has focus" is false
-        final Set<Command> runnable = registry.all().stream().filter(c -> c.enabled().getAsBoolean()).collect(Collectors.toSet());
+        final Set<Command> runnable = registry.all().stream().filter(c -> c.enabled().getAsBoolean())
+                .collect(Collectors.toSet());
         final JDialog dialog = new JDialog(owner);
         dialog.setUndecorated(true);
         dialog.setModal(false);
@@ -64,13 +73,16 @@ public final class CommandPalette {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
-            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index, final boolean selected, final boolean focus) {
+            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index,
+                                                          final boolean selected, final boolean focus) {
                 final Command c = (Command) value;
                 final JLabel label = (JLabel) super.getListCellRendererComponent(l, c.label(), index, selected, focus);
                 label.setIcon(c.icon() == null ? null : Icons.get(c.icon()));
                 final String key = c.key() == null ? "" : keyText(c.key());
-                label.setText("<html>" + MarkdownHtml.escape(c.label()) + (key.isEmpty() ? "" : "&nbsp;&nbsp;<span style='color:"
-                        + Theme.hex(Theme.MUTED) + "'>" + key + "</span>") + (c.group().isEmpty() ? "" : "&nbsp;&nbsp;<span style='color:"
+                label.setText("<html>" + MarkdownHtml.escape(c.label())
+                        + (key.isEmpty() ? "" : "&nbsp;&nbsp;<span style='color:"
+                        + Theme.hex(Theme.MUTED) + "'>" + key + "</span>")
+                        + (c.group().isEmpty() ? "" : "&nbsp;&nbsp;<span style='color:"
                         + Theme.hex(Theme.MUTED) + "'>" + MarkdownHtml.escape(c.group()) + "</span>") + "</html>");
                 label.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
                 return label;
@@ -87,7 +99,8 @@ public final class CommandPalette {
             final List<Command> found = new ArrayList<>();
             for (final Command c : registry.all()) {
                 // the menu path counts too: "model" finds the models, whose labels are just their names
-                if ((q.isEmpty() || matches((c.label() + " " + c.group()).toLowerCase(Locale.ROOT), q)) && runnable.contains(c)) {
+                if ((q.isEmpty() || matches((c.label() + " " + c.group()).toLowerCase(Locale.ROOT), q))
+                        && runnable.contains(c)) {
                     found.add(c);
                 }
             }
@@ -128,7 +141,8 @@ public final class CommandPalette {
             @Override
             public void keyPressed(final KeyEvent e) {
                 switch (e.getKeyCode()) {
-                    case KeyEvent.VK_DOWN -> list.setSelectedIndex(Math.min(model.size() - 1, list.getSelectedIndex() + 1));
+                    case KeyEvent.VK_DOWN ->
+                            list.setSelectedIndex(Math.min(model.size() - 1, list.getSelectedIndex() + 1));
                     case KeyEvent.VK_UP -> list.setSelectedIndex(Math.max(0, list.getSelectedIndex() - 1));
                     case KeyEvent.VK_ENTER -> runSelected.run();
                     case KeyEvent.VK_ESCAPE -> dialog.dispose();
@@ -190,14 +204,6 @@ public final class CommandPalette {
             }
         }
         return i == query.length();
-    }
-
-    /**
-     * A key as the desktop writes it: with macOS's keys its modifiers ⌃⌥⇧⌘ in that order, then the key ("⇧⌘⏎",
-     * "⌃1"); with the others' Ctrl, Alt, Shift, Super, then the key ("Ctrl+Shift+Enter", "Alt+1").
-     */
-    public static String keyText(final KeyStroke k) {
-        return Platform.macKeys() ? macText(k) : otherText(k);
     }
 
     /** {@code k} as the desktops other than macOS write it. */

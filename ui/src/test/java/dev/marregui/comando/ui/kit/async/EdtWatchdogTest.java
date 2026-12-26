@@ -23,13 +23,29 @@ import static org.awaitility.Awaitility.await;
 /// - [EdtWatchdog#drawingOnly] and [EdtWatchdog#where] classify and place a stack.
 class EdtWatchdogTest {
 
+    private static final StackTraceElement PARK = frame("java.base", "jdk.internal.misc.Unsafe", "park", -2);
+    private static final StackTraceElement WAIT = frame("java.base", "java.lang.Object", "wait0", -2);
+    private static final StackTraceElement LOCK = frame("java.desktop", "sun.awt.SunToolkit", "awtLock", 233);
+    private static final StackTraceElement QUEUE = frame("java.desktop", "sun.java2d.pipe.RenderQueue", "lock", 112);
+    private static final StackTraceElement FLUSH = frame("java.desktop", "sun.java2d.metal.MTLRenderQueue$QueueFlusher",
+            "flushNow", 179);
+    private static final StackTraceElement MARLIN = frame("java.desktop", "sun.java2d.marlin.Renderer",
+            "_endRendering", 1277);
+    private static final StackTraceElement FILL = frame("java.desktop", "sun.java2d.SunGraphics2D",
+            "fillRoundRect", 2276);
+    private static final StackTraceElement CREATE = frame("java.desktop", "java.awt.Graphics", "create", 161);
+    private static final StackTraceElement REPAINT = frame("java.desktop", "javax.swing.RepaintManager", "paint", 1279);
+    private static final StackTraceElement OURS = frame(null, "dev.marregui.comando.ui.widgets.transcript.render.Items",
+            "fillRound", 77);
+
     /// A hold past the 400 ms hang limit is reported exactly once, marked reported, with a length of at least the
     /// limit, kind [EdtWatchdog.Kind#COMANDO] and the holding method in its stack; its end is reported too.
     @Test
     void aHangIsReportedOnceAtItsLimitWithItsStack() throws Exception {
         final List<EdtWatchdog.Stall> reported = new CopyOnWriteArrayList<>();
         final CountDownLatch done = new CountDownLatch(1);
-        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, millis) -> done.countDown(), EdtWatchdog::drawingOnly, 400, 2_000);
+        final EdtWatchdog w = new EdtWatchdog(reported::add, (_, _) -> done.countDown(), EdtWatchdog::drawingOnly,
+                400, 2_000);
         try {
             assertThat(w.awaitFirstAnswer(5, TimeUnit.SECONDS)).isTrue();
             assertThat(reported).isEmpty();
@@ -54,7 +70,7 @@ class EdtWatchdogTest {
         final List<EdtWatchdog.Stall> reported = new CopyOnWriteArrayList<>();
         final List<EdtWatchdog.Stall> ended = new CopyOnWriteArrayList<>();
         final CountDownLatch done = new CountDownLatch(1);
-        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, millis) -> {
+        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, _) -> {
             ended.add(stall);
             done.countDown();
         }, EdtWatchdog::drawingOnly, 2_000, 2_000);
@@ -79,7 +95,7 @@ class EdtWatchdogTest {
     @Test
     void theEndOfAReportedStallCarriesItsWholeLength() throws Exception {
         final List<Long> ended = new CopyOnWriteArrayList<>();
-        final EdtWatchdog w = new EdtWatchdog(stall -> { }, (stall, millis) -> ended.add(millis));
+        final EdtWatchdog w = new EdtWatchdog(_ -> { }, (_, millis) -> ended.add(millis));
         try {
             assertThat(w.awaitFirstAnswer(5, TimeUnit.SECONDS)).isTrue();
             SwingUtilities.invokeAndWait(() -> holdEdtUntil(() -> w.probeWaitMillis() >= 1_100));
@@ -102,8 +118,9 @@ class EdtWatchdogTest {
         for (int round = 0; round < 5; round++) {
             SwingUtilities.invokeLater(() -> sleep(130));
             final EdtWatchdog w = new EdtWatchdog(stall -> stacks.add(stall.millis() + " " + stall.stack()),
-                    (stall, millis) -> stalls.add(stall.millis()));
+                    (stall, _) -> stalls.add(stall.millis()));
             try {
+                // the window: the 130 ms hold, or the 200 ms threshold and the look after it, looks 100 ms apart
                 Thread.sleep(400);
             } finally {
                 w.close();
@@ -123,8 +140,9 @@ class EdtWatchdogTest {
         SwingUtilities.invokeAndWait(() -> { }); // the EDT exists before the probes start
         final AtomicReference<EdtWatchdog> watching = new AtomicReference<>();
         // the window's build, before the first probe, held until the probe has waited well past the threshold
-        SwingUtilities.invokeLater(() -> holdEdtUntil(() -> watching.get() != null && watching.get().probeWaitMillis() >= 600));
-        final EdtWatchdog w = new EdtWatchdog(stall -> { }, (stall, millis) -> {
+        SwingUtilities.invokeLater(
+                () -> holdEdtUntil(() -> watching.get() != null && watching.get().probeWaitMillis() >= 600));
+        final EdtWatchdog w = new EdtWatchdog(_ -> { }, (stall, _) -> {
             ended.add(stall);
             done.countDown();
         });
@@ -148,10 +166,10 @@ class EdtWatchdogTest {
         final List<EdtWatchdog.Stall> reported = new CopyOnWriteArrayList<>();
         final List<EdtWatchdog.Stall> ended = new CopyOnWriteArrayList<>();
         final CountDownLatch done = new CountDownLatch(1);
-        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, millis) -> {
+        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, _) -> {
             ended.add(stall);
             done.countDown();
-        }, frames -> true, 400, 2_000);
+        }, _ -> true, 400, 2_000);
         try {
             assertThat(w.awaitFirstAnswer(5, TimeUnit.SECONDS)).isTrue();
             SwingUtilities.invokeAndWait(() -> holdEdtUntil(() -> w.probeWaitMillis() >= 700));
@@ -171,7 +189,7 @@ class EdtWatchdogTest {
     void aDrawingStallPastItsLimitIsReportedLikeAHang() throws Exception {
         final List<EdtWatchdog.Stall> reported = new CopyOnWriteArrayList<>();
         final CountDownLatch done = new CountDownLatch(1);
-        final EdtWatchdog w = new EdtWatchdog(reported::add, (stall, millis) -> done.countDown(), frames -> true, 300, 500);
+        final EdtWatchdog w = new EdtWatchdog(reported::add, (_, _) -> done.countDown(), _ -> true, 300, 500);
         try {
             assertThat(w.awaitFirstAnswer(5, TimeUnit.SECONDS)).isTrue();
             SwingUtilities.invokeAndWait(() -> holdEdtUntil(() -> !reported.isEmpty()));
@@ -199,7 +217,8 @@ class EdtWatchdogTest {
         assertThat(EdtWatchdog.drawingOnly(new StackTraceElement[]{MARLIN, FILL, OURS, REPAINT}))
                 .as("Java2D working for comando, not waiting").isFalse();
         assertThat(EdtWatchdog.drawingOnly(new StackTraceElement[]{MARLIN, REPAINT})).as("Java2D alone").isTrue();
-        assertThat(EdtWatchdog.drawingOnly(new StackTraceElement[]{PARK, LOCK, REPAINT})).as("the AWT lock without Java2D").isFalse();
+        assertThat(EdtWatchdog.drawingOnly(new StackTraceElement[]{PARK, LOCK, REPAINT}))
+                .as("the AWT lock without Java2D").isFalse();
         assertThat(EdtWatchdog.drawingOnly(new StackTraceElement[]{CREATE, REPAINT})).as("Swing alone").isFalse();
     }
 
@@ -209,22 +228,14 @@ class EdtWatchdogTest {
     void whereNamesTheFirstFrameOutsideJavaBaseAndTheFirstComandoFrame() {
         assertThat(EdtWatchdog.where(new StackTraceElement[]{PARK, LOCK, QUEUE, FILL, OURS, REPAINT}))
                 .isEqualTo("in=SunToolkit.awtLock comando=Items.fillRound:77");
-        assertThat(EdtWatchdog.where(new StackTraceElement[]{CREATE, REPAINT})).isEqualTo("in=Graphics.create comando=-");
-        assertThat(EdtWatchdog.where(new StackTraceElement[]{PARK, OURS})).isEqualTo("in=Items.fillRound comando=Items.fillRound:77");
+        assertThat(EdtWatchdog.where(new StackTraceElement[]{CREATE, REPAINT}))
+                .isEqualTo("in=Graphics.create comando=-");
+        assertThat(EdtWatchdog.where(new StackTraceElement[]{PARK, OURS}))
+                .isEqualTo("in=Items.fillRound comando=Items.fillRound:77");
     }
 
-    private static final StackTraceElement PARK = frame("java.base", "jdk.internal.misc.Unsafe", "park", -2);
-    private static final StackTraceElement WAIT = frame("java.base", "java.lang.Object", "wait0", -2);
-    private static final StackTraceElement LOCK = frame("java.desktop", "sun.awt.SunToolkit", "awtLock", 233);
-    private static final StackTraceElement QUEUE = frame("java.desktop", "sun.java2d.pipe.RenderQueue", "lock", 112);
-    private static final StackTraceElement FLUSH = frame("java.desktop", "sun.java2d.metal.MTLRenderQueue$QueueFlusher", "flushNow", 179);
-    private static final StackTraceElement MARLIN = frame("java.desktop", "sun.java2d.marlin.Renderer", "_endRendering", 1277);
-    private static final StackTraceElement FILL = frame("java.desktop", "sun.java2d.SunGraphics2D", "fillRoundRect", 2276);
-    private static final StackTraceElement CREATE = frame("java.desktop", "java.awt.Graphics", "create", 161);
-    private static final StackTraceElement REPAINT = frame("java.desktop", "javax.swing.RepaintManager", "paint", 1279);
-    private static final StackTraceElement OURS = frame(null, "dev.marregui.comando.ui.widgets.transcript.render.Items", "fillRound", 77);
-
-    private static StackTraceElement frame(final String module, final String type, final String method, final int line) {
+    private static StackTraceElement frame(final String module, final String type, final String method,
+                                           final int line) {
         final String file = type.substring(type.lastIndexOf('.') + 1).replaceAll("\\$.*", "") + ".java";
         return new StackTraceElement(null, module, null, type, method, file, line);
     }
@@ -243,7 +254,7 @@ class EdtWatchdogTest {
     private static void sleep(final long millis) {
         try {
             Thread.sleep(millis);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }

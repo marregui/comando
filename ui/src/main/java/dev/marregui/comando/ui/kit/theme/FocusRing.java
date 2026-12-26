@@ -23,12 +23,16 @@ public final class FocusRing extends AbstractBorder {
     private FocusRing() {
     }
 
-    /** Gives {@code scroll} the ring; the first call starts the one listener that repaints a ring as focus moves. EDT only. */
+    /**
+     * Gives {@code scroll} the ring; the first call starts the one listener that repaints a ring as focus moves. EDT
+     * only.
+     */
     public static void install(final JScrollPane scroll) {
         scroll.setBorder(RING);
         if (!listening) {
             listening = true;
-            KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("permanentFocusOwner", e -> {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                    .addPropertyChangeListener("permanentFocusOwner", e -> {
                 repaintRingAround(e.getOldValue());
                 repaintRingAround(e.getNewValue());
             });
@@ -40,17 +44,9 @@ public final class FocusRing extends AbstractBorder {
         return FlatScrollPaneUI.isPermanentFocusOwner(scroll);
     }
 
-    private static void repaintRingAround(final Object focused) {
-        if (focused instanceof Component c) {
-            final JScrollPane scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, c);
-            if (scroll != null && scroll.getBorder() == RING) {
-                scroll.repaint();
-            }
-        }
-    }
-
     @Override
-    public void paintBorder(final Component c, final Graphics g, final int x, final int y, final int width, final int height) {
+    public void paintBorder(final Component c, final Graphics g, final int x, final int y, final int width,
+                            final int height) {
         if (c instanceof JScrollPane scroll && shows(scroll)) {
             g.setColor(Theme.tint().body);
             g.drawRect(x, y, width - 1, height - 1);
@@ -61,5 +57,14 @@ public final class FocusRing extends AbstractBorder {
     public Insets getBorderInsets(final Component c, final Insets insets) {
         insets.set(1, 1, 1, 1);
         return insets;
+    }
+
+    private static void repaintRingAround(final Object focused) {
+        if (focused instanceof Component c) {
+            final JScrollPane scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, c);
+            if (scroll != null && scroll.getBorder() == RING) {
+                scroll.repaint();
+            }
+        }
     }
 }

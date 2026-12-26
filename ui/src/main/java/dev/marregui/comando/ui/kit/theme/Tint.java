@@ -28,8 +28,8 @@ public final class Tint {
     public static final Tint NAVY = builtIn("NAVY", "ice_navy");
     public static final Tint FOREST = builtIn("FOREST", "mint_forest");
     public static final Tint SLATE_INK = builtIn("SLATE_INK", "fog_slate");
-    private static final Tint[] BUILT_IN = {TREASURE, YELLOW, CHAMPAGNE, SILVER, TROPICAL_FOREST, ELECTRIC_BLUE, OCHRE, BRONZE,
-            DEEP_GOLD, NAVY, FOREST, SLATE_INK};
+    private static final Tint[] BUILT_IN = {TREASURE, YELLOW, CHAMPAGNE, SILVER, TROPICAL_FOREST, ELECTRIC_BLUE,
+            OCHRE, BRONZE, DEEP_GOLD, NAVY, FOREST, SLATE_INK};
 
     public final String label;
     public final Color highlight;
@@ -39,28 +39,14 @@ public final class Tint {
     public final boolean light;
     private final String name;
 
-    Tint(final String name, final String label, final Color highlight, final Color body, final Color shade, final boolean light) {
+    Tint(final String name, final String label, final Color highlight, final Color body, final Color shade,
+         final boolean light) {
         this.name = name;
         this.light = light;
         this.label = label;
         this.highlight = highlight;
         this.body = body;
         this.shade = shade;
-    }
-
-    private static Tint builtIn(final String name, final String theme) {
-        final ThemeSpec s = BuiltInThemes.spec(theme);
-        return new Tint(name, s.tintLabel(), s.highlight(), s.body(), s.shade(), s.light());
-    }
-
-    /** The tint's name, kept in the preferences: {@code TREASURE}, or a theme file's id in capitals. */
-    public String name() {
-        return name;
-    }
-
-    @Override
-    public String toString() {
-        return name;
     }
 
     /** The built-in tints, in their fixed order. */
@@ -71,8 +57,24 @@ public final class Tint {
     /** The tint named {@code name}: a built-in one, else one of the themes offered; {@link #TREASURE} for no tint's. */
     public static Tint named(final String name) {
         return Arrays.stream(BUILT_IN).filter(t -> t.name.equals(name)).findFirst()
-                .or(() -> Arrays.stream(NamedTheme.values()).map(t -> t.tint).filter(t -> t.name.equals(name)).findFirst())
+                .or(() -> Arrays.stream(NamedTheme.values()).map(t -> t.tint).filter(t -> t.name.equals(name))
+                        .findFirst())
                 .orElse(TREASURE);
+    }
+
+    /** {@code c} laid over {@code ground} at {@code amount} (0 to 1): a tinted band or rule on a dark ground. */
+    public static Color over(final Color ground, final Color c, final float amount) {
+        return mix(ground, c, amount);
+    }
+
+    /** The tint's name, kept in the preferences: {@code TREASURE}, or a theme file's id in capitals. */
+    public String name() {
+        return name;
+    }
+
+    @Override
+    public String toString() {
+        return name;
     }
 
     /** The ramp at {@code t}, 0 the highlight, 1 the shade: highlight to body in the first 45 %, then to the shade. */
@@ -100,9 +102,9 @@ public final class Tint {
         return over(Theme.ground(), shade, 0.22f);
     }
 
-    /** {@code c} laid over {@code ground} at {@code amount} (0 to 1): a tinted band or rule on a dark ground. */
-    public static Color over(final Color ground, final Color c, final float amount) {
-        return mix(ground, c, amount);
+    private static Tint builtIn(final String name, final String theme) {
+        final ThemeSpec s = BuiltInThemes.spec(theme);
+        return new Tint(name, s.tintLabel(), s.highlight(), s.body(), s.shade(), s.light());
     }
 
     private static Color mix(final Color a, final Color b, final float t) {

@@ -27,7 +27,7 @@ public final class Waiters<K> {
      */
     public boolean join(final K key, final Runnable whenReady) {
         final boolean[] first = new boolean[1];
-        waiting.compute(key, (k, list) -> {
+        waiting.compute(key, (_, list) -> {
             final List<Runnable> l = list == null ? new ArrayList<>() : list;
             first[0] = list == null;
             // a preview rendered again while it waits hands in the same callback: told once, not once per render

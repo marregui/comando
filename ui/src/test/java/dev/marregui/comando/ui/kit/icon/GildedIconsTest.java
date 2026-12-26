@@ -30,9 +30,11 @@ class GildedIconsTest {
         Theme.tint(Tint.CHAMPAGNE);
         assertThat(Icons.gilded(new Color(Icons.SVG_GOLD))).isEqualTo(Tint.CHAMPAGNE.body);
         assertThat(Icons.gilded(new Color(0xF0, 0xBA, 0x4C, 64)).getAlpha()).as("its alpha kept").isEqualTo(64);
-        assertThat(Icons.gilded(new Color(Icons.SVG_AMBER))).as("the folders' and the warning's amber").isEqualTo(Theme.ATTENTION);
+        assertThat(Icons.gilded(new Color(Icons.SVG_AMBER))).as("the folders' and the warning's amber")
+                .isEqualTo(Theme.ATTENTION);
         Theme.tint(Tint.SILVER);
-        assertThat(Icons.gilded(new Color(Icons.SVG_GOLD))).as("a new file's dot in silver").isEqualTo(Tint.SILVER.body);
+        assertThat(Icons.gilded(new Color(Icons.SVG_GOLD))).as("a new file's dot in silver")
+                .isEqualTo(Tint.SILVER.body);
         assertThat(Icons.gilded(new Color(Icons.SVG_AMBER))).as("the warning stays gold").isEqualTo(Tint.TREASURE.body);
         assertThat(Icons.gilded(new Color(0x8C8C8C))).isEqualTo(new Color(0x8C8C8C));
         assertThat(Icons.gilded(new Color(Icons.SVG_PURPLE)).getRGB()).as("a due checkpoint's purple, the theme's")

@@ -25,12 +25,11 @@ import static org.awaitility.Awaitility.await;
 /// - A session's links resolve against its folder; a link's heading is its fragment as written.
 class LinksTest {
 
-    @TempDir
-    Path repo;
-
     private final List<String> opened = new CopyOnWriteArrayList<>();
     private final List<String> browsed = new CopyOnWriteArrayList<>();
     private final List<String> told = new CopyOnWriteArrayList<>();
+    @TempDir
+    Path repo;
 
     @BeforeEach
     void install() {
@@ -42,9 +41,9 @@ class LinksTest {
 
     @AfterEach
     void uninstall() {
-        Links.install((f, heading) -> {
-        }, text -> {
-        }, session -> null);
+        Links.install((_, _) -> {
+        }, _ -> {
+        }, _ -> null);
         Links.browseWith(Browser::open);
         Links.browsePagesWith(Browser::openFile);
     }
@@ -98,7 +97,8 @@ class LinksTest {
         Files.writeString(Files.createDirectories(repo.resolve("MEMORY")).resolve("project_current_lane.md"),
                 "---\nname: project-current-lane\n---\nLane\n");
         final List<Boolean> onEdt = new CopyOnWriteArrayList<>();
-        SwingUtilities.invokeAndWait(() -> Links.open(NoteLinks.href("project-current-lane", "rules"), Links.folderOf("work"),
+        SwingUtilities.invokeAndWait(
+                () -> Links.open(NoteLinks.href("project-current-lane", "rules"), Links.folderOf("work"),
                 (f, heading) -> {
                     onEdt.add(SwingUtilities.isEventDispatchThread());
                     opened.add(f + " at " + heading);
@@ -112,7 +112,8 @@ class LinksTest {
     @Test
     void aNoteThatNamesAPageOpensInAPanel() throws Exception {
         Files.createDirectories(repo.resolve(".git"));
-        final Path page = Files.writeString(Files.createDirectories(repo.resolve("harness")).resolve("report.html"), "<p>r</p>");
+        final Path page = Files.writeString(Files.createDirectories(repo.resolve("harness")).resolve("report.html"),
+                "<p>r</p>");
         SwingUtilities.invokeAndWait(() -> Links.open(NoteLinks.href("report.html", null), Links.folderOf("work")));
         await().atMost(Duration.ofSeconds(5)).until(() -> !opened.isEmpty());
         assertThat(opened).containsExactly(page.toString());

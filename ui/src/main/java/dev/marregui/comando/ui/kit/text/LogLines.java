@@ -56,7 +56,7 @@ public final class LogLines {
         }
         try {
             return Instant.parse(text.substring(start, space)).toEpochMilli();
-        } catch (final DateTimeParseException e) {
+        } catch (final DateTimeParseException _) {
             return Long.MIN_VALUE;
         }
     }

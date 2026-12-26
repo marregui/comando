@@ -52,7 +52,10 @@ record ThemeSpec(String id,
     private static final Pattern ID = Pattern.compile("[a-z0-9_]{1,40}");
     private static final Pattern HEX = Pattern.compile("#[0-9A-Fa-f]{6}");
 
-    /** The theme {@code json} gives; an {@link IllegalArgumentException} naming the first thing wrong when it gives none. */
+    /**
+     * The theme {@code json} gives; an {@link IllegalArgumentException} naming the first thing wrong when it gives
+     * none.
+     */
     static ThemeSpec parse(final String json) {
         JsonNode root;
         try {
@@ -69,7 +72,7 @@ record ThemeSpec(String id,
         }
         final String label = text(root, "label", null);
         final Optional<String> description = Optional.ofNullable(root.get("description"))
-                .map(v -> text(root, "description", null));
+                .map(_ -> text(root, "description", null));
         if (description.isPresent() && description.get().length() > DESCRIPTION_MAX) {
             throw new IllegalArgumentException("\"description\" must be at most " + DESCRIPTION_MAX + " characters: "
                     + description.get().length());
@@ -78,7 +81,7 @@ record ThemeSpec(String id,
         if (!mode.equals("dark") && !mode.equals("light")) {
             throw new IllegalArgumentException("\"mode\" must be \"dark\" or \"light\": " + mode);
         }
-        final Optional<String> twin = Optional.ofNullable(root.get("twin")).map(v -> text(root, "twin", null));
+        final Optional<String> twin = Optional.ofNullable(root.get("twin")).map(_ -> text(root, "twin", null));
         if (twin.isPresent() && !ID.matcher(twin.get()).matches()) {
             throw new IllegalArgumentException("\"twin\" must be another theme's id: " + twin.get());
         }

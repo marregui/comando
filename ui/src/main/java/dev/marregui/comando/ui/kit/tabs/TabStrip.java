@@ -34,7 +34,7 @@ public final class TabStrip {
     private final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
     private final JPanel strip = new JPanel(new BorderLayout());
     private final JPanel root = new JPanel(new BorderLayout());
-    private BiConsumer<Integer, MouseEvent> menu = (i, e) -> {
+    private BiConsumer<Integer, MouseEvent> menu = (_, _) -> {
     };
     private int selected = -1;
 
@@ -45,7 +45,8 @@ public final class TabStrip {
         SidebarLook.ground(content);
         SidebarLook.ground(root);
         strip.add(row, BorderLayout.CENTER);
-        strip.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.CARD_BORDER),
+        strip.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.CARD_BORDER),
                 BorderFactory.createEmptyBorder(2, 2, 0, 0)));
         root.add(strip, BorderLayout.NORTH);
         root.add(content, BorderLayout.CENTER);
@@ -59,7 +60,8 @@ public final class TabStrip {
         final JToggleButton b = new JToggleButton(Icons.get(icon));
         b.putClientProperty("JButton.buttonType", "tab");
         // the tab in front underlined in the tint, as every "where I am" mark is (record 100)
-        SidebarLook.whileShown(b, () -> b.putClientProperty("FlatLaf.style", "tab.underlineHeight: 2; tab.underlineColor: "
+        SidebarLook.whileShown(b,
+                () -> b.putClientProperty("FlatLaf.style", "tab.underlineHeight: 2; tab.underlineColor: "
                 + Theme.hex(Theme.tint().body)));
         // the button's own margin, not a style key: FlatLaf finds no "margin" style on a tab and falls back through two
         // caught exceptions at every restyle; an Insets that is no UIResource survives a look and feel update
@@ -67,7 +69,7 @@ public final class TabStrip {
         b.setToolTipText(title + ": " + tip);
         b.getAccessibleContext().setAccessibleName(title);
         b.setFocusable(false);
-        b.addActionListener(e -> select(index));
+        b.addActionListener(_ -> select(index));
         b.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(final MouseEvent e) {

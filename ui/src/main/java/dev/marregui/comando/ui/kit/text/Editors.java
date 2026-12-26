@@ -162,15 +162,6 @@ public final class Editors {
         return a;
     }
 
-    private static Action action(final Runnable r) {
-        return new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        };
-    }
-
     /**
      * A read-only viewer for {@code syntax}, a file extension or a style constant, with a faint guide at each
      * indentation level so a block's extent shows; four columns a level, the width zig fmt, the Java standard and
@@ -212,18 +203,27 @@ public final class Editors {
         return STYLES.getOrDefault(syntax.toLowerCase(Locale.ROOT), SyntaxConstants.SYNTAX_STYLE_NONE);
     }
 
-    private static RSyntaxTextArea base(final String style) {
-        final RSyntaxTextArea a = new RSyntaxTextArea();
-        // the caret blinks on a Swing timer from construction; hidden until the first focus, which shows it again, an
-        // area that is never focused (a viewer, a replaced view) leaves no timer running and holding it
-        a.getCaret().setVisible(false);
-        a.setSyntaxEditingStyle(style);
-        a.setCodeFoldingEnabled(false);
-        a.setAntiAliasingEnabled(true);
-        EditorThemes.apply(a);
-        a.setFont(Theme.mono());
-        withIcons(a.getPopupMenu());
-        return a;
+    /** The editor theme's foreground for token type {@code type}, null for the default. */
+    public static Color colorOf(final int type) {
+        final SyntaxScheme scheme = EditorThemes.scheme();
+        if (type < 0 || type >= scheme.getStyleCount() || scheme.getStyle(type) == null) {
+            return null;
+        }
+        return scheme.getStyle(type).foreground;
+    }
+
+    /** Gives {@code area} the editor theme; its font, zoom included, stays as it is. */
+    public static void theme(final RSyntaxTextArea area) {
+        final Font font = area.getFont();
+        EditorThemes.apply(area);
+        area.setFont(font);
+        // the theme colours the gutter; the icon column inside it keeps its own background unless told
+        final Gutter gutter = RSyntaxUtilities.getGutter(area);
+        if (gutter != null) {
+            for (final Component c : gutter.getComponents()) {
+                c.setBackground(gutter.getBackground());
+            }
+        }
     }
 
     /**
@@ -253,26 +253,26 @@ public final class Editors {
         }
     }
 
-    /** The editor theme's foreground for token type {@code type}, null for the default. */
-    public static Color colorOf(final int type) {
-        final SyntaxScheme scheme = EditorThemes.scheme();
-        if (type < 0 || type >= scheme.getStyleCount() || scheme.getStyle(type) == null) {
-            return null;
-        }
-        return scheme.getStyle(type).foreground;
+    private static Action action(final Runnable r) {
+        return new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                r.run();
+            }
+        };
     }
 
-    /** Gives {@code area} the editor theme; its font, zoom included, stays as it is. */
-    public static void theme(final RSyntaxTextArea area) {
-        final Font font = area.getFont();
-        EditorThemes.apply(area);
-        area.setFont(font);
-        // the theme colours the gutter; the icon column inside it keeps its own background unless told
-        final Gutter gutter = RSyntaxUtilities.getGutter(area);
-        if (gutter != null) {
-            for (final Component c : gutter.getComponents()) {
-                c.setBackground(gutter.getBackground());
-            }
-        }
+    private static RSyntaxTextArea base(final String style) {
+        final RSyntaxTextArea a = new RSyntaxTextArea();
+        // the caret blinks on a Swing timer from construction; hidden until the first focus, which shows it again, an
+        // area that is never focused (a viewer, a replaced view) leaves no timer running and holding it
+        a.getCaret().setVisible(false);
+        a.setSyntaxEditingStyle(style);
+        a.setCodeFoldingEnabled(false);
+        a.setAntiAliasingEnabled(true);
+        EditorThemes.apply(a);
+        a.setFont(Theme.mono());
+        withIcons(a.getPopupMenu());
+        return a;
     }
 }

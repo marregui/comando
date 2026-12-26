@@ -22,7 +22,8 @@ class NamedThemeTest {
     @Test
     void fourteenThemesSixDarkTheirSixLightTwinsThenTwoConsoleOnes() {
         assertThat(NamedTheme.values()).hasSize(14);
-        assertThat(Arrays.stream(NamedTheme.values()).map(t -> t.ground).distinct()).as("one theme per ground").hasSize(14);
+        assertThat(Arrays.stream(NamedTheme.values()).map(t -> t.ground).distinct()).as("one theme per ground")
+                .hasSize(14);
         final List<NamedTheme> plain = Arrays.stream(NamedTheme.values()).filter(t -> t.style == Style.PLAIN).toList();
         final List<NamedTheme> dark = plain.stream().filter(t -> !t.ground.light).toList();
         final List<NamedTheme> light = plain.stream().filter(t -> t.ground.light).toList();
@@ -60,10 +61,12 @@ class NamedThemeTest {
     /// alone, when the ground has no theme or none was chosen.
     @Test
     void aGroundAndTintKeptFromBeforeThemesMapToTheClosestTheme() {
-        assertThat(NamedTheme.closest(Optional.of(Ground.MIDNIGHT), Tint.ELECTRIC_BLUE)).as("a pair").isEqualTo(NamedTheme.MIDNIGHT_BLUE);
+        assertThat(NamedTheme.closest(Optional.of(Ground.MIDNIGHT), Tint.ELECTRIC_BLUE)).as("a pair")
+                .isEqualTo(NamedTheme.MIDNIGHT_BLUE);
         assertThat(NamedTheme.closest(Optional.of(Ground.EVERGREEN), Tint.SILVER)).as("the ground chosen wins")
                 .isEqualTo(NamedTheme.EVERGREEN_FOREST);
-        assertThat(NamedTheme.closest(Optional.empty(), Tint.CHAMPAGNE)).as("a tint alone").isEqualTo(NamedTheme.ESPRESSO_CHAMPAGNE);
+        assertThat(NamedTheme.closest(Optional.empty(), Tint.CHAMPAGNE)).as("a tint alone")
+                .isEqualTo(NamedTheme.ESPRESSO_CHAMPAGNE);
         final Ground onyx = new Ground("ONYX", "Onyx", new Color(0x0A0A0B));
         assertThat(NamedTheme.closest(Optional.of(onyx), Tint.SILVER)).as("a ground no theme has, then the tint")
                 .isEqualTo(NamedTheme.SLATE_SILVER);

@@ -21,7 +21,7 @@ public final class FakePageView implements PageView {
     private final List<Boolean> scripts = new CopyOnWriteArrayList<>();
     private final AtomicInteger reloads = new AtomicInteger();
     private final AtomicInteger closes = new AtomicInteger();
-    private final AtomicReference<Consumer<URI>> link = new AtomicReference<>(uri -> {
+    private final AtomicReference<Consumer<URI>> link = new AtomicReference<>(_ -> {
     });
     private final BufferedImage image;
     private final Text text;

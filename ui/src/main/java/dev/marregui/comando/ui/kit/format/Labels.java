@@ -12,6 +12,11 @@ import dev.marregui.comando.core.model.HomeDir;
 /** Short human labels for status lines: elapsed time, start times, token counts. */
 public final class Labels {
 
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
+    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm", Locale.ROOT);
+    private static final DateTimeFormatter FULL =
+            DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm:ss z", Locale.ENGLISH);
+
     private Labels() {
     }
 
@@ -74,11 +79,6 @@ public final class Labels {
     public static String fullAt(final long millis, final ZoneId zone) {
         return FULL.format(Instant.ofEpochMilli(millis).atZone(zone));
     }
-
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
-    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm", Locale.ROOT);
-    private static final DateTimeFormatter FULL =
-            DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm:ss z", Locale.ENGLISH);
 
     /** A token count: "950", "12.3k", "1.25M". */
     public static String tokens(final long tokens) {

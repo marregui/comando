@@ -9,6 +9,8 @@ import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * One repeating Swing timer that many {@link ShownTimer}s tick on: it runs while at least one of them runs, and each
  * beat ticks every running one in the same event, in the order they started. What they repaint in that event reaches
@@ -42,7 +44,7 @@ public final class SharedClock {
 
     /** A clock that asks {@code seen} how each owner's window is seen; for tests, which have no window to ask. */
     SharedClock(final int delayMillis, final Function<Component, Seen> seen) {
-        this.timer = new Timer(delayMillis, e -> beat());
+        this.timer = new Timer(delayMillis, _ -> beat());
         this.seen = seen;
     }
 
@@ -52,6 +54,7 @@ public final class SharedClock {
     }
 
     /** Whether the clock's own timer runs: while any of its timers runs; for tests. */
+    @TestOnly
     boolean ticking() {
         return timer.isRunning();
     }

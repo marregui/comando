@@ -2,6 +2,8 @@ package dev.marregui.comando.ui.kit.theme;
 
 import java.awt.Color;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * Colours in OKLCH, Björn Ottosson's perceptual space: lightness 0 to 1, chroma from 0 (grey) up, hue in degrees.
  * Colours of one lightness and chroma read as one weight whatever their hue, which is what the content palettes need
@@ -48,6 +50,7 @@ final class Oklch {
     }
 
     /** The angle between hues {@code a} and {@code b}, 0 to 180. */
+    @TestOnly
     static double hueGap(final double a, final double b) {
         final double d = Math.abs(a - b) % 360;
         return d > 180 ? 360 - d : d;

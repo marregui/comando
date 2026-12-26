@@ -31,10 +31,12 @@ class ThemeFilesTest {
     @Test
     void theBuiltInFilesGiveTheThemesAsBefore() {
         assertThat(NamedTheme.builtIn()).extracting(t -> t.id).containsExactly("graphite_gold", "espresso_champagne",
-                "aubergine_gold", "midnight_blue", "evergreen_forest", "slate_silver", "paper_ochre", "cream_bronze", "lilac_gold",
-                "ice_navy", "mint_forest", "fog_slate", "console_amber", "console_cyan");
-        assertThat(NamedTheme.builtIn().subList(0, 12)).as("the twelve stay plain").allMatch(t -> t.style == Style.PLAIN);
-        assertThat(NamedTheme.builtIn().subList(12, 14)).containsExactly(NamedTheme.CONSOLE_AMBER, NamedTheme.CONSOLE_CYAN)
+                "aubergine_gold", "midnight_blue", "evergreen_forest", "slate_silver", "paper_ochre", "cream_bronze",
+                "lilac_gold", "ice_navy", "mint_forest", "fog_slate", "console_amber", "console_cyan");
+        assertThat(NamedTheme.builtIn().subList(0, 12)).as("the twelve stay plain")
+                .allMatch(t -> t.style == Style.PLAIN);
+        assertThat(NamedTheme.builtIn().subList(12, 14))
+                .containsExactly(NamedTheme.CONSOLE_AMBER, NamedTheme.CONSOLE_CYAN)
                 .allMatch(t -> t.style == Style.CONSOLE && !t.ground.light && t.twin.isEmpty());
         assertThat(NamedTheme.CONSOLE_AMBER.label).isEqualTo("Console amber");
         assertThat(NamedTheme.CONSOLE_CYAN.label).isEqualTo("Console cyan");
@@ -47,7 +49,8 @@ class ThemeFilesTest {
         assertThat(Ground.values()).as("a ground of its own").doesNotContain(NamedTheme.CONSOLE_AMBER.ground);
         assertThat(Ground.find("CONSOLE_AMBER")).contains(NamedTheme.CONSOLE_AMBER.ground);
         assertThat(Tint.named("CONSOLE_CYAN")).isSameAs(NamedTheme.CONSOLE_CYAN.tint);
-        assertThat(NamedTheme.builtIn()).filteredOn(t -> t.ground.light).hasSize(6).first().isEqualTo(NamedTheme.PAPER_OCHRE);
+        assertThat(NamedTheme.builtIn()).filteredOn(t -> t.ground.light).hasSize(6).first()
+                .isEqualTo(NamedTheme.PAPER_OCHRE);
         assertThat(NamedTheme.PAPER_OCHRE.twin).contains("graphite_gold");
         assertThat(NamedTheme.ICE_NAVY.twin).contains("midnight_blue");
         assertThat(Theme.hex(Ground.PAPER.color)).isEqualTo("#f7f3ea");
@@ -59,7 +62,8 @@ class ThemeFilesTest {
         assertThat(Theme.hex(Tint.TREASURE.highlight) + Theme.hex(Tint.TREASURE.body) + Theme.hex(Tint.TREASURE.shade))
                 .isEqualTo("#ffedaa#e7c55a#9e8230");
         assertThat(Theme.hex(Tint.ELECTRIC_BLUE.body)).isEqualTo("#63b5ff");
-        assertThat(NamedTheme.GRAPHITE_GOLD.commandId()).as("the commands keep their ids").isEqualTo("theme.graphite_gold");
+        assertThat(NamedTheme.GRAPHITE_GOLD.commandId()).as("the commands keep their ids")
+                .isEqualTo("theme.graphite_gold");
         for (final NamedTheme t : NamedTheme.builtIn()) {
             assertThat(ThemeRules.problems(t.ground, t.tint)).as(t.id).isEmpty();
             assertThat(t.file).isEmpty();
@@ -75,7 +79,8 @@ class ThemeFilesTest {
                 {"id": "pine", "label": "Pine", "ground": {"color": "#0C1511"},
                  "tint": {"highlight": "#CFF5DC", "body": "#62CC94", "shade": "#339966"}}
                 """);
-        write("c.json", theme("parchment", "Parchment", "#F4EFE4", "#3D2900", "#5E4210", "#8A6524").replace("\"dark\"", "\"light\""));
+        write("c.json", theme("parchment", "Parchment", "#F4EFE4", "#3D2900", "#5E4210", "#8A6524")
+                .replace("\"dark\"", "\"light\""));
         Files.writeString(folder.resolve("notes.txt"), "not a theme");
         final ThemeFiles.Read read = ThemeFiles.read(folder);
         assertThat(read.problems()).isEmpty();
@@ -86,7 +91,8 @@ class ThemeFilesTest {
         final NamedTheme pine = read.themes().getFirst();
         assertThat(pine.ground.label).as("the ground's label left out").isEqualTo("Pine");
         assertThat(pine.tint.label).isEqualTo("Pine");
-        assertThat(pine.ground).as("a ground of its own, though its colour is a built-in one's").isNotSameAs(Ground.EVERGREEN);
+        assertThat(pine.ground).as("a ground of its own, though its colour is a built-in one's")
+                .isNotSameAs(Ground.EVERGREEN);
         assertThat(pine.ground.name()).isEqualTo("PINE");
         assertThat(pine.file).contains(folder.resolve("a.json"));
         assertThat(pine.commandId()).isEqualTo("theme.pine");
@@ -128,21 +134,26 @@ class ThemeFilesTest {
         write("2-id.json", theme("Bad Id", "Bad", "#121212", "#FFEDAA", "#E7C55A", "#9E8230"));
         write("3-colour.json", theme("colour", "Colour", "#12121", "#FFEDAA", "#E7C55A", "#9E8230"));
         write("4-builtin.json", theme("graphite_gold", "Again", "#121212", "#FFEDAA", "#E7C55A", "#9E8230"));
-        write("5-light.json", theme("paper", "Paper", "#F7F3EA", "#5A4512", "#7A5C14", "#9E7A2A").replace("\"dark\"", "\"light\""));
+        write("5-light.json", theme("paper", "Paper", "#F7F3EA", "#5A4512", "#7A5C14", "#9E7A2A")
+                .replace("\"dark\"", "\"light\""));
         write("6-dim.json", theme("dim", "Dim", "#121212", "#5A5A5A", "#4A4A4A", "#3A3A3A"));
         write("7-good.json", theme("good", "Good", "#121212", "#FFEDAA", "#E7C55A", "#9E8230"));
         write("8-again.json", theme("good", "Good again", "#121212", "#FFEDAA", "#E7C55A", "#9E8230"));
-        Files.writeString(folder.resolve("9-field.json"), "{\"id\": \"nofield\", \"label\": \"No tint\", \"ground\": {\"color\": \"#121212\"}}");
+        Files.writeString(folder.resolve("9-field.json"),
+                "{\"id\": \"nofield\", \"label\": \"No tint\", \"ground\": {\"color\": \"#121212\"}}");
         final ThemeFiles.Read read = ThemeFiles.read(folder);
         assertThat(read.themes()).extracting(t -> t.id).containsExactly("good");
         assertThat(read.problems()).hasSize(8);
         assertThat(read.problems().get(0)).startsWith("1-json.json: not JSON");
-        assertThat(read.problems().get(1)).isEqualTo("2-id.json: \"id\" must be lower case letters, digits and underscores: Bad Id");
-        assertThat(read.problems().get(2)).isEqualTo("3-colour.json: \"ground.color\" must be a colour written #RRGGBB");
+        assertThat(read.problems().get(1))
+                .isEqualTo("2-id.json: \"id\" must be lower case letters, digits and underscores: Bad Id");
+        assertThat(read.problems().get(2))
+                .isEqualTo("3-colour.json: \"ground.color\" must be a colour written #RRGGBB");
         assertThat(read.problems().get(3)).isEqualTo("4-builtin.json: the id graphite_gold is another theme's");
         assertThat(read.problems().get(4)).as("a light theme's tint too pale for its ground")
                 .startsWith("5-light.json: the tint's body on the ground reads at 5.6:1, below 7.5:1");
-        assertThat(read.problems().get(5)).startsWith("6-dim.json: the tint's body on the ground reads at ").contains("below 7.5:1")
+        assertThat(read.problems().get(5)).startsWith("6-dim.json: the tint's body on the ground reads at ")
+                .contains("below 7.5:1")
                 .contains("more)");
         assertThat(read.problems().get(6)).isEqualTo("8-again.json: the id good is another theme's");
         assertThat(read.problems().get(7)).isEqualTo("9-field.json: \"tint\" must be an object");
@@ -187,11 +198,8 @@ class ThemeFilesTest {
         write("2-rose.json", theme("rose", "Rose", "#14101A", "#FFE3EC", "#F2A7C0", "#B5627F"));
         final ThemeFiles.Read read = ThemeFiles.read(folder);
         assertThat(read.themes()).extracting(t -> t.label).containsExactly("Rose");
-        assertThat(read.problems()).singleElement().asString().startsWith("1-dim.json: the tint's body on the ground reads at ");
-    }
-
-    private void write(final String name, final String json) throws IOException {
-        Files.writeString(folder.resolve(name), json);
+        assertThat(read.problems()).singleElement().asString()
+                .startsWith("1-dim.json: the tint's body on the ground reads at ");
     }
 
     /// A good dark theme `id` whose description is `description`, written into the JSON as it is.
@@ -202,13 +210,19 @@ class ThemeFilesTest {
 
     /// A good dark theme `id` whose `style` is `style`, written into the JSON as it is.
     private static String styled(final String id, final String style) {
-        return theme(id, id, "#14101A", "#FFE3EC", "#F2A7C0", "#B5627F").replace("\"mode\"", "\"style\": " + style + ", \"mode\"");
+        return theme(id, id, "#14101A", "#FFE3EC", "#F2A7C0", "#B5627F")
+                .replace("\"mode\"", "\"style\": " + style + ", \"mode\"");
     }
 
-    private static String theme(final String id, final String label, final String ground, final String highlight, final String body, final String shade) {
+    private static String theme(final String id, final String label, final String ground, final String highlight,
+                                final String body, final String shade) {
         return """
                 {"id": "%s", "label": "%s", "mode": "dark", "ground": {"label": "%s ground", "color": "%s"},
                  "tint": {"label": "%s tint", "highlight": "%s", "body": "%s", "shade": "%s"}}
                 """.formatted(id, label, label, ground, label, highlight, body, shade);
+    }
+
+    private void write(final String name, final String json) throws IOException {
+        Files.writeString(folder.resolve(name), json);
     }
 }

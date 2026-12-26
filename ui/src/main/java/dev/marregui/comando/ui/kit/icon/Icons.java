@@ -12,11 +12,8 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class Icons {
 
-    private static final ConcurrentHashMap<String, SvgIcon> CACHE = new ConcurrentHashMap<>();
-    /** Icons made of others, by name: a repository's folder with git's mark. */
-    private static final ConcurrentHashMap<String, Icon> COMPOSED = new ConcurrentHashMap<>();
-    /** Icons painted in code, by name, at any size asked: the tints' swatches. */
-    private static final ConcurrentHashMap<String, Icon> PAINTED = new ConcurrentHashMap<>();
+    /** Git's mark, in git's colours, drawn over a repository's folder. */
+    public static final String GIT_BADGE = "sidebar/git-badge";
     /**
      * The golds the SVGs are drawn in: a new file's dot, painted in the tint chosen at each paint
      * ({@link Theme#tint()}); the amber of the work and skills folders, images, logs, the warning and the interrupt,
@@ -26,6 +23,11 @@ public final class Icons {
     static final int SVG_AMBER = 0xEDA200;
     /** The purple of a due checkpoint, drawn as the dark theme's; painted in {@link Theme#THINKING}, by mode. */
     static final int SVG_PURPLE = 0xB99BF8;
+    private static final ConcurrentHashMap<String, SvgIcon> CACHE = new ConcurrentHashMap<>();
+    /** Icons made of others, by name: a repository's folder with git's mark. */
+    private static final ConcurrentHashMap<String, Icon> COMPOSED = new ConcurrentHashMap<>();
+    /** Icons painted in code, by name, at any size asked: the tints' swatches. */
+    private static final ConcurrentHashMap<String, Icon> PAINTED = new ConcurrentHashMap<>();
     /** The Locate button's arrow, 7 by 16. */
     private static final SvgIcon LOCATE_ARROW = new SvgIcon("icons/locate-arrow.svg", 7, 16, Icons::gilded);
 
@@ -34,20 +36,6 @@ public final class Icons {
 
     public static Icon get(final String name) {
         return get(name, 16);
-    }
-
-    /**
-     * {@code c}; the SVGs' gold as the tint chosen, their amber as the attention's gold, their purple as the theme's
-     * own (light or dark), each in {@code c}'s alpha.
-     */
-    static Color gilded(final Color c) {
-        final Color to = switch (c.getRGB() & 0xFFFFFF) {
-            case SVG_GOLD -> Theme.tint().body;
-            case SVG_AMBER -> Theme.ATTENTION;
-            case SVG_PURPLE -> Theme.THINKING;
-            default -> null;
-        };
-        return to == null ? c : Theme.withAlpha(to, c.getAlpha());
     }
 
     /** The SVG {@code name} at {@code size} pixels, or the icon painted in code under that name at its own size. */
@@ -75,13 +63,11 @@ public final class Icons {
             case "folder-plugin" -> get("sidebar/plugin");
             case "folder-work" -> get("sidebar/work");
             case "folder-jobs" -> get("sidebar/jobs");
-            case "folder-git" -> COMPOSED.computeIfAbsent("folder-git", k -> new OverlayIcon(get("sidebar/folder"), get(GIT_BADGE)));
+            case "folder-git" -> COMPOSED.computeIfAbsent("folder-git",
+                    _ -> new OverlayIcon(get("sidebar/folder"), get(GIT_BADGE)));
             default -> get(name);
         };
     }
-
-    /** Git's mark, in git's colours, drawn over a repository's folder. */
-    public static final String GIT_BADGE = "sidebar/git-badge";
 
     /**
      * {@code name}'s icon with a small left arrow before it: the Locate button's, which goes to that mark's tab in the
@@ -94,5 +80,19 @@ public final class Icons {
     /** Names {@code icon}, painted in code, so that a command can name it as it names an SVG. */
     public static void put(final String name, final Icon icon) {
         PAINTED.put(name, icon);
+    }
+
+    /**
+     * {@code c}; the SVGs' gold as the tint chosen, their amber as the attention's gold, their purple as the theme's
+     * own (light or dark), each in {@code c}'s alpha.
+     */
+    static Color gilded(final Color c) {
+        final Color to = switch (c.getRGB() & 0xFFFFFF) {
+            case SVG_GOLD -> Theme.tint().body;
+            case SVG_AMBER -> Theme.ATTENTION;
+            case SVG_PURPLE -> Theme.THINKING;
+            default -> null;
+        };
+        return to == null ? c : Theme.withAlpha(to, c.getAlpha());
     }
 }

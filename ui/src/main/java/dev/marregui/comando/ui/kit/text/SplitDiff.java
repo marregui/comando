@@ -29,6 +29,7 @@ import javax.swing.text.Highlighter;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -43,30 +44,14 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class SplitDiff {
 
-    /** Changed stretches compared word by word at most this long, per side, in characters. */
-    static final int MAX_WORD_DIFF_CHARS = 20_000;
     /** Texts with a longer line are not compared. */
     public static final int MAX_LINE_CHARS = 10_000;
+    /** Changed stretches compared word by word at most this long, per side, in characters. */
+    static final int MAX_WORD_DIFF_CHARS = 20_000;
+    /** What a comparison that ran out of time says of itself. */
+    static final String COMPARED_WHOLE = "too many differences to match line by line: compared as a whole";
     /** How many lines above a difference stay in view when it is scrolled to. */
     private static final int REVEAL_LINES = 3;
-
-    /**
-     * A difference: lines {@code [leftStart, leftEnd)} on the left became {@code [rightStart, rightEnd)} on the right.
-     */
-    public record Chunk(int leftStart, int leftEnd, int rightStart, int rightEnd) {
-
-        boolean inserted() {
-            return leftStart == leftEnd;
-        }
-
-        boolean deleted() {
-            return rightStart == rightEnd;
-        }
-    }
-
-    /** A line of the left text and the line of the right text that matches it, unchanged. */
-    public record Pair(int left, int right) {
-    }
 
     private static final Pattern WORDS = Pattern.compile("\\w+|\\s+|[^\\w\\s]");
     private static final int CONNECTOR_WIDTH = 28;
@@ -116,8 +101,74 @@ public final class SplitDiff {
         c.gridx = 1;
         c.weightx = 0;
         panel.add(connector, c);
-        leftScroll.getViewport().addChangeListener(e -> follow(leftScroll.getViewport(), rightScroll.getViewport(), true));
-        rightScroll.getViewport().addChangeListener(e -> follow(rightScroll.getViewport(), leftScroll.getViewport(), false));
+        leftScroll.getViewport()
+                .addChangeListener(_ -> follow(leftScroll.getViewport(), rightScroll.getViewport(), true));
+        rightScroll.getViewport()
+                .addChangeListener(_ -> follow(rightScroll.getViewport(), leftScroll.getViewport(), false));
+    }
+
+    /**
+     * The comparison of {@code before} and {@code after}, within about {@code budgetMillis}: past it, the texts are
+     * compared as a whole (one difference, no word marks) and the note says so. Texts with a line longer than
+     * {@link #MAX_LINE_CHARS} are not compared: the editors lay such a line out in time that grows with its square.
+     * Pure and thread-safe: run it off the EDT.
+     */
+    public static Model compute(final String before, final String after, final long budgetMillis) {
+        if (longestLine(before) > MAX_LINE_CHARS || longestLine(after) > MAX_LINE_CHARS) {
+            return new Model("", "", List.of(), List.of(), List.of(),
+                    "a line longer than " + MAX_LINE_CHARS + " characters (minified?): not compared", false);
+        }
+        final List<String> a = lines(before);
+        final List<String> b = lines(after);
+        final long deadlineNanos = System.nanoTime() + budgetMillis * 1_000_000L;
+        List<Chunk> chunks;
+        try {
+            chunks = chunks(a, b, deadlineNanos);
+        } catch (final OutOfTime _) {
+            return new Model(before, after, whole(a, b), List.of(), List.of(),
+                    COMPARED_WHOLE, true);
+        }
+        final int[] la = lineStarts(before);
+        final int[] lb = lineStarts(after);
+        final List<int[]> lw = new ArrayList<>();
+        final List<int[]> rw = new ArrayList<>();
+        try {
+            for (final Chunk c : chunks) {
+                if (c.inserted() || c.deleted()) {
+                    continue;
+                }
+                final int l0 = la[c.leftStart()];
+                final int l1 = c.leftEnd() < la.length ? la[c.leftEnd()] : before.length();
+                final int r0 = lb[c.rightStart()];
+                final int r1 = c.rightEnd() < lb.length ? lb[c.rightEnd()] : after.length();
+                if (l1 - l0 > MAX_WORD_DIFF_CHARS || r1 - r0 > MAX_WORD_DIFF_CHARS) {
+                    continue;
+                }
+                final List<int[]> cl = new ArrayList<>();
+                final List<int[]> cr = new ArrayList<>();
+                wordChanges(before.substring(l0, l1), after.substring(r0, r1), cl, cr, deadlineNanos);
+                cl.forEach(w -> lw.add(new int[]{l0 + w[0], l0 + w[1]}));
+                cr.forEach(w -> rw.add(new int[]{r0 + w[0], r0 + w[1]}));
+            }
+        } catch (final OutOfTime _) {
+            // the line colours stand; the word marks found so far are kept
+        }
+        return new Model(before, after, chunks, lw, rw, "", true);
+    }
+
+    /**
+     * The blocks both sides keep, in order: each line of {@code left} outside every difference whose match on the right
+     * is one of {@code right}. {@code left} and {@code right} are the lines blocks start on, in ascending order.
+     */
+    public static List<Pair> pairs(final List<Chunk> chunks, final Collection<Integer> left, final Set<Integer> right) {
+        final List<Pair> out = new ArrayList<>();
+        for (final int line : left) {
+            final int match = (int) map(chunks, line, true);
+            if (chunks.stream().noneMatch(c -> line >= c.leftStart() && line < c.leftEnd()) && right.contains(match)) {
+                out.add(new Pair(line, match));
+            }
+        }
+        return out;
     }
 
     public JComponent component() {
@@ -141,112 +192,12 @@ public final class SplitDiff {
     }
 
     /**
-     * What a comparison shows, worked out off the EDT by {@link #compute}: the two texts, their differences, the spans
-     * of the words that changed (offsets into each text), and a note when the texts are not compared line by line or
-     * not at all.
-     *
-     * @param compared false when the texts are not shown at all, {@code note} saying why (a line too long)
-     */
-    public record Model(String before, String after, List<Chunk> chunks, List<int[]> leftWords, List<int[]> rightWords,
-                        String note, boolean compared) {
-    }
-
-    /** Signals that a diff ran past its deadline. */
-    private static final class OutOfTime extends RuntimeException {
-        OutOfTime() {
-            super("diff out of time", null, false, false);
-        }
-    }
-
-    /**
-     * The comparison of {@code before} and {@code after}, within about {@code budgetMillis}: past it, the texts are
-     * compared as a whole (one difference, no word marks) and the note says so. Texts with a line longer than
-     * {@link #MAX_LINE_CHARS} are not compared: the editors lay such a line out in time that grows with its square.
-     * Pure and thread-safe: run it off the EDT.
-     */
-    public static Model compute(final String before, final String after, final long budgetMillis) {
-        if (longestLine(before) > MAX_LINE_CHARS || longestLine(after) > MAX_LINE_CHARS) {
-            return new Model("", "", List.of(), List.of(), List.of(),
-                    "a line longer than " + MAX_LINE_CHARS + " characters (minified?): not compared", false);
-        }
-        final List<String> a = lines(before);
-        final List<String> b = lines(after);
-        final long deadline = System.nanoTime() + budgetMillis * 1_000_000L;
-        List<Chunk> chunks;
-        try {
-            chunks = chunks(a, b, deadline);
-        } catch (final OutOfTime e) {
-            final List<Chunk> whole = a.equals(b) ? List.of() : List.of(new Chunk(0, a.size(), 0, b.size()));
-            return new Model(before, after, whole, List.of(), List.of(), "too many differences to match line by line: compared as a whole", true);
-        }
-        final int[] la = lineStarts(before);
-        final int[] lb = lineStarts(after);
-        final List<int[]> lw = new ArrayList<>();
-        final List<int[]> rw = new ArrayList<>();
-        try {
-            for (final Chunk c : chunks) {
-                if (c.inserted() || c.deleted()) {
-                    continue;
-                }
-                final int l0 = la[c.leftStart()];
-                final int l1 = c.leftEnd() < la.length ? la[c.leftEnd()] : before.length();
-                final int r0 = lb[c.rightStart()];
-                final int r1 = c.rightEnd() < lb.length ? lb[c.rightEnd()] : after.length();
-                if (l1 - l0 > MAX_WORD_DIFF_CHARS || r1 - r0 > MAX_WORD_DIFF_CHARS) {
-                    continue;
-                }
-                final List<int[]> cl = new ArrayList<>();
-                final List<int[]> cr = new ArrayList<>();
-                wordChanges(before.substring(l0, l1), after.substring(r0, r1), cl, cr, deadline);
-                cl.forEach(w -> lw.add(new int[]{l0 + w[0], l0 + w[1]}));
-                cr.forEach(w -> rw.add(new int[]{r0 + w[0], r0 + w[1]}));
-            }
-        } catch (final OutOfTime e) {
-            // the line colours stand; the word marks found so far are kept
-        }
-        return new Model(before, after, chunks, lw, rw, "", true);
-    }
-
-    /** The characters of the longest line of {@code text}. */
-    static int longestLine(final String text) {
-        int longest = 0;
-        int start = 0;
-        for (int i = 0; i <= text.length(); i++) {
-            if (i == text.length() || text.charAt(i) == '\n') {
-                longest = Math.max(longest, i - start);
-                start = i + 1;
-            }
-        }
-        return longest;
-    }
-
-    /** Where each line of {@code text} starts, as the editor counts lines; none for an empty text. */
-    static int[] lineStarts(final String text) {
-        if (text.isEmpty()) {
-            return new int[0];
-        }
-        int n = 1;
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) == '\n') {
-                n++;
-            }
-        }
-        final int[] out = new int[n];
-        int k = 1;
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) == '\n') {
-                out[k++] = i + 1;
-            }
-        }
-        return out;
-    }
-
-    /**
      * Shows {@code model} (worked out by {@link #compute}), coloured as {@code path}'s kind of file, with the sides'
      * titles, scrolled to the first difference; with {@code keepPlace}, scrolled where it was, for new versions of the
      * texts shown.
      */
-    public void show(final String path, final String leftName, final String rightName, final Model model, final boolean keepPlace) {
+    public void show(final String path, final String leftName, final String rightName, final Model model,
+                     final boolean keepPlace) {
         final Point place = rightScroll.getViewport().getViewPosition();
         final String style = Editors.styleFor(Path.of(path.isEmpty() ? "text" : path));
         left.setSyntaxEditingStyle(style);
@@ -290,7 +241,7 @@ public final class SplitDiff {
         rightStatus.setToolTipText(text.isEmpty() ? null : tip);
     }
 
-    /** What the right side's status says; for tests. */
+    /** What the right side's status says; empty for nothing. */
     public String rightStatus() {
         return rightStatus.getText();
     }
@@ -313,194 +264,6 @@ public final class SplitDiff {
         this.model = model;
         mark(model);
         connector.repaint();
-    }
-
-    /** {@link #compute} without a deadline, then {@link #show}; for tests and small texts. */
-    void show(final String path, final String leftName, final String before, final String rightName, final String after, final boolean keepPlace) {
-        show(path, leftName, rightName, compute(before, after, Long.MAX_VALUE / 2_000_000L), keepPlace);
-    }
-
-    /** The lines of {@code text} as the editor counts them; none for an empty text. */
-    static List<String> lines(final String text) {
-        return text.isEmpty() ? List.of() : Arrays.asList(text.split("\n", -1));
-    }
-
-    /** The differences between two lists of lines, in order. */
-    static List<Chunk> chunks(final List<String> a, final List<String> b) {
-        return chunks(a, b, Long.MAX_VALUE);
-    }
-
-    private static List<Chunk> chunks(final List<String> a, final List<String> b, final long deadline) {
-        return Myers.diff(a, b, until(deadline));
-    }
-
-    /**
-     * A check, run before each round of a diff, that stops it once {@code deadline} (a {@link System#nanoTime} value)
-     * has passed.
-     */
-    private static Runnable until(final long deadline) {
-        return () -> {
-            if (System.nanoTime() - deadline > 0) {
-                throw new OutOfTime();
-            }
-        };
-    }
-
-    /**
-     * The blocks both sides keep, in order: each line of {@code left} outside every difference whose match on the right
-     * is one of {@code right}. {@code left} and {@code right} are the lines blocks start on, in ascending order.
-     */
-    public static List<Pair> pairs(final List<Chunk> chunks, final Collection<Integer> left, final Set<Integer> right) {
-        final List<Pair> out = new ArrayList<>();
-        for (final int line : left) {
-            final int match = (int) map(chunks, line, true);
-            if (chunks.stream().noneMatch(c -> line >= c.leftStart() && line < c.leftEnd()) && right.contains(match)) {
-                out.add(new Pair(line, match));
-            }
-        }
-        return out;
-    }
-
-    /**
-     * The line on the other side that matches line {@code pos} (fractional, for a scroll position) on the left when
-     * {@code fromLeft}, else on the right: the same distance into an unchanged stretch, the same share of a changed
-     * one.
-     */
-    static double map(final List<Chunk> chunks, final double pos, final boolean fromLeft) {
-        double shift = 0;
-        for (final Chunk c : chunks) {
-            final int s = fromLeft ? c.leftStart() : c.rightStart();
-            final int e = fromLeft ? c.leftEnd() : c.rightEnd();
-            final int os = fromLeft ? c.rightStart() : c.leftStart();
-            final int oe = fromLeft ? c.rightEnd() : c.leftEnd();
-            if (pos < s) {
-                return pos + (os - s);
-            }
-            if (pos < e) {
-                return os + (pos - s) * (oe - os) / (double) (e - s);
-            }
-            shift = oe - e;
-        }
-        return pos + shift;
-    }
-
-    /** Colours the lines each difference touches, then the words inside a changed stretch that differ. */
-    private void mark(final Model model) {
-        left.removeAllLineHighlights();
-        right.removeAllLineHighlights();
-        left.getHighlighter().removeAllHighlights();
-        right.getHighlighter().removeAllHighlights();
-        final Highlighter.HighlightPainter removed = new DefaultHighlighter.DefaultHighlightPainter(Theme.content().removedWord);
-        final Highlighter.HighlightPainter added = new DefaultHighlighter.DefaultHighlightPainter(Theme.content().addedWord);
-        final Color lost = Theme.content().removed;
-        final Color gained = Theme.content().added;
-        try {
-            for (final Chunk c : chunks) {
-                for (int i = c.leftStart(); i < c.leftEnd(); i++) {
-                    left.addLineHighlight(i, lost);
-                }
-                for (int i = c.rightStart(); i < c.rightEnd(); i++) {
-                    right.addLineHighlight(i, gained);
-                }
-            }
-            for (final int[] w : model.leftWords()) {
-                left.getHighlighter().addHighlight(w[0], w[1], removed);
-            }
-            for (final int[] w : model.rightWords()) {
-                right.getHighlighter().addHighlight(w[0], w[1], added);
-            }
-        } catch (final BadLocationException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /**
-     * The character spans, in {@code a} and in {@code b}, of the words that differ between them, added to
-     * {@code aSpans} and {@code bSpans}; none, and false, when more than half of either side's words differ, since
-     * marking nearly all of a stretch tells nothing its line colour does not. Whitespace that differs is not marked.
-     */
-    static boolean wordChanges(final String a, final String b, final List<int[]> aSpans, final List<int[]> bSpans) {
-        return wordChanges(a, b, aSpans, bSpans, Long.MAX_VALUE);
-    }
-
-    private static boolean wordChanges(final String a, final String b, final List<int[]> aSpans, final List<int[]> bSpans, final long deadline) {
-        final List<int[]> aPos = new ArrayList<>();
-        final List<int[]> bPos = new ArrayList<>();
-        final List<String> aw = words(a, aPos);
-        final List<String> bw = words(b, bPos);
-        int aChanged = 0;
-        int bChanged = 0;
-        final List<int[]> as = new ArrayList<>();
-        final List<int[]> bs = new ArrayList<>();
-        for (final Chunk c : Myers.diff(aw, bw, until(deadline))) {
-            aChanged += collect(c.leftStart(), c.leftEnd(), aw, aPos, as);
-            bChanged += collect(c.rightStart(), c.rightEnd(), bw, bPos, bs);
-        }
-        if (aChanged * 2 > count(aw) || bChanged * 2 > count(bw)) {
-            return false;
-        }
-        aSpans.addAll(as);
-        bSpans.addAll(bs);
-        return true;
-    }
-
-    private static int collect(
-            final int from,
-            final int to,
-            final List<String> words,
-            final List<int[]> pos,
-            final List<int[]> out) {
-        int n = 0;
-        for (int i = from; i < to; i++) {
-            if (!words.get(i).isBlank()) {
-                out.add(pos.get(i));
-                n++;
-            }
-        }
-        return n;
-    }
-
-    private static int count(final List<String> words) {
-        int n = 0;
-        for (final String w : words) {
-            if (!w.isBlank()) {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    private static List<String> words(final String s, final List<int[]> pos) {
-        final List<String> out = new ArrayList<>();
-        final Matcher m = WORDS.matcher(s);
-        while (m.find()) {
-            out.add(m.group());
-            pos.add(new int[]{m.start(), m.end()});
-        }
-        return out;
-    }
-
-    /** Scrolls {@code to} to the line of {@code from}'s top that matches, and sideways as far. */
-    private void follow(final JViewport from, final JViewport to, final boolean fromLeft) {
-        connector.repaint();
-        if (!revealing) {
-            // the user scrolled: the next difference is found from where the view is
-            current = -1;
-        }
-        if (syncing) {
-            return;
-        }
-        syncing = true;
-        try {
-            final double lh = left.getLineHeight();
-            final Point p = from.getViewPosition();
-            final double line = map(chunks, p.y / lh, fromLeft);
-            final int maxY = Math.max(0, to.getView().getHeight() - to.getExtentSize().height);
-            final int maxX = Math.max(0, to.getView().getWidth() - to.getExtentSize().width);
-            to.setViewPosition(new Point(Math.min(p.x, maxX), (int) Math.max(0, Math.min(Math.round(line * lh), maxY))));
-        } finally {
-            syncing = false;
-        }
     }
 
     /**
@@ -553,9 +316,232 @@ public final class SplitDiff {
         return true;
     }
 
+    /** The characters of the longest line of {@code text}. */
+    static int longestLine(final String text) {
+        int longest = 0;
+        int start = 0;
+        for (int i = 0; i <= text.length(); i++) {
+            if (i == text.length() || text.charAt(i) == '\n') {
+                longest = Math.max(longest, i - start);
+                start = i + 1;
+            }
+        }
+        return longest;
+    }
+
+    /** Where each line of {@code text} starts, as the editor counts lines; none for an empty text. */
+    static int[] lineStarts(final String text) {
+        if (text.isEmpty()) {
+            return new int[0];
+        }
+        int n = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') {
+                n++;
+            }
+        }
+        final int[] out = new int[n];
+        int k = 1;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\n') {
+                out[k++] = i + 1;
+            }
+        }
+        return out;
+    }
+
+    /** {@link #compute} without a deadline, then {@link #show}; for tests and small texts. */
+    void show(final String path, final String leftName, final String before, final String rightName, final String after,
+              final boolean keepPlace) {
+        show(path, leftName, rightName, compute(before, after, Long.MAX_VALUE / 2_000_000L), keepPlace);
+    }
+
+    /** The lines of {@code text} as the editor counts them; none for an empty text. */
+    static List<String> lines(final String text) {
+        return text.isEmpty() ? List.of() : Arrays.asList(text.split("\n", -1));
+    }
+
+    /** The differences between two lists of lines, in order, however long that takes. */
+    @TestOnly
+    static List<Chunk> chunks(final List<String> a, final List<String> b) {
+        return chunks(a, b, Long.MAX_VALUE);
+    }
+
+    /**
+     * The differences between two lists of lines, in order.
+     *
+     * @throws OutOfTime once {@code deadlineNanos}, a {@link System#nanoTime} value, has passed
+     */
+    static List<Chunk> chunks(final List<String> a, final List<String> b, final long deadlineNanos) {
+        return Myers.diff(a, b, until(deadlineNanos));
+    }
+
+    /** Two lists of lines compared as a whole: one difference, or none when they are the same. */
+    static List<Chunk> whole(final List<String> a, final List<String> b) {
+        return a.equals(b) ? List.of() : List.of(new Chunk(0, a.size(), 0, b.size()));
+    }
+
+    /**
+     * The line on the other side that matches line {@code pos} (fractional, for a scroll position) on the left when
+     * {@code fromLeft}, else on the right: the same distance into an unchanged stretch, the same share of a changed
+     * one.
+     */
+    static double map(final List<Chunk> chunks, final double pos, final boolean fromLeft) {
+        double shift = 0;
+        for (final Chunk c : chunks) {
+            final int s = fromLeft ? c.leftStart() : c.rightStart();
+            final int e = fromLeft ? c.leftEnd() : c.rightEnd();
+            final int os = fromLeft ? c.rightStart() : c.leftStart();
+            final int oe = fromLeft ? c.rightEnd() : c.leftEnd();
+            if (pos < s) {
+                return pos + (os - s);
+            }
+            if (pos < e) {
+                return os + (pos - s) * (oe - os) / (double) (e - s);
+            }
+            shift = oe - e;
+        }
+        return pos + shift;
+    }
+
+    /**
+     * The character spans, in {@code a} and in {@code b}, of the words that differ between them, added to
+     * {@code aSpans} and {@code bSpans}; none, and false, when more than half of either side's words differ, since
+     * marking nearly all of a stretch tells nothing its line colour does not. Whitespace that differs is not marked.
+     */
+    static boolean wordChanges(final String a, final String b, final List<int[]> aSpans, final List<int[]> bSpans) {
+        return wordChanges(a, b, aSpans, bSpans, Long.MAX_VALUE);
+    }
+
     /** The difference last gone to, or -1 when the user has scrolled since. */
     int current() {
         return current;
+    }
+
+    /**
+     * A check, run before each round of a diff, that stops it once {@code deadlineNanos} (a {@link System#nanoTime}
+     * value) has passed.
+     */
+    private static Runnable until(final long deadlineNanos) {
+        return () -> {
+            if (System.nanoTime() - deadlineNanos > 0) {
+                throw new OutOfTime();
+            }
+        };
+    }
+
+    private static boolean wordChanges(final String a, final String b, final List<int[]> aSpans,
+                                       final List<int[]> bSpans, final long deadlineNanos) {
+        final List<int[]> aPos = new ArrayList<>();
+        final List<int[]> bPos = new ArrayList<>();
+        final List<String> aw = words(a, aPos);
+        final List<String> bw = words(b, bPos);
+        int aChanged = 0;
+        int bChanged = 0;
+        final List<int[]> as = new ArrayList<>();
+        final List<int[]> bs = new ArrayList<>();
+        for (final Chunk c : Myers.diff(aw, bw, until(deadlineNanos))) {
+            aChanged += collect(c.leftStart(), c.leftEnd(), aw, aPos, as);
+            bChanged += collect(c.rightStart(), c.rightEnd(), bw, bPos, bs);
+        }
+        if (aChanged * 2 > count(aw) || bChanged * 2 > count(bw)) {
+            return false;
+        }
+        aSpans.addAll(as);
+        bSpans.addAll(bs);
+        return true;
+    }
+
+    private static int collect(
+            final int from,
+            final int to,
+            final List<String> words,
+            final List<int[]> pos,
+            final List<int[]> out) {
+        int n = 0;
+        for (int i = from; i < to; i++) {
+            if (!words.get(i).isBlank()) {
+                out.add(pos.get(i));
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static int count(final List<String> words) {
+        int n = 0;
+        for (final String w : words) {
+            if (!w.isBlank()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static List<String> words(final String s, final List<int[]> pos) {
+        final List<String> out = new ArrayList<>();
+        final Matcher m = WORDS.matcher(s);
+        while (m.find()) {
+            out.add(m.group());
+            pos.add(new int[]{m.start(), m.end()});
+        }
+        return out;
+    }
+
+    /** Colours the lines each difference touches, then the words inside a changed stretch that differ. */
+    private void mark(final Model model) {
+        left.removeAllLineHighlights();
+        right.removeAllLineHighlights();
+        left.getHighlighter().removeAllHighlights();
+        right.getHighlighter().removeAllHighlights();
+        final Highlighter.HighlightPainter removed =
+                new DefaultHighlighter.DefaultHighlightPainter(Theme.content().removedWord);
+        final Highlighter.HighlightPainter added =
+                new DefaultHighlighter.DefaultHighlightPainter(Theme.content().addedWord);
+        final Color lost = Theme.content().removed;
+        final Color gained = Theme.content().added;
+        try {
+            for (final Chunk c : chunks) {
+                for (int i = c.leftStart(); i < c.leftEnd(); i++) {
+                    left.addLineHighlight(i, lost);
+                }
+                for (int i = c.rightStart(); i < c.rightEnd(); i++) {
+                    right.addLineHighlight(i, gained);
+                }
+            }
+            for (final int[] w : model.leftWords()) {
+                left.getHighlighter().addHighlight(w[0], w[1], removed);
+            }
+            for (final int[] w : model.rightWords()) {
+                right.getHighlighter().addHighlight(w[0], w[1], added);
+            }
+        } catch (final BadLocationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Scrolls {@code to} to the line of {@code from}'s top that matches, and sideways as far. */
+    private void follow(final JViewport from, final JViewport to, final boolean fromLeft) {
+        connector.repaint();
+        if (!revealing) {
+            // the user scrolled: the next difference is found from where the view is
+            current = -1;
+        }
+        if (syncing) {
+            return;
+        }
+        syncing = true;
+        try {
+            final double lh = left.getLineHeight();
+            final Point p = from.getViewPosition();
+            final double line = map(chunks, p.y / lh, fromLeft);
+            final int maxY = Math.max(0, to.getView().getHeight() - to.getExtentSize().height);
+            final int maxX = Math.max(0, to.getView().getWidth() - to.getExtentSize().width);
+            to.setViewPosition(
+                    new Point(Math.min(p.x, maxX), (int) Math.max(0, Math.min(Math.round(line * lh), maxY))));
+        } finally {
+            syncing = false;
+        }
     }
 
     private int topLine() {
@@ -578,7 +564,8 @@ public final class SplitDiff {
                 final int ly = Math.max(0, (c.leftStart() - REVEAL_LINES) * left.getLineHeight());
                 syncing = true;
                 try {
-                    lv.setViewPosition(new Point(0, Math.min(ly, Math.max(0, lv.getView().getHeight() - lv.getExtentSize().height))));
+                    lv.setViewPosition(new Point(0,
+                            Math.min(ly, Math.max(0, lv.getView().getHeight() - lv.getExtentSize().height))));
                 } finally {
                     syncing = false;
                 }
@@ -588,6 +575,42 @@ public final class SplitDiff {
         }
         current = i;
         connector.repaint();
+    }
+
+    /**
+     * A difference: lines {@code [leftStart, leftEnd)} on the left became {@code [rightStart, rightEnd)} on the right.
+     */
+    public record Chunk(int leftStart, int leftEnd, int rightStart, int rightEnd) {
+
+        boolean inserted() {
+            return leftStart == leftEnd;
+        }
+
+        boolean deleted() {
+            return rightStart == rightEnd;
+        }
+    }
+
+    /** A line of the left text and the line of the right text that matches it, unchanged. */
+    public record Pair(int left, int right) {
+    }
+
+    /**
+     * What a comparison shows, worked out off the EDT by {@link #compute}: the two texts, their differences, the spans
+     * of the words that changed (offsets into each text), and a note when the texts are not compared line by line or
+     * not at all.
+     *
+     * @param compared false when the texts are not shown at all, {@code note} saying why (a line too long)
+     */
+    public record Model(String before, String after, List<Chunk> chunks, List<int[]> leftWords, List<int[]> rightWords,
+                        String note, boolean compared) {
+    }
+
+    /** Signals that a diff ran past its deadline. */
+    static final class OutOfTime extends RuntimeException {
+        OutOfTime() {
+            super("diff out of time", null, false, false);
+        }
     }
 
     /** The band between the sides: each difference joined from its lines on the left to its lines on the right. */
@@ -621,7 +644,8 @@ public final class SplitDiff {
                     if (Math.max(l1, r1) < 0 || Math.min(l0, r0) > getHeight()) {
                         continue;
                     }
-                    final Color color = c.inserted() ? Theme.VCS_ADDED : c.deleted() ? Theme.DANGER : Theme.VCS_MODIFIED;
+                    final Color color = c.inserted() ? Theme.VCS_ADDED : c.deleted() ? Theme.DANGER
+                            : Theme.VCS_MODIFIED;
                     g2.setColor(Theme.withAlpha(color, 90));
                     g2.fillPolygon(new Polygon(new int[]{0, w, w, 0}, new int[]{l0, r0, r1, l1}, 4));
                     g2.setColor(color);

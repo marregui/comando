@@ -47,37 +47,19 @@ import dev.marregui.comando.ui.kit.async.Waiters;
  */
 public final class LocalImages {
 
-    private static final System.Logger LOG = System.getLogger(LocalImages.class.getName());
     /** Pixels per point of a drawn SVG: drawn twice as large and shown at half, sharp on a Retina screen. */
     static final int SCALE = 2;
     /** The largest file read as a picture. */
     static final long MAX_BYTES = 32L * 1024 * 1024;
     /** The largest side, in points, an SVG is drawn at. */
     static final int MAX_SIDE = 4096;
+    private static final System.Logger LOG = System.getLogger(LocalImages.class.getName());
     /** The size an SVG that states none is drawn at. */
     private static final int DEFAULT_SIDE = 300;
     private static final Set<String> RASTER = Set.of("png", "jpg", "jpeg", "gif");
     private static final String SVG = "svg";
 
-    /** What the preview can show for a picture. */
-    public sealed interface Picture {
-        /** The file to show, a PNG drawn from an SVG or the picture itself, with the size to show it at, in points. */
-        record Ready(Path file, int width, int height) implements Picture {
-        }
-
-        /** Being read; the caller hears when it is ready. */
-        record Pending() implements Picture {
-        }
-
-        /** Not shown, and why. */
-        record Unavailable(String why) implements Picture {
-        }
-    }
-
-    /** A picture as it is on disk now: a change to the file is a new key. */
-    private record Key(Path file, long modified, long size) {
-    }
-
+    /** Written by the thread that starts comando, and by tests; read by any thread that shows a picture or closes. */
     private static volatile LocalImages installed = new LocalImages(null);
 
     private final Path cache;
@@ -108,28 +90,12 @@ public final class LocalImages {
         installed.close();
     }
 
-    void close() {
-        ExecutorStop.now("local-images", reader);
-    }
-
     /**
      * The picture file an image link names, as {@link LocalLinks#file} reads it: a PNG, JPEG, GIF or SVG; empty for
      * any other kind of file.
      */
     public static Optional<Path> resolve(final Path folder, final String destination) {
         return LocalLinks.file(folder, destination).filter(f -> shown(f.getFileName().toString()));
-    }
-
-    /** Whether a file of this name is a kind of picture the preview shows. */
-    private static boolean shown(final String name) {
-        final String ext = extension(name);
-        return RASTER.contains(ext) || ext.equals(SVG);
-    }
-
-    private static String extension(final String name) {
-        final int dot = name.lastIndexOf('.');
-        final int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
-        return dot <= slash ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -153,11 +119,8 @@ public final class LocalImages {
         }
         if (waiting.join(key, whenReady)) {
             try {
-                reader.execute(() -> {
-                    read.put(key, load(key));
-                    waiting.finish(key);
-                });
-            } catch (final RejectedExecutionException e) {
+                reader.execute(() -> read(key));
+            } catch (final RejectedExecutionException _) {
                 waiting.abandon(key);
                 return new Picture.Unavailable("comando is closing");
             }
@@ -165,18 +128,59 @@ public final class LocalImages {
         return new Picture.Pending();
     }
 
-    private Picture load(final Key key) {
-        final Path file = key.file();
-        final String name = file.getFileName().toString();
-        if (key.size() > MAX_BYTES) {
-            return new Picture.Unavailable(name + " is over " + MAX_BYTES / (1024 * 1024) + " MB");
-        }
-        try {
-            return extension(name).equals(SVG) ? drawSvg(key) : rasterSize(file);
-        } catch (final IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.DEBUG, "picture not shown [file=" + file + ']', e);
-            return new Picture.Unavailable("cannot read " + name + ": " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
-        }
+    void close() {
+        ExecutorStop.now("local-images", reader);
+    }
+
+    /**
+     * What an SVG may load: embedded data, and files in its folder or below it. The library's relative policy alone
+     * resolves {@code //host/x.png} to {@code file://host/x.png}, which the JDK opens on that machine, and
+     * {@code ../x.png} to a file outside the folder.
+     */
+    static ResourcePolicy beside(final Path svg) {
+        final Path folder = svg.toAbsolutePath().normalize().getParent();
+        return new ResourcePolicy() {
+            @Override
+            public URI resolveResourceURI(final URI base, final String path) {
+                return confine(ResourcePolicy.ALLOW_RELATIVE.resolveResourceURI(base, path));
+            }
+
+            @Override
+            public URI resolveResourceURI(final URI base, final URI resource) {
+                return confine(ResourcePolicy.ALLOW_RELATIVE.resolveResourceURI(base, resource));
+            }
+
+            private URI confine(final URI uri) {
+                if (uri == null || "data".equals(uri.getScheme())) {
+                    return uri;
+                }
+                if (folder == null || !"file".equalsIgnoreCase(uri.getScheme()) || uri.getRawAuthority() != null) {
+                    return null;
+                }
+                try {
+                    return Path.of(uri).normalize().startsWith(folder) ? uri : null;
+                } catch (final IllegalArgumentException _) {
+                    return null;
+                }
+            }
+        };
+    }
+
+    /** Whether a file of this name is a kind of picture the preview shows. */
+    private static boolean shown(final String name) {
+        final String ext = extension(name);
+        return RASTER.contains(ext) || ext.equals(SVG);
+    }
+
+    private static String extension(final String name) {
+        final int dot = name.lastIndexOf('.');
+        final int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        return dot <= slash ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static Picture unreadable(final Key key, final Throwable e) {
+        return new Picture.Unavailable("cannot read " + key.file().getFileName() + ": "
+                + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
     }
 
     /** A PNG, JPEG or GIF is shown as it is: only its size is read, from its header. */
@@ -196,6 +200,47 @@ public final class LocalImages {
                 }
             }
         });
+    }
+
+    /** The drawing's file in the cache: one per SVG as it is on disk now, at this scale. */
+    private static String cacheName(final Key key) {
+        try {
+            final MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            sha.update((key.file().toAbsolutePath() + "|" + key.modified() + "|" + key.size() + "|"
+                    + SCALE).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sha.digest(), 0, 16) + ".png";
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is missing", e);
+        }
+    }
+
+    /**
+     * Reads {@code key}'s picture and tells whoever waits. An error, such as a picture too large for the memory, is the
+     * picture's answer too, so it is not read again and again, and still ends the reading thread.
+     */
+    private void read(final Key key) {
+        try {
+            read.put(key, load(key));
+        } catch (final Error e) {
+            read.put(key, unreadable(key, e));
+            throw e;
+        } finally {
+            waiting.finish(key);
+        }
+    }
+
+    private Picture load(final Key key) {
+        final Path file = key.file();
+        final String name = file.getFileName().toString();
+        if (key.size() > MAX_BYTES) {
+            return new Picture.Unavailable(name + " is over " + MAX_BYTES / (1024 * 1024) + " MB");
+        }
+        try {
+            return extension(name).equals(SVG) ? drawSvg(key) : rasterSize(file);
+        } catch (final IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "picture not shown [file=" + file + ']', e);
+            return unreadable(key, e);
+        }
     }
 
     /**
@@ -238,48 +283,22 @@ public final class LocalImages {
         return new Picture.Ready(png, width, height);
     }
 
-    /**
-     * What an SVG may load: embedded data, and files in its folder or below it. The library's relative policy alone
-     * resolves {@code //host/x.png} to {@code file://host/x.png}, which the JDK opens on that machine, and
-     * {@code ../x.png} to a file outside the folder.
-     */
-    static ResourcePolicy beside(final Path svg) {
-        final Path folder = svg.toAbsolutePath().normalize().getParent();
-        return new ResourcePolicy() {
-            @Override
-            public URI resolveResourceURI(final URI base, final String path) {
-                return confine(ResourcePolicy.ALLOW_RELATIVE.resolveResourceURI(base, path));
-            }
+    /** What the preview can show for a picture. */
+    public sealed interface Picture {
+        /** The file to show, a PNG drawn from an SVG or the picture itself, with the size to show it at, in points. */
+        record Ready(Path file, int width, int height) implements Picture {
+        }
 
-            @Override
-            public URI resolveResourceURI(final URI base, final URI resource) {
-                return confine(ResourcePolicy.ALLOW_RELATIVE.resolveResourceURI(base, resource));
-            }
+        /** Being read; the caller hears when it is ready. */
+        record Pending() implements Picture {
+        }
 
-            private URI confine(final URI uri) {
-                if (uri == null || "data".equals(uri.getScheme())) {
-                    return uri;
-                }
-                if (folder == null || !"file".equalsIgnoreCase(uri.getScheme()) || uri.getRawAuthority() != null) {
-                    return null;
-                }
-                try {
-                    return Path.of(uri).normalize().startsWith(folder) ? uri : null;
-                } catch (final IllegalArgumentException e) {
-                    return null;
-                }
-            }
-        };
+        /** Not shown, and why. */
+        record Unavailable(String why) implements Picture {
+        }
     }
 
-    /** The drawing's file in the cache: one per SVG as it is on disk now, at this scale. */
-    private static String cacheName(final Key key) {
-        try {
-            final MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            sha.update((key.file().toAbsolutePath() + "|" + key.modified() + "|" + key.size() + "|" + SCALE).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(sha.digest(), 0, 16) + ".png";
-        } catch (final NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is missing", e);
-        }
+    /** A picture as it is on disk now: a change to the file is a new key. */
+    private record Key(Path file, long modified, long size) {
     }
 }
