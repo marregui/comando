@@ -26,19 +26,48 @@ import dev.marregui.comando.core.schema.Schema;
 final class SqlCompletion {
 
     static final List<String> KEYWORDS = List.of(
-            "SELECT", "FROM", "WHERE", "GROUP BY", "ORDER BY", "LIMIT", "JOIN", "LEFT JOIN", "ASOF JOIN", "LT JOIN", "SPLICE JOIN",
-            "ON", "AS", "AND", "OR", "NOT", "IN", "BETWEEN", "LIKE", "ILIKE", "IS NULL", "IS NOT NULL", "DISTINCT", "COUNT", "SUM",
-            "AVG", "MIN", "MAX", "FIRST", "LAST", "SAMPLE BY", "FILL", "ALIGN TO CALENDAR", "LATEST ON", "PARTITION BY", "WITH",
-            "UNION", "UNION ALL", "EXCEPT", "INTERSECT", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "INSERT INTO", "VALUES",
-            "UPDATE", "SET", "DELETE", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE", "TIMESTAMP", "SHOW TABLES",
-            "SHOW COLUMNS FROM", "EXPLAIN", "now()", "dateadd", "datediff", "to_timestamp", "long_sequence", "tables()");
+            "SELECT", "FROM", "WHERE", "GROUP BY", "ORDER BY", "LIMIT", "JOIN", "LEFT JOIN", "ASOF JOIN", "LT JOIN",
+            "SPLICE JOIN",
+            "ON", "AS", "AND", "OR", "NOT", "IN", "BETWEEN", "LIKE", "ILIKE", "IS NULL", "IS NOT NULL", "DISTINCT",
+            "COUNT", "SUM",
+            "AVG", "MIN", "MAX", "FIRST", "LAST", "SAMPLE BY", "FILL", "ALIGN TO CALENDAR", "LATEST ON",
+            "PARTITION BY", "WITH",
+            "UNION", "UNION ALL", "EXCEPT", "INTERSECT", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST",
+            "INSERT INTO", "VALUES",
+            "UPDATE", "SET", "DELETE", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE", "TIMESTAMP",
+            "SHOW TABLES",
+            "SHOW COLUMNS FROM", "EXPLAIN", "now()", "dateadd", "datediff", "to_timestamp", "long_sequence",
+            "tables()");
 
     /** First words of a statement; a block that is only the start of one of these may still become SQL. */
-    private static final List<String> LEADING = List.of("SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP",
+    private static final List<String> LEADING = List.of("SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE",
+            "ALTER", "DROP",
             "TRUNCATE", "EXPLAIN", "SHOW");
+    /**
+     * A block being typed as SQL: its first word is a statement keyword, or the first three or more letters of one,
+     * written all lower case or all upper case, and no English function word appears outside quotes and comments.
+     * "UPDATE tr", "update tr" and "WITH x" qualify; "Show", "Explain" and "Update", capitalised as prose starts, do
+     * not, nor does "show me the log".
+     */
+    private static final Pattern SQL_MARK = Pattern.compile("[*=<>(),;.']|\\d");
+    private static final Set<String> CLAUSES = Set.of("FROM", "WHERE", "SET", "INTO", "TABLE", "VALUES", "JOIN",
+            "GROUP", "ORDER", "LIMIT", "SAMPLE", "LATEST", "PARTITION", "SELECT", "DISTINCT", "HAVING", "UNION");
+
+    /** The words one of which must follow a statement keyword; {@code UPDATE} is checked on its own. */
+    private static final Map<String, Set<String>> NEXT = Map.of(
+            "CREATE",
+            Set.of("TABLE", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "OR", "UNIQUE", "TEMP",
+                    "TEMPORARY", "SCHEMA", "DATABASE"),
+            "ALTER", Set.of("TABLE", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "SCHEMA", "DATABASE"),
+            "DROP",
+            Set.of("TABLE", "ALL", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "SCHEMA", "DATABASE"),
+            "TRUNCATE", Set.of("TABLE"),
+            "INSERT", Set.of("INTO", "ATOMIC", "BATCH"),
+            "DELETE", Set.of("FROM"));
 
     private final Completions words = new Completions();
     private final CompletionPopup popup = new CompletionPopup(words);
+
     private Schema shown;
 
     SqlCompletion() {
@@ -55,37 +84,19 @@ final class SqlCompletion {
         popup.install(area, inSql);
     }
 
-    /**
-     * A block being typed as SQL: its first word is a statement keyword, or the first three or more letters of one,
-     * written all lower case or all upper case, and no English function word appears outside quotes and comments.
-     * "UPDATE tr", "update tr" and "WITH x" qualify; "Show", "Explain" and "Update", capitalised as prose starts, do
-     * not, nor does "show me the log".
-     */
-    private static final Pattern SQL_MARK = Pattern.compile("[*=<>(),;.']|\\d");
-    private static final Set<String> CLAUSES = Set.of("FROM", "WHERE", "SET", "INTO", "TABLE", "VALUES", "JOIN",
-            "GROUP", "ORDER", "LIMIT", "SAMPLE", "LATEST", "PARTITION", "SELECT", "DISTINCT", "HAVING", "UNION");
-
-    /** The words one of which must follow a statement keyword; {@code UPDATE} is checked on its own. */
-    private static final Map<String, Set<String>> NEXT = Map.of(
-            "CREATE", Set.of("TABLE", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "OR", "UNIQUE", "TEMP",
-                    "TEMPORARY", "SCHEMA", "DATABASE"),
-            "ALTER", Set.of("TABLE", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "SCHEMA", "DATABASE"),
-            "DROP", Set.of("TABLE", "ALL", "MATERIALIZED", "VIEW", "INDEX", "USER", "GROUP", "SERVICE", "SCHEMA", "DATABASE"),
-            "TRUNCATE", Set.of("TABLE"),
-            "INSERT", Set.of("INTO", "ATOMIC", "BATCH"),
-            "DELETE", Set.of("FROM"));
-
     static boolean startsAStatement(final String block) {
         final String text = block.strip();
         int n = 0;
         while (n < text.length() && Character.isLetter(text.charAt(n))) {
             n++;
         }
-        if (n < 3 || n < text.length() && !Character.isWhitespace(text.charAt(n)) && text.charAt(n) != ';' && text.charAt(n) != '(') {
+        if (n < 3 || n < text.length() && !Character.isWhitespace(text.charAt(n)) && text.charAt(n) != ';'
+                && text.charAt(n) != '(') {
             return false;
         }
         final String word = text.substring(0, n);
-        final boolean oneCase = word.equals(word.toLowerCase(Locale.ROOT)) || word.equals(word.toUpperCase(Locale.ROOT));
+        final boolean oneCase = word.equals(word.toLowerCase(Locale.ROOT))
+                || word.equals(word.toUpperCase(Locale.ROOT));
         if (!oneCase) {
             return false;
         }
@@ -103,29 +114,6 @@ final class SqlCompletion {
         }
         return words.length <= 2 || SQL_MARK.matcher(text).find()
                 || Arrays.stream(words).skip(1).anyMatch(w -> CLAUSES.contains(w.toUpperCase(Locale.ROOT)));
-    }
-
-    /**
-     * Whether the words after a complete statement keyword are the ones its grammar requires ("drop table", "delete
-     * from", "update trades set"), which lower-case prose ("drop old rows", "update dependencies, rerun tests") is not;
-     * the word being typed, the last one, needs only to start one of them. Null when the keyword has no such word or
-     * the block is too short to tell.
-     */
-    private static Boolean follows(final String keyword, final String[] words) {
-        if (keyword.equals("UPDATE")) {
-            if (words.length < 3) {
-                return null;
-            }
-            // UPDATE table [alias] SET
-            return isWord(words, 2, Set.of("SET")) || words.length > 3 && isWord(words, 3, Set.of("SET"));
-        }
-        final Set<String> next = NEXT.get(keyword);
-        return next == null || words.length < 2 ? null : isWord(words, 1, next);
-    }
-
-    private static boolean isWord(final String[] words, final int i, final Set<String> allowed) {
-        final String w = words[i].toUpperCase(Locale.ROOT);
-        return i == words.length - 1 ? allowed.stream().anyMatch(a -> a.startsWith(w)) : allowed.contains(w);
     }
 
     /**
@@ -161,7 +149,7 @@ final class SqlCompletion {
         final Map<String, String> out = new LinkedHashMap<>();
         for (final Schema.Table t : schema.tables()) {
             for (final Schema.Column c : t.columns()) {
-                out.merge(c.name(), c.type() + " in " + t.name(), (a, b) -> a.length() > 80 ? a : a + ", " + t.name());
+                out.merge(c.name(), c.type() + " in " + t.name(), (a, _) -> a.length() > 80 ? a : a + ", " + t.name());
             }
         }
         return out;
@@ -177,5 +165,28 @@ final class SqlCompletion {
     @TestOnly
     CompletionPopup popup() {
         return popup;
+    }
+
+    /**
+     * Whether the words after a complete statement keyword are the ones its grammar requires ("drop table", "delete
+     * from", "update trades set"), which lower-case prose ("drop old rows", "update dependencies, rerun tests") is not;
+     * the word being typed, the last one, needs only to start one of them. Null when the keyword has no such word or
+     * the block is too short to tell.
+     */
+    private static Boolean follows(final String keyword, final String[] words) {
+        if (keyword.equals("UPDATE")) {
+            if (words.length < 3) {
+                return null;
+            }
+            // UPDATE table [alias] SET
+            return isWord(words, 2, Set.of("SET")) || words.length > 3 && isWord(words, 3, Set.of("SET"));
+        }
+        final Set<String> next = NEXT.get(keyword);
+        return next == null || words.length < 2 ? null : isWord(words, 1, next);
+    }
+
+    private static boolean isWord(final String[] words, final int i, final Set<String> allowed) {
+        final String w = words[i].toUpperCase(Locale.ROOT);
+        return i == words.length - 1 ? allowed.stream().anyMatch(a -> a.startsWith(w)) : allowed.contains(w);
     }
 }

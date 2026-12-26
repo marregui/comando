@@ -15,7 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a click on a block's gutter mark runs the selection inside that block, otherwise the whole block
 /// - a session's append or insert keeps the caret and selection, forward or backward, and leaves the user's line alone
 /// - an insert lands as a block after the block that ran, or appends when nothing ran
-/// - a session's write, a replace, a clear and a reload are each one undo step; a reload keeps only the text it replaced
+/// - a session's write, a replace, a clear and a reload are each one undo step; a reload keeps only the text it
+///   replaced
 /// - completion opens in SQL being typed with a database open, not in prose
 /// - a source file is coloured as its language and marks no run targets
 /// - zoom stays between 8 and 40 points
@@ -166,12 +167,6 @@ class CommandEditorTest {
             assertThat(e.text()).startsWith("explain \n\nSELECT 1;");
             e.unmount();
         });
-    }
-
-    private static void type(final CommandEditor e, final String s) {
-        for (final char c : s.toCharArray()) {
-            e.area().replaceSelection(String.valueOf(c));
-        }
     }
 
     /// One undo removes only the session's append; the user's typing before it is a separate step.
@@ -331,11 +326,13 @@ class CommandEditorTest {
     @Test
     void completionOpensInSqlBeingTypedNotInProse() {
         onEdt(() -> {
-            for (final String sql : new String[] {"UPDATE tr", "update tr", "WITH x", "select * From trades t where t.", "SELECT"}) {
+            for (final String sql : new String[] {"UPDATE tr", "update tr", "WITH x", "select * From trades t where t.",
+                    "SELECT"}) {
                 assertThat(inSql(sql, true)).as(sql).isTrue();
                 assertThat(inSql(sql, false)).as(sql + ", no database open").isFalse();
             }
-            for (final String prose : new String[] {"Show", "Explain", "Update", "Explain why the", "show me the log"}) {
+            for (final String prose :
+                    new String[] {"Show", "Explain", "Update", "Explain why the", "show me the log"}) {
                 assertThat(inSql(prose, true)).as(prose).isFalse();
             }
         });
@@ -358,16 +355,6 @@ class CommandEditorTest {
         });
     }
 
-    private static boolean inSql(final String text, final boolean live) {
-        final CommandEditor c = new CommandEditor();
-        c.sqlLive(live);
-        c.load(text);
-        c.area().setCaretPosition(text.length());
-        final boolean in = c.caretInSql();
-        c.unmount();
-        return in;
-    }
-
     /// A reload keeps the caret, clamped to the new length, reports no change, and one undo restores the previous text
     /// and is reported as the user's edit.
     @Test
@@ -386,7 +373,8 @@ class CommandEditorTest {
             assertThat(e.area().getCaretPosition()).as("within the new text").isEqualTo(1);
             e.area().undoLastAction();
             assertThat(e.text()).as("one step back").isEqualTo("SELECT 2;\n");
-            assertThat(changes).as("an undo is the user's edit, and is saved").isNotEmpty().last().isEqualTo("SELECT 2;\n");
+            assertThat(changes).as("an undo is the user's edit, and is saved").isNotEmpty().last()
+                    .isEqualTo("SELECT 2;\n");
             e.unmount();
         });
     }
@@ -429,6 +417,22 @@ class CommandEditorTest {
             assertThat(e.marked()).isEqualTo(2);
             e.unmount();
         });
+    }
+
+    private static void type(final CommandEditor e, final String s) {
+        for (final char c : s.toCharArray()) {
+            e.area().replaceSelection(String.valueOf(c));
+        }
+    }
+
+    private static boolean inSql(final String text, final boolean live) {
+        final CommandEditor c = new CommandEditor();
+        c.sqlLive(live);
+        c.load(text);
+        c.area().setCaretPosition(text.length());
+        final boolean in = c.caretInSql();
+        c.unmount();
+        return in;
     }
 
     private static void onEdt(final Runnable r) {

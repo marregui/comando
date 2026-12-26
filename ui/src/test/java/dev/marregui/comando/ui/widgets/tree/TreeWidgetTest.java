@@ -22,6 +22,34 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a refreshed tree keeps the nodes the user opened and the one selected
 class TreeWidgetTest {
 
+    /// A render that adds a leaf and a sibling folder keeps the expanded table expanded and the selected column
+    /// selected.
+    @Test
+    void aRefreshedTreeKeepsWhatTheUserOpenedAndSelected() throws Exception {
+        final TreeWidget widget = new TreeWidget(new WidgetContext(_ -> { }, new ActionRegistry()));
+        final JTree tree = tree(widget.component());
+        final AtomicBoolean open = new AtomicBoolean();
+        final AtomicReference<String> selected = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            widget.render(new ViewSpec.Tree(dir("db", dir("public", dir("orders", leaf("id"), leaf("total"))))));
+            tree.expandPath(path(tree, "db", "public", "orders"));
+            tree.setSelectionPath(path(tree, "db", "public", "orders", "total"));
+
+            widget.render(
+                    new ViewSpec.Tree(
+                            dir("db",
+                                    dir("public", dir("orders", leaf("id"), leaf("total"), leaf("placed")),
+                                            dir("users", leaf("id"))))));
+            open.set(tree.isExpanded(path(tree, "db", "public", "orders")));
+            final TreePath s = tree.getSelectionPath();
+            selected.set(s == null ? null
+                    : ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) s.getLastPathComponent()).getUserObject())
+                            .label());
+        });
+        assertThat(open.get()).as("the table the user opened stays open").isTrue();
+        assertThat(selected.get()).as("the selected column stays selected").isEqualTo("total");
+    }
+
     private static ViewSpec.TreeNode leaf(final String label) {
         return new ViewSpec.TreeNode(label, "", List.of());
     }
@@ -60,27 +88,5 @@ class TreeWidgetTest {
             p = p.pathByAddingChild(node);
         }
         return p;
-    }
-
-    /// A render that adds a leaf and a sibling folder keeps the expanded table expanded and the selected column
-    /// selected.
-    @Test
-    void aRefreshedTreeKeepsWhatTheUserOpenedAndSelected() throws Exception {
-        final TreeWidget widget = new TreeWidget(new WidgetContext(intent -> { }, new ActionRegistry()));
-        final JTree tree = tree(widget.component());
-        final AtomicBoolean open = new AtomicBoolean();
-        final AtomicReference<String> selected = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            widget.render(new ViewSpec.Tree(dir("db", dir("public", dir("orders", leaf("id"), leaf("total"))))));
-            tree.expandPath(path(tree, "db", "public", "orders"));
-            tree.setSelectionPath(path(tree, "db", "public", "orders", "total"));
-
-            widget.render(new ViewSpec.Tree(dir("db", dir("public", dir("orders", leaf("id"), leaf("total"), leaf("placed")), dir("users", leaf("id"))))));
-            open.set(tree.isExpanded(path(tree, "db", "public", "orders")));
-            final TreePath s = tree.getSelectionPath();
-            selected.set(s == null ? null : ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) s.getLastPathComponent()).getUserObject()).label());
-        });
-        assertThat(open.get()).as("the table the user opened stays open").isTrue();
-        assertThat(selected.get()).as("the selected column stays selected").isEqualTo("total");
     }
 }

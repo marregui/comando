@@ -11,7 +11,6 @@ import javax.imageio.ImageIO;
 import javax.swing.UIManager;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -50,10 +49,7 @@ class TintSheetTest {
     private static final int WIDTH = 520;
     private static final int HEIGHT = 420;
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
+    private Color labelWas;
 
     @AfterEach
     void defaultTint() {
@@ -71,8 +67,6 @@ class TintSheetTest {
     void labelTextBack() {
         UIManager.put("Label.foreground", labelWas);
     }
-
-    private Color labelWas;
 
     /// For every tint, an answer with headings, a list, a quote and a table contains pixels of that tint's highlight
     /// and none of any other tint's; the sheet is written for review.
@@ -112,7 +106,7 @@ class TintSheetTest {
     }
 
     private static BufferedImage answer() {
-        final TranscriptCanvas canvas = new TranscriptCanvas(url -> { });
+        final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
         canvas.append(0, new Block.UserPrompt("why does the store drop retries?", "p", ""));
         canvas.append(1, new Block.AssistantText("m", 0, ANSWER, false, ""));
         canvas.append(2, new Block.TurnEnd(0.1, 1_000, 2, false, ""));

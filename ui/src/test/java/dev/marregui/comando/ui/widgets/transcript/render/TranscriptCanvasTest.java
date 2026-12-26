@@ -17,7 +17,6 @@ import java.util.Set;
 import javax.swing.ToolTipManager;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -47,11 +46,6 @@ class TranscriptCanvasTest {
     private final List<String> opened = new ArrayList<>();
     private final List<String> copied = new ArrayList<>();
     private final TranscriptCanvas canvas = new TranscriptCanvas(opened::add, copied::add);
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     @AfterEach
     void defaultTint() {
@@ -90,68 +84,6 @@ class TranscriptCanvasTest {
         assertThat(copied).containsExactly(details.text());
     }
 
-    private void load(final List<SyntheticSession.Step> steps) {
-        int n = 0;
-        for (final SyntheticSession.Step s : steps) {
-            if (s.index() < 0) {
-                canvas.append(n++, s.block());
-            } else {
-                canvas.update(s.index(), s.block());
-            }
-        }
-    }
-
-    /** As {@link #load}, with every turn's row opened before the first layout, as a click on each would. */
-    private void loadOpen(final List<SyntheticSession.Step> steps) {
-        load(steps);
-        for (final Item item : canvas.topLevel()) {
-            if (item instanceof Items.StepsItem row) {
-                row.toggle();
-            }
-        }
-    }
-
-    private BufferedImage paint(final int width, final int height) {
-        canvas.setSize(width, height);
-        canvas.ensureLayout(width);
-        canvas.setSize(width, canvas.contentHeight());
-        final BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        // the canvas paints no ground of its own: the viewport under it does, and glyphs blend over it
-        g.setColor(Theme.ground());
-        g.fillRect(0, 0, width, height);
-        g.translate(0, -(canvas.contentHeight() - height));
-        g.setClip(0, canvas.contentHeight() - height, width, height);
-        canvas.paint(g);
-        g.dispose();
-        return img;
-    }
-
-    /** How many pixels of {@code img} are {@code color} itself: the cores of glyphs drawn in it. */
-    private static int pixels(final BufferedImage img, final Color color) {
-        int n = 0;
-        for (int y = 0; y < img.getHeight(); y++) {
-            for (int x = 0; x < img.getWidth(); x++) {
-                if ((img.getRGB(x, y) | 0xFF000000) == color.getRGB() && (img.getRGB(x, y) >>> 24) == 0xFF) {
-                    n++;
-                }
-            }
-        }
-        return n;
-    }
-
-    private static Block.Thinking thought(final int index, final String parent) {
-        return new Block.Thinking("m", index, "", 812, false, parent);
-    }
-
-    private static Block.AssistantText text(final String text) {
-        return new Block.AssistantText("m", 0, text, false, "");
-    }
-
-    private static Block.ToolCall call(final String id, final String parent) {
-        return new Block.ToolCall(id, "Bash", "{\"command\":\"ls\"}", "ok", Block.ToolStatus.DONE, parent);
-    }
-
     /// A thinking block shows while it is the latest item of its list and is hidden once another item follows, at the
     /// top level and inside a card, while every block stays counted.
     @Test
@@ -183,10 +115,12 @@ class TranscriptCanvasTest {
     void thinkingShowsUntilTheNextItemInItsListTakesItsPlace() {
         canvas.append(0, new Block.UserPrompt("go", "p", ""));
         canvas.append(1, thought(0, ""));
-        assertThat(canvas.topLevel().getLast()).as("while it is the latest, it shows").isInstanceOf(Items.ThinkingItem.class);
+        assertThat(canvas.topLevel().getLast()).as("while it is the latest, it shows")
+                .isInstanceOf(Items.ThinkingItem.class);
         canvas.append(2, thought(1, ""));
         canvas.append(3, call("t1", ""));
-        assertThat(canvas.topLevel()).extracting(i -> i.getClass().getSimpleName()).containsExactly("PromptItem", "ToolItem");
+        assertThat(canvas.topLevel()).extracting(i -> i.getClass().getSimpleName())
+                .containsExactly("PromptItem", "ToolItem");
         assertThat(canvas.itemCount()).as("the blocks are all still there").isEqualTo(4);
 
         canvas.append(4, new Block.ToolCall("a", "Agent", "{}", "", Block.ToolStatus.RUNNING, ""));
@@ -277,7 +211,8 @@ class TranscriptCanvasTest {
 
         canvas.append(0, new Block.UserPrompt("go", "p", ""));
         canvas.append(1, call("t1", ""));
-        assertThat(pixels(paint(800, 300), Theme.TRANSCRIPT_TEXT)).as("a bubble and a card keep their colours").isZero();
+        assertThat(pixels(paint(800, 300), Theme.TRANSCRIPT_TEXT))
+                .as("a bubble and a card keep their colours").isZero();
 
         canvas.append(2, text("Done: the store drops pending retries."));
         canvas.append(3, new Block.TurnEnd(0.1, 1_000, 2, false, ""));
@@ -326,7 +261,8 @@ class TranscriptCanvasTest {
         paint(800, 600);
         assertThat(((Items.TextItem) canvas.itemAt(1)).isReport()).as("a text a tool call followed").isFalse();
         assertThat(((Items.TextItem) canvas.itemAt(3)).isReport()).as("notes after it do not count").isTrue();
-        assertThat(((Items.TextItem) canvas.itemAt(7)).isReport()).as("a turn that ended on a tool call has none").isFalse();
+        assertThat(((Items.TextItem) canvas.itemAt(7)).isReport())
+                .as("a turn that ended on a tool call has none").isFalse();
     }
 
     /// A report paints its bar in the current tint only, without lifting the ground towards it; after another tint and
@@ -372,7 +308,8 @@ class TranscriptCanvasTest {
         canvas.refineAll();
         final List<Item> items = canvas.topLevel();
         final int inner = items.getFirst().width();
-        assertThat(items.getLast().width()).as("far below the window the item is not laid out at the new width").isNotEqualTo(inner);
+        assertThat(items.getLast().width()).as("far below the window the item is not laid out at the new width")
+                .isNotEqualTo(inner);
         assertThat(canvas.isEstimated()).as("the rest keeps its estimates").isTrue();
         canvas.layoutFully(600);
         assertThat(canvas.isEstimated()).isFalse();
@@ -483,7 +420,8 @@ class TranscriptCanvasTest {
         paint(1000, 700);
         canvas.selectAll();
         final String text = canvas.selectionText();
-        assertThat(text).contains("Why does the cancel path take eleven seconds?").contains("## Finding 1".substring(3));
+        assertThat(text).contains("Why does the cancel path take eleven seconds?")
+                .contains("## Finding 1".substring(3));
         canvas.clearSelection();
         assertThat(canvas.selectionText()).isEmpty();
     }
@@ -495,7 +433,8 @@ class TranscriptCanvasTest {
         canvas.ensureLayout(800);
         final int h1 = canvas.contentHeight();
         for (int i = 0; i < 200; i++) {
-            canvas.update(0, new Block.AssistantText("m", 0, "First paragraph.\n\nSecond" + " word".repeat(i), true, ""));
+            canvas.update(0,
+                    new Block.AssistantText("m", 0, "First paragraph.\n\nSecond" + " word".repeat(i), true, ""));
             canvas.ensureLayout(800);
         }
         assertThat(canvas.contentHeight()).isGreaterThan(h1);
@@ -518,6 +457,7 @@ class TranscriptCanvasTest {
         assertThat(Rich.detab("1\tab\n\tx\tyz")).isEqualTo("1   ab\n    x   yz");
         assertThat(Rich.detab("no tabs")).isEqualTo("no tabs");
     }
+
     /// A note link shows the hand cursor; a single click follows nothing, a double click follows it without selecting a
     /// word.
     @Test
@@ -528,7 +468,8 @@ class TranscriptCanvasTest {
         int[] at = null;
         for (int y = 2; y < canvas.contentHeight() && at == null; y += 2) {
             for (int x = 2; x < 800 && at == null; x += 3) {
-                canvas.getMouseMotionListeners()[0].mouseMoved(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, x, y, 0, false, MouseEvent.NOBUTTON));
+                canvas.getMouseMotionListeners()[0].mouseMoved(
+                        new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, x, y, 0, false, MouseEvent.NOBUTTON));
                 if (canvas.getCursor().getType() == Cursor.HAND_CURSOR) {
                     at = new int[]{x + 4, y};
                 }
@@ -536,8 +477,12 @@ class TranscriptCanvasTest {
         }
         assertThat(at).as("the label shows as a link").isNotNull();
         for (int clicks = 1; clicks <= 2; clicks++) {
-            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, at[0], at[1], clicks, false, MouseEvent.BUTTON1));
-            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, at[0], at[1], clicks, false, MouseEvent.BUTTON1));
+            canvas.dispatchEvent(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, at[0], at[1],
+                            clicks, false, MouseEvent.BUTTON1));
+            canvas.dispatchEvent(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, at[0], at[1], clicks, false,
+                            MouseEvent.BUTTON1));
             if (clicks == 1) {
                 assertThat(opened).as("a single click follows nothing").isEmpty();
             }
@@ -550,11 +495,21 @@ class TranscriptCanvasTest {
     /// and skill arguments are links; a double click on one follows it.
     @Test
     void aToolCardsSummaryAndInputAreLinksADoubleClickFollows() {
-        canvas.append(0, new Block.ToolCall("r", "Read", "{\"file_path\":\"/w/docs/very/long/folder/names/that/run/past/the/summary/limit/of/one/hundred/and/forty/characters/to/be/clipped/plan.md\"}",
+        canvas.append(0,
+                new Block.ToolCall("r", "Read",
+                        "{\"file_path\":\"/w/docs/very/long/folder/names/that/run/past/the/summary/"
+                                + "limit/of/one/hundred/and/forty/characters/to/be/clipped/plan.md\"}",
                 "", Block.ToolStatus.DONE, ""));
-        canvas.append(1, new Block.ToolCall("b", "Bash", "{\"command\":\"cat docs/adr/0108-links.md https://example.org/a\"}", "ok", Block.ToolStatus.DONE, ""));
-        canvas.append(2, new Block.ToolCall("a", "Agent", "{\"description\":\"review\",\"prompt\":\"Read ~/notes/brief.md first\"}", "", Block.ToolStatus.DONE, ""));
-        canvas.append(3, new Block.ToolCall("s", "Skill", "{\"skill\":\"deep\",\"args\":\"see /tmp/spec.md\"}", "", Block.ToolStatus.DONE, ""));
+        canvas.append(1,
+                new Block.ToolCall("b", "Bash", "{\"command\":\"cat docs/adr/0108-links.md https://example.org/a\"}",
+                        "ok", Block.ToolStatus.DONE, ""));
+        canvas.append(2,
+                new Block.ToolCall("a", "Agent",
+                        "{\"description\":\"review\",\"prompt\":\"Read ~/notes/brief.md first\"}", "",
+                        Block.ToolStatus.DONE, ""));
+        canvas.append(3,
+                new Block.ToolCall("s", "Skill", "{\"skill\":\"deep\",\"args\":\"see /tmp/spec.md\"}", "",
+                        Block.ToolStatus.DONE, ""));
         for (int i = 1; i <= 3; i++) {
             if (!canvas.itemAt(i).fold().isOpen()) {
                 canvas.itemAt(i).toggle();
@@ -571,15 +526,25 @@ class TranscriptCanvasTest {
                 }
             }
         }
-        assertThat(found).as("the file a call reads, whole though its summary is clipped; paths and addresses in what calls are given")
-                .contains("comando-file:/w/docs/very/long/folder/names/that/run/past/the/summary/limit/of/one/hundred/and/forty/characters/to/be/clipped/plan.md",
-                        "comando-file:docs/adr/0108-links.md", "https://example.org/a", "comando-file:~/notes/brief.md", "comando-file:/tmp/spec.md");
+        assertThat(found)
+                .as("the file a call reads, whole though its summary is clipped; paths and addresses in what calls "
+                        + "are given")
+                .contains(
+                        "comando-file:/w/docs/very/long/folder/names/that/run/past/the/summary/"
+                                + "limit/of/one/hundred/and/forty/characters/to/be/clipped/plan.md",
+                        "comando-file:docs/adr/0108-links.md", "https://example.org/a", "comando-file:~/notes/brief.md",
+                        "comando-file:/tmp/spec.md");
         assertThat(input).isNotNull();
         for (int clicks = 1; clicks <= 2; clicks++) {
-            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, input[0], input[1], clicks, false, MouseEvent.BUTTON1));
-            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, input[0], input[1], clicks, false, MouseEvent.BUTTON1));
+            canvas.dispatchEvent(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, input[0],
+                            input[1], clicks, false, MouseEvent.BUTTON1));
+            canvas.dispatchEvent(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, input[0], input[1], clicks, false,
+                            MouseEvent.BUTTON1));
         }
-        assertThat(opened).as("a double click on a path in a command opens it").containsExactly("comando-file:docs/adr/0108-links.md");
+        assertThat(opened).as("a double click on a path in a command opens it")
+                .containsExactly("comando-file:docs/adr/0108-links.md");
     }
 
     /// [Rich#linked] links URLs, note links and Markdown links in a result, not plain words, and keeps the text as
@@ -587,12 +552,75 @@ class TranscriptCanvasTest {
     @Test
     void aToolsResultShowsItsLinks() {
         final Rich r = new Rich(new Font(Font.MONOSPACED, Font.PLAIN, 12), Color.GRAY)
-                .append("wrote /tmp/x.md\nsee https://example.org/y, [[notes]] and [guide](docs/guide.md)").linked(Color.BLUE);
+                .append("wrote /tmp/x.md\nsee https://example.org/y, [[notes]] and [guide](docs/guide.md)")
+                .linked(Color.BLUE);
         final String text = r.text();
         assertThat(r.linkAt(text.indexOf("example.org"))).isEqualTo("https://example.org/y");
         assertThat(r.linkAt(text.indexOf("notes"))).isEqualTo("comando-note:notes");
         assertThat(r.linkAt(text.indexOf("guide]"))).isEqualTo("docs/guide.md");
         assertThat(r.linkAt(text.indexOf("wrote"))).isNull();
         assertThat(text).as("the text stays as written").contains("[[notes]]");
+    }
+
+    /** How many pixels of {@code img} are {@code color} itself: the cores of glyphs drawn in it. */
+    private static int pixels(final BufferedImage img, final Color color) {
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                if ((img.getRGB(x, y) | 0xFF000000) == color.getRGB() && (img.getRGB(x, y) >>> 24) == 0xFF) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    private static Block.Thinking thought(final int index, final String parent) {
+        return new Block.Thinking("m", index, "", 812, false, parent);
+    }
+
+    private static Block.AssistantText text(final String text) {
+        return new Block.AssistantText("m", 0, text, false, "");
+    }
+
+    private static Block.ToolCall call(final String id, final String parent) {
+        return new Block.ToolCall(id, "Bash", "{\"command\":\"ls\"}", "ok", Block.ToolStatus.DONE, parent);
+    }
+
+    private void load(final List<SyntheticSession.Step> steps) {
+        int n = 0;
+        for (final SyntheticSession.Step s : steps) {
+            if (s.index() < 0) {
+                canvas.append(n++, s.block());
+            } else {
+                canvas.update(s.index(), s.block());
+            }
+        }
+    }
+
+    /** As {@link #load}, with every turn's row opened before the first layout, as a click on each would. */
+    private void loadOpen(final List<SyntheticSession.Step> steps) {
+        load(steps);
+        for (final Item item : canvas.topLevel()) {
+            if (item instanceof Items.StepsItem row) {
+                row.toggle();
+            }
+        }
+    }
+
+    private BufferedImage paint(final int width, final int height) {
+        canvas.setSize(width, height);
+        canvas.ensureLayout(width);
+        canvas.setSize(width, canvas.contentHeight());
+        final BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        // the canvas paints no ground of its own: the viewport under it does, and glyphs blend over it
+        g.setColor(Theme.ground());
+        g.fillRect(0, 0, width, height);
+        g.translate(0, -(canvas.contentHeight() - height));
+        g.setClip(0, canvas.contentHeight() - height, width, height);
+        canvas.paint(g);
+        g.dispose();
+        return img;
     }
 }

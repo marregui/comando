@@ -5,7 +5,6 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -30,11 +29,6 @@ class SentPromptTest {
             + "## Plan\n\n- read the diff\n- run the tests\n\nThen report back.";
 
     private final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     /// `[from session foreman]` names a session: the label is `from foreman` and the body is what follows the line.
     @Test
@@ -231,19 +225,6 @@ class SentPromptTest {
         assertThat(canvas.selectionText()).isEqualTo("write slugify");
     }
 
-    private void paint(final int width) {
-        canvas.setSize(width, 600);
-        canvas.ensureLayout(width);
-        canvas.setSize(width, canvas.contentHeight());
-        final BufferedImage img = new BufferedImage(width, 600, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        g.setColor(Theme.ground());
-        g.fillRect(0, 0, width, 600);
-        g.setClip(0, 0, width, 600);
-        canvas.paint(g);
-        g.dispose();
-    }
-
     /// The sender of a stored prompt comando delivered: no origin, its first line naming who sent it.
     private static Items.PromptItem.Sender stored(final String text) {
         return Items.PromptItem.sender(text, "", true);
@@ -257,5 +238,18 @@ class SentPromptTest {
             boxes.add(p.box());
         }
         return boxes;
+    }
+
+    private void paint(final int width) {
+        canvas.setSize(width, 600);
+        canvas.ensureLayout(width);
+        canvas.setSize(width, canvas.contentHeight());
+        final BufferedImage img = new BufferedImage(width, 600, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.setColor(Theme.ground());
+        g.fillRect(0, 0, width, 600);
+        g.setClip(0, 0, width, 600);
+        canvas.paint(g);
+        g.dispose();
     }
 }

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JScrollPane;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -30,30 +29,11 @@ class AgentStatusTest {
     private final AtomicLong now = new AtomicLong(1_000_000L);
     private final List<String> links = new ArrayList<>();
     private final TranscriptCanvas canvas = new TranscriptCanvas(links::add);
-    private int next;
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
+    private int next;
 
     AgentStatusTest() {
         canvas.clock(now::get);
-    }
-
-    private int add(final Block b) {
-        final int at = next++;
-        canvas.append(at, b);
-        return at;
-    }
-
-    private static Block.ToolCall agent(final String id, final String description, final String parent) {
-        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
-                Block.ToolStatus.RUNNING, parent);
-    }
-
-    private static Block.ToolCall tool(final String id, final String name, final String input, final String parent) {
-        return new Block.ToolCall(id, name, input, "", Block.ToolStatus.RUNNING, parent);
     }
 
     /// A running card counts its two tool calls, ignoring text blocks, and reads "running · 12 s · 2 tools" with the
@@ -159,7 +139,8 @@ class AgentStatusTest {
     @Test
     void revealOpensTheCardAndScrollsItIntoView() {
         for (int i = 0; i < 80; i++) {
-            add(new Block.AssistantText("m" + i, 0, "Paragraph " + i + " of the conversation before the agent.", false, ""));
+            add(new Block.AssistantText("m" + i, 0, "Paragraph " + i + " of the conversation before the agent.",
+                    false, ""));
         }
         add(agent("a1", "survey", ""));
         add(tool("b1", "Bash", "{\"command\":\"ls\"}", "a1"));
@@ -208,13 +189,34 @@ class AgentStatusTest {
         final int x = linkX + Theme.PAD * 2 + 1;
         final int y = canvas.topOf("a1") + linkY;
         final boolean open = canvas.isCardOpen("a1");
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, MouseEvent.BUTTON1_DOWN_MASK, x, y, 1, false, MouseEvent.BUTTON1));
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 1, false, MouseEvent.BUTTON1));
+        canvas.dispatchEvent(
+                new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, MouseEvent.BUTTON1_DOWN_MASK, x, y, 1, false,
+                        MouseEvent.BUTTON1));
+        canvas.dispatchEvent(
+                new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 1, false, MouseEvent.BUTTON1));
         assertThat(links).as("a single click follows nothing (record 94)").isEmpty();
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, MouseEvent.BUTTON1_DOWN_MASK, x, y, 2, false, MouseEvent.BUTTON1));
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 2, false, MouseEvent.BUTTON1));
+        canvas.dispatchEvent(
+                new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, MouseEvent.BUTTON1_DOWN_MASK, x, y, 2, false,
+                        MouseEvent.BUTTON1));
+        canvas.dispatchEvent(
+                new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 2, false, MouseEvent.BUTTON1));
 
         assertThat(links).containsExactly("subagent:a1");
         assertThat(canvas.isCardOpen("a1")).as("following the link does not toggle the card").isEqualTo(open);
+    }
+
+    private static Block.ToolCall agent(final String id, final String description, final String parent) {
+        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
+                Block.ToolStatus.RUNNING, parent);
+    }
+
+    private static Block.ToolCall tool(final String id, final String name, final String input, final String parent) {
+        return new Block.ToolCall(id, name, input, "", Block.ToolStatus.RUNNING, parent);
+    }
+
+    private int add(final Block b) {
+        final int at = next++;
+        canvas.append(at, b);
+        return at;
     }
 }

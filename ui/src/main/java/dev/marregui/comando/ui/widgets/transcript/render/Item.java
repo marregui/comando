@@ -13,10 +13,10 @@ import dev.marregui.comando.core.transcript.Block;
 abstract class Item {
 
     Block block;
+    int height;
     private int width = -1;
     private Style style;
     private boolean dirty = true;
-    int height;
     /** The last {@link #guess}, valid for {@link #guessedWidth} and {@link #guessedStyle} until the block changes. */
     private int guessed;
     private int guessedWidth = -1;

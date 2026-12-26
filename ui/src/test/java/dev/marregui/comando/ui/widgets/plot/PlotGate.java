@@ -16,11 +16,11 @@ import dev.marregui.comando.core.view.ViewSpec;
 /**
  * The plot's frame-time gate: a {@link PlotCanvas} over 4 series of 200 000 points in a 1600 x 900 viewport, each frame
  * either a crosshair move (200 per pass) or a zoom step (50 per pass: 25 in, then 25 out) followed by a paint, the pass
- * run twice after a warm-up. Prints percentiles and {@code HOT} when p99 is above {@value #HOT_MILLIS} ms, the line above
- * which a paint path is worth optimising. It measures: the exit code is 0 either way, and a p99 above the 16 ms frame
- * budget is printed as {@code OVER BUDGET}. It is 2 when the JVM is still alive {@value #EXIT_GRACE_MILLIS} ms after the
- * measurement (AWT ends the JVM by itself once nothing posts to it, so a displayable component left behind would
- * otherwise hang the gate).
+ * run twice after a warm-up. Prints percentiles and {@code HOT} when p99 is above {@value #HOT_MILLIS} ms, the line
+ * above which a paint path is worth optimising. It measures: the exit code is 0 either way, and a p99 above the 16 ms
+ * frame budget is printed as {@code OVER BUDGET}. It is 2 when the JVM is still alive {@value #EXIT_GRACE_MILLIS} ms
+ * after the measurement (AWT ends the JVM by itself once nothing posts to it, so a displayable component left behind
+ * would otherwise hang the gate).
  */
 public final class PlotGate {
 
@@ -35,7 +35,9 @@ public final class PlotGate {
     private static final int POINTS = 200_000;
     private static final int WIDTH = 1600;
     private static final int HEIGHT = 900;
-    /** Per pass: 200 crosshair moves and 50 zoom steps; two measured passes give 500 frames, the 500 the gate asks for. */
+    /**
+     * Per pass: 200 crosshair moves and 50 zoom steps; two measured passes give 500 frames, the 500 the gate asks for.
+     */
     private static final int MOVES = 200;
     private static final int ZOOMS = 50;
     private static final int WARM_UP_PASSES = 3;
@@ -55,10 +57,11 @@ public final class PlotGate {
         final Thread watch = new Thread(() -> {
             try {
                 Thread.sleep(EXIT_GRACE_MILLIS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 return;
             }
-            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS + " ms after the measurement; "
+            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS
+                    + " ms after the measurement; "
                     + "something keeps AWT open (a Swing timer, a displayable component). Non-daemon threads:");
             Thread.getAllStackTraces().keySet().stream()
                     .filter(t -> !t.isDaemon() && t != Thread.currentThread())
@@ -87,7 +90,8 @@ public final class PlotGate {
         final long[] all = new long[moves.length + zooms.length];
         System.arraycopy(moves, 0, all, 0, moves.length);
         System.arraycopy(zooms, 0, all, moves.length, zooms.length);
-        System.out.printf(Locale.ROOT, "plot %d series x %d points, viewport %d x %d, headless %s%n", SERIES, POINTS, WIDTH, HEIGHT,
+        System.out.printf(Locale.ROOT, "plot %d series x %d points, viewport %d x %d, headless %s%n", SERIES, POINTS,
+                WIDTH, HEIGHT,
                 System.getProperty("java.awt.headless"));
         report("crosshair moves", moves);
         report("zoom steps", zooms);
@@ -98,21 +102,21 @@ public final class PlotGate {
         }
     }
 
-    /** Frame times that a pass fills at an offset of the full arrays. */
-    private record Slice(long[] frames, int from) {
-    }
-
     private static Slice slice(final long[] frames, final int from) {
         return new Slice(frames, from);
     }
 
-    /** Resets the view, moves the crosshair across the plot, then zooms in and out around the middle; times when asked. */
+    /**
+     * Resets the view, moves the crosshair across the plot, then zooms in and out around the middle; times when asked.
+     */
     private static void pass(final PlotCanvas canvas, final BufferedImage img, final Slice moves, final Slice zooms) {
         canvas.reset();
         for (int i = 0; i < MOVES; i++) {
             final long t = System.nanoTime();
             final int x = 70 + (int) ((long) i * (WIDTH - 90) / MOVES);
-            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x, HEIGHT / 2, 0, false));
+            canvas.dispatchEvent(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x,
+                            HEIGHT / 2, 0, false));
             paint(canvas, img);
             if (moves != null) {
                 moves.frames()[moves.from() + i] = System.nanoTime() - t;
@@ -161,12 +165,17 @@ public final class PlotGate {
         final double p90 = ms(sorted[(int) (sorted.length * 0.90)]);
         final double p99 = ms(sorted[(int) (sorted.length * 0.99)]);
         final double max = ms(sorted[sorted.length - 1]);
-        System.out.printf(Locale.ROOT, "%-18s %4d frames: p50 %.2f ms, p90 %.2f ms, p99 %.2f ms, max %.2f ms%n", what, sorted.length, p50, p90,
+        System.out.printf(Locale.ROOT, "%-18s %4d frames: p50 %.2f ms, p90 %.2f ms, p99 %.2f ms, max %.2f ms%n", what,
+                sorted.length, p50, p90,
                 p99, max);
         return p99;
     }
 
     private static double ms(final long nanos) {
         return nanos / 1e6;
+    }
+
+    /** Frame times that a pass fills at an offset of the full arrays. */
+    private record Slice(long[] frames, int from) {
     }
 }

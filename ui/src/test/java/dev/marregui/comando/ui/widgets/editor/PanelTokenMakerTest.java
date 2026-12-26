@@ -39,7 +39,8 @@ class PanelTokenMakerTest {
     void sqlIsColouredAsSqlOnlyWhileTheDatabaseIsOpen() {
         withEditor(TEXT, e -> {
             assertThat(e.area().getSyntaxEditingStyle()).isEqualTo(CommandEditor.PANEL_STYLE);
-            assertThat(types(e, 0)).as("no database open: a statement reads as text").doesNotContain(TokenTypes.RESERVED_WORD);
+            assertThat(types(e, 0)).as("no database open: a statement reads as text")
+                    .doesNotContain(TokenTypes.RESERVED_WORD);
             e.sqlLive(true);
             assertThat(types(e, 0)).as("database open").contains(TokenTypes.RESERVED_WORD);
             assertThat(types(e, 2)).as("a prompt is never SQL").doesNotContain(TokenTypes.RESERVED_WORD);
@@ -65,7 +66,8 @@ class PanelTokenMakerTest {
             e.sqlLive(true);
             assertThat(types(e, 0)).contains(TokenTypes.RESERVED_WORD);
             insert(e, e.text().length() - 1, " where the price rose?");
-            assertThat(types(e, 0)).as("a prose word on line 2 makes the whole block a prompt").doesNotContain(TokenTypes.RESERVED_WORD);
+            assertThat(types(e, 0)).as("a prose word on line 2 makes the whole block a prompt")
+                    .doesNotContain(TokenTypes.RESERVED_WORD);
         });
     }
 
@@ -76,7 +78,8 @@ class PanelTokenMakerTest {
         withEditor("select 1 /* one\ntwo */ from t\n\n/* three\n\nfour */\n", e -> {
             e.sqlLive(true);
             assertThat(first(e, 1)).as("inside the comment opened above").isEqualTo(TokenTypes.COMMENT_MULTILINE);
-            assertThat(types(e, 5)).as("a blank line ends a block; the next starts afresh").doesNotContain(TokenTypes.COMMENT_MULTILINE);
+            assertThat(types(e, 5)).as("a blank line ends a block; the next starts afresh")
+                    .doesNotContain(TokenTypes.COMMENT_MULTILINE);
         });
     }
 

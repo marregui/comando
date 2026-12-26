@@ -4,6 +4,7 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [Finder] finds the find's text in the texts the transcript's boxes show.
 /// - a match's offsets index the box's own text, also after a char whose lowercase is longer than itself
 /// - case is folded as `equalsIgnoreCase` folds it, so a final sigma and a dotted capital I match their other forms
+/// - after a block changed, the next step of a find reads that item again and no other
+/// - a find of a new text goes to the first match at or after the current one, else to the first of all
 class FinderTest {
 
     /// In `"İstanbul: find me"` a find of "find" matches at 10, and the highlighted range is `find`: `İ` (U+0130)
@@ -53,9 +56,66 @@ class FinderTest {
         });
     }
 
-    /** An item that shows fixed boxes, one under another, and opens and closes nothing. */
+    /// Three items hold the word; the middle one's block is replaced and its text with it. The next step reads the
+    /// middle one a second time and the others not again, and counts its new matches; an item gone is not counted.
+    @Test
+    void aChangedBlockIsReadAgainAndTheOthersAreNot() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final Boxes first = boxes("one word");
+            final Boxes middle = boxes("word");
+            final Boxes last = boxes("a word");
+            final AtomicLong version = new AtomicLong();
+            final List<Item> items = new ArrayList<>(List.of(first, middle, last));
+            final Finder finder = new Finder(new Fixed(items, version));
+            assertThat(finder.find("word", true)).isEqualTo(3);
+
+            middle.boxes = List.of(new TextBox(new Rich(null, null).append("word word")));
+            middle.update(new Block.Note(Block.NoteKind.INFO, "", ""));
+            version.incrementAndGet();
+            assertThat(finder.find("word", true)).isEqualTo(4);
+            assertThat(finder.matches()).containsExactly(new int[]{0, 0, 4}, new int[]{1, 0, 0}, new int[]{1, 0, 5},
+                    new int[]{2, 0, 2});
+            assertThat(List.of(first.reads, middle.reads, last.reads)).containsExactly(1, 2, 1);
+
+            items.remove(middle);
+            version.incrementAndGet();
+            assertThat(finder.find("word", true)).isEqualTo(2);
+            assertThat(finder.matches()).containsExactly(new int[]{0, 0, 4}, new int[]{1, 0, 2});
+
+            assertThat(finder.find("a", true)).as("another text reads each item for itself").isEqualTo(1);
+            assertThat(finder.matches()).containsExactly(new int[]{1, 0, 0});
+        });
+    }
+
+    /// From the second of three matches of `ab`, rewound, a find of `abc` goes to the `abc` past it, not to the one
+    /// before it; a text only found before it wraps to the first.
+    @Test
+    void aNewTextStartsAtTheMatchItWasRewoundTo() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final Fixed host = new Fixed(List.of(boxes("abc abz"), boxes("ab"), boxes("abd abc abc")));
+            final Finder finder = new Finder(host);
+            finder.find("ab", true);
+            finder.find("ab", true);
+            finder.find("ab", true);
+            finder.rewind();
+            assertThat(finder.find("abc", true)).isEqualTo(3);
+            finder.rewind();
+            host.mark(finder);
+            assertThat(finder.currentFind(((Boxes) host.items().get(2)).boxes.getFirst())).isZero();
+            assertThat(finder.find("abz", true)).isEqualTo(1);
+            host.mark(finder);
+            assertThat(finder.currentFind(((Boxes) host.items().get(0)).boxes.getFirst())).isZero();
+        });
+    }
+
+    private static Boxes boxes(final String text) {
+        return new Boxes(List.of(new TextBox(new Rich(null, null).append(text))));
+    }
+
+    /** An item that shows boxes, one under another, counts the finds that read them, and opens and closes nothing. */
     private static final class Boxes extends Item {
-        private final List<TextBox> boxes;
+        private List<TextBox> boxes;
+        private int reads;
 
         Boxes(final List<TextBox> boxes) {
             super(new Block.Note(Block.NoteKind.INFO, "", ""));
@@ -80,6 +140,7 @@ class FinderTest {
 
         @Override
         void findTexts(final List<String> out) {
+            reads++;
             boxes.forEach(b -> out.add(b.text()));
         }
 
@@ -89,15 +150,11 @@ class FinderTest {
         }
     }
 
-    /** A host of fixed items that never changes. */
-    private record Fixed(List<Item> items) implements Finder.Host {
+    /** A host of items that open and close nothing, at the version the test gives. */
+    private record Fixed(List<Item> items, AtomicLong versions) implements Finder.Host {
 
-        /** Places every item, as painting the canvas does, so the finder marks their boxes. */
-        void mark(final Finder finder) {
-            finder.startPlacing();
-            for (int i = 0; i < items.size(); i++) {
-                finder.placed(i, place(i));
-            }
+        Fixed(final List<Item> items) {
+            this(items, new AtomicLong());
         }
 
         @Override
@@ -122,7 +179,7 @@ class FinderTest {
 
         @Override
         public long version() {
-            return 0;
+            return versions.get();
         }
 
         @Override
@@ -131,6 +188,14 @@ class FinderTest {
 
         @Override
         public void repaint() {
+        }
+
+        /** Places every item, as painting the canvas does, so the finder marks their boxes. */
+        void mark(final Finder finder) {
+            finder.startPlacing();
+            for (int i = 0; i < items.size(); i++) {
+                finder.placed(i, place(i));
+            }
         }
     }
 }

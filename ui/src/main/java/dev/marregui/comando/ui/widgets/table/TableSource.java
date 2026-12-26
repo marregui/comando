@@ -1,28 +1,11 @@
 package dev.marregui.comando.ui.widgets.table;
 
+import dev.marregui.comando.core.result.ColumnKind;
 import dev.marregui.comando.core.result.ResultView;
 import dev.marregui.comando.core.view.ViewSpec;
 
 /** Rows the grid shows: a live SQL result or a table Claude placed. */
 public interface TableSource {
-
-    int rowCount();
-
-    int columnCount();
-
-    String columnName(int column);
-
-    String typeName(int column);
-
-    boolean isNumeric(int column);
-
-    boolean isNull(int row, int column);
-
-    /** Appends the cell's text to {@code sink}. */
-    void format(int row, int column, StringBuilder sink);
-
-    /** A sortable number for numeric columns, NaN otherwise. */
-    double numeric(int row, int column);
 
     static TableSource of(final ResultView r) {
         return new TableSource() {
@@ -64,6 +47,16 @@ public interface TableSource {
             @Override
             public double numeric(final int row, final int column) {
                 return r.numeric(row, column);
+            }
+
+            @Override
+            public ColumnKind sortKind(final int column) {
+                return r.kind(column);
+            }
+
+            @Override
+            public long longKey(final int row, final int column) {
+                return r.kind(column) == ColumnKind.TIMESTAMP ? r.timestampKey(row, column) : r.getLong(row, column);
             }
         };
     }
@@ -127,7 +120,44 @@ public interface TableSource {
                 }
                 return Double.parseDouble(t.rows().get(row).get(column));
             }
+
+            @Override
+            public ColumnKind sortKind(final int column) {
+                return numeric[column] ? ColumnKind.DECIMAL : ColumnKind.TEXT;
+            }
         };
+    }
+
+    int rowCount();
+
+    int columnCount();
+
+    String columnName(int column);
+
+    String typeName(int column);
+
+    boolean isNumeric(int column);
+
+    boolean isNull(int row, int column);
+
+    /** Appends the cell's text to {@code sink}. */
+    void format(int row, int column, StringBuilder sink);
+
+    /** The cell of a numeric column as a double, NaN otherwise. */
+    double numeric(int row, int column);
+
+    /**
+     * What a sort orders the column's cells by: LONG and TIMESTAMP by {@link #longKey}, DECIMAL by the exact value of
+     * the text {@link #format} writes, DOUBLE by {@link #numeric}, any other kind by its text. A source whose numbers
+     * are not all doubles answers for itself.
+     */
+    default ColumnKind sortKind(final int column) {
+        return isNumeric(column) ? ColumnKind.DOUBLE : ColumnKind.TEXT;
+    }
+
+    /** The exact key of a cell that is not null, in a column whose {@link #sortKind} is LONG or TIMESTAMP. */
+    default long longKey(final int row, final int column) {
+        throw new UnsupportedOperationException("column has no long key [column=" + column + "]");
     }
 
     /**

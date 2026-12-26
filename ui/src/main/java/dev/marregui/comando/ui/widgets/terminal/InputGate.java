@@ -11,7 +11,9 @@ import java.util.function.Consumer;
  */
 final class InputGate {
 
+    /** Chosen, not measured: longer than the pauses inside the output of rc files, too short to be waited for. */
     static final long SETTLE_NANOS = 200_000_000L;
+    /** Chosen, not measured: past it a shell that never falls silent gets the text all the same. */
     static final long LIMIT_NANOS = 3_000_000_000L;
     /** The shell has not written yet. */
     static final long NO_OUTPUT = Long.MIN_VALUE;
@@ -43,7 +45,8 @@ final class InputGate {
 
     /** Opens the gate when the shell is ready and writes what waits; returns whether text still waits. */
     boolean poll(final long nowNanos, final long lastOutputNanos) {
-        if (!open && ((lastOutputNanos != NO_OUTPUT && nowNanos - lastOutputNanos >= SETTLE_NANOS) || nowNanos - startedNanos >= LIMIT_NANOS)) {
+        if (!open && ((lastOutputNanos != NO_OUTPUT && nowNanos - lastOutputNanos >= SETTLE_NANOS)
+                || nowNanos - startedNanos >= LIMIT_NANOS)) {
             open = true;
         }
         if (open) {

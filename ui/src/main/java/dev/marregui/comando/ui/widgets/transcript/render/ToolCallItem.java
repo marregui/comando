@@ -31,9 +31,21 @@ class ToolCallItem extends Item {
     private static final int IN_X = 8;
     private static final int IN_Y = 5;
     private static final int CHILD_INDENT = 12;
+    /**
+     * How long an edit's diff may take on the EDT as its card opens. Chosen, not measured: a pause that short is not
+     * noticed, and an edit that needs longer is a rewrite, which reads as well with every line replaced.
+     */
+    private static final long DIFF_MILLIS = 50;
+
     private final List<Item> children = new ArrayList<>();
     private final Fold fold = new Fold(false);
     private final long order;
+    /**
+     * When the canvas first saw the call running, when it saw it end after that, and when it saw a sub-agent's
+     * launch into the background; negative until then. Shared with the canvas, so a rebuilt canvas keeps them.
+     */
+    private final long[] times;
+
     private Style built;
     private TextBox title;
     private float titleAdvance;
@@ -41,18 +53,19 @@ class ToolCallItem extends Item {
     /** The room {@link #titleCut} last measured and the width of the title it leaves. */
     private int cutRoom;
     private int cutWidth;
+    /** The input and the result as boxes; null while the card has not been laid out open. */
     private TextBox input;
     private TextBox result;
+    /**
+     * What the call edits, once something asked for it: the open card, a find and a copy show the same one. A find
+     * reads it on another thread while the EDT waits for that thread, so no two threads are ever in it.
+     */
+    private Edited edited;
     private Icon statusIcon;
     private int headerHeight;
     private int inputTop;
     private int resultTop;
     private int[] childTops = new int[0];
-    /**
-     * When the canvas first saw the call running, when it saw it end after that, and when it saw a sub-agent's
-     * launch into the background; negative until then. Shared with the canvas, so a rebuilt canvas keeps them.
-     */
-    private final long[] times;
     /** A sub-agent launched into the background that still works, by the session's open tasks. */
     private boolean background;
     /** The result the launched sub-agent's id was read from, and that id; empty when the result is not a launch. */
@@ -267,40 +280,22 @@ class ToolCallItem extends Item {
         if (waiting && isRunning()) {
             return KeyText.of(WAITING);
         }
-        final long elapsed = times[0] < 0 ? 0 : nowMillis - times[0];
+        final long elapsedMillis = times[0] < 0 ? 0 : nowMillis - times[0];
         final String running = background ? "running in background" : "running";
-        String status = elapsed < 1000 ? running : running + " · " + Labels.elapsed(elapsed);
+        String status = elapsedMillis < 1000 ? running : running + " · " + Labels.elapsed(elapsedMillis);
         if (subagent && tools > 0) {
             status += toolsLabel() + (withLast && !last.isEmpty() ? " · " + last : "");
         }
         return status;
     }
 
-    /** " · n tools", or nothing before the first. */
-    private String toolsLabel() {
-        return tools == 0 ? "" : tools == 1 ? " · 1 tool" : " · " + tools + " tools";
-    }
-
-    /**
-     * Opens edits, errors and running sub-agents unless the user chose otherwise. It only ever opens: a card
-     * that finishes keeps the state it had, so the blocks the user is reading stay where they are.
-     */
-    private void autoOpen() {
-        final Block.ToolCall c = call();
-        fold.openIf(isEdit(c.name()) || c.status() == Block.ToolStatus.ERROR || (c.isSubagent() && c.status() == Block.ToolStatus.RUNNING));
-    }
-
-    /** A tool whose summary is a file's path. */
-    private static boolean isPath(final String name) {
-        return isEdit(name) || name.equals("Read") || name.equals("NotebookEdit");
-    }
-
-    private static boolean isEdit(final String name) {
-        return name.equals("Edit") || name.equals("MultiEdit") || name.equals("Write");
-    }
-
     @Override
     void changed(final Block previous, final Block next) {
+        final Block.ToolCall was = (Block.ToolCall) previous;
+        final Block.ToolCall is = (Block.ToolCall) next;
+        if (!was.name().equals(is.name()) || !was.inputJson().equals(is.inputJson())) {
+            edited = null;
+        }
         built = null;
         autoOpen();
     }
@@ -329,7 +324,8 @@ class ToolCallItem extends Item {
             if (c.isSubagent()) {
                 t.append("  ", s.body, s.text);
                 final int at = t.length();
-                t.append("transcript", s.small, s.link, null, true, false).link(at, t.length(), TranscriptCanvas.SUBAGENT_SCHEME + c.toolUseId());
+                t.append("transcript", s.small, s.link, null, true)
+                        .link(at, t.length(), TranscriptCanvas.SUBAGENT_SCHEME + c.toolUseId());
             }
             if (!summary.isEmpty()) {
                 final int at = t.length() + 3;
@@ -348,8 +344,8 @@ class ToolCallItem extends Item {
             titleAdvance = title.naturalWidth();
             ellipsis = new TextLayout("…", s.body, Style.FRC);
             cutRoom = -1;
-            input = new TextBox(inputRich(c, in, s));
-            result = new TextBox(resultRich(c, s));
+            input = null;
+            result = null;
             statusIcon = switch (c.status()) {
                 case RUNNING -> null;
                 case DONE -> Icons.get("check");
@@ -361,6 +357,10 @@ class ToolCallItem extends Item {
         headerHeight = Math.max(18, title.layout(titleWidth, s));
         int y = IN_Y + headerHeight;
         if (fold.isOpen()) {
+            if (input == null) {
+                input = new TextBox(inputRich(c, Json.parse(c.inputJson()), s));
+                result = new TextBox(resultRich(c, s));
+            }
             y += 6;
             inputTop = y;
             if (input.length() > 0) {
@@ -382,96 +382,9 @@ class ToolCallItem extends Item {
         return 3 + y + IN_Y + 3;
     }
 
-    /** The unified diff an edit makes, null for a tool that edits nothing. Text put in at an empty place is clipped. */
-    private static List<String> editDiff(final Block.ToolCall c, final JsonNode in) {
-        final Diffs.Edit e = Diffs.edit(c.name(), in);
-        if (e == null) {
-            return null;
-        }
-        return Diffs.unified(e.path(), e.before(), e.before().isEmpty() ? Items.clipLines(e.after(), Items.MAX_INPUT_LINES) : e.after());
-    }
-
-    private static Rich inputRich(final Block.ToolCall c, final JsonNode in, final Style s) {
-        final List<String> diff = editDiff(c, in);
-        if (diff != null) {
-            return diff(diff, s);
-        }
-        // what the call is given names files and addresses as its result does: links (record 108)
-        return new Rich(s.monoSmall, c.name().equals("Bash") ? s.accent : s.text).append(plainInput(c, in)).linked(s.link);
-    }
-
-    /** What a call that edits nothing is given, as its card shows it: the command, the prompt, or the JSON. */
-    private static String plainInput(final Block.ToolCall c, final JsonNode in) {
-        return switch (c.name()) {
-            case "Bash" -> "$ " + in.path("command").asString("");
-            case "Agent", "Task" -> in.path("prompt").asString("");
-            case "Write" -> Diffs.writtenText(in);
-            default -> in.isObject() && !in.isEmpty() ? Items.clipLines(Json.pretty(in), Items.MAX_INPUT_LINES) : "";
-        };
-    }
-
-    /** The text of the input box, as {@link #inputRich} makes it, without fonts or links. */
-    private static String inputText(final Block.ToolCall c, final JsonNode in) {
-        final List<String> diff = editDiff(c, in);
-        return Rich.detab(diff != null ? diffText(diff.stream().map(Rich::detab).toList()) : plainInput(c, in));
-    }
-
-    /** An edit's unified diff as the card shows it: at most {@link Items#MAX_INPUT_LINES} lines, then how many more. */
-    private static String diffText(final List<String> lines) {
-        final StringBuilder text = new StringBuilder();
-        final int shown = Math.min(lines.size(), Items.MAX_INPUT_LINES);
-        for (int i = 0; i < shown; i++) {
-            text.append(i == 0 ? "" : "\n").append(lines.get(i));
-        }
-        if (lines.isEmpty()) {
-            text.append("(no changes)");
-        } else if (shown < lines.size()) {
-            text.append("\n… ").append(lines.size() - shown).append(" more lines");
-        }
-        return text.toString();
-    }
-
-    private static Rich diff(final List<String> unified, final Style s) {
-        final List<String> lines = unified.stream().map(Rich::detab).toList();
-        final List<Color> backgrounds = new ArrayList<>();
-        final int shown = Math.min(lines.size(), Items.MAX_INPUT_LINES);
-        for (int i = 0; i < shown; i++) {
-            final String l = lines.get(i);
-            backgrounds.add(Diffs.isAdded(i, l) ? Theme.content().added : Diffs.isRemoved(i, l) ? Theme.content().removed : null);
-        }
-        final Rich r = new Rich(s.monoSmall, s.text).append(diffText(lines)).lineBackgrounds(backgrounds);
-        int at = 0;
-        for (int i = 0; i < shown; i++) {
-            final String l = lines.get(i);
-            if (l.startsWith("@@") || Diffs.isHeader(i, l)) {
-                r.color(at, at + l.length(), l.startsWith("@@") ? s.accent : s.muted);
-            }
-            at += l.length() + 1;
-        }
-        return r;
-    }
-
-    private static Rich resultRich(final Block.ToolCall c, final Style s) {
-        final Color color = c.status() == Block.ToolStatus.ERROR && !c.isSubagent() ? Theme.DANGER : s.muted;
-        return new Rich(s.monoSmall, color).append(plainResult(c)).linked(s.link);
-    }
-
-    /** The result as the card shows it: a sub-agent's report, or the result clipped to its lines. */
-    private static String plainResult(final Block.ToolCall c) {
-        if (c.resultText().isEmpty()) {
-            return "";
-        }
-        return c.isSubagent() ? "Report: " + Items.clipLines(c.resultText(), 60) : Items.clipLines(c.resultText(), Items.MAX_RESULT_LINES);
-    }
-
-    /** The status layout for {@code text}, rebuilt only when the text or the style changed. */
-    private TextLayout status(final String text, final Style s) {
-        if (!text.equals(statusText) || statusStyle != s) {
-            statusText = text;
-            statusStyle = s;
-            status = new TextLayout(text, s.small, Style.FRC);
-        }
-        return status;
+    /** True once the call's diff was worked out; for tests. */
+    boolean diffed() {
+        return edited != null;
     }
 
     @Override
@@ -521,10 +434,10 @@ class ToolCallItem extends Item {
             return;
         }
         final int bx = x + IN_X;
-        if (input.length() > 0) {
+        if (input != null && input.length() > 0) {
             Paras.paintBox(g, input, bx, cy + inputTop, clip, marks);
         }
-        if (result.length() > 0) {
+        if (result != null && result.length() > 0) {
             Paras.paintBox(g, result, bx, cy + resultTop, clip, marks);
         }
         for (int i = 0; i < children.size() && i < childTops.length; i++) {
@@ -538,17 +451,6 @@ class ToolCallItem extends Item {
         }
     }
 
-    /** How much of the title {@code room} shows beside its ellipsis: up to a character, kept until the room changes. */
-    private int titleCut(final int room) {
-        if (room != cutRoom) {
-            cutRoom = room;
-            final TextLayout line = title.lines().getFirst().layout();
-            final int at = line.hitTestChar(Math.max(0, room - ellipsis.getAdvance()), 0).getCharIndex();
-            cutWidth = (int) line.getCaretInfo(TextHitInfo.leading(at))[0];
-        }
-        return cutWidth;
-    }
-
     @Override
     void collect(final int x, final int y, final List<Placed> out) {
         if (!fold.isOpen()) {
@@ -556,10 +458,10 @@ class ToolCallItem extends Item {
         }
         final int cy = y + 3;
         final int bx = x + IN_X;
-        if (input.length() > 0) {
+        if (input != null && input.length() > 0) {
             out.add(new Placed(input, bx, cy + inputTop, this));
         }
-        if (result.length() > 0) {
+        if (result != null && result.length() > 0) {
             out.add(new Placed(result, bx, cy + resultTop, this));
         }
         for (int i = 0; i < children.size() && i < childTops.length; i++) {
@@ -575,19 +477,6 @@ class ToolCallItem extends Item {
         ownTexts(out);
         for (final Item child : children) {
             child.findTexts(out);
-        }
-    }
-
-    /** The card's own texts a find reads once it is open: its input as shown and its result as clipped. */
-    private void ownTexts(final List<String> out) {
-        final Block.ToolCall c = call();
-        final String in = inputText(c, Json.parse(c.inputJson()));
-        if (!in.isEmpty()) {
-            out.add(in);
-        }
-        final String result = Rich.detab(plainResult(c));
-        if (!result.isEmpty()) {
-            out.add(result);
         }
     }
 
@@ -672,11 +561,9 @@ class ToolCallItem extends Item {
             case DONE -> {
             }
         }
-        final List<String> diff = editDiff(c, in);
-        if (diff != null) {
-            final List<String> shown = diff.size() > Items.MAX_INPUT_LINES ? diff.subList(0, Items.MAX_INPUT_LINES) : diff;
-            final String more = diff.size() > Items.MAX_INPUT_LINES ? "\n… " + (diff.size() - Items.MAX_INPUT_LINES) + " more lines" : "";
-            sb.append("\n\n").append(Items.fence("diff", diff.isEmpty() ? "(no changes)" : String.join("\n", shown) + more));
+        final Edited e = edited(c, in);
+        if (e.edits()) {
+            sb.append("\n\n").append(Items.fence("diff", diffText(e.lines(), e)));
         } else if (c.name().equals("Bash")) {
             sb.append("\n\n").append(Items.fence("bash", in.path("command").asString("")));
         } else if (c.name().equals("Write")) {
@@ -694,5 +581,158 @@ class ToolCallItem extends Item {
             }
         }
         return sb.toString();
+    }
+
+    /** A tool whose summary is a file's path. */
+    private static boolean isPath(final String name) {
+        return isEdit(name) || name.equals("Read") || name.equals("NotebookEdit");
+    }
+
+    private static boolean isEdit(final String name) {
+        return name.equals("Edit") || name.equals("MultiEdit") || name.equals("Write");
+    }
+
+    /** What a call that edits nothing is given, as its card shows it: the command, the prompt, or the JSON. */
+    private static String plainInput(final Block.ToolCall c, final JsonNode in) {
+        return switch (c.name()) {
+            case "Bash" -> "$ " + in.path("command").asString("");
+            case "Agent", "Task" -> in.path("prompt").asString("");
+            case "Write" -> Diffs.writtenText(in);
+            default -> in.isObject() && !in.isEmpty() ? Items.clipLines(Json.pretty(in), Items.MAX_INPUT_LINES) : "";
+        };
+    }
+
+    /** An edit's diff as the card shows it: {@code lines} of {@code e}, how many more it has, and its note. */
+    private static String diffText(final List<String> lines, final Edited e) {
+        if (lines.isEmpty()) {
+            return "(no changes)";
+        }
+        final int more = e.total() - lines.size();
+        return String.join("\n", lines) + (more > 0 ? "\n… " + more + " more lines" : "")
+                + (e.note().isEmpty() ? "" : "\n(" + e.note() + ")");
+    }
+
+    private static Rich diff(final Edited e, final Style s) {
+        final List<String> lines = e.lines().stream().map(Rich::detab).toList();
+        final List<Color> backgrounds = new ArrayList<>();
+        final int shown = lines.size();
+        for (int i = 0; i < shown; i++) {
+            final String l = lines.get(i);
+            backgrounds.add(Diffs.isAdded(i, l) ? Theme.content().added : Diffs.isRemoved(i, l)
+                    ? Theme.content().removed : null);
+        }
+        final Rich r = new Rich(s.monoSmall, s.text).append(diffText(lines, e)).lineBackgrounds(backgrounds);
+        int at = 0;
+        for (int i = 0; i < shown; i++) {
+            final String l = lines.get(i);
+            if (l.startsWith("@@") || Diffs.isHeader(i, l)) {
+                r.color(at, at + l.length(), l.startsWith("@@") ? s.accent : s.muted);
+            }
+            at += l.length() + 1;
+        }
+        return r;
+    }
+
+    private static Rich resultRich(final Block.ToolCall c, final Style s) {
+        final Color color = c.status() == Block.ToolStatus.ERROR && !c.isSubagent() ? Theme.DANGER : s.muted;
+        return new Rich(s.monoSmall, color).append(plainResult(c)).linked(s.link);
+    }
+
+    /** The result as the card shows it: a sub-agent's report, or the result clipped to its lines. */
+    private static String plainResult(final Block.ToolCall c) {
+        if (c.resultText().isEmpty()) {
+            return "";
+        }
+        return c.isSubagent() ? "Report: " + Items.clipLines(c.resultText(), 60)
+                : Items.clipLines(c.resultText(), Items.MAX_RESULT_LINES);
+    }
+
+    /** " · n tools", or nothing before the first. */
+    private String toolsLabel() {
+        return tools == 0 ? "" : tools == 1 ? " · 1 tool" : " · " + tools + " tools";
+    }
+
+    /**
+     * Opens edits, errors and running sub-agents unless the user chose otherwise. It only ever opens: a card
+     * that finishes keeps the state it had, so the blocks the user is reading stay where they are.
+     */
+    private void autoOpen() {
+        final Block.ToolCall c = call();
+        fold.openIf(isEdit(c.name()) || c.status() == Block.ToolStatus.ERROR
+                || (c.isSubagent() && c.status() == Block.ToolStatus.RUNNING));
+    }
+
+    /** What the call edits, worked out once per input. Text put in at an empty place is clipped. */
+    private Edited edited(final Block.ToolCall c, final JsonNode in) {
+        if (edited == null) {
+            final Diffs.Edit e = Diffs.edit(c.name(), in);
+            if (e == null) {
+                edited = Edited.NOTHING;
+            } else {
+                final String after = e.before().isEmpty() ? Items.clipLines(e.after(), Items.MAX_INPUT_LINES)
+                        : e.after();
+                final Diffs.Unified diff = Diffs.unified(e.path(), e.before(), after, DIFF_MILLIS);
+                final List<String> all = diff.lines();
+                edited = new Edited(true, List.copyOf(all.subList(0, Math.min(all.size(), Items.MAX_INPUT_LINES))),
+                        all.size(), diff.note());
+            }
+        }
+        return edited;
+    }
+
+    private Rich inputRich(final Block.ToolCall c, final JsonNode in, final Style s) {
+        final Edited e = edited(c, in);
+        if (e.edits()) {
+            return diff(e, s);
+        }
+        // what the call is given names files and addresses as its result does: links (record 108)
+        return new Rich(s.monoSmall, c.name().equals("Bash") ? s.accent : s.text).append(plainInput(c, in))
+                .linked(s.link);
+    }
+
+    /** The text of the input box, as {@link #inputRich} makes it, without fonts or links. */
+    private String inputText(final Block.ToolCall c, final JsonNode in) {
+        final Edited e = edited(c, in);
+        return Rich.detab(e.edits() ? diffText(e.lines().stream().map(Rich::detab).toList(), e)
+                : plainInput(c, in));
+    }
+
+    /** The status layout for {@code text}, rebuilt only when the text or the style changed. */
+    private TextLayout status(final String text, final Style s) {
+        if (!text.equals(statusText) || statusStyle != s) {
+            statusText = text;
+            statusStyle = s;
+            status = new TextLayout(text, s.small, Style.FRC);
+        }
+        return status;
+    }
+
+    /** How much of the title {@code room} shows beside its ellipsis: up to a character, kept until the room changes. */
+    private int titleCut(final int room) {
+        if (room != cutRoom) {
+            cutRoom = room;
+            final TextLayout line = title.lines().getFirst().layout();
+            final int at = line.hitTestChar(Math.max(0, room - ellipsis.getAdvance()), 0).getCharIndex();
+            cutWidth = (int) line.getCaretInfo(TextHitInfo.leading(at))[0];
+        }
+        return cutWidth;
+    }
+
+    /** The card's own texts a find reads once it is open: its input as shown and its result as clipped. */
+    private void ownTexts(final List<String> out) {
+        final Block.ToolCall c = call();
+        final String in = inputText(c, Json.parse(c.inputJson()));
+        if (!in.isEmpty()) {
+            out.add(in);
+        }
+        final String result = Rich.detab(plainResult(c));
+        if (!result.isEmpty()) {
+            out.add(result);
+        }
+    }
+
+    /** What a call edits: whether it edits at all, the diff's lines the card shows, how many it has, its note. */
+    private record Edited(boolean edits, List<String> lines, int total, String note) {
+        private static final Edited NOTHING = new Edited(false, List.of(), 0, "");
     }
 }

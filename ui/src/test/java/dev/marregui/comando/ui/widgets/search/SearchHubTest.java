@@ -50,10 +50,6 @@ class SearchHubTest {
         }
     });
 
-    private static SearchHit line(final String source, final int line, final String snippet, final int at) {
-        return new SearchHit(SearchHit.Kind.FILE, source, "", "w", line, snippet, at, 3, 0L);
-    }
-
     /// The hit selected is current among every hit of its file, each found again by its match, where its snippet
     /// puts it and the text before it there; the keyboard stays unless asked for.
     @Test
@@ -118,5 +114,9 @@ class SearchHubTest {
         hub.step(1);
 
         assertThat(steps).containsExactly(1, -1);
+    }
+
+    private static SearchHit line(final String source, final int line, final String snippet, final int at) {
+        return new SearchHit(SearchHit.Kind.FILE, source, "", "w", line, snippet, at, 3, 0L);
     }
 }

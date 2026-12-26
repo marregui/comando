@@ -75,7 +75,15 @@ public final class Style {
         this(base, monoBase, zoom, color("Label.foreground", Theme.TEXT_FALLBACK), Theme.MUTED, false, Theme.tint());
     }
 
-    private Style(final Font base, final Font monoBase, final int zoom, final Color text, final Color muted, final boolean answer, final Tint tint) {
+    private Style(
+            final Font base,
+            final Font monoBase,
+            final int zoom,
+            final Color text,
+            final Color muted,
+            final boolean answer,
+            final Tint tint
+    ) {
         this.text = text;
         this.muted = muted;
         this.tint = tint;
@@ -107,13 +115,15 @@ public final class Style {
         italic = base.deriveFont(Font.ITALIC, size);
         boldItalic = base.deriveFont(Font.BOLD | Font.ITALIC, size);
         mono = monoBase.deriveFont(Font.PLAIN, monoSize);
-        monoSmall = monoBase.deriveFont(Font.PLAIN, Math.max(8f, Theme.size(monoBase.getSize2D(), Theme.TextSize.CAPTION) + zoom));
+        monoSmall = monoBase.deriveFont(Font.PLAIN,
+                Math.max(8f, Theme.size(monoBase.getSize2D(), Theme.TextSize.CAPTION) + zoom));
         small = base.deriveFont(Font.PLAIN, Math.max(8f, Theme.size(base.getSize2D(), Theme.TextSize.SMALL) + zoom));
         // the first three levels in the serif, set apart from the text as a title is; the smaller ones bold
         final Font serif = Theme.serif();
         final float[] scale = Theme.headingScale();
         headings = new Font[]{
-                serif.deriveFont(Font.BOLD, size * scale[0]), serif.deriveFont(Font.BOLD, size * scale[1]), serif.deriveFont(Font.BOLD, size * scale[2]),
+                serif.deriveFont(Font.BOLD, size * scale[0]), serif.deriveFont(Font.BOLD, size * scale[1]),
+                serif.deriveFont(Font.BOLD, size * scale[2]),
                 bold, bold, bold};
         final LineMetrics m = body.getLineMetrics("Xg", FRC);
         lineGap = Math.max(2f, m.getHeight() * 0.22f);

@@ -17,7 +17,14 @@ import dev.marregui.comando.ui.kit.tree.TreeView;
 /** A labelled tree: test results, a schema, a folder. A node with a file link opens the file. */
 public final class TreeWidget implements Widget<ViewSpec.Tree>, Copyable {
 
+    /**
+     * Links: {@code comando-file:} opens the file at the line; {@code comando-insert:} puts the text at the editor's
+     * caret.
+     */
+    static final String INSERT = "comando-insert:";
+
     private final TreeView tree = new TreeView();
+
     private boolean rendered;
 
     public TreeWidget(final WidgetContext context) {
@@ -32,20 +39,6 @@ public final class TreeWidget implements Widget<ViewSpec.Tree>, Copyable {
             }
         });
         Capabilities.mark(tree.component(), this);
-    }
-
-    /**
-     * Links: {@code comando-file:} opens the file at the line; {@code comando-insert:} puts the text at the editor's
-     * caret.
-     */
-    static final String INSERT = "comando-insert:";
-
-    private static void open(final WidgetContext context, final ViewSpec.TreeNode n) {
-        if (n.link().startsWith(SourceLinks.SCHEME)) {
-            context.intents().dispatch(new Intent.OpenFile("", SourceLinks.path(n.link()), SourceLinks.line(n.link())));
-        } else if (n.link().startsWith(INSERT)) {
-            context.intents().dispatch(new Intent.EditPanel(null, n.link().substring(INSERT.length()), EditMode.CARET));
-        }
     }
 
     @Override
@@ -73,5 +66,13 @@ public final class TreeWidget implements Widget<ViewSpec.Tree>, Copyable {
     @Override
     public boolean canCopy() {
         return rendered;
+    }
+
+    private static void open(final WidgetContext context, final ViewSpec.TreeNode n) {
+        if (n.link().startsWith(SourceLinks.SCHEME)) {
+            context.intents().dispatch(new Intent.OpenFile("", SourceLinks.path(n.link()), SourceLinks.line(n.link())));
+        } else if (n.link().startsWith(INSERT)) {
+            context.intents().dispatch(new Intent.EditPanel(null, n.link().substring(INSERT.length()), EditMode.CARET));
+        }
     }
 }

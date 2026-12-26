@@ -57,6 +57,7 @@ public final class ConsoleWidget implements Widget<ViewSpec.Console>, Searchable
     private final JButton sendFailures = new JButton("Send failures to Claude", Icons.get("claude"));
     private final Coalescer pull = new Coalescer(this::pull);
     private final Runnable listener = pull::request;
+
     private ViewSpec.Console spec;
     private Console console;
     private int shown;
@@ -74,16 +75,17 @@ public final class ConsoleWidget implements Widget<ViewSpec.Console>, Searchable
         right.add(stop);
         header.add(command, BorderLayout.CENTER);
         header.add(right, BorderLayout.EAST);
-        stop.addActionListener(e -> {
+        stop.addActionListener(_ -> {
             if (spec != null) {
                 context.intents().dispatch(new Intent.CancelCommand(spec.runId()));
             }
         });
-        sendFailures.addActionListener(e -> sendAll());
+        sendFailures.addActionListener(_ -> sendAll());
         sendFailures.setVisible(false);
         tests.onActivate(n -> {
             if (n.link().startsWith(SourceLinks.SCHEME)) {
-                context.intents().dispatch(new Intent.OpenFile("", SourceLinks.path(n.link()), SourceLinks.line(n.link())));
+                context.intents()
+                        .dispatch(new Intent.OpenFile("", SourceLinks.path(n.link()), SourceLinks.line(n.link())));
             }
         });
         tests.onMenu((n, e) -> {
@@ -91,7 +93,7 @@ public final class ConsoleWidget implements Widget<ViewSpec.Console>, Searchable
             if (key != null) {
                 final JPopupMenu menu = new JPopupMenu();
                 final JMenuItem send = new JMenuItem("Send this failure to Claude", Icons.get("claude"));
-                send.addActionListener(a -> send(Map.of(key, spec.failures().get(key))));
+                send.addActionListener(_ -> send(Map.of(key, spec.failures().get(key))));
                 menu.add(send);
                 menu.show(e.getComponent(), e.getX(), e.getY());
             }
@@ -170,6 +172,33 @@ public final class ConsoleWidget implements Widget<ViewSpec.Console>, Searchable
         }
     }
 
+    @Override
+    public int find(final String text, final boolean forward) {
+        return search.find(text, forward);
+    }
+
+    @Override
+    public void clearFind() {
+        search.clear();
+    }
+
+    @Override
+    public void rewindFind() {
+        search.rewind();
+    }
+
+    @Override
+    public String copyText() {
+        final String s = area.getSelectedText();
+        return s != null ? s : area.getText();
+    }
+
+    /** A selection is part of the text, so there is something to copy when the text is not empty. */
+    @Override
+    public boolean canCopy() {
+        return area.getDocument().getLength() > 0;
+    }
+
     /** Appends what the console has beyond what is shown, following the end when the view is at the end. */
     private void pull() {
         if (console == null) {
@@ -206,38 +235,12 @@ public final class ConsoleWidget implements Widget<ViewSpec.Console>, Searchable
 
     private void send(final Map<String, String> failures) {
         final StringBuilder sb = new StringBuilder();
-        sb.append(failures.size() == 1 ? "This test failed" : failures.size() + " tests failed").append(" in `").append(spec.command())
+        sb.append(failures.size() == 1 ? "This test failed" : failures.size() + " tests failed").append(" in `")
+                .append(spec.command())
                 .append("`:\n");
         failures.forEach((k, v) -> sb.append("\n").append(k).append("\n```\n").append(v).append("\n```\n"));
         // to the session of the panel the build was started from, not whichever panel has the focus now
         final PanelId panel = spec.panel().isEmpty() ? null : new PanelId(spec.panel());
         context.intents().dispatch(new Intent.RunText(panel, sb.toString(), Target.CLAUDE));
-    }
-
-    @Override
-    public int find(final String text, final boolean forward) {
-        return search.find(text, forward);
-    }
-
-    @Override
-    public void clearFind() {
-        search.clear();
-    }
-
-    @Override
-    public void rewindFind() {
-        search.rewind();
-    }
-
-    @Override
-    public String copyText() {
-        final String s = area.getSelectedText();
-        return s != null ? s : area.getText();
-    }
-
-    /** A selection is part of the text, so there is something to copy when the text is not empty. */
-    @Override
-    public boolean canCopy() {
-        return area.getDocument().getLength() > 0;
     }
 }

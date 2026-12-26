@@ -34,12 +34,18 @@ class ToolTextTest {
     /// one; Bash links nothing.
     @Test
     void aCallsSummaryLinksTheFileOrAddressItWorksOn() throws Exception {
-        assertThat(ToolText.target("Read", Json.readTree("{\"file_path\":\"/w/a.md\"}"))).isEqualTo("comando-file:/w/a.md");
-        assertThat(ToolText.target("Write", Json.readTree("{\"file_path\":\" docs/b.md \"}"))).isEqualTo("comando-file:docs/b.md");
-        assertThat(ToolText.target("NotebookEdit", Json.readTree("{\"notebook_path\":\"/w/n.ipynb\"}"))).isEqualTo("comando-file:/w/n.ipynb");
-        assertThat(ToolText.target("WebFetch", Json.readTree("{\"url\":\"https://example.org/x\"}"))).isEqualTo("https://example.org/x");
-        assertThat(ToolText.target("WebFetch", Json.readTree("{\"url\":\"javascript:alert(1)\"}"))).as("only web addresses").isEmpty();
-        assertThat(ToolText.target("Bash", Json.readTree("{\"command\":\"ls\"}"))).as("a command's links are in its text").isEmpty();
+        assertThat(ToolText.target("Read", Json.readTree("{\"file_path\":\"/w/a.md\"}")))
+                .isEqualTo("comando-file:/w/a.md");
+        assertThat(ToolText.target("Write", Json.readTree("{\"file_path\":\" docs/b.md \"}")))
+                .isEqualTo("comando-file:docs/b.md");
+        assertThat(ToolText.target("NotebookEdit", Json.readTree("{\"notebook_path\":\"/w/n.ipynb\"}")))
+                .isEqualTo("comando-file:/w/n.ipynb");
+        assertThat(ToolText.target("WebFetch", Json.readTree("{\"url\":\"https://example.org/x\"}")))
+                .isEqualTo("https://example.org/x");
+        assertThat(ToolText.target("WebFetch", Json.readTree("{\"url\":\"javascript:alert(1)\"}")))
+                .as("only web addresses").isEmpty();
+        assertThat(ToolText.target("Bash", Json.readTree("{\"command\":\"ls\"}")))
+                .as("a command's links are in its text").isEmpty();
     }
 
     /// [ToolText#skillFile] finds `<name>/SKILL.md`, also with a leading slash, and returns null for a missing skill, a

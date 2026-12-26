@@ -69,32 +69,6 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     private static final int MAX_ROWS_OPENED = 3_000;
     private static final String LINK = "change:";
 
-    /** A file's row: its repository and its change. */
-    record Target(String root, RepoStatus.FileChange change) {
-    }
-
-    /** What rolling back and removing files does; the window that shows one of them drops its edits first. */
-    public interface Actions {
-        void rollBack(String root, List<RepoStatus.FileChange> changes);
-
-        void remove(String root, List<String> paths);
-
-        /** The intents, as is. */
-        static Actions of(final IntentSink intents) {
-            return new Actions() {
-                @Override
-                public void rollBack(final String root, final List<RepoStatus.FileChange> changes) {
-                    intents.dispatch(new Intent.RollBack(root, changes));
-                }
-
-                @Override
-                public void remove(final String root, final List<String> paths) {
-                    intents.dispatch(new Intent.RemoveFiles(root, paths));
-                }
-            };
-        }
-    }
-
     private final TreeView tree = new TreeView();
     private final IntentSink intents;
     private final RepoChanges changes;
@@ -105,6 +79,7 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     private final Map<String, Target> targets = new HashMap<>();
     /** The rows the user closed, by {@link #key}: every other row is open. */
     private final Set<String> closed = new HashSet<>();
+
     /** Which repositories, and which folder of one, the view shows. */
     private ViewSpec.Changes scope = new ViewSpec.Changes();
     private boolean built;
@@ -116,7 +91,13 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     }
 
     /** With what rolling back and removing do, and the question asked first; tests answer it. */
-    public ChangesWidget(final WidgetContext context, final RepoChanges changes, final Consumer<Path> openFile, final Actions actions, final ResourceActions.Questions questions) {
+    public ChangesWidget(
+            final WidgetContext context,
+            final RepoChanges changes,
+            final Consumer<Path> openFile,
+            final Actions actions,
+            final ResourceActions.Questions questions
+    ) {
         this.intents = context.intents();
         this.changes = changes;
         this.openFile = openFile;
@@ -131,9 +112,10 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
         // as the comparison window's F7 walks one file's differences, the view's walks the files; the comparison shown
         // follows the selection
         ChangeEditor.bind(tree.tree(), KeyStroke.getKeyStroke(KeyEvent.VK_F7, 0), "nextChange", () -> stepFile(1));
-        ChangeEditor.bind(tree.tree(), KeyStroke.getKeyStroke(KeyEvent.VK_F7, InputEvent.SHIFT_DOWN_MASK), "previousChange",
+        ChangeEditor.bind(tree.tree(), KeyStroke.getKeyStroke(KeyEvent.VK_F7, InputEvent.SHIFT_DOWN_MASK),
+                "previousChange",
                 () -> stepFile(-1));
-        tree.tree().addTreeSelectionListener(e -> {
+        tree.tree().addTreeSelectionListener(_ -> {
             if (!rendering && tree.tree().getSelectionCount() == 1) {
                 compare(tree.selected(), ChangeAsk.FOLLOW);
             }
@@ -189,6 +171,202 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
         return tree;
     }
 
+    /**
+     * A row's key: the labels below the root joined by '/', so a chain of folders shown as one row ("a/b/c") and the
+     * same folders shown apart ("a/b", then "c") have the same key.
+     */
+    static String key(final TreePath p) {
+        final StringBuilder out = new StringBuilder();
+        for (int i = 1; i < p.getPathCount(); i++) {
+            if (((DefaultMutableTreeNode) p.getPathComponent(i)).getUserObject() instanceof ViewSpec.TreeNode n) {
+                out.append(i > 1 ? "/" : "").append(n.label());
+            }
+        }
+        return out.toString();
+    }
+
+    /**
+     * The rows of {@code repos}; each file's row is linked to its change in {@code targets}. A repository's row is
+     * named after its folder, or after its path when two watched repositories share a name.
+     */
+    static ViewSpec.TreeNode build(final List<RepoStatus> repos, final Map<String, Target> targets) {
+        return build(repos, new ViewSpec.Changes(), targets);
+    }
+
+    /**
+     * The rows of what {@code scope} asks for: every repository, or the one at its root, called its name, with only the
+     * changes inside its folder when it names one.
+     */
+    static ViewSpec.TreeNode build(
+            final List<RepoStatus> repos,
+            final ViewSpec.Changes scope,
+            final Map<String, Target> targets
+    ) {
+        if (scope.root().isEmpty()) {
+            return all(repos, targets);
+        }
+        targets.clear();
+        final Path top = Path.of(scope.root()).toAbsolutePath().normalize();
+        for (final RepoStatus r : repos) {
+            if (Path.of(r.root()).toAbsolutePath().normalize().equals(top)) {
+                final RepoStatus shown = scope.folder().isEmpty() ? r
+                        : new RepoStatus(r.root(), r.branch(), RepoChanges.changesIn(r, scope.folder()), r.truncated(),
+                                r.error(), r.head());
+                final String label = scope.name().isEmpty() ? r.name() : scope.name();
+                return new ViewSpec.TreeNode("Changes", "", List.of(repo(shown, label, targets)));
+            }
+        }
+        return new ViewSpec.TreeNode("Changes", "", List.of(note(NOT_WATCHED + Labels.shortPath(scope.root()))));
+    }
+
+    /** {@code list} as folders and files, folders first; a folder holding only one folder joins it in one row. */
+    static List<ViewSpec.TreeNode> folders(
+            final String root,
+            final List<RepoStatus.FileChange> list,
+            final Map<String, Target> targets
+    ) {
+        final Dir top = new Dir();
+        for (final RepoStatus.FileChange c : list) {
+            final String[] parts = c.path().split("/");
+            Dir d = top;
+            d.count++;
+            for (int i = 0; i < parts.length - 1; i++) {
+                d = d.dirs.computeIfAbsent(parts[i], _ -> new Dir());
+                d.count++;
+            }
+            d.files.put(parts[parts.length - 1], c);
+        }
+        return nodes(root, top, targets);
+    }
+
+    /**
+     * The menu of {@code n}, right-clicked inside the selection: a file alone compares or opens; any selection rolls
+     * back or removes its files, a folder's, a group's or a repository's row standing for every file under it.
+     */
+    JPopupMenu menuFor(final ViewSpec.TreeNode n) {
+        final JPopupMenu menu = new JPopupMenu();
+        final Target t = targets.get(n.link());
+        final List<Target> chosen = chosen();
+        if (t != null && chosen.size() <= 1) {
+            menu.add(IconMenus.item("Compare with HEAD", "diff", () -> compare(n, ChangeAsk.OPEN)));
+            if (t.change().kind() != RepoStatus.Kind.DELETED) {
+                menu.add(IconMenus.item("Open in a panel", "text",
+                        () -> openFile.accept(Path.of(t.root()).resolve(t.change().path()))));
+            }
+        }
+        if (chosen.isEmpty()) {
+            return menu;
+        }
+        if (menu.getComponentCount() > 0) {
+            menu.addSeparator();
+        }
+        menu.add(IconMenus.item("Roll back " + what(chosen) + " to HEAD…", "rollback", () -> rollBack(chosen)));
+        final List<Target> removable = chosen.stream()
+                .filter(x -> x.change().kind() != RepoStatus.Kind.DELETED).toList();
+        final JMenuItem trash = IconMenus.item(
+                removable.isEmpty() ? "Move to the Trash…" : "Move " + what(removable) + " to the Trash…", "trash",
+                () -> remove(removable));
+        trash.setEnabled(!removable.isEmpty());
+        menu.add(trash);
+        return menu;
+    }
+
+    /** The selection's files: each file's row, and every file under a selected folder, group or repository row. */
+    List<Target> chosen() {
+        final TreePath[] selected = tree.tree().getSelectionPaths();
+        final Set<Target> out = new LinkedHashSet<>();
+        for (final TreePath p : selected == null ? new TreePath[0] : selected) {
+            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n) {
+                collect(n, out);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static ViewSpec.TreeNode all(final List<RepoStatus> repos, final Map<String, Target> targets) {
+        targets.clear();
+        final Map<String, Integer> names = new HashMap<>();
+        repos.forEach(r -> names.merge(r.name(), 1, Integer::sum));
+        final List<ViewSpec.TreeNode> rows = new ArrayList<>(repos.size());
+        for (final RepoStatus r : repos) {
+            final String label = names.get(r.name()) > 1 ? Labels.shortPath(r.root()) : r.name();
+            rows.add(repo(r, label, targets));
+        }
+        return new ViewSpec.TreeNode("Changes", "", rows.isEmpty() ? List.of(note(NO_REPOS)) : rows);
+    }
+
+    private static ViewSpec.TreeNode repo(final RepoStatus r, final String label, final Map<String, Target> targets) {
+        if (!r.error().isEmpty()) {
+            return new ViewSpec.TreeNode(label, Labels.shortPath(r.root()),
+                    List.of(note("✗ cannot be read: " + r.error())));
+        }
+        final List<RepoStatus.FileChange> untracked = r.changes().stream()
+                .filter(c -> c.kind() == RepoStatus.Kind.UNTRACKED).toList();
+        final List<RepoStatus.FileChange> removed = r.changes().stream()
+                .filter(c -> c.kind() == RepoStatus.Kind.DELETED).toList();
+        final List<RepoStatus.FileChange> changed = r.changes().stream()
+                .filter(c -> c.kind() != RepoStatus.Kind.UNTRACKED && c.kind() != RepoStatus.Kind.DELETED).toList();
+        final List<ViewSpec.TreeNode> kids = new ArrayList<>(4);
+        if (!changed.isEmpty()) {
+            kids.add(new ViewSpec.TreeNode(CHANGED, files(changed.size()), folders(r.root(), changed, targets)));
+        }
+        if (!untracked.isEmpty()) {
+            kids.add(new ViewSpec.TreeNode(UNTRACKED, files(untracked.size()), folders(r.root(), untracked, targets)));
+        }
+        if (!removed.isEmpty()) {
+            kids.add(new ViewSpec.TreeNode(REMOVED, files(removed.size()), folders(r.root(), removed, targets)));
+        }
+        if (r.truncated()) {
+            kids.add(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, "more changes than the view shows", List.of()));
+        }
+        final String count = r.changes().isEmpty() ? CLEAN
+                : r.changes().size() + (r.truncated() ? "+" : "") + (r.changes().size() == 1 ? " change" : " changes");
+        final String detail = (r.branch().isEmpty() ? "" : r.branch() + " · ") + count;
+        return new ViewSpec.TreeNode(label, detail, kids);
+    }
+
+    private static String files(final int n) {
+        return n == 1 ? "1 file" : n + " files";
+    }
+
+    private static ViewSpec.TreeNode note(final String text) {
+        return new ViewSpec.TreeNode(text, "", List.of());
+    }
+
+    private static List<ViewSpec.TreeNode> nodes(final String root, final Dir dir, final Map<String, Target> targets) {
+        final List<ViewSpec.TreeNode> out = new ArrayList<>(dir.dirs.size() + dir.files.size());
+        for (final Map.Entry<String, Dir> e : dir.dirs.entrySet()) {
+            final StringBuilder label = new StringBuilder(e.getKey());
+            Dir d = e.getValue();
+            while (d.files.isEmpty() && d.dirs.size() == 1) {
+                final Map.Entry<String, Dir> only = d.dirs.firstEntry();
+                label.append('/').append(only.getKey());
+                d = only.getValue();
+            }
+            out.add(new ViewSpec.TreeNode(label.toString(), files(d.count), nodes(root, d, targets)));
+        }
+        for (final Map.Entry<String, RepoStatus.FileChange> e : dir.files.entrySet()) {
+            final RepoStatus.FileChange c = e.getValue();
+            // the kind is part of the link: after git rm --cached one path is both deleted and untracked
+            final String link = LINK + root + '\n' + c.kind() + '\n' + c.path();
+            targets.put(link, new Target(root, c));
+            final String detail = RepoChanges.describe(c.kind()) + (c.from().isEmpty() ? "" : " from " + c.from());
+            out.add(new ViewSpec.TreeNode(e.getKey(), detail, link, List.of()));
+        }
+        return out;
+    }
+
+    private static String what(final List<Target> files) {
+        return files.size() == 1 ? Path.of(files.getFirst().change().path()).getFileName().toString()
+                : files.size() + " files";
+    }
+
+    private static Map<String, List<Target>> byRoot(final List<Target> files) {
+        final Map<String, List<Target>> out = new LinkedHashMap<>();
+        files.forEach(f -> out.computeIfAbsent(f.root(), _ -> new ArrayList<>()).add(f));
+        return out;
+    }
+
     private void refresh() {
         final ViewSpec.TreeNode selected = tree.selected();
         final String selectedLink = selected == null ? "" : selected.link();
@@ -202,7 +380,8 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
                 tree.setRoot(root, 1);
             }
             openAllButClosed();
-            if (targets.containsKey(selectedLink) && (tree.selected() == null || !tree.selected().link().equals(selectedLink))) {
+            if (targets.containsKey(selectedLink)
+                    && (tree.selected() == null || !tree.selected().link().equals(selectedLink))) {
                 reselect(selectedLink);
             }
         } finally {
@@ -234,7 +413,8 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     private void openAllButClosed() {
         for (int i = 0; i < tree.tree().getRowCount() && i < MAX_ROWS_OPENED; i++) {
             final TreePath p = tree.tree().getPathForRow(i);
-            if (!((DefaultMutableTreeNode) p.getLastPathComponent()).isLeaf() && !tree.tree().isExpanded(p) && !closed.contains(key(p))) {
+            if (!((DefaultMutableTreeNode) p.getLastPathComponent()).isLeaf() && !tree.tree().isExpanded(p)
+                    && !closed.contains(key(p))) {
                 tree.tree().expandRow(i);
             }
         }
@@ -244,146 +424,12 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     private void reselect(final String link) {
         for (int i = 0; i < tree.tree().getRowCount(); i++) {
             final TreePath p = tree.tree().getPathForRow(i);
-            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n && n.link().equals(link)) {
+            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n
+                    && n.link().equals(link)) {
                 tree.tree().setSelectionPath(p);
                 return;
             }
         }
-    }
-
-    /**
-     * A row's key: the labels below the root joined by '/', so a chain of folders shown as one row ("a/b/c") and the
-     * same folders shown apart ("a/b", then "c") have the same key.
-     */
-    static String key(final TreePath p) {
-        final StringBuilder out = new StringBuilder();
-        for (int i = 1; i < p.getPathCount(); i++) {
-            if (((DefaultMutableTreeNode) p.getPathComponent(i)).getUserObject() instanceof ViewSpec.TreeNode n) {
-                out.append(i > 1 ? "/" : "").append(n.label());
-            }
-        }
-        return out.toString();
-    }
-
-    /**
-     * The rows of {@code repos}; each file's row is linked to its change in {@code targets}. A repository's row is
-     * named after its folder, or after its path when two watched repositories share a name.
-     */
-    static ViewSpec.TreeNode build(final List<RepoStatus> repos, final Map<String, Target> targets) {
-        return build(repos, new ViewSpec.Changes(), targets);
-    }
-
-    /**
-     * The rows of what {@code scope} asks for: every repository, or the one at its root, called its name, with only the
-     * changes inside its folder when it names one.
-     */
-    static ViewSpec.TreeNode build(final List<RepoStatus> repos, final ViewSpec.Changes scope, final Map<String, Target> targets) {
-        if (scope.root().isEmpty()) {
-            return all(repos, targets);
-        }
-        targets.clear();
-        final Path top = Path.of(scope.root()).toAbsolutePath().normalize();
-        for (final RepoStatus r : repos) {
-            if (Path.of(r.root()).toAbsolutePath().normalize().equals(top)) {
-                final RepoStatus shown = scope.folder().isEmpty() ? r
-                        : new RepoStatus(r.root(), r.branch(), RepoChanges.changesIn(r, scope.folder()), r.truncated(), r.error(), r.head());
-                final String label = scope.name().isEmpty() ? r.name() : scope.name();
-                return new ViewSpec.TreeNode("Changes", "", List.of(repo(shown, label, targets)));
-            }
-        }
-        return new ViewSpec.TreeNode("Changes", "", List.of(note(NOT_WATCHED + Labels.shortPath(scope.root()))));
-    }
-
-    private static ViewSpec.TreeNode all(final List<RepoStatus> repos, final Map<String, Target> targets) {
-        targets.clear();
-        final Map<String, Integer> names = new HashMap<>();
-        repos.forEach(r -> names.merge(r.name(), 1, Integer::sum));
-        final List<ViewSpec.TreeNode> rows = new ArrayList<>(repos.size());
-        for (final RepoStatus r : repos) {
-            final String label = names.get(r.name()) > 1 ? Labels.shortPath(r.root()) : r.name();
-            rows.add(repo(r, label, targets));
-        }
-        return new ViewSpec.TreeNode("Changes", "", rows.isEmpty() ? List.of(note(NO_REPOS)) : rows);
-    }
-
-    private static ViewSpec.TreeNode repo(final RepoStatus r, final String label, final Map<String, Target> targets) {
-        if (!r.error().isEmpty()) {
-            return new ViewSpec.TreeNode(label, Labels.shortPath(r.root()), List.of(note("✗ cannot be read: " + r.error())));
-        }
-        final List<RepoStatus.FileChange> untracked = r.changes().stream().filter(c -> c.kind() == RepoStatus.Kind.UNTRACKED).toList();
-        final List<RepoStatus.FileChange> removed = r.changes().stream().filter(c -> c.kind() == RepoStatus.Kind.DELETED).toList();
-        final List<RepoStatus.FileChange> changed = r.changes().stream()
-                .filter(c -> c.kind() != RepoStatus.Kind.UNTRACKED && c.kind() != RepoStatus.Kind.DELETED).toList();
-        final List<ViewSpec.TreeNode> kids = new ArrayList<>(4);
-        if (!changed.isEmpty()) {
-            kids.add(new ViewSpec.TreeNode(CHANGED, files(changed.size()), folders(r.root(), changed, targets)));
-        }
-        if (!untracked.isEmpty()) {
-            kids.add(new ViewSpec.TreeNode(UNTRACKED, files(untracked.size()), folders(r.root(), untracked, targets)));
-        }
-        if (!removed.isEmpty()) {
-            kids.add(new ViewSpec.TreeNode(REMOVED, files(removed.size()), folders(r.root(), removed, targets)));
-        }
-        if (r.truncated()) {
-            kids.add(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, "more changes than the view shows", List.of()));
-        }
-        final String count = r.changes().isEmpty() ? CLEAN : r.changes().size() + (r.truncated() ? "+" : "") + (r.changes().size() == 1 ? " change" : " changes");
-        final String detail = (r.branch().isEmpty() ? "" : r.branch() + " · ") + count;
-        return new ViewSpec.TreeNode(label, detail, kids);
-    }
-
-    private static String files(final int n) {
-        return n == 1 ? "1 file" : n + " files";
-    }
-
-    private static ViewSpec.TreeNode note(final String text) {
-        return new ViewSpec.TreeNode(text, "", List.of());
-    }
-
-    /** A folder of the tree being built: its subfolders and its files, each by name. */
-    private static final class Dir {
-        final TreeMap<String, Dir> dirs = new TreeMap<>();
-        final TreeMap<String, RepoStatus.FileChange> files = new TreeMap<>();
-        int count;
-    }
-
-    /** {@code list} as folders and files, folders first; a folder holding only one folder joins it in one row. */
-    static List<ViewSpec.TreeNode> folders(final String root, final List<RepoStatus.FileChange> list, final Map<String, Target> targets) {
-        final Dir top = new Dir();
-        for (final RepoStatus.FileChange c : list) {
-            final String[] parts = c.path().split("/");
-            Dir d = top;
-            d.count++;
-            for (int i = 0; i < parts.length - 1; i++) {
-                d = d.dirs.computeIfAbsent(parts[i], k -> new Dir());
-                d.count++;
-            }
-            d.files.put(parts[parts.length - 1], c);
-        }
-        return nodes(root, top, targets);
-    }
-
-    private static List<ViewSpec.TreeNode> nodes(final String root, final Dir dir, final Map<String, Target> targets) {
-        final List<ViewSpec.TreeNode> out = new ArrayList<>(dir.dirs.size() + dir.files.size());
-        for (final Map.Entry<String, Dir> e : dir.dirs.entrySet()) {
-            final StringBuilder label = new StringBuilder(e.getKey());
-            Dir d = e.getValue();
-            while (d.files.isEmpty() && d.dirs.size() == 1) {
-                final Map.Entry<String, Dir> only = d.dirs.firstEntry();
-                label.append('/').append(only.getKey());
-                d = only.getValue();
-            }
-            out.add(new ViewSpec.TreeNode(label.toString(), files(d.count), nodes(root, d, targets)));
-        }
-        for (final Map.Entry<String, RepoStatus.FileChange> e : dir.files.entrySet()) {
-            final RepoStatus.FileChange c = e.getValue();
-            // the kind is part of the link: after git rm --cached one path is both deleted and untracked
-            final String link = LINK + root + '\n' + c.kind() + '\n' + c.path();
-            targets.put(link, new Target(root, c));
-            final String detail = RepoChanges.describe(c.kind()) + (c.from().isEmpty() ? "" : " from " + c.from());
-            out.add(new ViewSpec.TreeNode(e.getKey(), detail, link, List.of()));
-        }
-        return out;
     }
 
     private Icon icon(final ViewSpec.TreeNode n) {
@@ -421,47 +467,6 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
         }
     }
 
-    /**
-     * The menu of {@code n}, right-clicked inside the selection: a file alone compares or opens; any selection rolls
-     * back or removes its files, a folder's, a group's or a repository's row standing for every file under it.
-     */
-    JPopupMenu menuFor(final ViewSpec.TreeNode n) {
-        final JPopupMenu menu = new JPopupMenu();
-        final Target t = targets.get(n.link());
-        final List<Target> chosen = chosen();
-        if (t != null && chosen.size() <= 1) {
-            menu.add(IconMenus.item("Compare with HEAD", "diff", () -> compare(n, ChangeAsk.OPEN)));
-            if (t.change().kind() != RepoStatus.Kind.DELETED) {
-                menu.add(IconMenus.item("Open in a panel", "text", () -> openFile.accept(Path.of(t.root()).resolve(t.change().path()))));
-            }
-        }
-        if (chosen.isEmpty()) {
-            return menu;
-        }
-        if (menu.getComponentCount() > 0) {
-            menu.addSeparator();
-        }
-        menu.add(IconMenus.item("Roll back " + what(chosen) + " to HEAD…", "rollback", () -> rollBack(chosen)));
-        final List<Target> removable = chosen.stream().filter(x -> x.change().kind() != RepoStatus.Kind.DELETED).toList();
-        final JMenuItem trash = IconMenus.item(removable.isEmpty() ? "Move to the Trash…" : "Move " + what(removable) + " to the Trash…", "trash",
-                () -> remove(removable));
-        trash.setEnabled(!removable.isEmpty());
-        menu.add(trash);
-        return menu;
-    }
-
-    /** The selection's files: each file's row, and every file under a selected folder, group or repository row. */
-    List<Target> chosen() {
-        final TreePath[] selected = tree.tree().getSelectionPaths();
-        final Set<Target> out = new LinkedHashSet<>();
-        for (final TreePath p : selected == null ? new TreePath[0] : selected) {
-            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n) {
-                collect(n, out);
-            }
-        }
-        return List.copyOf(out);
-    }
-
     private void collect(final ViewSpec.TreeNode n, final Set<Target> out) {
         final Target t = targets.get(n.link());
         if (t != null) {
@@ -470,12 +475,9 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
         n.children().forEach(c -> collect(c, out));
     }
 
-    private static String what(final List<Target> files) {
-        return files.size() == 1 ? Path.of(files.getFirst().change().path()).getFileName().toString() : files.size() + " files";
-    }
-
     private void rollBack(final List<Target> files) {
-        final String text = "Roll back " + what(files) + " to HEAD? The versions you have go to the Trash, and so do files HEAD does not have.";
+        final String text = "Roll back " + what(files)
+                + " to HEAD? The versions you have go to the Trash, and so do files HEAD does not have.";
         if (questions.ask(tree.tree(), text, "Roll back", new Object[] {"Roll back", "Cancel"}) != 0) {
             return;
         }
@@ -483,16 +485,44 @@ public final class ChangesWidget implements Widget<ViewSpec.Changes>, Copyable {
     }
 
     private void remove(final List<Target> files) {
-        final String text = "Move " + what(files) + " to the Trash? " + (files.size() == 1 ? "It" : "They") + " can be put back from there.";
+        final String text = "Move " + what(files) + " to the Trash? " + (files.size() == 1 ? "It" : "They")
+                + " can be put back from there.";
         if (questions.ask(tree.tree(), text, "Remove", new Object[] {"Move to Trash", "Cancel"}) != 0) {
             return;
         }
         byRoot(files).forEach((root, list) -> actions.remove(root, list.stream().map(x -> x.change().path()).toList()));
     }
 
-    private static Map<String, List<Target>> byRoot(final List<Target> files) {
-        final Map<String, List<Target>> out = new LinkedHashMap<>();
-        files.forEach(f -> out.computeIfAbsent(f.root(), k -> new ArrayList<>()).add(f));
-        return out;
+    /** A file's row: its repository and its change. */
+    record Target(String root, RepoStatus.FileChange change) {
+    }
+
+    /** What rolling back and removing files does; the window that shows one of them drops its edits first. */
+    public interface Actions {
+        /** The intents, as is. */
+        static Actions of(final IntentSink intents) {
+            return new Actions() {
+                @Override
+                public void rollBack(final String root, final List<RepoStatus.FileChange> changes) {
+                    intents.dispatch(new Intent.RollBack(root, changes));
+                }
+
+                @Override
+                public void remove(final String root, final List<String> paths) {
+                    intents.dispatch(new Intent.RemoveFiles(root, paths));
+                }
+            };
+        }
+
+        void rollBack(String root, List<RepoStatus.FileChange> changes);
+
+        void remove(String root, List<String> paths);
+    }
+
+    /** A folder of the tree being built: its subfolders and its files, each by name. */
+    private static final class Dir {
+        final TreeMap<String, Dir> dirs = new TreeMap<>();
+        final TreeMap<String, RepoStatus.FileChange> files = new TreeMap<>();
+        int count;
     }
 }

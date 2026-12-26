@@ -114,7 +114,8 @@ final class LineLedger {
                 if (b != buffer) {
                     return Optional.of(gone(since, job));
                 }
-                return Optional.of(b.isUsingAlternateBuffer() ? alternatePage(b, maxChars, job) : mainPage(b, since, lines, maxChars, job));
+                return Optional.of(b.isUsingAlternateBuffer() ? alternatePage(b, maxChars, job)
+                        : mainPage(b, since, lines, maxChars, job));
             }
         } finally {
             b.unlock();
@@ -169,7 +170,13 @@ final class LineLedger {
      * Appends the logical lines from index {@code from} while they fit in {@code maxChars}; returns the index of the
      * first left out. A first line longer than {@code maxChars} is cut and counts as read.
      */
-    private static int fill(final TerminalTextBuffer b, final Rows rows, final int from, final int maxChars, final StringBuilder text) {
+    private static int fill(
+            final TerminalTextBuffer b,
+            final Rows rows,
+            final int from,
+            final int maxChars,
+            final StringBuilder text
+    ) {
         int i = from;
         for (; i < rows.count; i++) {
             final String line = rows.text(b, i);
@@ -191,7 +198,13 @@ final class LineLedger {
         return new TerminalPort.Page("", base, base, base, skipped, false, job, false);
     }
 
-    private TerminalPort.Page mainPage(final TerminalTextBuffer b, final long since, final int lines, final int maxChars, final String job) {
+    private TerminalPort.Page mainPage(
+            final TerminalTextBuffer b,
+            final long since,
+            final int lines,
+            final int maxChars,
+            final String job
+    ) {
         final Rows rows = rows(b);
         final long end = base + rows.count;
         final long cursor = base + rows.cursorLine;

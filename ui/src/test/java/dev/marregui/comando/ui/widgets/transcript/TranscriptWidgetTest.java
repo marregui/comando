@@ -11,7 +11,6 @@ import java.util.List;
 import javax.swing.JLabel;
 import javax.swing.JViewport;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,21 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a Markdown link to a file not in the session's folder is looked for as a bare file reference is
 class TranscriptWidgetTest {
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private final TranscriptWidget widget = new TranscriptWidget(new WidgetContext(intent -> { }, new ActionRegistry()));
-
-    private static void fill(final Transcript t, final int from, final int to) {
-        final var steps = SyntheticSession.steps(24);
-        for (int i = from; i < to && i < steps.size(); i++) {
-            if (steps.get(i).index() < 0) {
-                t.append(steps.get(i).block());
-            }
-        }
-    }
+    private final TranscriptWidget widget =
+            new TranscriptWidget(new WidgetContext(_ -> { }, new ActionRegistry()));
 
     /// The canvas is not opaque, so a corner no block reaches shows [Theme#ground].
     @Test
@@ -75,7 +61,8 @@ class TranscriptWidgetTest {
         } finally {
             g.dispose();
         }
-        assertThat(widget.canvas().isOpaque()).as("the canvas paints no ground; the viewport's shows through").isFalse();
+        assertThat(widget.canvas().isOpaque())
+                .as("the canvas paints no ground; the viewport's shows through").isFalse();
         assertThat(new Color(image.getRGB(399, 299))).as("a corner no block reaches").isEqualTo(Theme.ground());
     }
 
@@ -92,7 +79,8 @@ class TranscriptWidgetTest {
 
         fill(t, 40, 80);
         widget.render(new TranscriptView("s", t));
-        assertThat(widget.following()).as("an unlaid-out scroll bar reads 'at the top' and must not stop following").isTrue();
+        assertThat(widget.following())
+                .as("an unlaid-out scroll bar reads 'at the top' and must not stop following").isTrue();
     }
 
     /// After the user scrolled away from one transcript, rendering another starts following again.
@@ -171,7 +159,8 @@ class TranscriptWidgetTest {
         widget.render(new TranscriptView("s", t));
         assertThat(widget.canvas().cardStatus("tu1")).isEqualTo("running");
 
-        final List<Approval> waiting = List.of(new Approval(7, "s", ApprovalKind.TOOL, "Bash", "{}", "rm -rf build", 0L, "tu1"));
+        final List<Approval> waiting =
+                List.of(new Approval(7, "s", ApprovalKind.TOOL, "Bash", "{}", "rm -rf build", 0L, "tu1"));
         widget.setWaiting(waiting);
         assertThat(widget.canvas().cardStatus("tu1")).isEqualTo(KeyText.of("waiting for your approval · ⌃2"));
 
@@ -203,15 +192,6 @@ class TranscriptWidgetTest {
         assertThat(widget.canvas().zoom()).isZero();
     }
 
-    private static Block.ToolCall agent(final String id, final String description) {
-        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
-                Block.ToolStatus.RUNNING, "");
-    }
-
-    private static List<String> chipTexts(final AgentStrip strip) {
-        return strip.chips().stream().map(JLabel::getText).map(t -> t.replaceAll(" · \\d+ s$", "")).toList();
-    }
-
     /// Chips list running calls in start order, clipped when long, then background sub-agents, never shell tasks;
     /// finished calls leave, and the strip hides when nothing runs.
     @Test
@@ -229,7 +209,8 @@ class TranscriptWidgetTest {
 
         final AgentStrip strip = widget.strip();
         assertThat(strip.isVisible()).isTrue();
-        assertThat(chipTexts(strip)).as("running cards in start order, then background sub-agents; shell tasks stay out")
+        assertThat(chipTexts(strip))
+                .as("running cards in start order, then background sub-agents; shell tasks stay out")
                 .containsExactly("read the user guide", "a description far longer th…", "watch the build");
 
         t.replace(1, first.withResult("done", false));
@@ -301,11 +282,6 @@ class TranscriptWidgetTest {
         assertThat(sink.of(Intent.OpenSubagent.class)).containsExactly(new Intent.OpenSubagent("work", "a1"));
     }
 
-    private static void press(final JLabel chip, final int clicks, final int button) {
-        final int mask = button == MouseEvent.BUTTON1 ? MouseEvent.BUTTON1_DOWN_MASK : MouseEvent.BUTTON3_DOWN_MASK;
-        chip.dispatchEvent(new MouseEvent(chip, MouseEvent.MOUSE_PRESSED, 0L, mask, 2, 2, clicks, false, button));
-    }
-
     /// A link in [TranscriptCanvas#SUBAGENT_SCHEME] sends `OpenSubagent` with the session and the call id.
     @Test
     void aSubagentLinkAsksForItsTranscript() {
@@ -324,11 +300,13 @@ class TranscriptWidgetTest {
     /// reads it from, sends `OpenFile` without a line, so the file is looked for as a bare reference is (record 111);
     /// a link to a file that is there opens it in place, and a web link sends nothing.
     @Test
-    void aMarkdownLinkToAFileNotInTheSessionsFolderIsLookedForAsABareReferenceIs(@TempDir final Path folder) throws Exception {
+    void aMarkdownLinkToAFileNotInTheSessionsFolderIsLookedForAsABareReferenceIs(
+            @TempDir final Path folder
+    ) throws Exception {
         final Path here = Files.writeString(folder.resolve("here.md"), "# Here\n");
         final List<Path> opened = new ArrayList<>();
-        Links.install((f, heading) -> opened.add(f), text -> { }, session -> session.equals("work") ? folder : null);
-        Links.browseWith(url -> { });
+        Links.install((f, _) -> opened.add(f), _ -> { }, session -> session.equals("work") ? folder : null);
+        Links.browseWith(_ -> { });
         try {
             final RecordingSink sink = new RecordingSink();
             final TranscriptWidget w = new TranscriptWidget(new WidgetContext(sink, new ActionRegistry()));
@@ -338,11 +316,35 @@ class TranscriptWidgetTest {
             w.openLink("here.md");
             w.openLink("https://example.org/x");
 
-            assertThat(sink.of(Intent.OpenFile.class)).containsExactly(new Intent.OpenFile("work", "harness/07-fleet-vision.md", 0));
+            assertThat(sink.of(Intent.OpenFile.class))
+                    .containsExactly(new Intent.OpenFile("work", "harness/07-fleet-vision.md", 0));
             assertThat(opened).containsExactly(here);
         } finally {
-            Links.install((f, heading) -> { }, text -> { }, session -> null);
+            Links.install((_, _) -> { }, _ -> { }, _ -> null);
             Links.browseWith(Browser::open);
         }
+    }
+
+    private static void fill(final Transcript t, final int from, final int to) {
+        final var steps = SyntheticSession.steps(24);
+        for (int i = from; i < to && i < steps.size(); i++) {
+            if (steps.get(i).index() < 0) {
+                t.append(steps.get(i).block());
+            }
+        }
+    }
+
+    private static Block.ToolCall agent(final String id, final String description) {
+        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
+                Block.ToolStatus.RUNNING, "");
+    }
+
+    private static List<String> chipTexts(final AgentStrip strip) {
+        return strip.chips().stream().map(JLabel::getText).map(t -> t.replaceAll(" · \\d+ s$", "")).toList();
+    }
+
+    private static void press(final JLabel chip, final int clicks, final int button) {
+        final int mask = button == MouseEvent.BUTTON1 ? MouseEvent.BUTTON1_DOWN_MASK : MouseEvent.BUTTON3_DOWN_MASK;
+        chip.dispatchEvent(new MouseEvent(chip, MouseEvent.MOUSE_PRESSED, 0L, mask, 2, 2, clicks, false, button));
     }
 }

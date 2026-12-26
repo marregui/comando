@@ -27,97 +27,9 @@ import java.util.Map;
  */
 final class TextBox {
 
-    /**
-     * One laid-out line: {@link #layout()} is null for an empty line; a wrapped line of a source line in one font makes
-     * its layout on the first call.
-     */
-    static final class Line {
-        private TextLayout layout;
-        private final float top;
-        private final float baseline;
-        private final float height;
-        private final int start;
-        private final int end;
-        private final int sourceLine;
-        /** The box and the source line that make this line's layout on the first call; null once made. */
-        private TextBox owner;
-        private Paragraph paragraph;
-        private final float wrapWidth;
-
-        Line(final TextLayout layout, final float top, final float baseline, final float height, final int start, final int end,
-             final int sourceLine) {
-            this(layout, top, baseline, height, start, end, sourceLine, null, null, 0);
-        }
-
-        private Line(final TextLayout layout, final float top, final float baseline, final float height, final int start,
-                     final int end, final int sourceLine, final TextBox owner, final Paragraph paragraph, final float wrapWidth) {
-            this.layout = layout;
-            this.top = top;
-            this.baseline = baseline;
-            this.height = height;
-            this.start = start;
-            this.end = end;
-            this.sourceLine = sourceLine;
-            this.owner = owner;
-            this.paragraph = paragraph;
-            this.wrapWidth = wrapWidth;
-        }
-
-        TextLayout layout() {
-            if (paragraph != null) {
-                layout = owner.lineLayout(paragraph, start, end, wrapWidth);
-                paragraph = null;
-                owner = null;
-            }
-            return layout;
-        }
-
-        float top() {
-            return top;
-        }
-
-        float baseline() {
-            return baseline;
-        }
-
-        float height() {
-            return height;
-        }
-
-        int start() {
-            return start;
-        }
-
-        int end() {
-            return end;
-        }
-
-        int sourceLine() {
-            return sourceLine;
-        }
-    }
-
-    /**
-     * A source line that wraps, {@code [at, at + length)}, with its measurer. When one font sets all of it, every line
-     * it wraps to at any width has the ascent, descent and leading of {@link #metrics}, the first line laid out.
-     */
-    private static final class Paragraph {
-        private final LineBreakMeasurer measurer;
-        private final int at;
-        private final int length;
-        private final boolean oneFont;
-        private TextLayout metrics;
-
-        Paragraph(final LineBreakMeasurer measurer, final int at, final int length, final boolean oneFont) {
-            this.measurer = measurer;
-            this.at = at;
-            this.length = length;
-            this.oneFont = oneFont;
-        }
-    }
-
     private final Rich rich;
     private final String text;
+
     private int width = -1;
     private Style style;
     private List<Line> lines = List.of();
@@ -197,91 +109,8 @@ final class TextBox {
         return Math.round(height);
     }
 
-    /**
-     * Adds the lines {@code p} wraps to at {@code wrapWidth} to {@code out}, from {@code top}; returns the bottom.
-     * The breaks are the measurer's. A source line in one font lays out its first line at its first wrap, for the
-     * metrics, and every other line on first use; any other source line lays out every line here.
-     */
-    private float wrap(final Paragraph p, final float wrapWidth, final float top, final int sourceLine, final Style s,
-                       final List<Line> out) {
-        final LineBreakMeasurer measurer = p.measurer;
-        measurer.setPosition(0);
-        float y = top;
-        while (measurer.getPosition() < p.length) {
-            final int from = measurer.getPosition();
-            final TextLayout layout;
-            if (p.metrics == null) {
-                layout = measurer.nextLayout(wrapWidth);
-                linesLaidOut++;
-                if (p.oneFont) {
-                    p.metrics = layout;
-                }
-            } else {
-                layout = null;
-                measurer.setPosition(measurer.nextOffset(wrapWidth));
-            }
-            final TextLayout metrics = layout != null ? layout : p.metrics;
-            final float h = metrics.getAscent() + metrics.getDescent() + metrics.getLeading() + s.lineGap;
-            final float baseline = y + metrics.getAscent() + s.lineGap / 2f;
-            final int start = p.at + from;
-            final int end = p.at + measurer.getPosition();
-            out.add(layout != null ? new Line(layout, y, baseline, h, start, end, sourceLine)
-                    : new Line(null, y, baseline, h, start, end, sourceLine, this, p, wrapWidth));
-            y += h;
-        }
-        return y;
-    }
-
-    /**
-     * The layout of {@code [start, end)}, one of the lines {@code p} wraps to at {@code wrapWidth}: the measurer
-     * breaks there again, so the layout is the one its pass over the source line would have made.
-     */
-    private TextLayout lineLayout(final Paragraph p, final int start, final int end, final float wrapWidth) {
-        final LineBreakMeasurer measurer = p.measurer;
-        measurer.setPosition(start - p.at);
-        linesLaidOut++;
-        return measurer.nextLayout(wrapWidth, end - p.at, false);
-    }
-
     int height() {
         return Math.round(height);
-    }
-
-    /**
-     * True when source line {@code [at, end)} fits {@code w} unwrapped. A line that may fit by its length is
-     * laid out once and the layout kept across widths, so short lines and code cost nothing on a resize.
-     */
-    private boolean fitsOnOneLine(final int at, final int end, final float w, final Style s) {
-        if (!wrap) {
-            return true;
-        }
-        final float estimate = (end - at) * rich.baseFont().getSize2D() * 0.62f;
-        return estimate <= w && single(at, end, s).getAdvance() <= w;
-    }
-
-    private TextLayout single(final int at, final int end, final Style s) {
-        shapeFor(s);
-        return singles.computeIfAbsent(at, k -> new TextLayout(rich.attributed(at, end).getIterator(), Style.FRC));
-    }
-
-    /** Source line {@code [at, end)}, which wraps, with its measurer, made on its first wrap with {@code s}. */
-    private Paragraph paragraph(final int at, final int end, final Style s) {
-        shapeFor(s);
-        return paragraphs.computeIfAbsent(at, k -> {
-            final AttributedCharacterIterator it = rich.attributed(at, end).getIterator();
-            final boolean oneFont = it.getRunLimit(TextAttribute.FONT) == it.getEndIndex();
-            paragraphsShaped++;
-            return new Paragraph(new LineBreakMeasurer(it, Style.FRC), at, end - at, oneFont);
-        });
-    }
-
-    /** Drops the shaped source lines when {@code s} is not the style they were shaped with. */
-    private void shapeFor(final Style s) {
-        if (shapedStyle != s) {
-            singles = new HashMap<>();
-            paragraphs = new HashMap<>();
-            shapedStyle = s;
-        }
     }
 
     /**
@@ -306,12 +135,6 @@ final class TextBox {
         });
     }
 
-    /** True when the source line starting at {@code at} ends with a newline before {@code prefix}. */
-    private boolean endsBefore(final int at, final int prefix) {
-        final int end = text.indexOf('\n', at);
-        return end >= 0 && end < prefix;
-    }
-
     /** The source lines that wrap shaped for a measurer, since the box was made; the layout work it did, for tests. */
     int paragraphsShaped() {
         return paragraphsShaped;
@@ -331,8 +154,17 @@ final class TextBox {
      * Paints at {@code (x, y)}; {@code [selStart, selEnd)} and the find ranges are highlighted first.
      * Lines outside {@code clipTop..clipBottom} (box coordinates) are skipped.
      */
-    void paint(final Graphics2D g, final float x, final float y, final float clipTop, final float clipBottom, final int selStart, final int selEnd, final List<int[]> finds,
-               final int currentFind) {
+    void paint(
+            final Graphics2D g,
+            final float x,
+            final float y,
+            final float clipTop,
+            final float clipBottom,
+            final int selStart,
+            final int selEnd,
+            final List<int[]> finds,
+            final int currentFind
+    ) {
         for (final Line line : lines) {
             if (line.top() + line.height() < clipTop || line.top() > clipBottom) {
                 continue;
@@ -354,17 +186,6 @@ final class TextBox {
             }
             line.layout().draw(g, x, y + line.baseline());
         }
-    }
-
-    private static void highlight(final Graphics2D g, final Line line, final float x, final float y, final int from, final int to, final Color color) {
-        final int s = Math.max(from, line.start());
-        final int e = Math.min(to, line.end());
-        if (s >= e) {
-            return;
-        }
-        final Shape shape = line.layout().getLogicalHighlightShape(s - line.start(), e - line.start());
-        g.setColor(color);
-        g.fill(AffineTransform.getTranslateInstance(x, y + line.baseline()).createTransformedShape(shape));
     }
 
     /** The character index at {@code (px, py)} in box coordinates, clamped to the text. */
@@ -426,5 +247,220 @@ final class TextBox {
             at = nl + 1;
         }
         return max;
+    }
+
+    private static void highlight(
+            final Graphics2D g,
+            final Line line,
+            final float x,
+            final float y,
+            final int from,
+            final int to,
+            final Color color
+    ) {
+        final int s = Math.max(from, line.start());
+        final int e = Math.min(to, line.end());
+        if (s >= e) {
+            return;
+        }
+        final Shape shape = line.layout().getLogicalHighlightShape(s - line.start(), e - line.start());
+        g.setColor(color);
+        g.fill(AffineTransform.getTranslateInstance(x, y + line.baseline()).createTransformedShape(shape));
+    }
+
+    /**
+     * Adds the lines {@code p} wraps to at {@code wrapWidth} to {@code out}, from {@code top}; returns the bottom.
+     * The breaks are the measurer's. A source line in one font lays out its first line at its first wrap, for the
+     * metrics, and every other line on first use; any other source line lays out every line here.
+     */
+    private float wrap(final Paragraph p, final float wrapWidth, final float top, final int sourceLine, final Style s,
+                       final List<Line> out) {
+        final LineBreakMeasurer measurer = p.measurer;
+        measurer.setPosition(0);
+        float y = top;
+        while (measurer.getPosition() < p.length) {
+            final int from = measurer.getPosition();
+            final TextLayout layout;
+            if (p.metrics == null) {
+                layout = measurer.nextLayout(wrapWidth);
+                linesLaidOut++;
+                if (p.oneFont) {
+                    p.metrics = layout;
+                }
+            } else {
+                layout = null;
+                measurer.setPosition(measurer.nextOffset(wrapWidth));
+            }
+            final TextLayout metrics = layout != null ? layout : p.metrics;
+            final float h = metrics.getAscent() + metrics.getDescent() + metrics.getLeading() + s.lineGap;
+            final float baseline = y + metrics.getAscent() + s.lineGap / 2f;
+            final int start = p.at + from;
+            final int end = p.at + measurer.getPosition();
+            out.add(layout != null ? new Line(layout, y, baseline, h, start, end, sourceLine)
+                    : new Line(null, y, baseline, h, start, end, sourceLine, this, p, wrapWidth));
+            y += h;
+        }
+        return y;
+    }
+
+    /**
+     * The layout of {@code [start, end)}, one of the lines {@code p} wraps to at {@code wrapWidth}: the measurer
+     * breaks there again, so the layout is the one its pass over the source line would have made.
+     */
+    private TextLayout lineLayout(final Paragraph p, final int start, final int end, final float wrapWidth) {
+        final LineBreakMeasurer measurer = p.measurer;
+        measurer.setPosition(start - p.at);
+        linesLaidOut++;
+        return measurer.nextLayout(wrapWidth, end - p.at, false);
+    }
+
+    /**
+     * True when source line {@code [at, end)} fits {@code w} unwrapped. A line that may fit by its length is
+     * laid out once and the layout kept across widths, so short lines and code cost nothing on a resize.
+     */
+    private boolean fitsOnOneLine(final int at, final int end, final float w, final Style s) {
+        if (!wrap) {
+            return true;
+        }
+        final float estimate = (end - at) * rich.baseFont().getSize2D() * 0.62f;
+        return estimate <= w && single(at, end, s).getAdvance() <= w;
+    }
+
+    private TextLayout single(final int at, final int end, final Style s) {
+        shapeFor(s);
+        return singles.computeIfAbsent(at, _ -> new TextLayout(rich.attributed(at, end).getIterator(), Style.FRC));
+    }
+
+    /** Source line {@code [at, end)}, which wraps, with its measurer, made on its first wrap with {@code s}. */
+    private Paragraph paragraph(final int at, final int end, final Style s) {
+        shapeFor(s);
+        return paragraphs.computeIfAbsent(at, _ -> {
+            final AttributedCharacterIterator it = rich.attributed(at, end).getIterator();
+            final boolean oneFont = it.getRunLimit(TextAttribute.FONT) == it.getEndIndex();
+            paragraphsShaped++;
+            return new Paragraph(new LineBreakMeasurer(it, Style.FRC), at, end - at, oneFont);
+        });
+    }
+
+    /** Drops the shaped source lines when {@code s} is not the style they were shaped with. */
+    private void shapeFor(final Style s) {
+        if (shapedStyle != s) {
+            singles = new HashMap<>();
+            paragraphs = new HashMap<>();
+            shapedStyle = s;
+        }
+    }
+
+    /** True when the source line starting at {@code at} ends with a newline before {@code prefix}. */
+    private boolean endsBefore(final int at, final int prefix) {
+        final int end = text.indexOf('\n', at);
+        return end >= 0 && end < prefix;
+    }
+
+    /**
+     * One laid-out line: {@link #layout()} is null for an empty line; a wrapped line of a source line in one font makes
+     * its layout on the first call.
+     */
+    static final class Line {
+        private final float top;
+        private final float baseline;
+        private final float height;
+        private final int start;
+        private final int end;
+        private final int sourceLine;
+        private final float wrapWidth;
+
+        private TextLayout layout;
+        /** The box and the source line that make this line's layout on the first call; null once made. */
+        private TextBox owner;
+        private Paragraph paragraph;
+
+        Line(
+                final TextLayout layout,
+                final float top,
+                final float baseline,
+                final float height,
+                final int start,
+                final int end,
+                final int sourceLine
+        ) {
+            this(layout, top, baseline, height, start, end, sourceLine, null, null, 0);
+        }
+
+        private Line(
+                final TextLayout layout,
+                final float top,
+                final float baseline,
+                final float height,
+                final int start,
+                final int end,
+                final int sourceLine,
+                final TextBox owner,
+                final Paragraph paragraph,
+                final float wrapWidth
+        ) {
+            this.layout = layout;
+            this.top = top;
+            this.baseline = baseline;
+            this.height = height;
+            this.start = start;
+            this.end = end;
+            this.sourceLine = sourceLine;
+            this.owner = owner;
+            this.paragraph = paragraph;
+            this.wrapWidth = wrapWidth;
+        }
+
+        TextLayout layout() {
+            if (paragraph != null) {
+                layout = owner.lineLayout(paragraph, start, end, wrapWidth);
+                paragraph = null;
+                owner = null;
+            }
+            return layout;
+        }
+
+        float top() {
+            return top;
+        }
+
+        float baseline() {
+            return baseline;
+        }
+
+        float height() {
+            return height;
+        }
+
+        int start() {
+            return start;
+        }
+
+        int end() {
+            return end;
+        }
+
+        int sourceLine() {
+            return sourceLine;
+        }
+    }
+
+    /**
+     * A source line that wraps, {@code [at, at + length)}, with its measurer. When one font sets all of it, every line
+     * it wraps to at any width has the ascent, descent and leading of {@link #metrics}, the first line laid out.
+     */
+    private static final class Paragraph {
+        private final LineBreakMeasurer measurer;
+        private final int at;
+        private final int length;
+        private final boolean oneFont;
+        private TextLayout metrics;
+
+        Paragraph(final LineBreakMeasurer measurer, final int at, final int length, final boolean oneFont) {
+            this.measurer = measurer;
+            this.at = at;
+            this.length = length;
+            this.oneFont = oneFont;
+        }
     }
 }

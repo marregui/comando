@@ -52,6 +52,7 @@ import com.jediterm.terminal.ui.TerminalActionProvider;
 import com.jediterm.terminal.ui.TerminalPanel;
 import com.jediterm.terminal.ui.settings.DefaultSettingsProvider;
 import com.jediterm.terminal.ui.settings.SettingsProvider;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.loop.Processes;
 import dev.marregui.comando.core.loop.Threads;
@@ -80,7 +81,18 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class TerminalWidget implements Zoomable, Searchable {
 
+    /** The job reported when {@code ps} cannot say what the shell runs: closing asks rather than kills unseen. */
+    public static final String UNCHECKED_JOB = "a program comando could not check";
+    /**
+     * The modifiers {@link #keepsKey} reads: a key the shell keeps has Ctrl alone among them, or ⌘ alone for ⌘K on
+     * macOS.
+     */
+    static final int MODIFIERS = InputEvent.SHIFT_DOWN_MASK | InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK
+            | InputEvent.META_DOWN_MASK | InputEvent.ALT_GRAPH_DOWN_MASK;
+    /** Longest job description kept, so a question that names it stays one line. */
+    static final int JOB_CHARS = 60;
     private static final System.Logger LOG = System.getLogger(TerminalWidget.class.getName());
+    /** How often a closed gate is looked at. Chosen, not measured: a quarter of the silence that opens it. */
     private static final int GATE_POLL_MILLIS = 50;
     /** The icon of each item of JediTerm's menu, by the names its settings give them; another gets the terminal's. */
     private static final Map<String, String> MENU_ICONS = Map.of(
@@ -95,14 +107,33 @@ public final class TerminalWidget implements Zoomable, Searchable {
      * killed. Unmeasured, a choice: the same grace as a Claude Code session's ({@code ClaudeAdapter}).
      */
     private static final long KILL_GRACE_MILLIS = 2_000;
-    /** The job reported when {@code ps} cannot say what the shell runs: closing asks rather than kills unseen. */
-    public static final String UNCHECKED_JOB = "a program comando could not check";
     /** Names of shells: a pty whose process carries another name was replaced by a program ({@code exec ssh host}). */
     private static final Set<String> SHELLS = Set.of("sh", "bash", "zsh", "fish", "dash", "ksh", "mksh",
             "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh", "login");
     /** What runs a script named after it: a shell or a language's interpreter. */
-    private static final Set<String> INTERPRETERS = Set.of("sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
-            "perl", "ruby", "node");
+    private static final Set<String> INTERPRETERS = Set.of("sh", "bash", "zsh", "dash", "ksh", "fish",
+            "python", "python3", "perl", "ruby", "node");
+    /** The most of {@code ps}'s output read: every process of a busy machine with long command lines. */
+    private static final int PS_MAX_OUT = 4 << 20;
+    /**
+     * The terminal's sixteen colours, read from {@code Theme.content()} at each lookup; indices past 15, the 256-colour
+     * cube and greys, are xterm's.
+     */
+    private static final ColorPalette PALETTE = new ColorPalette() {
+        @Override
+        protected com.jediterm.core.Color getForegroundByColorIndex(final int i) {
+            return core(Theme.content().ansi(i));
+        }
+
+        @Override
+        protected com.jediterm.core.Color getBackgroundByColorIndex(final int i) {
+            return core(Theme.content().ansi(i));
+        }
+
+        private static com.jediterm.core.Color core(final Color c) {
+            return new com.jediterm.core.Color(c.getRGB() & 0xFFFFFF);
+        }
+    };
 
     private final JPanel root = new JPanel(new BorderLayout());
     private final JPanel exitedBar = new JPanel(new BorderLayout(Theme.GAP, 0));
@@ -112,8 +143,9 @@ public final class TerminalWidget implements Zoomable, Searchable {
     private final InputGate gate = new InputGate(this::write);
     /** Numbers the output in lines across this terminal's shells, for agents that read it (record 148). */
     private final LineLedger ledger = new LineLedger();
-    private final Timer gatePoll = new Timer(GATE_POLL_MILLIS, e -> pollGate());
+    private final Timer gatePoll = new Timer(GATE_POLL_MILLIS, _ -> pollGate());
     private final List<String> command;
+
     private Path directory;
     private Supplier<Path> directorySource;
     private Term term;
@@ -121,7 +153,10 @@ public final class TerminalWidget implements Zoomable, Searchable {
     private volatile Pty pty;
     private float fontSize = Theme.mono().getSize2D();
     private String findText = "";
-    /** Set by the emulator on any change of the buffer, cleared by a find that searches it again. */
+    /**
+     * Set on any change of the buffer, by the thread that changes it (the emulator's); cleared and read on the EDT, by
+     * a find that searches it again.
+     */
     private volatile boolean bufferChanged;
 
     public TerminalWidget(final Path directory) {
@@ -133,7 +168,7 @@ public final class TerminalWidget implements Zoomable, Searchable {
         this.directory = directory;
         this.command = List.copyOf(command);
         exitedBar.setBorder(BorderFactory.createEmptyBorder(4, Theme.PAD, 4, Theme.PAD));
-        restartButton.addActionListener(e -> restart());
+        restartButton.addActionListener(_ -> restart());
         exitedLabel.setForeground(Theme.MUTED);
         exitedBar.add(exitedLabel, BorderLayout.CENTER);
         exitedBar.add(restartButton, BorderLayout.EAST);
@@ -155,17 +190,6 @@ public final class TerminalWidget implements Zoomable, Searchable {
         Capabilities.mark(root, this);
     }
 
-    public JComponent component() {
-        return root;
-    }
-
-    /**
-     * The modifiers {@link #keepsKey} reads: a key the shell keeps has Ctrl alone among them, or ⌘ alone for ⌘K on
-     * macOS.
-     */
-    static final int MODIFIERS = InputEvent.SHIFT_DOWN_MASK | InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK
-            | InputEvent.META_DOWN_MASK | InputEvent.ALT_GRAPH_DOWN_MASK;
-
     /**
      * True when {@code key}, pressed in {@code c}, belongs to the shell of a terminal that holds {@code c}: Ctrl alone
      * with a letter, {@code [}, {@code \}, {@code ]} or space, the control characters a shell reads. On macOS no
@@ -173,9 +197,11 @@ public final class TerminalWidget implements Zoomable, Searchable {
      * macOS the terminal also keeps ⌘K, its Clear Buffer, as macOS terminals do.
      */
     public static boolean keepsKey(final Component c, final KeyStroke key) {
-        final boolean inTerminal = c != null && (c instanceof JediTermWidget || SwingUtilities.getAncestorOfClass(JediTermWidget.class, c) != null);
+        final boolean inTerminal = c != null
+                && (c instanceof JediTermWidget || SwingUtilities.getAncestorOfClass(JediTermWidget.class, c) != null);
         final int code = key.getKeyCode();
-        if ((key.getModifiers() & MODIFIERS) == InputEvent.META_DOWN_MASK && code == KeyEvent.VK_K && Platform.isMac()) {
+        if ((key.getModifiers() & MODIFIERS) == InputEvent.META_DOWN_MASK && code == KeyEvent.VK_K
+                && Platform.isMac()) {
             return inTerminal;
         }
         if ((key.getModifiers() & MODIFIERS) != InputEvent.CTRL_DOWN_MASK) {
@@ -186,17 +212,31 @@ public final class TerminalWidget implements Zoomable, Searchable {
         return control && inTerminal;
     }
 
+    /** Loads the pseudo-terminal's native code ahead of the first terminal; call off the EDT. */
+    public static void preload() {
+        Pty.preload();
+    }
+
+    /**
+     * The job each shell runs in front, by key, for the shells that run one: the checks run together on forks, at most
+     * {@code boundMillis} in all, and a shell not answered by then, or whose process id is unknown, counts as running
+     * {@link #UNCHECKED_JOB}, so a question asks rather than ending a program unseen. Not on the EDT: each check runs
+     * {@code ps}.
+     */
+    public static <K> Map<K, String> foregroundJobs(final Map<K, Shell> shells, final long boundMillis) {
+        return foregroundJobs(shells, boundMillis, TerminalWidget::ps);
+    }
+
+    public JComponent component() {
+        return root;
+    }
+
     public boolean isStarted() {
         return term != null;
     }
 
     public boolean isRunning() {
         return pty != null && pty.process().isAlive();
-    }
-
-    /** Loads the pseudo-terminal's native code ahead of the first terminal; call off the EDT. */
-    public static void preload() {
-        Pty.preload();
     }
 
     /** Starts the shell when it is not running; on the EDT. */
@@ -210,7 +250,8 @@ public final class TerminalWidget implements Zoomable, Searchable {
             started = Pty.start(command, directory, 120, 30);
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot start a shell [directory=" + directory + ']', e);
-            exitedLabel.setText("Cannot start a shell in " + Labels.shortPath(directory.toString()) + ": " + e.getMessage());
+            exitedLabel.setText("Cannot start a shell in " + Labels.shortPath(directory.toString()) + ": "
+                    + e.getMessage());
             restartButton.setText("Try again");
             exitedBar.setVisible(true);
             root.revalidate();
@@ -239,25 +280,10 @@ public final class TerminalWidget implements Zoomable, Searchable {
             try {
                 final int code = started.process().waitFor();
                 Edt.later(() -> exited(started, code));
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
         });
-    }
-
-    private void exited(final Pty which, final int code) {
-        if (which != pty) {
-            return;
-        }
-        showExited(code);
-    }
-
-    void showExited(final int code) {
-        followSource();
-        exitedLabel.setText("The shell exited with code " + code);
-        restartButton.setText(restartText());
-        exitedBar.setVisible(true);
-        root.revalidate();
     }
 
     /** Ends the shell and starts a new one in the current directory, the source's when there is one. */
@@ -275,14 +301,6 @@ public final class TerminalWidget implements Zoomable, Searchable {
         this.directorySource = source;
     }
 
-    private void followSource() {
-        final Supplier<Path> source = directorySource;
-        final Path now = source == null ? null : source.get();
-        if (now != null) {
-            setDirectory(now);
-        }
-    }
-
     /** Where the next start opens the shell. */
     public void setDirectory(final Path directory) {
         if (!directory.equals(this.directory)) {
@@ -293,25 +311,6 @@ public final class TerminalWidget implements Zoomable, Searchable {
 
     public Path directory() {
         return directory;
-    }
-
-    private void showDirectory() {
-        empty.setText("Shell in " + Labels.shortPath(directory.toString()) + KeyText.of(" — click or press ⌃3 to start"));
-        if (exitedBar.isVisible() && isStarted()) {
-            restartButton.setText(restartText());
-        }
-    }
-
-    private String restartText() {
-        return "Restart in " + Labels.shortPath(directory.toString());
-    }
-
-    String emptyText() {
-        return empty.getText();
-    }
-
-    String restartButtonText() {
-        return restartButton.getText();
     }
 
     /**
@@ -366,34 +365,8 @@ public final class TerminalWidget implements Zoomable, Searchable {
     /** {@link System#nanoTime()} of the shell's last output; empty when it has written none. */
     public Optional<Long> lastOutputNanos() {
         final Pty p = pty;
-        final long at = p == null ? InputGate.NO_OUTPUT : p.lastOutputNanos();
-        return at == InputGate.NO_OUTPUT ? Optional.empty() : Optional.of(at);
-    }
-
-    /** Hands {@code text} to the gate, which writes it now or once {@code p}'s shell is ready. */
-    private void enqueue(final Pty p, final String text) {
-        if (gate.send(text, System.nanoTime(), p.lastOutputNanos())) {
-            gatePoll.start();
-        }
-    }
-
-    private void pollGate() {
-        final Pty p = pty;
-        if (p == null || !gate.poll(System.nanoTime(), p.lastOutputNanos())) {
-            gatePoll.stop();
-        }
-    }
-
-    private void write(final String text) {
-        final Pty p = pty;
-        if (p == null) {
-            return;
-        }
-        try {
-            p.write(text);
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot write to the shell", e);
-        }
+        final long atNanos = p == null ? InputGate.NO_OUTPUT : p.lastOutputNanos();
+        return atNanos == InputGate.NO_OUTPUT ? Optional.empty() : Optional.of(atNanos);
     }
 
     /**
@@ -412,23 +385,11 @@ public final class TerminalWidget implements Zoomable, Searchable {
             return Optional.empty();
         }
         try {
-            // pty4j's process has no handle: the shell's is looked up by its id, which no other process holds while it runs
+            // pty4j's process has no handle: the shell's is looked up by its id, which no other process holds while it
+            // runs
             return foregroundJob(p.process().pid(), command.getFirst());
-        } catch (final UnsupportedOperationException e) {
+        } catch (final UnsupportedOperationException _) {
             return Optional.of(UNCHECKED_JOB);
-        }
-    }
-
-    /**
-     * A running shell as a job check needs it, read on the EDT so the check can run on another thread: its process id
-     * (-1 when unknown), the command the pty started and its process handle, which carries the start time, so the check
-     * reads the shell's descendants only while that very process lives (own rule 12); null when unknown.
-     */
-    public record Shell(long pid, String command, ProcessHandle handle) {
-
-        /** A shell known by its process id alone, its handle as the system lists that id now. */
-        public Shell(final long pid, final String command) {
-            this(pid, command, pid < 0 ? null : ProcessHandle.of(pid).orElse(null));
         }
     }
 
@@ -440,44 +401,135 @@ public final class TerminalWidget implements Zoomable, Searchable {
         }
         try {
             return Optional.of(new Shell(p.process().pid(), command.getFirst()));
-        } catch (final UnsupportedOperationException e) {
+        } catch (final UnsupportedOperationException _) {
             return Optional.of(new Shell(-1, command.getFirst(), null));
         }
     }
 
-    /**
-     * The job each shell runs in front, by key, for the shells that run one: the checks run together on forks, at most
-     * {@code boundMillis} in all, and a shell not answered by then, or whose process id is unknown, counts as running
-     * {@link #UNCHECKED_JOB}, so a question asks rather than ending a program unseen. Not on the EDT: each check runs
-     * {@code ps}.
-     */
-    public static <K> Map<K, String> foregroundJobs(final Map<K, Shell> shells, final long boundMillis) {
-        return foregroundJobs(shells, boundMillis, TerminalWidget::ps);
+    public void focus() {
+        if (term != null) {
+            term.requestFocusInWindow();
+        }
+    }
+
+    /** Ends the shell and frees the emulator. */
+    public void close() {
+        gatePoll.stop();
+        gate.clear(); // never typed into the next shell, which may open elsewhere
+        final Pty p = pty;
+        pty = null;
+        // before the emulator closes, which signals the shell from its own thread: once the shell is gone its children
+        // are no longer its descendants
+
+        final List<ProcessHandle> tree = p != null && p.process().isAlive() ? p.terminate() : null;
+        removeTerm();
+        exitedBar.setVisible(false);
+        if (tree != null) {
+            final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(KILL_GRACE_MILLIS);
+            // a job that ignores the hangup (nohup, a trap, a stuck ssh) would outlive the panel: killed after a grace
+            UiErrands.start("terminal-kill", () -> {
+                try {
+                    p.killRemaining(tree, deadlineNanos);
+                } catch (final InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+    }
+
+    @Override
+    public void zoom(final int steps) {
+        setFontSize(fontSize + steps);
+    }
+
+    @Override
+    public void resetZoom() {
+        setFontSize(Theme.mono().getSize2D());
+    }
+
+    /** Finds {@code text} in the scrollback and the screen, ignoring case; the first find selects the latest match. */
+    @Override
+    public int find(final String text, final boolean forward) {
+        final Term t = term;
+        if (t == null || text.isEmpty()) {
+            clearFind();
+            return 0;
+        }
+        final TerminalPanel panel = t.getTerminalPanel();
+        final TerminalTextBuffer buffer = t.getTerminalTextBuffer();
+        SubstringFinder.FindResult result;
+        final SubstringFinder.FindResult old = panel.getFindResult();
+        // output that changed the buffer moves or replaces lines, so earlier results point at other text
+        if (!text.equals(findText) || bufferChanged || old == null) {
+            // the same text again after new output: step on from the match the user was on, when it is still there
+            final Point at = text.equals(findText) && old != null && !old.getItems().isEmpty()
+                    ? old.selectedItem().getStart() : null;
+            findText = text;
+            bufferChanged = false; // before the search: a change during it searches again next time
+            final SubstringFinder.FindResult found = search(buffer, text);
+            panel.setFindResult(found);
+            if (found.getItems().isEmpty()) {
+                return 0;
+            }
+            if (at != null && selectAt(found, at)) {
+                result = forward ? panel.selectNextFindResultItem() : panel.selectPrevFindResultItem();
+            } else {
+                // from the first item, "previous" is the last: the latest output
+                result = panel.selectPrevFindResultItem();
+            }
+        } else {
+            result = forward ? panel.selectNextFindResultItem() : panel.selectPrevFindResultItem();
+        }
+        return result == null ? 0 : result.getItems().size();
+    }
+
+    @Override
+    public void clearFind() {
+        findText = "";
+        if (term != null) {
+            term.getTerminalPanel().setFindResult(null);
+        }
+    }
+
+    void showExited(final int code) {
+        followSource();
+        exitedLabel.setText("The shell exited with code " + code);
+        restartButton.setText(restartText());
+        exitedBar.setVisible(true);
+        root.revalidate();
+    }
+
+    @TestOnly
+    String emptyText() {
+        return empty.getText();
+    }
+
+    @TestOnly
+    String restartButtonText() {
+        return restartButton.getText();
     }
 
     /** {@link #foregroundJobs(Map, long)}, {@code ps} as {@link #foregroundJob(long, String, Function)} takes it. */
-    static <K> Map<K, String> foregroundJobs(final Map<K, Shell> shells, final long boundMillis, final Function<List<String>, List<String>> ps) {
+    static <K> Map<K, String> foregroundJobs(
+            final Map<K, Shell> shells,
+            final long boundMillis,
+            final Function<List<String>, List<String>> ps
+    ) {
         final Map<K, Optional<String>> answered = new ConcurrentHashMap<>();
         final Map<K, Thread> forks = new LinkedHashMap<>();
         shells.forEach((key, shell) -> forks.put(key,
                 Threads.fork("terminal-job", () -> answered.put(key, job(shell, ps)))));
-        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundMillis);
+        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundMillis);
         final Map<K, String> jobs = new LinkedHashMap<>();
         for (final Map.Entry<K, Thread> f : forks.entrySet()) {
             try {
-                f.getValue().join(Duration.ofNanos(Math.max(1, deadline - System.nanoTime())));
-            } catch (final InterruptedException e) {
+                f.getValue().join(Duration.ofNanos(Math.max(1, deadlineNanos - System.nanoTime())));
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
             answered.getOrDefault(f.getKey(), Optional.of(UNCHECKED_JOB)).ifPresent(job -> jobs.put(f.getKey(), job));
         }
         return jobs;
-    }
-
-    /** The job {@code shell} runs in front, as {@link #foregroundJobs} reads it. */
-    private static Optional<String> job(final Shell shell, final Function<List<String>, List<String>> ps) {
-        return shell.pid() < 0 ? Optional.of(UNCHECKED_JOB)
-                : foregroundJob(shell.pid(), shell.handle(), shell.command(), ps);
     }
 
     /** {@link #foregroundJob(long, String, Function)} with the system's {@code ps}. */
@@ -500,7 +552,11 @@ public final class TerminalWidget implements Zoomable, Searchable {
      * With job control off ({@code set +m}, or a shell started without it) a job runs in the shell's own process
      * group, so the two groups match and this check cannot see the job: it reports none.
      */
-    static Optional<String> foregroundJob(final long shellPid, final String shell, final Function<List<String>, List<String>> ps) {
+    static Optional<String> foregroundJob(
+            final long shellPid,
+            final String shell,
+            final Function<List<String>, List<String>> ps
+    ) {
         return foregroundJob(shellPid, ProcessHandle.of(shellPid).orElse(null), shell, ps);
     }
 
@@ -545,16 +601,14 @@ public final class TerminalWidget implements Zoomable, Searchable {
         return Optional.of(member == null ? "a program" : jobName(member));
     }
 
-    /** Longest job description kept, so a question that names it stays one line. */
-    static final int JOB_CHARS = 60;
-
     /**
      * A job as the user typed it, from its process's arguments: the program's name and what follows. A script run by
      * its interpreter is named by the script, as typed: {@code /bin/sh /usr/bin/man cat} gives {@code man cat}.
      */
     static String jobName(final String args) {
         final String[] words = args.strip().split("\\s+");
-        final int from = words.length > 1 && INTERPRETERS.contains(programName(words[0])) && !words[1].startsWith("-") ? 1 : 0;
+        final int from = words.length > 1 && INTERPRETERS.contains(programName(words[0])) && !words[1].startsWith("-")
+                ? 1 : 0;
         final StringBuilder sb = new StringBuilder(programName(words[from]));
         for (int i = from + 1; i < words.length; i++) {
             sb.append(' ').append(words[i]);
@@ -568,6 +622,47 @@ public final class TerminalWidget implements Zoomable, Searchable {
         final int slash = c.lastIndexOf('/');
         c = slash < 0 ? c : c.substring(slash + 1);
         return c.startsWith("-") ? c.substring(1) : c;
+    }
+
+    List<String> command() {
+        return command;
+    }
+
+    /** How many texts wait for the shell, for tests. */
+    @TestOnly
+    int inputWaiting() {
+        return gate.waiting();
+    }
+
+    /** The screen's text, for tests. */
+    @TestOnly
+    String screenText() {
+        return term == null ? "" : term.getTerminalTextBuffer().getScreenLines();
+    }
+
+    /** The emulator's buffer, for tests; null before the shell starts. */
+    TerminalTextBuffer buffer() {
+        return term == null ? null : term.getTerminalTextBuffer();
+    }
+
+    float fontSize() {
+        return fontSize;
+    }
+
+    /** {@code menu} with an icon on each item, by the name JediTerm gives it; one it adds later gets the terminal's. */
+    static JPopupMenu withIcons(final JPopupMenu menu) {
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem item) {
+                item.setIcon(Icons.get(MENU_ICONS.getOrDefault(item.getText(), "terminal")));
+            }
+        }
+        return menu;
+    }
+
+    /** The job {@code shell} runs in front, as {@link #foregroundJobs} reads it. */
+    private static Optional<String> job(final Shell shell, final Function<List<String>, List<String>> ps) {
+        return shell.pid() < 0 ? Optional.of(UNCHECKED_JOB)
+                : foregroundJob(shell.pid(), shell.handle(), shell.command(), ps);
     }
 
     /**
@@ -584,145 +679,11 @@ public final class TerminalWidget implements Zoomable, Searchable {
                 return List.of();
             }
             return (r.out() + r.stderr()).lines().filter(l -> !l.isBlank()).toList();
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return List.of();
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return List.of();
-        }
-    }
-
-    /** The most of {@code ps}'s output read: every process of a busy machine with long command lines. */
-    private static final int PS_MAX_OUT = 4 << 20;
-
-    public void focus() {
-        if (term != null) {
-            term.requestFocusInWindow();
-        }
-    }
-
-    /** Ends the shell and frees the emulator. */
-    public void close() {
-        gatePoll.stop();
-        gate.clear(); // never typed into the next shell, which may open elsewhere
-        final Pty p = pty;
-        pty = null;
-        // before the emulator closes, which signals the shell from its own thread: once the shell is gone its children
-        // are no longer its descendants
-
-        final List<ProcessHandle> tree = p != null && p.process().isAlive() ? p.terminate() : null;
-        removeTerm();
-        exitedBar.setVisible(false);
-        if (tree != null) {
-            final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(KILL_GRACE_MILLIS);
-            // a job that ignores the hangup (nohup, a trap, a stuck ssh) would outlive the panel: killed after a grace
-            UiErrands.start("terminal-kill", () -> {
-                try {
-                    p.killRemaining(tree, deadlineNanos);
-                } catch (final InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-        }
-    }
-
-    private void removeTerm() {
-        if (term != null) {
-            ledger.detach();
-            root.remove(term);
-            term.close();
-            term = null;
-            findText = "";
-            root.add(empty, BorderLayout.CENTER);
-            root.revalidate();
-            root.repaint();
-        }
-    }
-
-    List<String> command() {
-        return command;
-    }
-
-    /** How many texts wait for the shell, for tests. */
-    int inputWaiting() {
-        return gate.waiting();
-    }
-
-    /** The screen's text, for tests. */
-    String screenText() {
-        return term == null ? "" : term.getTerminalTextBuffer().getScreenLines();
-    }
-
-    /** The emulator's buffer, for tests; null before the shell starts. */
-    TerminalTextBuffer buffer() {
-        return term == null ? null : term.getTerminalTextBuffer();
-    }
-
-    @Override
-    public void zoom(final int steps) {
-        setFontSize(fontSize + steps);
-    }
-
-    @Override
-    public void resetZoom() {
-        setFontSize(Theme.mono().getSize2D());
-    }
-
-    float fontSize() {
-        return fontSize;
-    }
-
-    private void setFontSize(final float size) {
-        final float s = Zoomable.clampSize(size);
-        if (s == fontSize) {
-            return;
-        }
-        fontSize = s;
-        if (term != null) {
-            term.refont();
-        }
-    }
-
-    /** Finds {@code text} in the scrollback and the screen, ignoring case; the first find selects the latest match. */
-    @Override
-    public int find(final String text, final boolean forward) {
-        final Term t = term;
-        if (t == null || text.isEmpty()) {
-            clearFind();
-            return 0;
-        }
-        final TerminalPanel panel = t.getTerminalPanel();
-        final TerminalTextBuffer buffer = t.getTerminalTextBuffer();
-        SubstringFinder.FindResult result;
-        final SubstringFinder.FindResult old = panel.getFindResult();
-        // output that changed the buffer moves or replaces lines, so earlier results point at other text
-        if (!text.equals(findText) || bufferChanged || old == null) {
-            // the same text again after new output: step on from the match the user was on, when it is still there
-            final Point at = text.equals(findText) && old != null && !old.getItems().isEmpty() ? old.selectedItem().getStart() : null;
-            findText = text;
-            bufferChanged = false; // before the search: a change during it searches again next time
-            final SubstringFinder.FindResult found = search(buffer, text);
-            panel.setFindResult(found);
-            if (found.getItems().isEmpty()) {
-                return 0;
-            }
-            if (at != null && selectAt(found, at)) {
-                result = forward ? panel.selectNextFindResultItem() : panel.selectPrevFindResultItem();
-            } else {
-                // from the first item, "previous" is the last: the latest output
-                result = panel.selectPrevFindResultItem();
-            }
-        } else {
-            result = forward ? panel.selectNextFindResultItem() : panel.selectPrevFindResultItem();
-        }
-        return result == null ? 0 : result.getItems().size();
-    }
-
-    @Override
-    public void clearFind() {
-        findText = "";
-        if (term != null) {
-            term.getTerminalPanel().setFindResult(null);
         }
     }
 
@@ -743,7 +704,13 @@ public final class TerminalWidget implements Zoomable, Searchable {
         try {
             buffer.processHistoryAndScreenLines(-buffer.getHistoryLinesCount(), -1, new StyledTextConsumer() {
                 @Override
-                public void consume(final int x, final int y, final TextStyle style, final CharBuffer characters, final int startRow) {
+                public void consume(
+                        final int x,
+                        final int y,
+                        final TextStyle style,
+                        final CharBuffer characters,
+                        final int startRow
+                ) {
                     CharBuffer chars = characters;
                     int offset = 0;
                     final int length = characters.length();
@@ -757,7 +724,14 @@ public final class TerminalWidget implements Zoomable, Searchable {
                 }
 
                 @Override
-                public void consumeNul(final int x, final int y, final int nulIndex, final TextStyle style, final CharBuffer characters, final int startRow) {
+                public void consumeNul(
+                        final int x,
+                        final int y,
+                        final int nulIndex,
+                        final TextStyle style,
+                        final CharBuffer characters,
+                        final int startRow
+                ) {
                     // blank cells match nothing
                 }
 
@@ -772,6 +746,96 @@ public final class TerminalWidget implements Zoomable, Searchable {
         return finder.getResult();
     }
 
+    private void exited(final Pty which, final int code) {
+        if (which != pty) {
+            return;
+        }
+        showExited(code);
+    }
+
+    private void followSource() {
+        final Supplier<Path> source = directorySource;
+        final Path now = source == null ? null : source.get();
+        if (now != null) {
+            setDirectory(now);
+        }
+    }
+
+    private void showDirectory() {
+        empty.setText("Shell in " + Labels.shortPath(directory.toString())
+                + KeyText.of(" — click or press ⌃3 to start"));
+        if (exitedBar.isVisible() && isStarted()) {
+            restartButton.setText(restartText());
+        }
+    }
+
+    private String restartText() {
+        return "Restart in " + Labels.shortPath(directory.toString());
+    }
+
+    /** Hands {@code text} to the gate, which writes it now or once {@code p}'s shell is ready. */
+    private void enqueue(final Pty p, final String text) {
+        if (gate.send(text, System.nanoTime(), p.lastOutputNanos())) {
+            gatePoll.start();
+        }
+    }
+
+    private void pollGate() {
+        final Pty p = pty;
+        if (p == null || !gate.poll(System.nanoTime(), p.lastOutputNanos())) {
+            gatePoll.stop();
+        }
+    }
+
+    private void write(final String text) {
+        final Pty p = pty;
+        if (p == null) {
+            return;
+        }
+        try {
+            p.write(text);
+        } catch (final IOException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot write to the shell", e);
+        }
+    }
+
+    private void removeTerm() {
+        if (term != null) {
+            ledger.detach();
+            root.remove(term);
+            term.close();
+            term = null;
+            findText = "";
+            root.add(empty, BorderLayout.CENTER);
+            root.revalidate();
+            root.repaint();
+        }
+    }
+
+    private void setFontSize(final float size) {
+        final float s = Zoomable.clampSize(size);
+        if (s == fontSize) {
+            return;
+        }
+        fontSize = s;
+        if (term != null) {
+            term.refont();
+        }
+    }
+
+    /**
+     * A running shell as a job check needs it, read on the EDT so the check can run on another thread: its process id
+     * (-1 when unknown), the command the pty started and its process handle, which carries the start time, so the check
+     * reads the shell's descendants only while that very process lives (own rule 12); null when unknown.
+     */
+    public record Shell(long pid, String command, ProcessHandle handle) {
+
+        /** A shell known by its process id alone, its handle as the system lists that id now. */
+        public Shell(final long pid, final String command) {
+            this(pid, command, pid < 0 ? null : ProcessHandle.of(pid).orElse(null));
+        }
+    }
+
     /** The emulator, with a panel whose font can be changed after it was built. */
     private static final class Term extends JediTermWidget {
 
@@ -780,7 +844,11 @@ public final class TerminalWidget implements Zoomable, Searchable {
         }
 
         @Override
-        protected TerminalPanel createTerminalPanel(final SettingsProvider settings, final StyleState style, final TerminalTextBuffer buffer) {
+        protected TerminalPanel createTerminalPanel(
+                final SettingsProvider settings,
+                final StyleState style,
+                final TerminalTextBuffer buffer
+        ) {
             return new Panel(settings, buffer, style);
         }
 
@@ -789,25 +857,10 @@ public final class TerminalWidget implements Zoomable, Searchable {
         }
     }
 
-    /** {@code menu} with an icon on each item, by the name JediTerm gives it; one it adds later gets the terminal's. */
-    static JPopupMenu withIcons(final JPopupMenu menu) {
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem item) {
-                item.setIcon(Icons.get(MENU_ICONS.getOrDefault(item.getText(), "terminal")));
-            }
-        }
-        return menu;
-    }
-
     private static final class Panel extends TerminalPanel {
 
         Panel(final SettingsProvider settings, final TerminalTextBuffer buffer, final StyleState style) {
             super(settings, buffer, style);
-        }
-
-        /** Reads the font size from the settings again and resizes the grid to the panel. */
-        void refont() {
-            reinitFontAndResize();
         }
 
         /** JediTerm's right-click menu, its items with the icons every comando menu has (record 156). */
@@ -815,27 +868,12 @@ public final class TerminalWidget implements Zoomable, Searchable {
         protected JPopupMenu createPopupMenu(final TerminalActionProvider provider) {
             return withIcons(super.createPopupMenu(provider));
         }
+
+        /** Reads the font size from the settings again and resizes the grid to the panel. */
+        void refont() {
+            reinitFontAndResize();
+        }
     }
-
-    /**
-     * The terminal's sixteen colours, read from {@code Theme.content()} at each lookup; indices past 15, the 256-colour
-     * cube and greys, are xterm's.
-     */
-    private static final ColorPalette PALETTE = new ColorPalette() {
-        @Override
-        protected com.jediterm.core.Color getForegroundByColorIndex(final int i) {
-            return core(Theme.content().ansi(i));
-        }
-
-        @Override
-        protected com.jediterm.core.Color getBackgroundByColorIndex(final int i) {
-            return core(Theme.content().ansi(i));
-        }
-
-        private static com.jediterm.core.Color core(final Color c) {
-            return new com.jediterm.core.Color(c.getRGB() & 0xFFFFFF);
-        }
-    };
 
     /** Colours from the theme; the font is the theme's monospaced font at the terminal's own size. */
     static final class Settings extends DefaultSettingsProvider {

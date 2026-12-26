@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.port.TerminalPort;
+import dev.marregui.comando.testkit.Await;
+import dev.marregui.comando.testkit.Swing;
 import dev.marregui.comando.ui.contract.capability.Capabilities;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.KeyText;
@@ -100,11 +102,7 @@ class TerminalWidgetTest {
             assertThat(waitingBefore.get()).isEqualTo(1);
             assertThat(waitingAfter.get()).isZero();
             final AtomicReference<String> screen = new AtomicReference<>("");
-            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-            while (System.nanoTime() - deadline < 0 && !screen.get().contains("READY")) {
-                Thread.sleep(50);
-                SwingUtilities.invokeAndWait(() -> screen.set(t.get().screenText()));
-            }
+            Await.until("READY on the screen", () -> Swing.onEdt(t.get()::screenText).contains("READY"));
             Thread.sleep(InputGate.SETTLE_NANOS / 1_000_000 * 3); // past the moment the gate opens for the new shell
             SwingUtilities.invokeAndWait(() -> screen.set(t.get().screenText()));
             assertThat(screen.get()).contains("READY").doesNotContain("held");
@@ -116,25 +114,30 @@ class TerminalWidgetTest {
     /// Empty `ps` output, or a line without a command, reports [TerminalWidget#UNCHECKED_JOB].
     @Test
     void whenPsFailsOrPrintsWhatCannotBeReadTheJobIsUnchecked() {
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of())).contains(TerminalWidget.UNCHECKED_JOB);
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242"))).contains(TerminalWidget.UNCHECKED_JOB);
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of()))
+                .contains(TerminalWidget.UNCHECKED_JOB);
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242")))
+                .contains(TerminalWidget.UNCHECKED_JOB);
     }
 
     /// A shell process whose command became `ssh` by `exec` reports `ssh`, also from a full path.
     @Test
     void aShellReplacedByExecReportsTheProgram() {
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242 4242 ssh"))).contains("ssh");
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242 4242 /usr/bin/ssh"))).contains("ssh");
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242 4242 ssh"))).contains("ssh");
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242 4242 /usr/bin/ssh")))
+                .contains("ssh");
     }
 
     /// A login shell's `-zsh`, a full shell path, another shell started by `exec` and a shell under its install path
     /// are no job.
     @Test
     void aShellInFrontRunsNoJobWhateverItsNameLooksLike() {
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242 4242 -zsh"))).isEmpty();
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242 4242 /bin/zsh"))).isEmpty();
-        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", args -> List.of("4242 4242 bash"))).as("exec bash").isEmpty();
-        assertThat(TerminalWidget.foregroundJob(4242, "/opt/homebrew/bin/fish", args -> List.of("4242 4242 fish"))).isEmpty();
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242 4242 -zsh"))).isEmpty();
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242 4242 /bin/zsh"))).isEmpty();
+        assertThat(TerminalWidget.foregroundJob(4242, "/bin/zsh", _ -> List.of("4242 4242 bash")))
+                .as("exec bash").isEmpty();
+        assertThat(TerminalWidget.foregroundJob(4242, "/opt/homebrew/bin/fish", _ -> List.of("4242 4242 fish")))
+                .isEmpty();
     }
 
     /// [TerminalWidget#jobName] drops an interpreter in front of a script, keeps a shell given an option, keeps a
@@ -142,8 +145,10 @@ class TerminalWidgetTest {
     @Test
     void aJobIsNamedAsTypedAScriptByItsOwnNameNotItsInterpreters() {
         assertThat(TerminalWidget.jobName("/bin/sh /usr/bin/man cat")).isEqualTo("man cat");
-        assertThat(TerminalWidget.jobName("/usr/bin/python3 /opt/tools/serve.py --port 8080")).isEqualTo("serve.py --port 8080");
-        assertThat(TerminalWidget.jobName("/bin/bash -c make")).as("an option to the shell keeps the shell").isEqualTo("bash -c make");
+        assertThat(TerminalWidget.jobName("/usr/bin/python3 /opt/tools/serve.py --port 8080"))
+                .isEqualTo("serve.py --port 8080");
+        assertThat(TerminalWidget.jobName("/bin/bash -c make")).as("an option to the shell keeps the shell")
+                .isEqualTo("bash -c make");
         assertThat(TerminalWidget.jobName("/usr/bin/less -s")).isEqualTo("less -s");
         assertThat(TerminalWidget.jobName("vim")).isEqualTo("vim");
         assertThat(TerminalWidget.jobName("java " + "-D".repeat(60))).hasSize(TerminalWidget.JOB_CHARS).endsWith("…");
@@ -161,7 +166,8 @@ class TerminalWidgetTest {
             assertThat(TerminalWidget.foregroundJob(self, "/bin/zsh", args -> {
                 calls.add(args);
                 return calls.size() == 1 ? List.of("80 76 zsh")
-                        : List.of("82 80 /usr/bin/less -s", "80 80 /bin/sh /usr/bin/man cat", "81 80 /bin/sh /usr/bin/man cat");
+                        : List.of("82 80 /usr/bin/less -s", "80 80 /bin/sh /usr/bin/man cat",
+                                "81 80 /bin/sh /usr/bin/man cat");
             })).as("man is a script: the leader names it, not sh or less").contains("man cat");
             assertThat(TerminalWidget.foregroundJob(self, "/bin/zsh", args -> {
                 calls.add(args);
@@ -190,7 +196,7 @@ class TerminalWidgetTest {
     @Test
     void anEndedShellsDescendantsAreNotRead() throws Exception {
         final Process gone = new ProcessBuilder("true").start();
-        gone.waitFor();
+        assertThat(gone.waitFor(5, TimeUnit.SECONDS)).as("the process ended").isTrue();
         final ProcessHandle handle = gone.toHandle();
         final Process child = new ProcessBuilder("sleep", "30").start();
         try {
@@ -204,7 +210,7 @@ class TerminalWidgetTest {
             assertThat(calls).as("the shell's own line only").hasSize(1);
         } finally {
             child.destroy();
-            child.waitFor();
+            assertThat(child.waitFor(5, TimeUnit.SECONDS)).as("the child ended").isTrue();
         }
     }
 
@@ -239,13 +245,9 @@ class TerminalWidgetTest {
             t.get().send("second\n");
         });
         try {
-            final AtomicReference<String> screen = new AtomicReference<>("");
-            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-            while (System.nanoTime() - deadline < 0 && count(screen.get(), "second") < 2) {
-                Thread.sleep(50);
-                SwingUtilities.invokeAndWait(() -> screen.set(t.get().screenText()));
-            }
-            final String text = screen.get();
+            Await.until("both lines, echoed and copied by cat",
+                    () -> count(Swing.onEdt(t.get()::screenText), "second") >= 2);
+            final String text = Swing.onEdt(t.get()::screenText);
             assertThat(count(text, "second")).as("echo and cat's copy of both lines: %s", text).isEqualTo(2);
             assertThat(text.indexOf("READY")).as("the shell's first output comes first: %s", text).isNotNegative()
                     .isLessThan(text.indexOf("first"));
@@ -265,12 +267,7 @@ class TerminalWidgetTest {
             t.get().start();
         });
         try {
-            final AtomicReference<String> screen = new AtomicReference<>("");
-            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-            while (System.nanoTime() - deadline < 0 && !screen.get().contains("beta")) {
-                Thread.sleep(50);
-                SwingUtilities.invokeAndWait(() -> screen.set(t.get().screenText()));
-            }
+            Await.until("both lines on the screen", () -> Swing.onEdt(t.get()::screenText).contains("beta"));
             final AtomicReference<Integer> found = new AtomicReference<>();
             SwingUtilities.invokeAndWait(() -> {
                 found.set(t.get().find("NEEDLE", true));
@@ -306,7 +303,8 @@ class TerminalWidgetTest {
                 next.set(panel(t.get().component()).getFindResult());
             });
             assertThat(found.get()).isEqualTo(2);
-            assertThat(next.get()).as("with no new output the next find steps through the same results").isSameAs(first.get());
+            assertThat(next.get()).as("with no new output the next find steps through the same results")
+                    .isSameAs(first.get());
 
             // new output on the same screen: the scrollback's line count does not change
             SwingUtilities.invokeAndWait(() -> t.get().send("gamma needle\n"));
@@ -326,43 +324,6 @@ class TerminalWidgetTest {
         }
     }
 
-    private static TerminalPanel panel(final Component c) {
-        if (c instanceof TerminalPanel p) {
-            return p;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final TerminalPanel p = panel(child);
-                if (p != null) {
-                    return p;
-                }
-            }
-        }
-        return null;
-    }
-
-    /** Waits, up to eight seconds, for the screen to satisfy {@code done}, rechecking on each change of the buffer. */
-    private static void awaitScreen(final TerminalWidget t, final Semaphore changed, final Predicate<String> done) throws Exception {
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-        while (true) {
-            final AtomicReference<String> screen = new AtomicReference<>("");
-            SwingUtilities.invokeAndWait(() -> screen.set(t.screenText()));
-            if (done.test(screen.get())) {
-                return;
-            }
-            final long left = deadline - System.nanoTime();
-            assertThat(left > 0 && changed.tryAcquire(left, TimeUnit.NANOSECONDS)).as("the screen: %s", screen.get()).isTrue();
-        }
-    }
-
-    private static int count(final String text, final String word) {
-        int n = 0;
-        for (int i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
-            n++;
-        }
-        return n;
-    }
-
     /// A shell that starts `nohup sleep 60` and a `sleep 61` that ignores SIGTERM and the hangup, then waits: after
     /// [TerminalWidget#close] neither grandchild's pid is alive within the grace and three seconds, though both outlive
     /// their parent and are then no longer its descendants.
@@ -371,7 +332,8 @@ class TerminalWidgetTest {
         final AtomicReference<TerminalWidget> t = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> {
             t.set(new TerminalWidget(dir, List.of("/bin/sh", "-c",
-                    "nohup sleep 60 >/dev/null 2>&1 & echo PID=$!; (trap '' TERM HUP; exec sleep 61) & echo PID=$!; wait")));
+                    "nohup sleep 60 >/dev/null 2>&1 & echo PID=$!; (trap '' TERM HUP; exec sleep 61) & echo PID=$!; "
+                            + "wait")));
             t.get().start();
         });
         final List<Long> pids = new ArrayList<>();
@@ -388,7 +350,8 @@ class TerminalWidgetTest {
             assertThat(pids).hasSize(2);
             SwingUtilities.invokeAndWait(() -> t.get().close());
             Awaitility.await("the shell's children ended").atMost(Duration.ofSeconds(5))
-                    .until(() -> pids.stream().noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)));
+                    .until(() -> pids.stream()
+                            .noneMatch(pid -> ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)));
         } finally {
             SwingUtilities.invokeAndWait(() -> t.get().close());
             for (final long pid : pids) {
@@ -407,10 +370,10 @@ class TerminalWidgetTest {
     @Test
     void onlyAForegroundJobCountsAsRunning(@TempDir final Path dir) throws Exception {
         final Pty pty = Pty.start(List.of("/bin/sh", "-i"), dir, 80, 24);
-        final Thread drain = Thread.ofVirtual().start(() -> {
+        final Thread drain = Thread.ofVirtual().name("pty-test-drain").start(() -> {
             try {
                 pty.process().getInputStream().transferTo(OutputStream.nullOutputStream());
-            } catch (final IOException e) {
+            } catch (final IOException _) {
                 // the shell ended
             }
         });
@@ -419,21 +382,16 @@ class TerminalWidgetTest {
             final var in = pty.process().getOutputStream();
             in.write("sleep 30 &\n".getBytes());
             in.flush();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (ProcessHandle.of(shell).orElseThrow().descendants().findAny().isEmpty() && System.nanoTime() - deadline < 0) {
-                Thread.sleep(20);
-            }
-            assertThat(ProcessHandle.of(shell).orElseThrow().descendants().findAny()).as("the background sleep started").isPresent();
+            Await.until("the background sleep started",
+                    () -> ProcessHandle.of(shell).orElseThrow().descendants().findAny().isPresent());
             assertThat(TerminalWidget.foregroundJob(shell, "/bin/sh")).as("a background job").isEmpty();
             in.write("sleep 31\n".getBytes());
             in.flush();
-            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (TerminalWidget.foregroundJob(shell, "/bin/sh").isEmpty() && System.nanoTime() - deadline < 0) {
-                Thread.sleep(20);
-            }
+            Await.until("a job in the foreground", () -> !TerminalWidget.foregroundJob(shell, "/bin/sh").isEmpty());
             assertThat(TerminalWidget.foregroundJob(shell, "/bin/sh")).contains("sleep 31");
         } finally {
-            ProcessHandle.of(pty.process().pid()).ifPresent(h -> h.descendants().forEach(ProcessHandle::destroyForcibly));
+            ProcessHandle.of(pty.process().pid())
+                    .ifPresent(h -> h.descendants().forEach(ProcessHandle::destroyForcibly));
             pty.process().destroyForcibly();
             drain.join(2000);
         }
@@ -478,7 +436,7 @@ class TerminalWidgetTest {
             try {
                 final String pid = args.getLast();
                 return both.await(10, TimeUnit.SECONDS) ? List.of(pid + " " + pid + " ssh") : List.of();
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
                 return List.of();
             }
@@ -487,7 +445,7 @@ class TerminalWidgetTest {
                 .containsOnly(Map.entry("a", "ssh"), Map.entry("b", "ssh"));
 
         final long start = System.nanoTime();
-        jobs = TerminalWidget.foregroundJobs(Map.of("slow", new TerminalWidget.Shell(3, "/bin/zsh")), 1_000, args -> {
+        jobs = TerminalWidget.foregroundJobs(Map.of("slow", new TerminalWidget.Shell(3, "/bin/zsh")), 1_000, _ -> {
             sleep(8_000);
             return List.of("3 3 ssh");
         });
@@ -565,10 +523,52 @@ class TerminalWidgetTest {
         }
     }
 
+    private static TerminalPanel panel(final Component c) {
+        if (c instanceof TerminalPanel p) {
+            return p;
+        }
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                final TerminalPanel p = panel(child);
+                if (p != null) {
+                    return p;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Waits, up to eight seconds, for the screen to satisfy {@code done}, rechecking on each change of the buffer. */
+    private static void awaitScreen(
+            final TerminalWidget t,
+            final Semaphore changed,
+            final Predicate<String> done
+    ) throws Exception {
+        final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (true) {
+            final AtomicReference<String> screen = new AtomicReference<>("");
+            SwingUtilities.invokeAndWait(() -> screen.set(t.screenText()));
+            if (done.test(screen.get())) {
+                return;
+            }
+            final long leftNanos = deadlineNanos - System.nanoTime();
+            assertThat(leftNanos > 0 && changed.tryAcquire(leftNanos, TimeUnit.NANOSECONDS))
+                    .as("the screen: %s", screen.get()).isTrue();
+        }
+    }
+
+    private static int count(final String text, final String word) {
+        int n = 0;
+        for (int i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+            n++;
+        }
+        return n;
+    }
+
     private static void sleep(final long millis) {
         try {
             Thread.sleep(millis);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }

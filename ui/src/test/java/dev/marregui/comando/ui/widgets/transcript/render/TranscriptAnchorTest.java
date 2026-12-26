@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.swing.JViewport;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -32,60 +31,10 @@ class TranscriptAnchorTest {
     private static final int W = 1000;
     private static final int H = 700;
 
-    private final TranscriptCanvas canvas = new TranscriptCanvas(href -> { });
+    private final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
     private final JViewport viewport = new JViewport();
+
     private int next;
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    /** {@code n} turns of a prompt and a 20-line answer, appended, laid out through the viewport. */
-    private void load(final int n) {
-        viewport.setView(canvas);
-        viewport.setSize(W, H);
-        for (int k = 0; k < n; k++) {
-            canvas.append(next++, new Block.UserPrompt("prompt " + k, "", ""));
-            canvas.append(next++, new Block.AssistantText("m" + k, 0, ("answer line " + k + "\n\n").repeat(20), false, ""));
-        }
-        viewport.doLayout();
-    }
-
-    private void paintView() {
-        final Rectangle r = viewport.getViewRect();
-        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        g.translate(0, -r.y);
-        g.setClip(0, r.y, W, H);
-        canvas.paint(g);
-        g.dispose();
-    }
-
-    /** The top-level item at the top of the view. */
-    private Item topItem() {
-        final int y = viewport.getViewPosition().y;
-        Item found = null;
-        for (final Item item : canvas.topLevel()) {
-            if (canvas.topOf(item) + item.height > y) {
-                found = item;
-                break;
-            }
-        }
-        return found;
-    }
-
-    /** Where {@code item} sits in the view: its top less the view's. */
-    private int onScreen(final Item item) {
-        return canvas.topOf(item) - viewport.getViewPosition().y;
-    }
-
-    /** Reads mid-conversation: the view at {@code y}, painted and validated. */
-    private void readAt(final int y) {
-        viewport.setViewPosition(new Point(0, y));
-        paintView();
-        viewport.doLayout();
-    }
 
     /// Blocks appended while the reader is mid-conversation leave the block at the top of the view where it was.
     @Test
@@ -175,7 +124,8 @@ class TranscriptAnchorTest {
         canvas.refineAll();
         final List<Item> items = canvas.topLevel();
         final long laid = items.stream().filter(Item::laidOut).count();
-        assertThat(laid).as("the window around the end, not the conversation").isPositive().isLessThan(items.size() / 4);
+        assertThat(laid).as("the window around the end, not the conversation").isPositive()
+                .isLessThan(items.size() / 4);
 
         canvas.layoutFully(W); // a find or select-all lays out everything
         viewport.doLayout();
@@ -192,7 +142,8 @@ class TranscriptAnchorTest {
     @Test
     void anAnswerIsParsedAtItsFirstLayoutOnly() {
         load(400);
-        final List<Items.TextItem> answers = canvas.topLevel().stream().filter(Items.TextItem.class::isInstance).map(Items.TextItem.class::cast)
+        final List<Items.TextItem> answers = canvas.topLevel().stream().filter(Items.TextItem.class::isInstance)
+                .map(Items.TextItem.class::cast)
                 .toList();
         assertThat(answers).as("appended, not yet laid out").noneMatch(Items.TextItem::parsed);
         readAt(Math.max(0, canvas.contentHeight() - H));
@@ -210,7 +161,8 @@ class TranscriptAnchorTest {
         readAt(0);
         canvas.refineAll();
         final List<Item> items = canvas.topLevel();
-        final List<Items.TextItem> far = items.subList(items.size() - 50, items.size()).stream().filter(Items.TextItem.class::isInstance)
+        final List<Items.TextItem> far = items.subList(items.size() - 50, items.size()).stream()
+                .filter(Items.TextItem.class::isInstance)
                 .map(Items.TextItem.class::cast).toList();
         assertThat(far).isNotEmpty().noneMatch(Items.TextItem::parsed);
     }
@@ -236,15 +188,64 @@ class TranscriptAnchorTest {
         for (int k = 0; k < 10; k++) {
             canvas.append(next++, new Block.UserPrompt("prompt " + k, "", ""));
             final int at = next++;
-            canvas.append(at, new Block.Thinking("t" + k, 0, ("a line of live reasoning " + k + "\n").repeat(40), 100, true, ""));
+            canvas.append(at,
+                    new Block.Thinking("t" + k, 0, ("a line of live reasoning " + k + "\n").repeat(40), 100, true, ""));
             viewport.doLayout();
             readAt(Math.max(0, canvas.contentHeight() - H)); // the live thought is on screen, laid out
             final Item thought = canvas.itemAt(at);
             assertThat(thought.laidOut()).isTrue();
             thoughts.add(thought);
-            canvas.append(next++, new Block.AssistantText("m" + k, 0, ("answer line " + k + "\n\n").repeat(20), false, ""));
+            canvas.append(next++,
+                    new Block.AssistantText("m" + k, 0, ("answer line " + k + "\n\n").repeat(20), false, ""));
         }
         assertThat(thoughts).as("replaced, they left the list").noneMatch(canvas.topLevel()::contains);
         assertThat(thoughts).as("and hold no layout").noneMatch(Item::laidOut);
+    }
+
+    /** {@code n} turns of a prompt and a 20-line answer, appended, laid out through the viewport. */
+    private void load(final int n) {
+        viewport.setView(canvas);
+        viewport.setSize(W, H);
+        for (int k = 0; k < n; k++) {
+            canvas.append(next++, new Block.UserPrompt("prompt " + k, "", ""));
+            canvas.append(next++,
+                    new Block.AssistantText("m" + k, 0, ("answer line " + k + "\n\n").repeat(20), false, ""));
+        }
+        viewport.doLayout();
+    }
+
+    private void paintView() {
+        final Rectangle r = viewport.getViewRect();
+        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.translate(0, -r.y);
+        g.setClip(0, r.y, W, H);
+        canvas.paint(g);
+        g.dispose();
+    }
+
+    /** The top-level item at the top of the view. */
+    private Item topItem() {
+        final int y = viewport.getViewPosition().y;
+        Item found = null;
+        for (final Item item : canvas.topLevel()) {
+            if (canvas.topOf(item) + item.height > y) {
+                found = item;
+                break;
+            }
+        }
+        return found;
+    }
+
+    /** Where {@code item} sits in the view: its top less the view's. */
+    private int onScreen(final Item item) {
+        return canvas.topOf(item) - viewport.getViewPosition().y;
+    }
+
+    /** Reads mid-conversation: the view at {@code y}, painted and validated. */
+    private void readAt(final int y) {
+        viewport.setViewPosition(new Point(0, y));
+        paintView();
+        viewport.doLayout();
     }
 }

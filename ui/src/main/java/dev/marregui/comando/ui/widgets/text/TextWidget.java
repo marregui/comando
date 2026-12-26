@@ -38,6 +38,7 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
     private final JPanel header = new JPanel(new BorderLayout());
     private final JLabel pathLabel = new JLabel();
     private final JButton openInPanel;
+
     private Path file;
     private int line;
 
@@ -61,15 +62,6 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
     @Override
     public JComponent component() {
         return root;
-    }
-
-    /** The view's path; null for none, or for text no file system can name, which then shows without its header. */
-    private static Path path(final String path) {
-        try {
-            return path.isEmpty() ? null : Path.of(path);
-        } catch (final InvalidPathException e) {
-            return null;
-        }
     }
 
     /**
@@ -110,11 +102,11 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
                         r.y = Math.max(0, r.y - scroll.getViewport().getHeight() / 3);
                         r.height = scroll.getViewport().getHeight();
                         area.scrollRectToVisible(r);
-                    } catch (final BadLocationException ignore) {
+                    } catch (final BadLocationException _) {
                         // the text changed between render and scroll; the next render scrolls again
                     }
                 });
-            } catch (final BadLocationException e) {
+            } catch (final BadLocationException _) {
                 area.setCaretPosition(0);
             }
         } else {
@@ -157,6 +149,15 @@ public final class TextWidget implements Widget<ViewSpec.Text>, Searchable, Copy
     @Override
     public void resetZoom() {
         area.setFont(Theme.mono());
+    }
+
+    /** The view's path; null for none, or for text no file system can name, which then shows without its header. */
+    private static Path path(final String path) {
+        try {
+            return path.isEmpty() ? null : Path.of(path);
+        } catch (final InvalidPathException _) {
+            return null;
+        }
     }
 
     /** Marks {@code line} (1-based, within the text) as the line the view was opened at. */

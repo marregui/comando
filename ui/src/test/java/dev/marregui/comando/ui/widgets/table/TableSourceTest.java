@@ -47,11 +47,6 @@ class TableSourceTest {
         }
     }
 
-    /** Whether a one-column table holding {@code value} and a number is numeric. */
-    private static boolean numeric(final String value) {
-        return TableSource.of(new ViewSpec.Table(List.of("v"), List.of(List.of(value), List.of("1")))).isNumeric(0);
-    }
-
     /// After sorting by a column, the selected view rows map to their source rows and the export writes the rows in the
     /// sorted order.
     @Test
@@ -80,5 +75,10 @@ class TableSourceTest {
         assertThat(GridTable.csv("plain")).isEqualTo("plain");
         assertThat(GridTable.csv("a,b")).isEqualTo("\"a,b\"");
         assertThat(GridTable.csv("say \"hi\"")).isEqualTo("\"say \"\"hi\"\"\"");
+    }
+
+    /** Whether a one-column table holding {@code value} and a number is numeric. */
+    private static boolean numeric(final String value) {
+        return TableSource.of(new ViewSpec.Table(List.of("v"), List.of(List.of(value), List.of("1")))).isNumeric(0);
     }
 }

@@ -44,7 +44,8 @@ class InputGateTest {
         assertThat(gate.poll(lastOutput + SETTLE_NANOS, lastOutput)).isFalse();
         assertThat(written).containsExactly("select 1\n", "ls\n");
 
-        assertThat(gate.send("pwd\n", lastOutput + SETTLE_NANOS + 10 * MS, lastOutput + SETTLE_NANOS + 5 * MS)).isFalse();
+        assertThat(gate.send("pwd\n", lastOutput + SETTLE_NANOS + 10 * MS, lastOutput + SETTLE_NANOS + 5 * MS))
+                .isFalse();
         assertThat(written).as("a ready shell takes text at once").containsExactly("select 1\n", "ls\n", "pwd\n");
     }
 

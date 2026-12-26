@@ -23,35 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - every link is a target, and the hits are walked in the order shown
 class SearchTreeTest {
 
-    private static SearchHit line(final String root, final String source, final int line, final String heading) {
-        final String group = root.substring(root.lastIndexOf('/') + 1);
-        return new SearchHit(SearchHit.Kind.FILE, source, "", group, line, "  text " + line + "  ", 2, 4, 0L)
-                .placed(root, heading);
-    }
-
-    private static SearchHit name(final String root, final String source) {
-        final String group = root.substring(root.lastIndexOf('/') + 1);
-        return new SearchHit(SearchHit.Kind.NAME, source, "", group, 0, source, 0, 1, 0L).placed(root, "");
-    }
-
-    private static SearchHit talk(final String id, final String title, final String snippet) {
-        return new SearchHit(SearchHit.Kind.CONVERSATION, "/t/" + id + ".jsonl", id, title, 0, snippet, 0, 1, 0L,
-                "context of " + snippet, 0, "", "you · 10:00");
-    }
-
-    private static ViewSpec.TreeNode child(final ViewSpec.TreeNode node, final String label) {
-        return node.children().stream().filter(c -> c.label().equals(label)).findFirst().orElseThrow();
-    }
-
-    private static List<ViewSpec.TreeNode> rows(final ViewSpec.TreeNode node) {
-        final List<ViewSpec.TreeNode> out = new ArrayList<>();
-        for (final ViewSpec.TreeNode c : node.children()) {
-            out.add(c);
-            out.addAll(rows(c));
-        }
-        return out;
-    }
-
     /// Each folder searched is a row, in the order its first hit came, counting its hits and its files, singular for
     /// one; the root carries the view's title.
     @Test
@@ -228,5 +199,34 @@ class SearchTreeTest {
         final SearchHit b1 = line("/w/r", "/w/r/b.md", 1, "");
         final SearchHit a2 = line("/w/r", "/w/r/a.md", 2, "");
         assertThat(SearchTree.sameSource(List.of(a9, b1, a2), a2)).containsExactly(a9, a2);
+    }
+
+    private static SearchHit line(final String root, final String source, final int line, final String heading) {
+        final String group = root.substring(root.lastIndexOf('/') + 1);
+        return new SearchHit(SearchHit.Kind.FILE, source, "", group, line, "  text " + line + "  ", 2, 4, 0L)
+                .placed(root, heading);
+    }
+
+    private static SearchHit name(final String root, final String source) {
+        final String group = root.substring(root.lastIndexOf('/') + 1);
+        return new SearchHit(SearchHit.Kind.NAME, source, "", group, 0, source, 0, 1, 0L).placed(root, "");
+    }
+
+    private static SearchHit talk(final String id, final String title, final String snippet) {
+        return new SearchHit(SearchHit.Kind.CONVERSATION, "/t/" + id + ".jsonl", id, title, 0, snippet, 0, 1, 0L,
+                "context of " + snippet, 0, "", "you · 10:00");
+    }
+
+    private static ViewSpec.TreeNode child(final ViewSpec.TreeNode node, final String label) {
+        return node.children().stream().filter(c -> c.label().equals(label)).findFirst().orElseThrow();
+    }
+
+    private static List<ViewSpec.TreeNode> rows(final ViewSpec.TreeNode node) {
+        final List<ViewSpec.TreeNode> out = new ArrayList<>();
+        for (final ViewSpec.TreeNode c : node.children()) {
+            out.add(c);
+            out.addAll(rows(c));
+        }
+        return out;
     }
 }

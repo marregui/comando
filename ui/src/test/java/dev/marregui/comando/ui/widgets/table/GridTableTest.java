@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,11 +35,49 @@ import static org.awaitility.Awaitility.await;
 /// - CSV and copy tell SQL NULL from empty text and from the text `null`
 /// - find folds case as the transcript's find does, Greek and Turkish letters included
 /// - ⌘⇧C is disabled on an empty grid
+/// - a find that does not read every row, or stops counting, says so once until it is closed; a capped copy says so
+/// - a copied cell that holds a tab, a quote or a line break is quoted, so it stays one cell
 /// - a header click on a result over the rows a sort takes says why and sorts nothing; one at the bound sorts
 /// - a sort runs off the event thread; the latest click wins, and a new source drops a sort still running
 /// - a sort orders numbers as `Double.compare` does, text as `String.compareTo` does, equal keys stably, and
 ///   descending as the exact reverse
+/// - SQL NULL sorts after every text, and a find for `null` matches the text, not SQL NULL
+/// - a table Claude placed sorts its numbers by their exact value
 class GridTableTest {
+
+    /// SQL NULL sorts after every text, `z` included, where its display text `null` would put it among them; the text
+    /// `null` keeps its own place, and descending is the exact reverse.
+    @Test
+    void nullSortsAfterEveryText() {
+        final TableSource s = TableSource.of(new ViewSpec.Table(List.of("t"),
+                List.of(List.of("z"), Arrays.asList((String) null), List.of("a"), List.of("null"))));
+        assertThat(GridTable.sortedRows(s, 0, 4, true, () -> false)).containsExactly(2, 3, 0, 1);
+        assertThat(GridTable.sortedRows(s, 0, 4, false, () -> false)).containsExactly(1, 0, 3, 2);
+    }
+
+    /// Placed whole numbers above 2^53 that share a double, and numbers past a double's range, sort by their exact
+    /// value; numbers equal in value keep their row order whatever their text.
+    @Test
+    void placedNumbersSortByTheirExactValue() {
+        final TableSource s = TableSource.of(new ViewSpec.Table(List.of("id"),
+                List.of(List.of("2e400"), List.of("9007199254740993"), List.of("9007199254740992"), List.of("7.0"),
+                        List.of("7"), List.of("1e99999999999"), List.of("1e400"),
+                        List.of("-1e-99999999999"), List.of("-5"))));
+        assertThat(GridTable.sortedRows(s, 0, 9, true, () -> false)).containsExactly(8, 7, 3, 4, 2, 1, 6, 0, 5);
+    }
+
+    /// A find for `null` counts the cells whose text is `null` and passes over SQL NULL, which has no text.
+    @Test
+    void aFindForNullPassesOverSqlNull() throws Exception {
+        final GridTable grid = new GridTable();
+        final AtomicInteger matches = new AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> {
+            grid.setSource(TableSource.of(new ViewSpec.Table(List.of("t"),
+                    List.of(Arrays.asList((String) null), List.of("null"), List.of("a")))), "t.csv");
+            matches.set(grid.find("null", true));
+        });
+        assertThat(matches.get()).isEqualTo(1);
+    }
 
     /// A result over the rows a sort takes says why a header click does not sort it, with both counts; one at the
     /// bound sorts, and says nothing.
@@ -65,7 +105,7 @@ class GridTableTest {
         final List<Runnable> sorts = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {
             grid.setSource(new Rows(GridTable.MAX_SORT_ROWS + 1), "t.csv");
-            grid.refusals = (at, why) -> refused.add(why);
+            grid.refusals = (_, why) -> refused.add(why);
             grid.model.sorts = sorts::add;
             clickHeader(grid, 1);
         });
@@ -84,8 +124,8 @@ class GridTableTest {
         final CountDownLatch sorted = new CountDownLatch(1);
         SwingUtilities.invokeAndWait(() -> {
             grid.setSource(new Rows(GridTable.MAX_SORT_ROWS), "t.csv");
-            grid.refusals = (at, why) -> refused.add(why);
-            grid.model.addTableModelListener(e -> {
+            grid.refusals = (_, why) -> refused.add(why);
+            grid.model.addTableModelListener(_ -> {
                 if (grid.model.order != null) {
                     sorted.countDown();
                 }
@@ -96,16 +136,6 @@ class GridTableTest {
         assertThat(refused).as("no notice").isEmpty();
         assertThat(order(grid)).hasSize(GridTable.MAX_SORT_ROWS);
         assertThat(sortColumn(grid)).isZero();
-    }
-
-    /** Lays the table out and clicks once the middle of the header of view column {@code view}; on the event thread. */
-    private static void clickHeader(final GridTable grid, final int view) {
-        grid.table().setSize(800, 400);
-        grid.table().doLayout();
-        final JTableHeader header = grid.table().getTableHeader();
-        final Rectangle r = header.getHeaderRect(view);
-        header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
-                (int) r.getCenterX(), (int) r.getCenterY(), 1, false, MouseEvent.BUTTON1));
     }
 
     /// A click on a header returns while the sort still reads its keys, blocked on a latch: the event thread is
@@ -242,40 +272,13 @@ class GridTableTest {
                 .containsExactly(reversed);
     }
 
-    /** Clicks the header of {@code modelColumn} and returns the order shown once the sort ends. */
-    private static int[] click(final GridTable grid, final int modelColumn) throws Exception {
-        SwingUtilities.invokeAndWait(() -> grid.model.toggleSort(modelColumn));
-        return order(grid);
-    }
-
-    /** The order the grid shows, read on the event thread after what is queued there. */
-    private static int[] order(final GridTable grid) throws Exception {
-        final AtomicReference<int[]> order = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> order.set(grid.model.order));
-        return order.get();
-    }
-
-    private static int sortColumn(final GridTable grid) throws Exception {
-        final AtomicInteger column = new AtomicInteger();
-        SwingUtilities.invokeAndWait(() -> column.set(grid.model.sortColumn));
-        return column.get();
-    }
-
-    /** Waits for {@code latch}, a bounded time, keeping the interrupt. */
-    private static void awaitOn(final CountDownLatch latch) {
-        try {
-            latch.await(5, TimeUnit.SECONDS);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
     /// A find looks at the rows whose cells fit the bound: all of a narrow result, fewer of a wide one, at least one.
     @Test
     void findIsBoundedByCellsNotRows() {
         assertThat(GridTable.findRows(10, 1)).isEqualTo(10);
         assertThat(GridTable.findRows(1_000_000, 1)).as("the row bound").isEqualTo(GridTable.MAX_EDT_ROWS);
-        assertThat(GridTable.findRows(1_000_000, 100)).as("a wide result").isEqualTo((int) (GridTable.MAX_EDT_CELLS / 100));
+        assertThat(GridTable.findRows(1_000_000, 100)).as("a wide result")
+                .isEqualTo((int) (GridTable.MAX_EDT_CELLS / 100));
         assertThat(GridTable.findRows(5, 10_000_000)).as("at least the first row").isEqualTo(1);
     }
 
@@ -340,27 +343,73 @@ class GridTableTest {
         assertThat(lines.get()).isEqualTo(GridTable.MAX_COPY_ROWS + 1);
     }
 
-    /** Ten rows of one column; rows 3, 5 and 8 hold the word. */
-    private static GridTable grid() {
-        final List<List<String>> rows = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            rows.add(List.of(i == 3 || i == 5 || i == 8 ? "a match " + i : "row " + i));
-        }
-        final GridTable grid = new GridTable();
-        grid.setSource(TableSource.of(new ViewSpec.Table(List.of("v"), rows)), "t.csv");
-        return grid;
+    /// A find over one row more than it reads says how many it read, once for all its steps, and again once closed and
+    /// opened; over exactly the rows it reads it says nothing.
+    @Test
+    void aFindThatReadsOnlyTheFirstRowsSaysSo() throws Exception {
+        final List<String> said = new ArrayList<>();
+        final String limit = "Searched the first 1,000,000 of 1,000,001 rows"
+                .replace("1,000,000", String.format(Locale.ROOT, "%,d", GridTable.MAX_EDT_ROWS))
+                .replace("1,000,001", String.format(Locale.ROOT, "%,d", GridTable.MAX_EDT_ROWS + 1));
+        SwingUtilities.invokeAndWait(() -> {
+            final GridTable grid = new GridTable();
+            grid.refusals = (_, why) -> said.add(why);
+            grid.setSource(new Rows(GridTable.MAX_EDT_ROWS), "t.csv");
+            grid.find("absent", true);
+            assertThat(said).as("every row read").isEmpty();
+
+            grid.setSource(new Rows(GridTable.MAX_EDT_ROWS + 1), "t.csv");
+            grid.find("absent", true);
+            grid.find("absent", true);
+            assertThat(said).containsExactly(limit);
+            grid.clearFind();
+            grid.find("absent", true);
+            assertThat(said).containsExactly(limit, limit);
+        });
     }
 
-    private static int selectedRow(final GridTable grid) throws Exception {
-        final AtomicInteger row = new AtomicInteger();
-        SwingUtilities.invokeAndWait(() -> row.set(grid.table().getSelectedRow()));
-        return row.get();
+    /// A find that meets more matches than it counts says it stopped, not that the matches are all.
+    @Test
+    void aFindThatStopsCountingSaysSo() throws Exception {
+        final List<String> said = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            final GridTable grid = new GridTable();
+            grid.refusals = (_, why) -> said.add(why);
+            grid.setSource(new Rows(GridTable.MAX_MATCHES + 1), "t.csv");
+            assertThat(grid.find("0", true)).isEqualTo(GridTable.MAX_MATCHES);
+        });
+        assertThat(said).containsExactly("Search stopped at 100,000 matches");
     }
 
-    private static int find(final GridTable grid, final boolean forward) throws Exception {
-        final AtomicInteger matches = new AtomicInteger();
-        SwingUtilities.invokeAndWait(() -> matches.set(grid.find("MATCH", forward)));
-        return matches.get();
+    /// A copy of a result over the cap says how many rows it took of how many; one at the cap says nothing.
+    @Test
+    void aCappedCopySaysHowManyRowsItTook() throws Exception {
+        final List<String> said = new ArrayList<>();
+        SwingUtilities.invokeAndWait(() -> {
+            final GridTable grid = new GridTable();
+            grid.refusals = (_, why) -> said.add(why);
+            grid.setSource(new Rows(GridTable.MAX_COPY_ROWS), "t.csv");
+            grid.copyText();
+            assertThat(said).as("every row copied").isEmpty();
+            grid.setSource(new Rows(GridTable.MAX_COPY_ROWS + 5), "t.csv");
+            grid.copyText();
+        });
+        assertThat(said).containsExactly("Copied the first 200,000 of 200,005 rows");
+    }
+
+    /// Cells and a column name that hold a tab, a quote or a newline are quoted, their quotes doubled; a comma, no
+    /// separator here, is copied as it is.
+    @Test
+    void aCopyQuotesWhatWouldBreakACell() throws Exception {
+        final AtomicReference<String> copied = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            final GridTable grid = new GridTable();
+            grid.setSource(TableSource.of(new ViewSpec.Table(List.of("a\tb", "c"),
+                    List.of(List.of("x\ty", "say \"hi\""), List.of("one\ntwo", "1,5")))), "t.csv");
+            copied.set(grid.copyText());
+        });
+        assertThat(copied.get())
+                .isEqualTo("\"a\tb\"\tc\n\"x\ty\"\t\"say \"\"hi\"\"\"\n\"one\ntwo\"\t1,5\n");
     }
 
     /// Searching "MATCH" forward counts three matches and selects rows 3, 5, 8, then wraps to 3.
@@ -433,6 +482,67 @@ class GridTableTest {
         final AtomicReference<String> copied = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> copied.set(grid.copyText()));
         assertThat(copied.get()).isEqualTo("v\n\n\nnull\n");
+    }
+
+    /** Lays the table out and clicks once the middle of the header of view column {@code view}; on the event thread. */
+    private static void clickHeader(final GridTable grid, final int view) {
+        grid.table().setSize(800, 400);
+        grid.table().doLayout();
+        final JTableHeader header = grid.table().getTableHeader();
+        final Rectangle r = header.getHeaderRect(view);
+        header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                (int) r.getCenterX(), (int) r.getCenterY(), 1, false, MouseEvent.BUTTON1));
+    }
+
+    /** Clicks the header of {@code modelColumn} and returns the order shown once the sort ends. */
+    private static int[] click(final GridTable grid, final int modelColumn) throws Exception {
+        SwingUtilities.invokeAndWait(() -> grid.model.toggleSort(modelColumn));
+        return order(grid);
+    }
+
+    /** The order the grid shows, read on the event thread after what is queued there. */
+    private static int[] order(final GridTable grid) throws Exception {
+        final AtomicReference<int[]> order = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> order.set(grid.model.order));
+        return order.get();
+    }
+
+    private static int sortColumn(final GridTable grid) throws Exception {
+        final AtomicInteger column = new AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> column.set(grid.model.sortColumn));
+        return column.get();
+    }
+
+    /** Waits for {@code latch}, a bounded time, keeping the interrupt. */
+    private static void awaitOn(final CountDownLatch latch) {
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Ten rows of one column; rows 3, 5 and 8 hold the word. */
+    private static GridTable grid() {
+        final List<List<String>> rows = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            rows.add(List.of(i == 3 || i == 5 || i == 8 ? "a match " + i : "row " + i));
+        }
+        final GridTable grid = new GridTable();
+        grid.setSource(TableSource.of(new ViewSpec.Table(List.of("v"), rows)), "t.csv");
+        return grid;
+    }
+
+    private static int selectedRow(final GridTable grid) throws Exception {
+        final AtomicInteger row = new AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> row.set(grid.table().getSelectedRow()));
+        return row.get();
+    }
+
+    private static int find(final GridTable grid, final boolean forward) throws Exception {
+        final AtomicInteger matches = new AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> matches.set(grid.find("MATCH", forward)));
+        return matches.get();
     }
 
     /** One text column {@code v} whose Java nulls are SQL NULLs, as a live result has them. */

@@ -24,7 +24,8 @@ class MarkdownDocTest {
         assertThat(doc.get(0)).isEqualTo(new Para.Text(Para.Kind.HEADING, 1, 0, "", List.of(Span.plain("Title"))));
         final Para.Text p = (Para.Text) doc.get(1);
         assertThat(p.spans()).containsExactly(
-                Span.plain("Some "), new Span("bold", Span.BOLD, ""), Span.plain(" and "), new Span("it", Span.ITALIC, ""),
+                Span.plain("Some "), new Span("bold", Span.BOLD, ""), Span.plain(" and "),
+                new Span("it", Span.ITALIC, ""),
                 Span.plain(" and "), new Span("code", Span.CODE, ""), Span.plain(".\nNext line."));
     }
 
@@ -40,7 +41,8 @@ class MarkdownDocTest {
     /// their kinds.
     @Test
     void codeBlocksTablesQuotesAndRules() {
-        final List<Para> doc = MarkdownDoc.parse("```java\nint x;\n```\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\n> quoted\n\n---\n");
+        final List<Para> doc = MarkdownDoc.parse(
+                "```java\nint x;\n```\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\n> quoted\n\n---\n");
         assertThat(doc.get(0)).isEqualTo(new Para.Code("java", "int x;", 0));
         final Para.Table t = (Para.Table) doc.get(1);
         assertThat(t.rows()).hasSize(2);
@@ -52,7 +54,8 @@ class MarkdownDocTest {
     /// A `file:line` in a code span becomes a `comando-file:` link; inside a Markdown link the link's own target wins.
     @Test
     void sourceReferencesBecomeLinksOutsideLinks() {
-        final Para.Text p = (Para.Text) MarkdownDoc.parse("See `db/Lane.java:118` and [x.java:3](https://h).").getFirst();
+        final Para.Text p = (Para.Text) MarkdownDoc.parse("See `db/Lane.java:118` and [x.java:3](https://h).")
+                .getFirst();
         assertThat(p.spans()).contains(new Span("db/Lane.java:118", Span.CODE, "comando-file:db/Lane.java#118"));
         assertThat(p.spans()).contains(new Span("x.java:3", 0, "https://h"));
     }
@@ -61,17 +64,21 @@ class MarkdownDocTest {
     /// period.
     @Test
     void webAddressesAndNoteLinksBecomeLinksShownAsTheirLabels() {
-        final Para.Text p = (Para.Text) MarkdownDoc.parse("Read [[project-current-lane|the lane]] and https://example.org/x.").getFirst();
-        assertThat(p.spans()).containsExactly(Span.plain("Read "), new Span("the lane", 0, "comando-note:project-current-lane"),
+        final Para.Text p = (Para.Text) MarkdownDoc.parse(
+                "Read [[project-current-lane|the lane]] and https://example.org/x.").getFirst();
+        assertThat(p.spans()).containsExactly(Span.plain("Read "),
+                new Span("the lane", 0, "comando-note:project-current-lane"),
                 Span.plain(" and "), new Span("https://example.org/x", 0, "https://example.org/x"), Span.plain("."));
     }
 
     /// A URL or note link inside a code span stays unlinked code; only a `file:line` reference in code is linked.
     @Test
     void aCodeSpanIsAsWrittenButForItsSourceReferences() {
-        final Para.Text p = (Para.Text) MarkdownDoc.parse("`https://example.org/x` and `[[notes]]` but `db/Lane.java:118`").getFirst();
+        final Para.Text p = (Para.Text) MarkdownDoc.parse(
+                "`https://example.org/x` and `[[notes]]` but `db/Lane.java:118`").getFirst();
         assertThat(p.spans()).containsExactly(new Span("https://example.org/x", Span.CODE, ""), Span.plain(" and "),
-                new Span("[[notes]]", Span.CODE, ""), Span.plain(" but "), new Span("db/Lane.java:118", Span.CODE, "comando-file:db/Lane.java#118"));
+                new Span("[[notes]]", Span.CODE, ""), Span.plain(" but "),
+                new Span("db/Lane.java:118", Span.CODE, "comando-file:db/Lane.java#118"));
     }
 
     /// Re-parsing with more text in the last paragraph leaves the earlier paragraph equal and the last one different.
@@ -94,8 +101,10 @@ class MarkdownDocTest {
     /// no info gives an empty language.
     @Test
     void aFenceLanguageIsTheFirstWordOfItsInfo() {
-        assertThat(MarkdownDoc.parse("```python\ttitle=x\nprint(1)\n```").getFirst()).isEqualTo(new Para.Code("python", "print(1)", 0));
-        assertThat(MarkdownDoc.parse("```  sql   linenos\nselect 1\n```").getFirst()).isEqualTo(new Para.Code("sql", "select 1", 0));
+        assertThat(MarkdownDoc.parse("```python\ttitle=x\nprint(1)\n```").getFirst())
+                .isEqualTo(new Para.Code("python", "print(1)", 0));
+        assertThat(MarkdownDoc.parse("```  sql   linenos\nselect 1\n```").getFirst())
+                .isEqualTo(new Para.Code("sql", "select 1", 0));
         assertThat(MarkdownDoc.parse("```\nplain\n```").getFirst()).isEqualTo(new Para.Code("", "plain", 0));
     }
 
@@ -106,15 +115,17 @@ class MarkdownDocTest {
         final String md = "see [[MyNote|the label]], [[Other#Head]], https://example.org/x and Reducer.java:42\n\n"
                 + "`[[kept]]` and `Main.java:7`\n\n| [[a]] | b |\n|---|---|\n| c | https://x.y |\n\n- [[item]] one\n";
         assertThat(texts(MarkdownDoc.parse(md, false))).isEqualTo(texts(MarkdownDoc.parse(md)));
-        assertThat(texts(MarkdownDoc.parse(md, false)).getFirst()).startsWith("see the label, Other › Head, https://example.org/x");
+        assertThat(texts(MarkdownDoc.parse(md, false)).getFirst())
+                .startsWith("see the label, Other › Head, https://example.org/x");
     }
 
     private static List<String> texts(final List<Para> paras) {
         return paras.stream().map(p -> switch (p) {
             case Para.Text t -> spans(t.spans());
-            case Para.Table t -> String.join("|", t.rows().stream().flatMap(List::stream).map(MarkdownDocTest::spans).toList());
+            case Para.Table t -> String.join("|",
+                    t.rows().stream().flatMap(List::stream).map(MarkdownDocTest::spans).toList());
             case Para.Code c -> c.text();
-            case Para.Rule r -> "---";
+            case Para.Rule _ -> "---";
         }).toList();
     }
 

@@ -4,8 +4,9 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a Bash call reads by its description when it has one, else by its command; the export keeps the command
 /// - a sub-agent's latest call reads as that call's card does
 /// - a title that does not fit ends in an ellipsis at every width, for every tool; one that fits has none
+/// - an edit is compared when its card is laid out open or a find reads it, and once: not for a closed card
+/// - an edit too different to compare line by line says that it was compared as a whole
 @ExtendWith(OnEdt.class)
 class ToolCallItemTest {
 
@@ -33,11 +36,6 @@ class ToolCallItemTest {
 
     private final List<String> opened = new ArrayList<>();
     private final TranscriptCanvas canvas = new TranscriptCanvas(opened::add);
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     /// A description that draws nothing leaves the row empty past the name, however long the command is.
     @Test
@@ -86,6 +84,52 @@ class ToolCallItemTest {
     void aTitleThatFitsHasNoEllipsis() {
         add("Bash", "{\"command\":\"" + BLANK.repeat(4) + "\"}");
         assertThat(inkPastTheName(900)).isZero();
+    }
+
+    /// A closed edit's card is laid out without comparing its texts; opened, it shows the diff and keeps it while only
+    /// the call's result changes; another input is compared again.
+    @Test
+    void aClosedEditIsComparedOnlyOnceOpened() {
+        final String input = "{\"file_path\":\"/a/A.java\",\"old_string\":\"one\",\"new_string\":\"two\"}";
+        add("Edit", input);
+        final ToolCallItem card = (ToolCallItem) canvas.itemAt(0);
+        card.toggle();
+        assertThat(card.isOpen()).as("an edit's card opens by itself").isFalse();
+        paint(900);
+        assertThat(card.diffed()).as("closed").isFalse();
+
+        card.toggle();
+        paint(900);
+        assertThat(card.diffed()).as("open").isTrue();
+        final List<String> texts = new ArrayList<>();
+        card.findTexts(texts);
+        assertThat(texts.getFirst()).contains("\n-one\n+two");
+
+        card.update(new Block.ToolCall("t", "Edit", input, "done", Block.ToolStatus.DONE, ""));
+        assertThat(card.diffed()).as("the same input").isTrue();
+        card.update(new Block.ToolCall("t", "Edit", input.replace("two", "three"), "", Block.ToolStatus.DONE, ""));
+        assertThat(card.diffed()).as("another input").isFalse();
+        assertThat(card.markdown()).contains("\n-one\n+three");
+    }
+
+    /// Two texts of 10,000 lines that share one run out of the time a diff has: the card, its find and its export say
+    /// that they were compared as a whole.
+    @Test
+    void anEditComparedAsAWholeSaysSo() {
+        add("Edit", "{\"file_path\":\"/a/A.java\",\"old_string\":\"" + lines("old") + "\",\"new_string\":\""
+                + lines("new") + "\"}");
+        final ToolCallItem card = (ToolCallItem) canvas.itemAt(0);
+        final String note = "more lines\n(too many differences to match line by line: compared as a whole)";
+        final List<String> texts = new ArrayList<>();
+        card.findTexts(texts);
+        assertThat(texts.getFirst()).endsWith(note);
+        assertThat(card.markdown()).contains(note);
+    }
+
+    /// 10,000 lines of `word` and their number, the middle one `shared`, as they read inside a JSON string.
+    private static String lines(final String word) {
+        return IntStream.range(0, 10_000).mapToObj(i -> i == 5_000 ? "shared" : word + ' ' + i)
+                .collect(Collectors.joining("\\n"));
     }
 
     private void add(final String tool, final String input) {

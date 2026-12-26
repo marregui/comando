@@ -4,7 +4,6 @@ import java.awt.Component;
 import java.awt.Container;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -20,6 +19,7 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// [AgentWidget]: a sub-agent's tab, showing its transcript as it grows and whether it is followed.
@@ -47,20 +47,33 @@ class AgentWidgetTest {
         final Transcript t = transcripts.of(TranscriptRegistry.subagentKey("work", "toolu_1"));
         t.append(new Block.AssistantText("m1", 0, "first step", false, ""));
         t.changed();
-        Awaitility.await("the first block").atMost(Duration.ofSeconds(5)).until(() -> onEdt(() -> widget.transcript().canvas().itemCount()) == 1);
+        Awaitility.await("the first block").atMost(Duration.ofSeconds(5))
+                .until(() -> onEdt(() -> widget.transcript().canvas().itemCount()) == 1);
         t.append(new Block.ToolCall("c1", "Read", "{\"file_path\":\"/w/a.md\"}", "ok", Block.ToolStatus.DONE, ""));
         t.changed();
-        Awaitility.await("followed as it grows").atMost(Duration.ofSeconds(5)).until(() -> onEdt(() -> widget.transcript().canvas().itemCount()) == 2);
+        Awaitility.await("followed as it grows").atMost(Duration.ofSeconds(5))
+                .until(() -> onEdt(() -> widget.transcript().canvas().itemCount()) == 2);
 
-        SwingUtilities.invokeAndWait(() -> widget.render(new ViewSpec.Agent("work", "toolu_1", "review", "The sub-agent ended.")));
+        SwingUtilities.invokeAndWait(
+                () -> widget.render(new ViewSpec.Agent("work", "toolu_1", "review", "The sub-agent ended.")));
         assertThat(state.getText()).isEqualTo("The sub-agent ended.");
         assertThat(transcripts.of("work").size()).as("the session's own transcript is another").isZero();
 
+        // a second tab, listening since after the first: once it shows a block, the first would have shown it too
+        final AgentWidget[] later = new AgentWidget[1];
+        SwingUtilities.invokeAndWait(() -> {
+            later[0] = new AgentWidget(new WidgetContext(intents::add, new ActionRegistry()), transcripts);
+            later[0].render(new ViewSpec.Agent("work", "toolu_1", "review", "The sub-agent ended."));
+        });
+        Awaitility.await("the second tab shows what is there").atMost(Duration.ofSeconds(5))
+                .until(() -> onEdt(() -> later[0].transcript().canvas().itemCount()) == 2);
         SwingUtilities.invokeAndWait(widget::unmount);
         t.append(new Block.AssistantText("m2", 0, "after", false, ""));
         t.changed();
-        Thread.sleep(200);
+        Awaitility.await("the second tab shows the block").atMost(Duration.ofSeconds(5))
+                .until(() -> onEdt(() -> later[0].transcript().canvas().itemCount()) == 3);
         assertThat(onEdt(() -> widget.transcript().canvas().itemCount())).as("closed: it listens no more").isEqualTo(2);
+        SwingUtilities.invokeAndWait(later[0]::unmount);
     }
 
     /// [TranscriptRegistry#forget] drops the session's sub-agent transcripts and keeps those of a session whose name
@@ -70,10 +83,12 @@ class AgentWidgetTest {
         final TranscriptRegistry transcripts = new TranscriptRegistry();
         final Transcript sub = transcripts.of(TranscriptRegistry.subagentKey("work", "toolu_1"));
         sub.append(new Block.AssistantText("m", 0, "x", false, ""));
-        transcripts.of(TranscriptRegistry.subagentKey("workshop", "toolu_2")).append(new Block.AssistantText("m", 0, "y", false, ""));
+        transcripts.of(TranscriptRegistry.subagentKey("workshop", "toolu_2"))
+                .append(new Block.AssistantText("m", 0, "y", false, ""));
         transcripts.forget("work");
         assertThat(transcripts.of(TranscriptRegistry.subagentKey("work", "toolu_1")).size()).isZero();
-        assertThat(transcripts.of(TranscriptRegistry.subagentKey("workshop", "toolu_2")).size()).as("another session's, by a longer name").isEqualTo(1);
+        assertThat(transcripts.of(TranscriptRegistry.subagentKey("workshop", "toolu_2")).size())
+                .as("another session's, by a longer name").isEqualTo(1);
     }
 
     private static Component find(final Component c, final String name) {
@@ -89,22 +104,5 @@ class AgentWidgetTest {
             }
         }
         return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> c) throws Exception {
-        final Object[] out = new Object[1];
-        final Exception[] err = new Exception[1];
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out[0] = c.call();
-            } catch (final Exception e) {
-                err[0] = e;
-            }
-        });
-        if (err[0] != null) {
-            throw err[0];
-        }
-        @SuppressWarnings("unchecked") final T t = (T) out[0];
-        return t;
     }
 }

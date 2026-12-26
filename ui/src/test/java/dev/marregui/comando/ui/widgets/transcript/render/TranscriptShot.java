@@ -23,7 +23,7 @@ public final class TranscriptShot {
         final int width = args.length > 2 ? Integer.parseInt(args[2]) : 1100;
         final int height = args.length > 3 ? Integer.parseInt(args[3]) : 900;
         SwingUtilities.invokeAndWait(Theme::install);
-        final TranscriptCanvas canvas = new TranscriptCanvas(href -> { });
+        final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
         int n = 0;
         for (final SyntheticSession.Step s : SyntheticSession.steps(10_000)) {
             if (s.index() < 0) {
@@ -45,6 +45,7 @@ public final class TranscriptShot {
         canvas.paint(g);
         g.dispose();
         ImageIO.write(img, "png", file.toFile());
-        System.out.println("content " + canvas.contentHeight() + " px, wrote " + file + " " + List.of(width, height, offset));
+        System.out.println("content " + canvas.contentHeight() + " px, wrote " + file + " "
+                + List.of(width, height, offset));
     }
 }

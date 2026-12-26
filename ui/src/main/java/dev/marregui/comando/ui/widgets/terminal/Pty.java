@@ -23,12 +23,38 @@ import dev.marregui.comando.core.loop.Processes;
 final class Pty extends ProcessTtyConnector {
 
     private final PtyProcess process;
-    /** When the shell last wrote, by {@link System#nanoTime()}; {@link InputGate#NO_OUTPUT} before its first output. */
+
+    /**
+     * When the shell last wrote, by {@link System#nanoTime()}; {@link InputGate#NO_OUTPUT} before its first output.
+     * Written on the emulator's thread; read on the EDT and by any thread that asks when the shell last wrote.
+     */
     private volatile long lastOutputNanos = InputGate.NO_OUTPUT;
 
     private Pty(final PtyProcess process, final List<String> command) {
         super(process, StandardCharsets.UTF_8, command);
         this.process = process;
+    }
+
+    /** Read by the emulator's thread; records when output arrives, so input can wait for the shell to settle. */
+    @Override
+    public int read(final char[] buf, final int offset, final int length) throws IOException {
+        final int n = super.read(buf, offset, length);
+        if (n > 0) {
+            lastOutputNanos = System.nanoTime();
+        }
+        return n;
+    }
+
+    @Override
+    public void resize(final TermSize size) {
+        if (process.isAlive()) {
+            process.setWinSize(new WinSize(size.getColumns(), size.getRows()));
+        }
+    }
+
+    @Override
+    public String getName() {
+        return "shell";
     }
 
     /**
@@ -40,7 +66,8 @@ final class Pty extends ProcessTtyConnector {
         try {
             Class.forName("com.pty4j.unix.PtyHelpers", true, Pty.class.getClassLoader());
         } catch (final ClassNotFoundException | LinkageError e) {
-            System.getLogger(Pty.class.getName()).log(System.Logger.Level.DEBUG, "pty4j preload skipped: " + e);
+            System.getLogger(Pty.class.getName())
+                    .log(System.Logger.Level.DEBUG, "pty4j preload skipped [cause=" + e + ']');
         }
     }
 
@@ -62,7 +89,12 @@ final class Pty extends ProcessTtyConnector {
         return env;
     }
 
-    static Pty start(final List<String> command, final Path directory, final int columns, final int rows) throws IOException {
+    static Pty start(
+            final List<String> command,
+            final Path directory,
+            final int columns,
+            final int rows
+    ) throws IOException {
         final PtyProcess p = new PtyProcessBuilder(command.toArray(String[]::new))
                 .setDirectory(directory.toString())
                 .setEnvironment(environment())
@@ -73,30 +105,8 @@ final class Pty extends ProcessTtyConnector {
         return new Pty(p, command);
     }
 
-    /** Read by the emulator's thread; records when output arrives, so input can wait for the shell to settle. */
-    @Override
-    public int read(final char[] buf, final int offset, final int length) throws IOException {
-        final int n = super.read(buf, offset, length);
-        if (n > 0) {
-            lastOutputNanos = System.nanoTime();
-        }
-        return n;
-    }
-
     long lastOutputNanos() {
         return lastOutputNanos;
-    }
-
-    @Override
-    public void resize(final TermSize size) {
-        if (process.isAlive()) {
-            process.setWinSize(new WinSize(size.getColumns(), size.getRows()));
-        }
-    }
-
-    @Override
-    public String getName() {
-        return "shell";
     }
 
     PtyProcess process() {
@@ -119,9 +129,9 @@ final class Pty extends ProcessTtyConnector {
     }
 
     /**
-     * Waits until {@code deadlineNanos}, by {@link System#nanoTime()}, for the shell and {@code tree} to end, then sends
-     * SIGKILL to what is left of them and of the shell's descendants: a job that ignores the hangup and the SIGTERM
-     * (nohup, a trap, a stuck ssh). Interrupted, it kills at once.
+     * Waits until {@code deadlineNanos}, by {@link System#nanoTime()}, for the shell and {@code tree} to end, then
+     * sends SIGKILL to what is left of them and of the shell's descendants: a job that ignores the hangup and the
+     * SIGTERM (nohup, a trap, a stuck ssh). Interrupted, it kills at once.
      */
     void killRemaining(final List<ProcessHandle> tree, final long deadlineNanos) throws InterruptedException {
         try {
@@ -129,7 +139,7 @@ final class Pty extends ProcessTtyConnector {
             for (final ProcessHandle h : tree) {
                 try {
                     h.onExit().get(Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
-                } catch (final ExecutionException | TimeoutException e) {
+                } catch (final ExecutionException | TimeoutException _) {
                     // still running at the deadline: killed below
                 }
             }

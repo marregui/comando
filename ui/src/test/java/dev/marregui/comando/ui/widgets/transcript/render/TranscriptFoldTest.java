@@ -14,7 +14,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,14 +55,10 @@ class TranscriptFoldTest {
             + "The agent is working in the background.";
 
     private final AtomicLong now = new AtomicLong(1_000_000L);
+
     private TranscriptCanvas canvas;
     private JViewport viewport;
     private int next;
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     /** The canvas and its viewport, built on the EDT as Swing wants; the test methods run there too. */
     @BeforeEach
@@ -73,168 +68,6 @@ class TranscriptFoldTest {
             viewport = new JViewport();
             canvas.clock(now::get);
         });
-    }
-
-    private static Block.ToolCall tool(final String id) {
-        return new Block.ToolCall(id, "Bash", "{\"command\":\"ls\"}", "ok " + id, Block.ToolStatus.DONE, "");
-    }
-
-    private static Block.AssistantText text(final String text) {
-        return new Block.AssistantText("m", 0, text, false, "");
-    }
-
-    private static Block.TurnEnd end(final long millis) {
-        return new Block.TurnEnd(0.1, millis, 2, false, "");
-    }
-
-    private static Block.ToolCall backgroundAgent() {
-        return new Block.ToolCall("a1", "Agent",
-                "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
-                Block.ToolStatus.RUNNING, "");
-    }
-
-    private static List<BackgroundTask> running() {
-        return List.of(new BackgroundTask("a58", "local_agent", "watch", 0L));
-    }
-
-    /** A prompt, three calls with text between them, and a report, without the turn's end. */
-    private static Block.ToolCall agent(final String id) {
-        return new Block.ToolCall(id, "Agent",
-                "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
-                Block.ToolStatus.RUNNING, "");
-    }
-
-    private static Block.ToolCall launched(final String id, final String agentId) {
-        return agent(id).withResult("Async agent launched successfully.\nagentId: " + agentId
-                + " (internal ID)\nThe agent is working in the background.", false);
-    }
-
-    private static BackgroundTask task(final String agentId) {
-        return new BackgroundTask(agentId, "local_agent", "watch", 0L);
-    }
-
-    private int add(final Block b) {
-        final int at = next++;
-        canvas.append(at, b);
-        return at;
-    }
-
-    private void turn() {
-        add(new Block.UserPrompt("go", "", ""));
-        add(tool("t1"));
-        add(text("Looking at the store."));
-        add(tool("t2"));
-        add(tool("t3"));
-        add(text("Done: the store drops pending retries."));
-    }
-
-    /** A prompt, {@code n} calls and a report of many lines, without the turn's end, laid out in a viewport. */
-    private void longTurn(final int n) {
-        add(new Block.UserPrompt("go", "", ""));
-        for (int k = 0; k < n; k++) {
-            add(tool("t" + k));
-        }
-        add(text("a line of the report\n\n".repeat(120)));
-        lay();
-    }
-
-    private void lay() {
-        viewport.setView(canvas);
-        viewport.setSize(W, H);
-        canvas.layoutFully(W);
-        viewport.doLayout();
-    }
-
-    /** Lays out only what the view shows, as in a transcript never laid out whole. */
-    private void layTheView() {
-        viewport.setView(canvas);
-        viewport.setSize(W, H);
-        canvas.ensureLayout(W);
-        viewport.doLayout();
-    }
-
-    private void paintView() {
-        frame();
-    }
-
-    /** One frame of the view as Swing paints it: translated to where the view is when the paint starts. */
-    private BufferedImage frame() {
-        final Rectangle r = viewport.getViewRect();
-        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        g.translate(0, -r.y);
-        g.setClip(0, r.y, W, H);
-        canvas.paint(g);
-        g.dispose();
-        return img;
-    }
-
-    private void readAt(final int y) {
-        viewport.setViewPosition(new Point(0, y));
-        paintView();
-        viewport.doLayout();
-    }
-
-    /** The turn's row, which must be there. */
-    private Items.StepsItem row() {
-        for (final Item item : canvas.topLevel()) {
-            if (item instanceof Items.StepsItem fold) {
-                return fold;
-            }
-        }
-        throw new AssertionError("no row at the top level");
-    }
-
-    private boolean folded() {
-        return canvas.topLevel().stream().anyMatch(Items.StepsItem.class::isInstance);
-    }
-
-    private List<Class<?>> shape() {
-        return canvas.topLevel().stream().<Class<?>>map(Object::getClass).toList();
-    }
-
-    private void click(final int x, final int y, final int clicks) {
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y,
-                clicks, false, MouseEvent.BUTTON1));
-        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, clicks, false,
-                MouseEvent.BUTTON1));
-    }
-
-    private void clickRow() {
-        lay();
-        click(40, canvas.topOf(row()) + 6, 1);
-        lay();
-    }
-
-    /** Where a step of the row sits in the view. */
-    private int stepOnScreen(final Item step) {
-        return canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y;
-    }
-
-    private Item step(final int i) {
-        return row().children().get(i);
-    }
-
-    private int pixels(final Color color) {
-        canvas.setSize(W, H);
-        canvas.ensureLayout(W);
-        canvas.setSize(W, canvas.contentHeight());
-        final BufferedImage img = new BufferedImage(W, canvas.contentHeight(), BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        g.setColor(Theme.ground());
-        g.fillRect(0, 0, W, canvas.contentHeight());
-        g.setClip(0, 0, W, canvas.contentHeight());
-        canvas.paint(g);
-        g.dispose();
-        int n = 0;
-        for (int y = 0; y < img.getHeight(); y++) {
-            for (int x = 0; x < img.getWidth(); x++) {
-                if ((img.getRGB(x, y) | 0xFF000000) == color.getRGB()) {
-                    n++;
-                }
-            }
-        }
-        return n;
     }
 
     /// Everything before the report, interim text included, goes on one closed row; the report stays framed and open,
@@ -848,32 +681,6 @@ class TranscriptFoldTest {
         stepStaysAt(step, before);
     }
 
-    /**
-     * Reads at {@code step} after a window change, then ends the turn, so its row forms open over heights only
-     * estimated at the new width; returns where the step was in the view before.
-     */
-    private int rowFormsOver(final Item step) {
-        readAt(canvas.topOf(step));
-        canvas.ensureLayout(W - 200);
-        final int before = canvas.topOf(step) - viewport.getViewPosition().y;
-        add(end(1_000));
-        canvas.ensureLayout(W - 200);
-        return before;
-    }
-
-    /** The view settles after the row formed: {@code step} is {@code before} below its top, and stays after idle. */
-    private void stepStaysAt(final Item step, final int before) {
-        viewport.doLayout();
-
-        assertThat(row().isOpen()).isTrue();
-        assertThat(canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y)
-                .isCloseTo(before, within(1));
-        readAt(viewport.getViewPosition().y);
-        canvas.refineAll();
-        assertThat(canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y)
-                .as("after the idle pass").isCloseTo(before, within(1));
-    }
-
     /// A row forms open under a reader in a transcript never laid out whole, so one slice of layout reaches only the
     /// first of the steps above the view: every frame painted while the row forms, the frames in which the view moves
     /// to keep the step in view in place included, draws that step where it was.
@@ -914,32 +721,6 @@ class TranscriptFoldTest {
             }
         }
         assertThat(displaced).as("frames that drew the step in view away from its place").isEmpty();
-    }
-
-    /** A turn not yet ended of {@link #SLOW_CALLS} edits, each followed by a long interim text, and its report. */
-    private void slowTurn() {
-        add(new Block.UserPrompt("go", "", ""));
-        for (int k = 0; k < SLOW_CALLS; k++) {
-            add(new Block.ToolCall("e" + k, "Edit", "{\"file_path\":\"/w/F" + k + ".java\",\"old_string\":\"a\","
-                    + "\"new_string\":\"b\"}", "ok", Block.ToolStatus.DONE, ""));
-            add(text(("Interim text " + k + " wraps" + " over the width of the view".repeat(30) + ".\n\n").repeat(8)));
-        }
-        add(text("The report."));
-    }
-
-    /** The rows {@code from} to {@code to} of {@code img}, pixel for pixel, as one hash: frames compare by it. */
-    private static int band(final BufferedImage img, final int from, final int to) {
-        return Arrays.hashCode(img.getRGB(0, from, W, to - from, null, 0, W));
-    }
-
-    /** True when a pixel in rows {@code from} to {@code to} of {@code img} is painted. */
-    private static boolean painted(final BufferedImage img, final int from, final int to) {
-        for (final int argb : img.getRGB(0, from, W, to - from, null, 0, W)) {
-            if (argb != 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /// A selection from the prompt to the report across an open row whose steps below the view are not laid out yet
@@ -1010,5 +791,219 @@ class TranscriptFoldTest {
         canvas.find("nothing says this", true);
 
         assertThat(row().isOpen()).isTrue();
+    }
+
+    private static Block.ToolCall tool(final String id) {
+        return new Block.ToolCall(id, "Bash", "{\"command\":\"ls\"}", "ok " + id, Block.ToolStatus.DONE, "");
+    }
+
+    private static Block.AssistantText text(final String text) {
+        return new Block.AssistantText("m", 0, text, false, "");
+    }
+
+    private static Block.TurnEnd end(final long millis) {
+        return new Block.TurnEnd(0.1, millis, 2, false, "");
+    }
+
+    private static Block.ToolCall backgroundAgent() {
+        return new Block.ToolCall("a1", "Agent",
+                "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
+                Block.ToolStatus.RUNNING, "");
+    }
+
+    private static List<BackgroundTask> running() {
+        return List.of(new BackgroundTask("a58", "local_agent", "watch", 0L));
+    }
+
+    /** A prompt, three calls with text between them, and a report, without the turn's end. */
+    private static Block.ToolCall agent(final String id) {
+        return new Block.ToolCall(id, "Agent",
+                "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
+                Block.ToolStatus.RUNNING, "");
+    }
+
+    private static Block.ToolCall launched(final String id, final String agentId) {
+        return agent(id).withResult("Async agent launched successfully.\nagentId: " + agentId
+                + " (internal ID)\nThe agent is working in the background.", false);
+    }
+
+    private static BackgroundTask task(final String agentId) {
+        return new BackgroundTask(agentId, "local_agent", "watch", 0L);
+    }
+
+    /** The rows {@code from} to {@code to} of {@code img}, pixel for pixel, as one hash: frames compare by it. */
+    private static int band(final BufferedImage img, final int from, final int to) {
+        return Arrays.hashCode(img.getRGB(0, from, W, to - from, null, 0, W));
+    }
+
+    /** True when a pixel in rows {@code from} to {@code to} of {@code img} is painted. */
+    private static boolean painted(final BufferedImage img, final int from, final int to) {
+        for (final int argb : img.getRGB(0, from, W, to - from, null, 0, W)) {
+            if (argb != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int add(final Block b) {
+        final int at = next++;
+        canvas.append(at, b);
+        return at;
+    }
+
+    private void turn() {
+        add(new Block.UserPrompt("go", "", ""));
+        add(tool("t1"));
+        add(text("Looking at the store."));
+        add(tool("t2"));
+        add(tool("t3"));
+        add(text("Done: the store drops pending retries."));
+    }
+
+    /** A prompt, {@code n} calls and a report of many lines, without the turn's end, laid out in a viewport. */
+    private void longTurn(final int n) {
+        add(new Block.UserPrompt("go", "", ""));
+        for (int k = 0; k < n; k++) {
+            add(tool("t" + k));
+        }
+        add(text("a line of the report\n\n".repeat(120)));
+        lay();
+    }
+
+    private void lay() {
+        viewport.setView(canvas);
+        viewport.setSize(W, H);
+        canvas.layoutFully(W);
+        viewport.doLayout();
+    }
+
+    /** Lays out only what the view shows, as in a transcript never laid out whole. */
+    private void layTheView() {
+        viewport.setView(canvas);
+        viewport.setSize(W, H);
+        canvas.ensureLayout(W);
+        viewport.doLayout();
+    }
+
+    private void paintView() {
+        frame();
+    }
+
+    /** One frame of the view as Swing paints it: translated to where the view is when the paint starts. */
+    private BufferedImage frame() {
+        final Rectangle r = viewport.getViewRect();
+        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.translate(0, -r.y);
+        g.setClip(0, r.y, W, H);
+        canvas.paint(g);
+        g.dispose();
+        return img;
+    }
+
+    private void readAt(final int y) {
+        viewport.setViewPosition(new Point(0, y));
+        paintView();
+        viewport.doLayout();
+    }
+
+    /** The turn's row, which must be there. */
+    private Items.StepsItem row() {
+        for (final Item item : canvas.topLevel()) {
+            if (item instanceof Items.StepsItem fold) {
+                return fold;
+            }
+        }
+        throw new AssertionError("no row at the top level");
+    }
+
+    private boolean folded() {
+        return canvas.topLevel().stream().anyMatch(Items.StepsItem.class::isInstance);
+    }
+
+    private List<Class<?>> shape() {
+        return canvas.topLevel().stream().<Class<?>>map(Object::getClass).toList();
+    }
+
+    private void click(final int x, final int y, final int clicks) {
+        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y,
+                clicks, false, MouseEvent.BUTTON1));
+        canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, clicks, false,
+                MouseEvent.BUTTON1));
+    }
+
+    private void clickRow() {
+        lay();
+        click(40, canvas.topOf(row()) + 6, 1);
+        lay();
+    }
+
+    /** Where a step of the row sits in the view. */
+    private int stepOnScreen(final Item step) {
+        return canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y;
+    }
+
+    private Item step(final int i) {
+        return row().children().get(i);
+    }
+
+    private int pixels(final Color color) {
+        canvas.setSize(W, H);
+        canvas.ensureLayout(W);
+        canvas.setSize(W, canvas.contentHeight());
+        final BufferedImage img = new BufferedImage(W, canvas.contentHeight(), BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.setColor(Theme.ground());
+        g.fillRect(0, 0, W, canvas.contentHeight());
+        g.setClip(0, 0, W, canvas.contentHeight());
+        canvas.paint(g);
+        g.dispose();
+        int n = 0;
+        for (int y = 0; y < img.getHeight(); y++) {
+            for (int x = 0; x < img.getWidth(); x++) {
+                if ((img.getRGB(x, y) | 0xFF000000) == color.getRGB()) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * Reads at {@code step} after a window change, then ends the turn, so its row forms open over heights only
+     * estimated at the new width; returns where the step was in the view before.
+     */
+    private int rowFormsOver(final Item step) {
+        readAt(canvas.topOf(step));
+        canvas.ensureLayout(W - 200);
+        final int before = canvas.topOf(step) - viewport.getViewPosition().y;
+        add(end(1_000));
+        canvas.ensureLayout(W - 200);
+        return before;
+    }
+
+    /** The view settles after the row formed: {@code step} is {@code before} below its top, and stays after idle. */
+    private void stepStaysAt(final Item step, final int before) {
+        viewport.doLayout();
+
+        assertThat(row().isOpen()).isTrue();
+        assertThat(canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y)
+                .isCloseTo(before, within(1));
+        readAt(viewport.getViewPosition().y);
+        canvas.refineAll();
+        assertThat(canvas.topOf(row()) + row().topOf(step) - viewport.getViewPosition().y)
+                .as("after the idle pass").isCloseTo(before, within(1));
+    }
+
+    /** A turn not yet ended of {@link #SLOW_CALLS} edits, each followed by a long interim text, and its report. */
+    private void slowTurn() {
+        add(new Block.UserPrompt("go", "", ""));
+        for (int k = 0; k < SLOW_CALLS; k++) {
+            add(new Block.ToolCall("e" + k, "Edit", "{\"file_path\":\"/w/F" + k + ".java\",\"old_string\":\"a\","
+                    + "\"new_string\":\"b\"}", "ok", Block.ToolStatus.DONE, ""));
+            add(text(("Interim text " + k + " wraps" + " over the width of the view".repeat(30) + ".\n\n").repeat(8)));
+        }
+        add(text("The report."));
     }
 }

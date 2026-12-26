@@ -23,36 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a text opened, again or not, goes to its line; the file read again after it changed keeps the reader
 class TextWidgetTest {
 
-    private static AbstractButton button(final Component c, final String name) {
-        if (c instanceof AbstractButton b && name.equals(b.getAccessibleContext().getAccessibleName())) {
-            return b;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final AbstractButton b = button(child, name);
-                if (b != null) {
-                    return b;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static RSyntaxTextArea area(final Component c) {
-        if (c instanceof RSyntaxTextArea a) {
-            return a;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final RSyntaxTextArea a = area(child);
-                if (a != null) {
-                    return a;
-                }
-            }
-        }
-        return null;
-    }
-
     /// Sixty steps in stop at 40 pt, a large step out stops at 8 pt, and reset returns to [Theme#mono]'s size.
     @Test
     void zoomStaysBetween8And40PointsAndResets() throws Exception {
@@ -122,5 +92,35 @@ class TextWidgetTest {
         assertThat(lineStart.get()).as("line 12's start").isEqualTo(55);
         assertThat(reopened.get()).isEqualTo(55);
         assertThat(reread.get()).isEqualTo(150);
+    }
+
+    private static AbstractButton button(final Component c, final String name) {
+        if (c instanceof AbstractButton b && name.equals(b.getAccessibleContext().getAccessibleName())) {
+            return b;
+        }
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                final AbstractButton b = button(child, name);
+                if (b != null) {
+                    return b;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static RSyntaxTextArea area(final Component c) {
+        if (c instanceof RSyntaxTextArea a) {
+            return a;
+        }
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                final RSyntaxTextArea a = area(child);
+                if (a != null) {
+                    return a;
+                }
+            }
+        }
+        return null;
     }
 }

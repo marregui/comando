@@ -1,6 +1,9 @@
 package dev.marregui.comando.ui.widgets.plot;
 
+import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.util.List;
 import javax.swing.SwingUtilities;
 
@@ -15,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a single point gets room around it
 /// - time ticks fall on clock steps, and sub-second ranges get distinct labels
 /// - a point far outside the view keeps its side of the plot
+/// - the crosshair is drawn over the plot's picture, which is drawn again only for another size, scale, view or data
 class PlotCanvasTest {
 
     private static final double T0 = 1_791_800_000_000d; // 2026-10-12, a whole hour in UTC
@@ -29,10 +33,14 @@ class PlotCanvasTest {
                 new ViewSpec.Series("b", x.clone(), new double[]{-3, -1, -2, 0}))));
         assertThat(p.series().get(0).x()).containsExactly(1, 2, 3, Double.NaN);
         assertThat(p.series().get(0).y()).containsExactly(10, 20, 30, 99);
-        assertThat(p.series().get(1).y()).as("a series sharing the x is sorted the same way").containsExactly(-1, -2, -3, 0);
+        assertThat(p.series().get(1).y()).as("a series sharing the x is sorted the same way")
+                .containsExactly(-1, -2, -3, 0);
         assertThat(List.of(p.x0(), p.x1(), p.y0(), p.y1())).as("a point without a finite x counts for no bound")
                 .containsExactly(1.0, 3.0, -3.0, 30.0);
-        final PlotCanvas.Prepared one = PlotCanvas.prepare(new ViewSpec.Plot("t", "y", true, List.of(new ViewSpec.Series("s", new double[]{T0}, new double[]{5}))));
+        final PlotCanvas.Prepared one =
+                PlotCanvas.prepare(
+                        new ViewSpec.Plot("t", "y", true,
+                                List.of(new ViewSpec.Series("s", new double[]{T0}, new double[]{5}))));
         assertThat(List.of(one.x0(), one.x1(), one.y0(), one.y1())).as("one point gets room around it")
                 .containsExactly(T0 - 30_000, T0 + 30_000, 4.0, 6.0);
     }
@@ -75,5 +83,53 @@ class PlotCanvasTest {
             assertThat(canvas.py(7, area)).as("a step up is above the top").isLessThan(area.y);
             assertThat(canvas.py(3, area)).as("a step down is below the bottom").isGreaterThan(area.y + area.height);
         });
+    }
+
+    /// Moving the mouse over the plot changes what is on screen, by the crosshair, and leaves the picture under it as
+    /// it was drawn; a zoom, other data, another size and another screen scale each draw it again, at the screen's
+    /// pixels.
+    @Test
+    void theCrosshairDoesNotDrawThePlotAgain() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final PlotCanvas canvas = new PlotCanvas();
+            final PlotCanvas.Prepared data = PlotCanvas.prepare(new ViewSpec.Plot("x", "y", false, List.of(
+                    new ViewSpec.Series("a", new double[]{0, 1, 2, 3, 4}, new double[]{1, 3, 2, 5, 4}))));
+            canvas.setData(data);
+            canvas.setSize(800, 500);
+            final BufferedImage still = paint(canvas, 1);
+            final BufferedImage drawn = canvas.layer;
+            canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0, 0, 400, 200, 0, false));
+            final BufferedImage hovered = paint(canvas, 1);
+            assertThat(pixels(hovered)).as("the crosshair shows").isNotEqualTo(pixels(still));
+            assertThat(canvas.layer).as("the plot under it is not drawn again").isSameAs(drawn);
+
+            canvas.zoomTo(1, 3);
+            paint(canvas, 1);
+            final BufferedImage zoomed = canvas.layer;
+            assertThat(zoomed).as("zoomed").isNotSameAs(drawn);
+            canvas.setData(data);
+            paint(canvas, 1);
+            final BufferedImage again = canvas.layer;
+            assertThat(again).as("other data").isNotSameAs(zoomed);
+            canvas.setSize(700, 500);
+            paint(canvas, 1);
+            assertThat(canvas.layer.getWidth()).as("another size").isEqualTo(700);
+            paint(canvas, 2);
+            assertThat(canvas.layer.getWidth()).as("a screen of two pixels a point").isEqualTo(1400);
+        });
+    }
+
+    private static BufferedImage paint(final PlotCanvas canvas, final int scale) {
+        final BufferedImage img = new BufferedImage(canvas.getWidth() * scale, canvas.getHeight() * scale,
+                BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.scale(scale, scale);
+        canvas.paint(g);
+        g.dispose();
+        return img;
+    }
+
+    private static int[] pixels(final BufferedImage img) {
+        return img.getRGB(0, 0, img.getWidth(), img.getHeight(), null, 0, img.getWidth());
     }
 }

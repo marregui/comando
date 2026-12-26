@@ -53,10 +53,11 @@ public final class GridGate {
         final Thread watch = new Thread(() -> {
             try {
                 Thread.sleep(EXIT_GRACE_MILLIS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 return;
             }
-            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS + " ms after the measurement; "
+            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS
+                    + " ms after the measurement; "
                     + "something keeps AWT open (a Swing timer, a displayable component). Non-daemon threads:");
             Thread.getAllStackTraces().keySet().stream()
                     .filter(t -> !t.isDaemon() && t != Thread.currentThread())
@@ -78,7 +79,8 @@ public final class GridGate {
         final BufferedImage img = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_ARGB_PRE);
 
         if (viewport.getWidth() == 0 || grid.table().getHeight() <= viewport.getHeight()) {
-            System.out.println("GATE FAILED: the grid was not laid out, viewport " + viewport.getSize() + ", table " + grid.table().getSize());
+            System.out.println("GATE FAILED: the grid was not laid out, viewport " + viewport.getSize() + ", table "
+                    + grid.table().getSize());
             System.exit(3);
         }
         final int maxTop = Math.max(0, grid.table().getHeight() - viewport.getHeight());
@@ -90,7 +92,8 @@ public final class GridGate {
         final long[] all = new long[fling.length + slow.length];
         System.arraycopy(fling, 0, all, 0, fling.length);
         System.arraycopy(slow, 0, all, fling.length, slow.length);
-        System.out.printf(Locale.ROOT, "grid %d rows x 12 columns, viewport %d x %d, row height %d px, headless %s%n", ROWS, viewport.getWidth(),
+        System.out.printf(Locale.ROOT, "grid %d rows x 12 columns, viewport %d x %d, row height %d px, headless %s%n",
+                ROWS, viewport.getWidth(),
                 viewport.getHeight(), grid.table().getRowHeight(), System.getProperty("java.awt.headless"));
         report("fling through the result", fling);
         report("slow scroll, 3 rows a frame", slow);
@@ -101,7 +104,9 @@ public final class GridGate {
         }
     }
 
-    /** Lays out {@code c} and everything under it, parents first, as a displayed container would be; no peer is needed. */
+    /**
+     * Lays out {@code c} and everything under it, parents first, as a displayed container would be; no peer is needed.
+     */
     private static void layout(final Container c) {
         c.doLayout();
         for (final Component child : c.getComponents()) {
@@ -111,7 +116,9 @@ public final class GridGate {
         }
     }
 
-    /** Moves the view down by {@code stride} pixels a frame, wrapping at the end, and paints it; the time of each frame. */
+    /**
+     * Moves the view down by {@code stride} pixels a frame, wrapping at the end, and paints it; the time of each frame.
+     */
     private static long[] frames(
             final JScrollPane scroll,
             final JViewport viewport,
@@ -141,7 +148,8 @@ public final class GridGate {
         final double p90 = ms(sorted[(int) (sorted.length * 0.90)]);
         final double p99 = ms(sorted[(int) (sorted.length * 0.99)]);
         final double max = ms(sorted[sorted.length - 1]);
-        System.out.printf(Locale.ROOT, "%-28s %4d frames: p50 %.2f ms, p90 %.2f ms, p99 %.2f ms, max %.2f ms%n", what, sorted.length, p50, p90,
+        System.out.printf(Locale.ROOT, "%-28s %4d frames: p50 %.2f ms, p90 %.2f ms, p99 %.2f ms, max %.2f ms%n", what,
+                sorted.length, p50, p90,
                 p99, max);
         return p99;
     }
@@ -150,7 +158,9 @@ public final class GridGate {
         return nanos / 1e6;
     }
 
-    /** Rows of three longs, three doubles, four texts and two mixed columns, one in ten cells null in the nullable ones. */
+    /**
+     * Rows of three longs, three doubles, four texts and two mixed columns, one in ten cells null in the nullable ones.
+     */
     private static final class Rows implements TableSource {
 
         private static final int COLUMNS = 12;
@@ -178,7 +188,8 @@ public final class GridGate {
                 texts[c] = new String[rows];
                 for (int r = 0; r < rows; r++) {
                     // one in ten null; lengths from 4 to 40, as names and messages are
-                    texts[c][r] = random.nextInt(10) == 0 ? null : "value-" + Long.toString(random.nextLong() >>> 1, 36).repeat(1 + random.nextInt(3));
+                    texts[c][r] = random.nextInt(10) == 0 ? null
+                            : "value-" + Long.toString(random.nextLong() >>> 1, 36).repeat(1 + random.nextInt(3));
                 }
             }
         }
