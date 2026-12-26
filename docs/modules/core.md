@@ -22,7 +22,7 @@ the window. They report back by telling `core` what happened.
 | Word | Type | Meaning | Size |
 |---|---|---|---|
 | State | `state.AppState` | Everything the app knows, as one immutable record | 14 fields |
-| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 94 records |
+| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 95 records |
 | Effect | `effect.Effect` | One thing to do in the outside world | 42 records |
 
 > **Learn: ports and adapters.** Picture a wall socket. The wall does not care whether you plug in a lamp or a
@@ -53,7 +53,8 @@ comes back later as a new intent, through `port.IntentSink.dispatch`, and goes t
 | The loop protects itself | How |
 |---|---|
 | A rule throws a `RuntimeException` | It is logged; the loop takes the next intent |
-| An `Error` (out of memory, say) | The loop stops for good; later intents are dropped and logged once |
+| A port throws a `RuntimeException` for an effect | It is logged and comes back as `Intent.EffectFailed`: `EffectRules` ends what the effect had started (a connection opening, a run, a turn, a command) as the port's own failure would, or shows an error notice. A failed desktop notification is only logged |
+| An `Error` (out of memory, say) | The loop stops for good; later intents are dropped and logged once, and a dialog says comando stopped and must be restarted |
 | One intent takes 200 ms or more | One log line names the slowest part |
 | The loop holds for 1 s or more | `loop.Watchdog` logs its stack; once the loop moves again, a notice appears in the window |
 | comando quits | Queued intents still apply; `close()` waits at most 2 s |
@@ -80,7 +81,8 @@ everything it did not touch. Its constructor refuses a state with no panel, or a
 `Intent` and `Effect` are *sealed* interfaces: the full list of their records sits in one file each.
 
 The rules live in `reduce`. `Reducer` is the only public door; behind it one class per subject keeps the rules
-apart: `PanelRules`, `SessionRules`, `TurnRules`, `QueryRules`, `ApprovalRules`, `FolderRules`, `ViewRules`.
+apart: `PanelRules`, `SessionRules`, `TurnRules`, `QueryRules`, `ApprovalRules`, `FolderRules`, `ViewRules`,
+`EffectRules`.
 `Reducer.refusal(state, intent)` answers in words why an intent would be refused, so an agent's tool can say so
 before it sends one.
 
@@ -152,8 +154,8 @@ comments.
 | `json`, `json.bind` | `Json`, `JsonNode`, `ObjectNode`, `ArrayNode`, `Binder` | A JSON parser and writer, and records to JSON and back |
 | `files` | `Mapped`, `ByteScan`, `OwnerOnly` | Memory-mapped reads, byte search, owner-only permissions |
 | `model` | `AtomicFiles`, `VersionedLines`, `KitRoot`, `HomeDir` | Safe file writes, versioned file headers, where the kit is, `~` in paths |
-| `result` | `ResultView`, `ResultRegistry`, `ColumnKind`, `Formats` | The shape of a query result and how a cell prints |
-| `transcript` | `Transcript`, `Block`, `TranscriptRegistry` | A session's conversation as blocks, one writer and many readers |
+| `result` | `ResultView`, `ResultRegistry`, `ColumnKind`, `Formats`, `DecimalKey` | The shape of a query result, how a cell prints, and decimals ordered and counted by value |
+| `transcript` | `Transcript`, `Block`, `StreamedText`, `TranscriptRegistry` | A session's conversation as blocks, one writer and many readers; a streamed text grows without being copied |
 | `console` | `Console`, `ConsoleRegistry` | A command's output; past 4 Mi characters only the last 64 Ki are added |
 | `view` | `ViewSpec`, `Placement`, `Layout`, `FileView` | What a side or lower view shows: a table, a plot, a tree, a diff, a file |
 | `action` | `Action`, `Actions` | The registry of everything you, or an agent, can do |
@@ -163,8 +165,8 @@ Why comando owns its JSON code:
 [its own JSON implementation](../adr/0157-comando-owns-its-json-mqtt-diff-completion-and-icons.md).
 Why every file is mapped: [every file is read mapped](../adr/0140-every-file-is-read-mapped.md).
 
-`model.AtomicFiles` makes every [atomic write](../workbench.md#72-store-files) of comando, and keeps the file's
-permissions.
+`model.AtomicFiles` makes every [atomic write](../workbench.md#72-store-files) of comando. It keeps the file's
+permissions, writes the file a link points to and leaves the link, and has the disk take the bytes before the move.
 
 ## 7. What core may depend on
 
@@ -183,7 +185,7 @@ Run them with `./gradlew :core:test`. They need no display, no network and no da
 
 | Area | Tests |
 |---|---|
-| The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest` |
+| The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest`, `EffectRulesTest`, `UnsentTurnTest` |
 | The loop and threads | `StateLoopTest`, `ThreadKitTest`, `ExecutorStopTest`, `WatchdogTest`, `ProcessesTest`, `QueuesTest`, `NotifyLoggedTest` |
 | Routing | `EffectRouterTest`, `EnginePortTest` |
 | Intents and specs | `FromAgentTest`, `SessionSpecTest` |

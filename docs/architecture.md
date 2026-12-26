@@ -118,14 +118,14 @@ one, and publishes it for every thread to read.
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They
 live in *stores*, each written by one owner and referenced from the state by id. A copy of the state stays cheap.
 
-- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface of 94
+- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface of 95
   records.
 - **An effect** is something to do: open a connection, send a prompt, save a file. `Effect` is a sealed interface of 42
   records.
 - **The reducer** is a pure function between them. The same state, intent, clock time, home folder and checkpoint
   setting always give the same result.
   It lives in `core.reduce`, split by domain: `PanelRules`, `SessionRules`, `TurnRules`, `QueryRules`, `ApprovalRules`,
-  `FolderRules`, `ViewRules`.
+  `FolderRules`, `ViewRules`, `EffectRules`.
 
 Two things follow from "pure". A test feeds intents and compares states, with no database, no Claude and no window.
 And a recorded run replays: start comando with `-Dcomando.recordIntents=true` and it writes every intent to
@@ -172,8 +172,8 @@ over by `app`.
 | `ServerSwitch` | the MCP tools start or stop a local server, as your button does | `MachineCdb` in `app` |
 | `Clock`, `WaitLog` | code read the time, and record how long a wait took | the system clock, `MetricsLog` in `claude` |
 
-In a test, `testkit` brings the plugs instead: `RecordingPorts` implements all six effect ports and writes each call
-down as a line. See [testkit](modules/testkit.md).
+In a test, `testkit` brings the plugs instead: `RecordingPorts` implements all six effect ports and keeps each call
+with every argument. See [testkit](modules/testkit.md).
 
 > **Learn: ports and adapters.** A wall socket does not care whether you plug in a lamp or a phone charger. It only
 > fixes the shape of the plug. A port is that socket, written as an interface. The core of the program talks to
@@ -203,8 +203,8 @@ A few named threads sit [outside the budget](#outside-the-budget).
 
 1. **An event loop never blocks.** No I/O, no lock that another thread holds for long, no wait. Blocking work moves to
    a strand or an errand.
-2. **Threads come from the thread kit.** Virtual threads come from `Threads`, or from a per-task virtual executor
-   (`Executors.newVirtualThreadPerTaskExecutor`). No other executor, thread pool or `java.util.Timer` is built
+2. **Threads come from the thread kit.** Virtual threads come from `Threads`; a per-task virtual executor is its
+   `Threads.perTask`, which names the threads. No executor, thread pool or `java.util.Timer` is built
    outside it. Platform threads are started by `StateLoop`, `Watchdog` and `ClaudeProcess`, and by `Main` for
    quitting: its `exit` and `shutdown` threads.
 3. **`cdb` owns its threads.** cdb, a library from its own repository, depends on the JDK alone, so it cannot take the
@@ -255,7 +255,8 @@ Each module's page lists its own threads and what stops each.
 
 - **Into the reducer.** `IntentSink.dispatch` puts the intent on an unbounded queue. Intents from one thread keep their
   order.
-- **Out of the reducer.** A port queues the work on its strand and returns.
+- **Out of the reducer.** A port queues the work on its strand and returns. A port that throws comes back as an intent
+  too ([core](modules/core.md#2-the-loop)).
 - **To the EDT.** One listener asks for a render through a `Coalescer`: many state changes become at most one pending
   run on the EDT.
 - **From the EDT.** Input becomes an intent; blocking work moves to an errand.

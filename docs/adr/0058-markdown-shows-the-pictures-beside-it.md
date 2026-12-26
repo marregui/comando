@@ -35,6 +35,7 @@ reading, the drawing and the limits.
 ## 3. Consequences
 
 `LocalImages` reads and draws the pictures; `MarkdownHtml.Pictures` lets the caller turn an image link into HTML;
-`HtmlPane.setMarkdown(markdown, folder)` takes the document's folder, which `EditorPanel` passes. `App` installs the
+`MarkdownPage.render(markdown, folder, marks, anchors)` takes the document's folder, which `EditorPanel` passes, and
+`HtmlPane.showPage(page)` shows the page it returns. `App` installs the
 cache at start and stops the strand at exit. The cache is not pruned: one PNG per version of an SVG; it is safe to
 delete.

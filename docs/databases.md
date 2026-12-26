@@ -47,8 +47,8 @@ on it in order. Your runs and an agent's `db_run_sql` queue on the same lane.
 | URL | `jdbc:postgresql://<host>:<port>/<database>` |
 | Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
 | TLS mode | `prefer` by default; or `disable`, `allow`, `require`, `verify-ca`, `verify-full` |
-| Autocommit | on |
-| Fetch | 5,000 rows per round trip; at most 5,000,000 rows kept, then the run is marked truncated |
+| Autocommit | on, but for the `SELECT` that streams |
+| Fetch | a run of one `SELECT` outside a transaction streams, 5,000 rows per round trip, in a transaction of its own; the driver reads any other result whole before its first row. At most 5,000,000 rows or about 1 GB are kept, then the run is marked truncated |
 | Health check | `isValid(5)` every 60 s, skipped while a statement runs; a failure closes the connection and reports it lost |
 
 **Cancel.** ⌘. cancels the panel's run, queued or running. A statement still running 2 s after its cancel has its
@@ -68,7 +68,8 @@ SQL lands in the Results tab of the lower panel (⌃4), errors included
 
 **The grid** fills the Results tab. A header click sorts (up to 5,000,000 rows; on a larger result it says why not)
 off the event thread, so the window stays live while it runs; a second click before it ends wins, and new rows drop
-the sort. Columns drag. ⌘F finds in the cells.
+the sort. A SQL NULL sorts after every value, and before them in the reverse order. Columns drag. ⌘F finds in the
+cells and passes over a NULL.
 A SQL NULL reads `null` in muted italics, told apart from the text `null`. A one-column `EXPLAIN` result shows as a
 tree, with a toggle back to rows.
 

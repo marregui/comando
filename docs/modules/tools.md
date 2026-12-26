@@ -41,7 +41,8 @@ by side, as the picture shows: the errand, the child process and the fork. The s
 4. The child exits. The errand gives the fork 2 s to finish reading, then `TestReports` reads the JUnit XML files
    the run wrote.
 5. One intent ends it: `CommandFinished`, with the exit code, the time taken, and a tree of test results. Failed
-   tests come first, each linked to the line of test source its stack names.
+   tests come first, each linked to the line of test source its stack names. The tree's label counts the reports
+   that could not be read.
 
 `ToolSettings.now()` is read at each run and says which command starts it. The command line and the limits of the
 console are in [Workbench §5.2](../workbench.md#52-gradle-runs).

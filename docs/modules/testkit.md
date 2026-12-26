@@ -14,8 +14,8 @@ module.
 under test does not change by one line; only what it is plugged into does.
 
 The picture shows both worlds. In the app, six adapters do real work. In a test, one object, `RecordingPorts`, sits
-behind all six effect ports and writes each call down as a line of text, such as `db.execute 7 local SELECT 1`. The
-test then compares lines.
+behind all six effect ports and keeps each call as a `Call`: the method's name and every argument. The test then
+compares calls.
 
 > **Learn: test doubles.** A film uses a stunt double when the real actor would be too slow, too costly or too
 > risky to use. Tests do the same with databases, networks and clocks. A *fake* is a simple working stand-in, like
@@ -48,11 +48,11 @@ time is up.
 
 ## 3. What is in the box
 
-One package, `dev.marregui.comando.testkit`, ten classes.
+One package, `dev.marregui.comando.testkit`, thirteen classes.
 
 | Class | What it stands in for | What a test does with it |
 |---|---|---|
-| `RecordingPorts` | The six effect ports: database, Claude, approvals, UI, persistence, tools | `calls()` lists each call as one line; `clear()` starts over |
+| `RecordingPorts` | The six effect ports: database, Claude, approvals, UI, persistence, tools | `calls()` lists each call as `Call(method, args)`, a shorter overload as the widest one; `clear()` starts over |
 | `RecordingSink` | The loop, as an `IntentSink` | `intents()`, `of(type)`, `await(type, timeout)`, `await(type, match, timeout)` |
 | `FakeClock` | `core.port.Clock` | `millis()` reads it, `advance(millis)` moves it |
 | `States` | A hand-built `AppState` | `States.twoPanels()`: panels `P1` and `P2`, connection `LOCAL`, session `WORK` |
@@ -62,6 +62,9 @@ One package, `dev.marregui.comando.testkit`, ten classes.
 | `SyntheticSession` | A long conversation | `steps(deltaChars)` replays it as a stream would arrive |
 | `Specs` | A session spec as a test sets it up | `Specs.withCheckpoint(spec, prompt)`: the prompt Reflect sends; empty hides Reflect |
 | `ThrownExceptions` | A count of thrown exceptions, caught or not | `count(type, dump, action)` reads a JFR recording of `jdk.JavaExceptionThrow`, so a test shows a common path uses no exception for control flow |
+| `FakeClaude` | The `claude -p` process | Writes a script that answers each prompt with the steps the test gives |
+| `Swing` | A user at the window | Runs work on the EDT, finds components and waits for them |
+| `Await` | A sleep | `until(what, condition)` waits for a condition, at most 20 s, and names what did not come |
 
 Two of these carry data rather than behaviour.
 
@@ -99,6 +102,9 @@ transcript renders.
 | `MemoryPreferences` | `ui` |
 | `Specs` | `core`, `ui` |
 | `ThrownExceptions` | `core`, `claude` |
+| `Await` | `claude`, `tools`, `ui`, `app` |
+| `FakeClaude` | `app` |
+| `Swing` | `ui`, `app` |
 
 The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need little beyond `RecordingSink`.
 Modules that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded
@@ -117,9 +123,9 @@ its tests. `testkit` starts no thread of its own: `RecordingSink.await` waits on
 
 ## 6. Tests
 
-`testkit` has one test of its own, `FakeResultTest`. It checks that the fake answers `getText` as the real result
-does, so a test built on the fake means what it seems to. Run it with `./gradlew :testkit:test`. The rest of
-`testkit` is exercised by every other module's tests.
+`testkit` has two tests of its own. `FakeResultTest` checks that the fake answers `getText` as the real result does,
+and `FakeClaudeTest` that the script answers as told, so a test built on a fake means what it seems to. Run them with
+`./gradlew :testkit:test`. The rest of `testkit` is exercised by every other module's tests.
 
 ## Where next
 

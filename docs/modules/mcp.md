@@ -60,7 +60,7 @@ The tools, by family:
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
 | Slack | `slack_read_thread` | A running Claude session with the Slack connector, given the thread to read as a prompt; the call waits for its answer. |
 | Actions | `panel_*`, `session_*`, `server_start`, `server_stop` and more | The same actions you run by hand. |
-| Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_start`, `terminal_stop`, `terminal_interrupt` | `TerminalPort`. |
+| Terminals | `terminal_list`, `terminal_read`, `terminal_send`, `terminal_start`, `terminal_stop`, `terminal_interrupt` | `TerminalPort`. The `until` expression of `terminal_read` has 1 s to match. |
 | Pages | `page_list`, `page_snapshot`, `page_read` | `PageTools`, over `PagePort`: the HTML pages the panels render ([record 190](../adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md)). |
 
 `ui_show_view` takes seven kinds of view: `table`, `plot`, `diff`, `markdown`, `text`, `tree` and `deliverables`.
@@ -80,9 +80,11 @@ no stream of its own. `McpServer` makes the checks in this order:
 | The method is `POST` | `DELETE` is answered 200; any other method 405 | The server opens no stream, so there is nothing else to ask for. |
 | The body arrives within 5 s | The connection is closed | A stalled body holds no place for long. |
 | The body fits 64 MB | 413 | |
+| The bodies of the running requests fit 128 MB together | 503 with `Retry-After: 1` | Many large bodies at once must not fill the memory. |
 | The body is one JSON-RPC object | 400 | |
 
-Then a virtual thread reads the JSON-RPC object, finds the tool, runs it, writes the audit line and answers.
+Then a virtual thread reads the JSON-RPC object, finds the tool, runs it, writes the audit line and answers. A client
+that has not taken its answer after 2 minutes loses its connection.
 
 > **Learn: virtual threads.** An operating-system thread is costly, so servers once kept a small pool and never
 > let one wait. A virtual thread is a thread the Java runtime schedules itself. While it waits, it holds no

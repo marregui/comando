@@ -182,7 +182,7 @@ tests again.
 | Detail | How |
 |---|---|
 | Shards | Each runner gets `-PuiShard=<k>/<n>` and keeps the k-th of n groups of the window test classes. The groups are balanced on the times in `ci/ui-test-seconds.tsv`, written from a run's `uiTest` results. A class not in the file counts the median of those that are. |
-| Reports | The `build` and `window` jobs write a test report per module, with every skipped test named (`ci/TestReport.java`). |
+| Reports | The `build` and `window` jobs write a test report per module, with every skipped test named (`ci/TestReport.java`). The report fails on results it cannot read and on a module that has none. |
 | The frame-time gate | `:ui:transcriptGate` runs on each system's last shard. It is reported but not enforced, as runner speed varies. |
 | A release by hand | The packages are the run's artifacts, kept 7 days. A release is made only on a tag with dry run off. |
 | Toolchain | `build` and `release` use Temurin 25 and actions pinned by SHA. |
@@ -229,7 +229,7 @@ COMANDO_OPTS="-Dcomando.recordIntents=true" app/build/install/comando/bin/comand
 > further: it is an ordinary test that reads the compiled classes and fails when one layer calls a layer it must
 > not. comando uses all three, and leaves to a human review only what no checker can see.
 
-comando follows the [Java Coding Standard v2.0.3](https://github.com/marregui/java-standard/blob/v2.0.3/STANDARD.md),
+comando follows the [Java Coding Standard v3.0.0](https://github.com/marregui/java-standard/blob/v3.0.0/STANDARD.md),
 on JDK 25 (`release = 25`). The standard's rules live there and are cited by ID (`G-<section>.<n>`). This section
 holds three things: comando's own rules, with the numbers other documents cite; comando's Apply section (§12 of the
 standard), as the table below; and in [§5.1](#51-not-applied), the rules not applied yet. Rules 12 to 16 cover what
@@ -257,8 +257,9 @@ a desktop application meets and the standard leaves open.
     close ends it. Descendants are read for a signal only while the parent lives: the JDK finds them by pid, and an
     ended process's pid may already be another's. What a child did is read from its exit code, never from its text,
     which a locale changes (G-5.7).
-13. A file comando owns is written whole through `AtomicFiles`: a temporary file beside it, then a move over it (what an
-    [atomic write](workbench.md#72-store-files) is).
+13. A file comando owns is written whole through `AtomicFiles`: a temporary file beside it, its bytes forced to
+    the disk, then a move over it (what an [atomic write](workbench.md#72-store-files) is). The file keeps its
+    permissions, and a link stays a link: the file it points to is written.
 14. The MCP server binds `127.0.0.1` only, answers only a request that carries a session's bearer token, refuses a
     browser `Origin` that is not loopback and bounds a request body.
 15. A password lives in the keychain (`Secrets`); a token comando issues lives in memory and in files created
@@ -275,8 +276,8 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 
 | Part | comando |
 |---|---|
-| 1. Version | v2.0.3, JDK 25. No `AGENTS.md` or `CLAUDE.md` in the repository yet to point an agent here (§12) |
-| 2. Hot paths | A path is hot when the p99 of its frame-time gate exceeds 4 ms. Hot: the transcript renderer (`ui.widgets.transcript.render`: `TranscriptCanvas`, `TextBox`; layouts kept within a window around the view and let go beyond it, only the clip painted), `:ui:transcriptGate`, p99 3.09 ms on the gate's document with each turn's row opened and 4.75 ms on a 1,500-line code fence ([ui](modules/ui.md)); the plot (`ui.widgets.plot`: `PlotCanvas`), `:ui:plotGate`, p99 28–32 ms over three runs on an M2 Max, over its 16 ms budget: a crosshair move repaints and re-reduces every series (2026-10-31). Not hot: the grid (`GridTable`), `:ui:gridGate`, p99 1.4–1.5 ms. `Transcript`, which the transcript renderer reads, publishes with release-acquire ordering (a volatile write after the data); so does `ColumnarResult`, which the grid reads. G-1 to G-3 and G-10.7 apply on the hot paths only; what they leave open there is in [§5.1](#51-not-applied) |
+| 1. Version | v3.0.0, JDK 25. No `AGENTS.md` or `CLAUDE.md` in the repository yet to point an agent here (§12) |
+| 2. Hot paths | A path is hot when the p99 of its frame-time gate exceeds 4 ms. Hot: the transcript renderer (`ui.widgets.transcript.render`: `TranscriptCanvas`, `TextBox`; layouts kept within a window around the view and let go beyond it, only the clip painted), `:ui:transcriptGate`, p99 3.09 ms on the gate's document with each turn's row opened and 4.75 ms on a 1,500-line code fence ([ui](modules/ui.md)); the plot (`ui.widgets.plot`: `PlotCanvas`), `:ui:plotGate`: the plot is kept as an image and drawn again only when its size, view range, data, font or colours change, so a crosshair move paints the image and the crosshair, p99 1.88 ms; a zoom or a pan draws every series again, p99 30.23 ms, over the 16 ms budget (2026-12-26, one run under load). Not hot: the grid (`GridTable`), `:ui:gridGate`, p99 1.4–1.5 ms. `Transcript`, which the transcript renderer reads, publishes with release-acquire ordering (a volatile write after the data); so does `ColumnarResult`, which the grid reads. G-1 to G-3 and G-10.7 apply on the hot paths only; what they leave open there is in [§5.1](#51-not-applied) |
 | 3. Applied and enforced | Listed below the table |
 | 4. Departures kept on purpose | Listed below the table |
 | 5. Not applied | [§5.1](#51-not-applied): each rule with its sites and why, and either the condition under which it does not fit or the change that must apply it |
@@ -296,11 +297,11 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 |---|---|---|
 | G-10.10 | `-Xlint:all -Werror` | Every lint warning. `serial` is excluded, with its reason beside the flag in `build.gradle.kts`; doclint not yet. |
 | G-9.5 | the `this-escape` lint | `this` leaving a constructor before the object is built |
-| G-10.2, G-10.8's braces, G-10.11 | the standard's Checkstyle configuration, copied to `config/checkstyle/checkstyle.xml`, on main and test code | Any report fails `build`. |
+| G-10.2, G-10.8 (braces and the 120-character line limit), G-10.11, G-16.10 (`import module`) | the standard's Checkstyle configuration, copied to `config/checkstyle/checkstyle.xml`, on main and test code | Any report fails `build`. |
 | G-7.10 | `ThreadBudgetTest` | A platform thread, or one of the threads `Threads` made, alive after close, read from `Threads.alive()` |
 | G-11.7 | `TestDocsTest` | A top-level type or test method without a `///` comment (not `/** */`), in each `*Test.java` in every module's `src/test/java` |
 | G-5.3, G-6.5 for log calls | `LoggingRulesTest`, from the source of every module's `src/main/java` | A value outside the `[...]` tail, a value inside it without its own `key=`, a tail before the text, a non-ASCII message, or a warning or error in a `catch` that does not pass the caught exception unless its text names the handling. The log calls that predate it are listed in `logging-baseline.txt`, and a call not listed fails. |
-| G-10.1 by band | `MemberOrderRulesTest`, over every module's `src/main/java` and `src/test/java` | A member in an earlier band than one above it; not the order within a band. The files out of order when it came are listed in `member-order-baseline.txt`, by file, so a new file out of order fails and a listed file is not checked further. |
+| G-10.1 by band | `MemberOrderRulesTest`, over every module's `src/main/java` and `src/test/java` | A member in an earlier band than one above it; not the order within a band. The baseline, `member-order-baseline.txt`, is empty; the test checks every file. |
 
 How `MemberOrderRulesTest` treats a field:
 
@@ -331,7 +332,6 @@ still applying at 1 s with the loop's stack.
 | G-16.4, files | `FolderSearch` reads files on its forks, virtual threads, capped at half the cores, and `ClaudeAdapter` reads transcripts on virtual threads (the sub-agent tail's timed strand, a session's strand loading its history). Both read regular files only: `Mapped.open` refuses a FIFO, a device or a folder before opening it, so no read waits on a writer; what remains is a disk read's time. | comando has a bounded platform kind ([record 139](adr/0139-one-window-finds-in-files-and-conversations.md)) |
 | G-16.4, the grid's sort | The result grid sorts on a virtual thread too (`grid-sort`, one per header click), CPU-bound work kept off the event thread. A newer click or new rows drop an older sort's result, and the older thread stops at its next check (every 65,536 keys read, each merge pass), so two sorts can overlap briefly, each with its own keys. | the same |
 | G-4.7 | `Mapped`'s confined arenas carry no tag or byte count: each lives for one read on one thread and is closed by try-with-resources. | a leak report needs one |
-| G-10.1 in test classes already in the repository | Their private helpers and fixtures may stay before or between the tests, where many of them have been since the first tests (2026-11-08). They are in `member-order-baseline.txt`. | a change adds or reorders a test class: it keeps the standard's order, nested types last |
 | G-7.11, G-7.10 for HTML pages and videos ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) | The first page or video view starts JavaFX on the EDT, once per process, and JavaFX's threads are the toolkit's, not the thread kit's, alive until the process exits. | a page renders off the EDT's start |
 
 ### 5.1 Not applied
@@ -339,27 +339,33 @@ still applying at 1 s with the loop's stack.
 A rule here is not waived: a review still reports it. "Does not fit" names the condition under which the rule has
 nothing to act on; when the condition stops holding, the rule applies. Otherwise the last column names the change
 that must apply it: "a change to the file" means the next change to that file applies the rule to the whole file,
-not only to its changed lines. Every rule applies to every new or changed line. Counts are of 2026-10-31 unless a
-row gives its own date.
+not only to its changed lines. Every rule applies to every new or changed line. Counts are of 2026-12-26.
 
 | Rule | Class | Sites | Why not yet | Applied by |
 |---|---|---|---|---|
 | G-7.1 to G-7.5 | rule | none | Does not fit: no object pools, ring queues or padding; comando's event rates are UI rates | when a path takes events at a rate a frame cannot absorb |
 | G-8.4 | rule | `SubagentFiles` | Does not fit: a JSONL tail read at UI rate whose consumer, `core.json`'s `Json.readTree`, takes a `String` | when a tail is parsed below line level |
-| G-10.11 | rule | 9 fully qualified names in main code (order and unused imports are enforced) | Predates the standard; Checkstyle does not report them | a change to the file |
-| G-10.8 | rule | 1,298 main lines over 120 characters, counted 2026-12-25; signatures not wrapped | Predates the standard; a tool rewrap would touch every file for no defect | a change to the line by hand |
+| G-10.11 | rule | 12 fully qualified names in main code: `ui.kit.format.Json` 3, `EditorThemes` 5, `TerminalWidget` 4 (order and unused imports are enforced) | Each names a type whose simple name the file already uses for another: `Json`, `Theme`, `Color` | a change that renames our type or ends the clash |
 | G-10.10 | rule | doclint off | Doc comments predate the standard; doclint's count is not taken | its own change: count the reports of `-Xdoclint:all/private,-missing`, fix them, turn it on |
 | G-1.1, G-1.3, G-3.7 | rule, hot path | transcript: boxed-key maps (`TextBox.singles`, `TextBox.paragraphs`) and null tests on the paint path (`TextBox`, `Finder`) | The transcript turned hot on its 1,500-line fence (4.75 ms) | a change to the file |
-| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted per frame, a `Path2D` and lambdas per series per repaint (`PlotCanvas`); `TextBox` lambdas | The plot is over its budget; its fix is one change | the plot's frame-time fix |
-| G-15.6 | rule | intent queue, strands (a session's among them, timed strands included), `ClaudeProcess` stdin: unbounded | Measured, bound later per use pattern: each reports its depth and peak to the metrics table `comando_queue` | the bound each queue's use calls for |
-| G-5.3, G-6.5 | rule | log messages not shaped `[key=value]`, the sites in `logging-baseline.txt`; `Pty` has no logger of its own | Predates the standard | a change to the file |
-| G-10.1, G-10.5 | rule | member order in the files of `member-order-baseline.txt`; `tl` prefix and `length()` names | Predates the standard | a change to the file |
-| G-11.5 | rule | 30 `Thread.sleep` calls in `*Test.java` files and 6 unbounded joins (3 `Thread.join()`, 3 `CompletableFuture.join()`), counted 2026-12-25 with `grep`; the hand-run mains `Snapshot` and the three gates hold 18 more and are not tests | Predates the standard | a change to the test |
-| G-13.5 | rule | `StateLoop.failure()`: surface for tests only, not marked | Found 2026-10-31 | a change to the file |
+| G-1.7 | defect, hot path | `Finder`: `matchesIn` and `add` double their arrays with no guard against overflow | 2^30 matches are not reached by a conversation that fits in memory | a change to the file |
+| G-1.12 | defect | `PlotCanvas.timeTicks`: a `double` cast to `int` that saturates, then `+ 1` | The count is clamped to 1,000 after the sum, not before | a change to the file |
+| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted, a `Path2D` and lambdas per series, each time a zoom or a pan draws the plot again (`PlotCanvas`); `TextBox` lambdas | A zoom or a pan is over the budget; its fix is one change | the plot's frame-time fix for zoom and pan |
+| G-7.11 | defect | `ChangeEditor`: a look at whether the file is a link, on the EDT | One call on a local file | a change to the file |
+| G-7.13 | rule | volatile fields with no comment on who writes and who reads: `Transcript.size`, `Transcript.version`, `Links.notices`, `Links.sessionFolders` | Predates the standard | a change to the file |
+| G-7.14 | rule | virtual threads without a name: `DbAdapter.cancellers`, `McpServer.executor` | Predates the standard | a change to the file |
+| G-15.6 | rule | intent queue, strands (a session's among them, timed strands included): unbounded | Measured, bound later per use pattern: each reports its depth and peak to the metrics table `comando_queue` | the bound each queue's use calls for |
+| G-5.3, G-6.5 | rule | the 16 log calls in `logging-baseline.txt`, not shaped `[key=value]`; exception messages of `ViewSpec` with a value outside the tail; `Pty` has no logger constant and looks its logger up at the call | Predates the standard | a change to the file |
+| G-10.5 | rule | methods named `length()` for a count: `Rich`, `TextBox`, `Console`, `TerminalTools` | Predates the standard | a change to the file |
+| G-10.12 | rule | limits with no comment on where the number comes from: `Console` (`MAX_CHARS`, `TAIL_CHARS`), `Errands.CLOSE_WAIT`, `StateLoop` (`STALL_MILLIS`, `HANG_MILLIS`, `CLOSE_MILLIS`), `Watchdog.PERIOD_MILLIS`, `TopicSource` (`MAX_PROMPT`, `MAX_TEXT`, `MAX_TOOL_INPUT`), `InputGate` (`SETTLE_NANOS`, `LIMIT_NANOS`), `GridTable` (`MAX_EDT_ROWS`, `MAX_EDT_CELLS`, `MAX_COPY_ROWS`), and the seconds `DbAdapter` and `Lane` give a login and a validity test | Predates the rule | a change to the file |
+| G-11.5 | rule | 15 `Thread.sleep` calls in `*Test.java` files; those that wait for a condition break the rule. The hand-run mains `Snapshot` and the three gates hold 18 more and are not tests | Predates the standard | a change to the test |
+| G-11.9 | rule | `AgentWidgetTest`: an absence asserted after a fixed wait | Predates the rule | a change to the test |
+| G-13.5 | rule | `ToolCallItem.diffed`: surface for tests only, not marked | Predates the standard | a change to the file |
 | G-13.8 | rule | `Watchdog`'s `finally` untested; `Transcript`'s growth limit untested (2^31 blocks cannot be built in a test); `App`'s launch wiring untested | `Watchdog` needs fault injection. `App` has no test harness and its constructor creates the window and its resources. | a change to `Watchdog`; an `App` test harness |
 | G-14.1, G-14.4 | rule | kit backups log failures only; `context` and `window` metrics without unit | Found 2026-10-31 | a change to the file |
-| G-16.1, G-16.2 | rule | `default` arms over sealed `Block` (outside `TranscriptCanvas`) and `Intent`; casts after type tests | Predates the standard | a change to the file |
-| own rule 5 | rule | 12 test files build Swing components off the EDT (`ResourceDialogTest`, `MenuBarTest`, `TableSourceTest`, ...) | Predates rule 5's test clause | a change to the test |
+| G-14.13 | rule | times named `now` without a unit: `ApprovalInbox`, `AgentStrip`, `AgentTracker`, `EdtWatchdog` | Predates the standard | a change to the file |
+| G-16.1, G-16.2 | rule | chains of `instanceof` over the sealed `Block`: `SlackThreadRead.readResult`, `TranscriptText.answer`; one cast after a type test, in `UiKeysTest` | Predates the standard | a change to the file |
+| own rule 5 | rule | at most 12 test files build Swing components off the EDT (`MenuBarTest`, `CommandKeysTest`, `TranscriptWidgetTest`, ...), found by a text search for a test without `OnEdt` or `invokeAndWait` | Predates rule 5's test clause | a change to the test |
 
 ## 6. Quality
 
@@ -498,7 +504,7 @@ can test the behaviour before any of them exists. [Architecture](architecture.md
 | 1 | `core.intent.Intent` | A record that names what happened or what is wanted. `Intent` is sealed, so the compiler shows every place that must handle it. |
 | 2 | `core.reduce` | A rule: state and intent in, new state and effects out. The rules sit by area (`SessionRules`, `PanelRules`, `QueryRules`, `ApprovalRules`, `TurnRules`, `ViewRules`, `FolderRules`). A rule does no I/O. It takes the time from the `Clock` it is given, never from the system. When the intent can be refused, `Reducer.refusal` says why. |
 | 3 | `core.effect.Effect` | A request for work outside the core, when the feature needs any. `EffectRouter` hands it to a port. |
-| 4 | `core.port`, `testkit` | A method on a port, or a new port, and its fake in `RecordingPorts`. The fake records each call, so a reducer test reads what was asked. |
+| 4 | `core.port`, `testkit` | A method on a port, or a new port, and its fake in `RecordingPorts`. The fake records each call with every argument, so a reducer test reads what was asked. |
 | 5 | an adapter module | The real work: `claude`, `db`, `tools` or `mcp`. It runs on the adapter's own threads and answers with intents, never by touching state. |
 | 6 | `core.action.Actions` | One entry makes the intent a tool named `<area>_<verb>` that an agent can call. `ActionParityTest` fails while the window sends an intent that has no action. |
 | 7 | `ui` | A command with its key in `ui.shell.Commands`, and a widget that draws the new state. A widget reads state and sends intents; it calls no adapter (rule 4). |
