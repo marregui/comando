@@ -35,8 +35,6 @@ class SessionSubjectsTest {
 
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    @TempDir
-    Path tmp;
     private final RecordingSink sink = new RecordingSink();
     private final McpGateway gateway = new McpGateway() {
         @Override
@@ -50,6 +48,8 @@ class SessionSubjectsTest {
         }
     };
     private final Transcript transcript = new Transcript();
+    @TempDir
+    Path tmp;
     private ClaudeAdapter adapter;
     private Path work;
     private Path projects;
@@ -263,8 +263,10 @@ class SessionSubjectsTest {
         final Path repo = repo("repo", "eng-9");
         final Path project = Files.createDirectories(projects.resolve("-w"));
         Files.writeString(project.resolve("abc.jsonl"), """
-                {"type":"assistant","message":{"id":"m0","content":[{"type":"tool_use","id":"t1","name":"Write","input":%s}]}}
-                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}
+                {"type":"assistant","message":{"id":"m0","content":[{"type":"tool_use","id":"t1","name":"Write",\
+                "input":%s}]}}
+                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1",\
+                "content":"ok"}]}}
                 """.formatted(input(repo)));
         adapterAt("no-claude").loadHistory(SessionSpec.imported("old", work.toString(), "abc"));
         assertThat(sink.await(Intent.SessionSubjectRead.class, WAIT).subject().ticket()).isEqualTo("ENG-9");
@@ -289,6 +291,14 @@ class SessionSubjectsTest {
         assertThat(sink.of(Intent.SessionBranch.class)).extracting(Intent.SessionBranch::name).doesNotContain("kit");
     }
 
+    private static String input(final Path folder) {
+        return "{\"file_path\":\"" + folder.resolve("F.java") + "\"}";
+    }
+
+    private static Block.ToolCall call(final String tool, final String input, final Block.ToolStatus status) {
+        return new Block.ToolCall("t", tool, input, "", status, "");
+    }
+
     /** A repository in the temporary folder on {@code branch}. */
     private Path repo(final String name, final String branch) throws Exception {
         final Path repo = Files.createDirectories(tmp.resolve(name).resolve(".git")).getParent();
@@ -303,14 +313,6 @@ class SessionSubjectsTest {
         }
     }
 
-    private static String input(final Path folder) {
-        return "{\"file_path\":\"" + folder.resolve("F.java") + "\"}";
-    }
-
-    private static Block.ToolCall call(final String tool, final String input, final Block.ToolStatus status) {
-        return new Block.ToolCall("t", tool, input, "", status, "");
-    }
-
     /** An adapter on a process that writes {@code file} in each turn. */
     private ClaudeAdapter adapterWriting(final Path file) throws Exception {
         final Path exe = tmp.resolve("fake-claude");
@@ -323,10 +325,15 @@ class SessionSubjectsTest {
                       printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
                     *'"type":"user"'*)
                       n=$((n+1))
-                      printf '%%s\\n' '{"type":"system","subtype":"init","session_id":"fake-1","model":"fake","cwd":"/w","claude_code_version":"0.0.1","permissionMode":"default","capabilities":[]}'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'","content":[{"type":"tool_use","id":"t'$n'","name":"Write","input":{"file_path":"%s"}}],"usage":{"input_tokens":10}}}'
-                      printf '%%s\\n' '{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t'$n'","content":"ok"}]}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
+                      printf '%%s\\n' '{"type":"system","subtype":"init","session_id":"fake-1","model":"fake",\
+                "cwd":"/w","claude_code_version":"0.0.1","permissionMode":"default","capabilities":[]}'
+                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'",\
+                "content":[{"type":"tool_use","id":"t'$n'","name":"Write","input":{"file_path":"%s"}}],\
+                "usage":{"input_tokens":10}}}'
+                      printf '%%s\\n' '{"type":"user","parent_tool_use_id":null,"message":{"role":"user",\
+                "content":[{"type":"tool_result","tool_use_id":"t'$n'","content":"ok"}]}}'
+                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"",\
+                "total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
                       ;;
                   esac
                 done

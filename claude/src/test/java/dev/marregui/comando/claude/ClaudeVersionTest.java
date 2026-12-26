@@ -50,7 +50,8 @@ class ClaudeVersionTest {
         Files.writeString(script, "#!/bin/sh\necho '2.1.316 (Claude Code)'\nsleep 8 &\nexit 0\n");
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
 
-        final String message = assertTimeoutPreemptively(Duration.ofSeconds(7), () -> ClaudeVersion.check(script.toString(), RootLaunch.INHERIT));
+        final String message = assertTimeoutPreemptively(Duration.ofSeconds(7),
+                () -> ClaudeVersion.check(script.toString(), RootLaunch.INHERIT));
 
         assertThat(message).isEmpty();
     }

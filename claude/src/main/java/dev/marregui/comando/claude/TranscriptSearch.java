@@ -9,6 +9,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -17,6 +18,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -25,6 +31,8 @@ import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonException;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.loop.ExecutorStop;
+import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.model.SearchHit;
 import dev.marregui.comando.core.model.SearchQuery;
 import dev.marregui.comando.core.port.SearchPort;
@@ -35,6 +43,9 @@ import dev.marregui.comando.core.port.SearchPort;
  * those bytes is parsed, and it counts only if the text is in a prompt, a relayed message or an answer.
  * Keys, metadata, thinking, tool calls and their results do not. A message gives one hit, at its first match,
  * and a conversation is listed under its custom title, else its agent's name, else the start of its id.
+ * <p>
+ * Several files are read at once, on forks that end with the scan, so {@code ended} is asked from several threads; the
+ * hits are handed over on the scanning thread alone, in the files' order.
  * <p>
  * A file cut while it was read counts as not read, as does one that cannot be opened; a line that does not parse, as
  * the last of a file still being written may not, is passed over.
@@ -65,6 +76,21 @@ public final class TranscriptSearch implements SearchPort.Source {
             "<command-name>", "<command-message>", "<local-command-stdout>", "[Request interrupted",
             "This session is being continued from a previous conversation");
 
+    /**
+     * Files read at once: half the cores, as in the search of the folders, so the rest stay for the window and the
+     * sessions while a search runs; two at least.
+     */
+    private static final int SCANNERS = Math.max(2, Runtime.getRuntime().availableProcessors() / 2);
+    /** How far the forks may read ahead of the hits handed over, in files. Unmeasured: a few for each fork. */
+    private static final int FILES_AHEAD = 32;
+    /**
+     * Hits one file may have waiting; its fork then waits for them to be taken. With {@link #FILES_AHEAD} it bounds
+     * what a search holds to some 2,000 hits of about {@link #CONTEXT_CHARS} chars twice, a few MB.
+     */
+    private static final int HITS_AHEAD = 64;
+    /** How often a wait looks at {@code ended}, in milliseconds, as in the search of the folders. */
+    private static final long WAIT_MILLIS = 50L;
+
     private final Path projectsDir;
 
     public TranscriptSearch(final Path projectsDir) {
@@ -80,22 +106,18 @@ public final class TranscriptSearch implements SearchPort.Source {
         final byte[] needle = ByteScan.needle(new String(encoded));
         final String word = lowerCase(query.text());
         final List<Stored> files = new ArrayList<>();
-        int failed = list(files);
+        final int failed = list(files);
         files.sort(Comparator.comparingLong(Stored::modifiedMillis).reversed());
-        for (final Stored stored : files) {
-            if (ended.getAsBoolean()) {
-                return failed;
-            }
-            try {
-                if (!Mapped.read(stored.file(), m -> new Reading(m, stored, needle, word, found, ended).read())) {
-                    return failed;
-                }
-            } catch (final IOException e) {
-                failed++;
-                LOG.log(System.Logger.Level.DEBUG, "cannot search [file=" + stored.file() + ']', e);
-            }
-        }
-        return failed;
+        return failed + new Scan(files, needle, word, found, ended).run();
+    }
+
+    /**
+     * Who wrote the messages of {@code line} and when, as a hit's heading says it: "You" or "Claude", then the time
+     * when the line has one that reads.
+     */
+    static String heading(final JsonNode line, final ZoneId zone) {
+        final String who = "assistant".equals(line.path("type").asString("")) ? "Claude" : "You";
+        return heading(line, zone, who);
     }
 
     /** {@code text} with its ASCII letters in lower case; every other char stays, as in a scan of the bytes. */
@@ -124,15 +146,6 @@ public final class TranscriptSearch implements SearchPort.Source {
             }
         }
         return -1;
-    }
-
-    /**
-     * Who wrote the messages of {@code line} and when, as a hit's heading says it: "You" or "Claude", then the time
-     * when the line has one that reads.
-     */
-    static String heading(final JsonNode line, final ZoneId zone) {
-        final String who = "assistant".equals(line.path("type").asString("")) ? "Claude" : "You";
-        return heading(line, zone, who);
     }
 
     private static String heading(final JsonNode line, final ZoneId zone, final String who) {
@@ -239,6 +252,188 @@ public final class TranscriptSearch implements SearchPort.Source {
     private record Stored(Path file, long modifiedMillis) {
     }
 
+    /**
+     * One file's hits on their way from the fork that reads it to the scanning thread; an empty one is the end, after
+     * which {@code failed} holds.
+     */
+    private static final class FileHits {
+
+        private final BlockingQueue<Optional<SearchHit>> hits = new ArrayBlockingQueue<>(HITS_AHEAD);
+        /** Set by the fork before it queues the end, read by the scanning thread after it took it. */
+        private boolean failed;
+    }
+
+    /** Reads the files on forks, and hands their hits over in the files' order. */
+    private final class Scan {
+
+        private final List<Stored> files;
+        private final List<FileHits> read;
+        private final byte[] needle;
+        private final String word;
+        private final Predicate<SearchHit> found;
+        private final BooleanSupplier ended;
+        private final AtomicInteger next = new AtomicInteger();
+        private final Semaphore ahead = new Semaphore(FILES_AHEAD);
+        /** Set by the scanning thread when it takes no more hits, read by the forks between chunks and hits. */
+        private volatile boolean over;
+
+        Scan(
+                final List<Stored> files,
+                final byte[] needle,
+                final String word,
+                final Predicate<SearchHit> found,
+                final BooleanSupplier ended
+        ) {
+            this.files = files;
+            this.needle = needle;
+            this.word = word;
+            this.found = found;
+            this.ended = ended;
+            read = new ArrayList<>(files.size());
+            for (int i = 0; i < files.size(); i++) {
+                read.add(new FileHits());
+            }
+        }
+
+        /** Reads every file or stops; returns the files not read. Every fork has ended or was waited for. */
+        int run() {
+            final List<Thread> forks = new ArrayList<>();
+            try {
+                for (int f = 0; f < Math.min(SCANNERS, files.size()); f++) {
+                    forks.add(Threads.fork("transcript-search-" + f, this::work));
+                }
+                return handOver(forks);
+            } finally {
+                over = true;
+                collect(forks);
+            }
+        }
+
+        private boolean stopped() {
+            return over || ended.getAsBoolean();
+        }
+
+        /** A fork: takes the next file, within what may be read ahead, until none is left or the search stops. */
+        private void work() {
+            try {
+                while (!stopped()) {
+                    // released by the scanning thread, once it has taken the file's last hit
+                    if (!ahead.tryAcquire(WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                        continue;
+                    }
+                    final int i = next.getAndIncrement();
+                    if (i >= files.size()) {
+                        return;
+                    }
+                    final FileHits out = read.get(i);
+                    out.failed = true;
+                    try {
+                        out.failed = !hitsOf(files.get(i), out);
+                    } finally {
+                        put(out, Optional.empty());
+                    }
+                }
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt(); // the search is closing; the scanning thread stops too
+            }
+        }
+
+        /** Reads {@code stored}, its hits going to {@code out}; false when it could not be read to its end. */
+        private boolean hitsOf(final Stored stored, final FileHits out) {
+            try {
+                Mapped.read(stored.file(), m -> new Reading(m, stored, needle, word, hit -> {
+                    try {
+                        return put(out, Optional.of(hit));
+                    } catch (final InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }, this::stopped).read());
+                return true;
+            } catch (final IOException | RuntimeException e) {
+                LOG.log(System.Logger.Level.DEBUG, "cannot search [file=" + stored.file() + ']', e);
+                return false;
+            }
+        }
+
+        /** Queues {@code hit}, waiting while the file's queue is full; false when the search stopped instead. */
+        private boolean put(final FileHits out, final Optional<SearchHit> hit) throws InterruptedException {
+            while (!stopped()) {
+                if (out.hits.offer(hit, WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private int handOver(final List<Thread> forks) {
+            int failed = 0;
+            for (final FileHits file : read) {
+                Optional<SearchHit> hit = take(file, forks);
+                while (hit != null && hit.isPresent()) {
+                    if (!found.test(hit.get())) {
+                        return failed;
+                    }
+                    hit = take(file, forks);
+                }
+                if (hit == null) {
+                    return failed;
+                }
+                if (file.failed) {
+                    failed++;
+                }
+                ahead.release();
+            }
+            return failed;
+        }
+
+        /** The file's next hit, empty at its end; null when the search stopped first or no fork is left to give it. */
+        private Optional<SearchHit> take(final FileHits file, final List<Thread> forks) {
+            while (!ended.getAsBoolean()) {
+                try {
+                    // looked at before the wait: what the last fork queued before it ended is still taken
+                    final boolean alive = forks.stream().anyMatch(Thread::isAlive);
+                    final Optional<SearchHit> hit = file.hits.poll(alive ? WAIT_MILLIS : 0L, TimeUnit.MILLISECONDS);
+                    if (hit != null || !alive) {
+                        return hit;
+                    }
+                } catch (final InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * Waits for the forks, which stop within one chunk of a file; one still running at the bound is logged and
+         * left.
+         */
+        private void collect(final List<Thread> forks) {
+            final long startNanos = System.nanoTime();
+            boolean interrupted = false;
+            for (final Thread fork : forks) {
+                boolean waited = false;
+                while (!waited) {
+                    final Duration left = ExecutorStop.WAIT.minusNanos(System.nanoTime() - startNanos);
+                    try {
+                        if (fork.isAlive() && (left.isNegative() || !fork.join(left))) {
+                            LOG.log(System.Logger.Level.WARNING,
+                                    "left running past the wait [thread=" + fork.getName() + ']');
+                        }
+                        waited = true;
+                    } catch (final InterruptedException _) {
+                        // closing: the forks are told to stop already, and the wait goes on within its bound
+                        interrupted = true;
+                    }
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     /** The scan of one mapped file, on the thread that mapped it. */
     private final class Reading {
 
@@ -307,6 +502,11 @@ public final class TranscriptSearch implements SearchPort.Source {
                 from = end + 1L;
             }
             return true;
+        }
+
+        /** {@code at}, moved off the middle of a surrogate pair. */
+        private static int within(final String message, final int at) {
+            return at > 0 && at < message.length() && Character.isLowSurrogate(message.charAt(at)) ? at - 1 : at;
         }
 
         /** The next {@code what} at or after {@code from}, by chunks; -1 when there is none or the search ended. */
@@ -385,11 +585,6 @@ public final class TranscriptSearch implements SearchPort.Source {
             return new SearchHit(SearchHit.Kind.CONVERSATION, stored.file().toString(), id, group(), 0, snippet,
                     at - from, Math.min(word.length(), to - at), stored.modifiedMillis(),
                     message.substring(start, stop), at - start, "", heading);
-        }
-
-        /** {@code at}, moved off the middle of a surrogate pair. */
-        private static int within(final String message, final int at) {
-            return at > 0 && at < message.length() && Character.isLowSurrogate(message.charAt(at)) ? at - 1 : at;
         }
 
         private String group() throws IOException {

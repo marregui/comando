@@ -24,16 +24,6 @@ public final class SessionCatalogue {
     private static final int HEAD_BYTES = 64 * 1024;
     private static final int TAIL_BYTES = 256 * 1024;
 
-    /**
-     * One stored conversation.
-     *
-     * @param title      the custom or generated title, empty when none
-     * @param lastPrompt the last prompt a person typed, clipped
-     */
-    public record Entry(String sessionId, Path file, String cwd, String branch, String title, String lastPrompt, long modifiedMillis,
-                        long sizeBytes) {
-    }
-
     private final Path projectsDir;
 
     public SessionCatalogue(final Path projectsDir) {
@@ -64,22 +54,6 @@ public final class SessionCatalogue {
             }
         }
         return entries;
-    }
-
-    private static Stream<Path> transcripts(final Path project) {
-        try (final Stream<Path> s = Files.list(project)) {
-            return s.filter(p -> p.getFileName().toString().endsWith(".jsonl") && Files.isRegularFile(p)).toList().stream();
-        } catch (final IOException e) {
-            return Stream.empty();
-        }
-    }
-
-    private static long modified(final Path p) {
-        try {
-            return Files.getLastModifiedTime(p).toMillis();
-        } catch (final IOException e) {
-            return 0L;
-        }
     }
 
     Entry read(final Path file) {
@@ -135,14 +109,24 @@ public final class SessionCatalogue {
         if (cwd.isEmpty()) {
             return null; // not a conversation Claude Code can resume from a known directory
         }
-        return new Entry(id, file, cwd, branch, title, StreamMapper.clip(lastPrompt.strip().replace('\n', ' '), 200), modified(file), size);
+        return new Entry(id, file, cwd, branch, title, StreamMapper.clip(lastPrompt.strip().replace('\n', ' '), 200),
+                modified(file), size);
     }
 
-    private JsonNode parse(final String line) {
+    private static Stream<Path> transcripts(final Path project) {
+        try (final Stream<Path> s = Files.list(project)) {
+            return s.filter(p -> p.getFileName().toString().endsWith(".jsonl") && Files.isRegularFile(p)).toList()
+                    .stream();
+        } catch (final IOException _) {
+            return Stream.empty();
+        }
+    }
+
+    private static long modified(final Path p) {
         try {
-            return Json.readTree(line);
-        } catch (final JsonException e) {
-            return null;
+            return Files.getLastModifiedTime(p).toMillis();
+        } catch (final IOException _) {
+            return 0L;
         }
     }
 
@@ -155,5 +139,24 @@ public final class SessionCatalogue {
             lines.removeLast(); // the read ended mid-line
         }
         return lines;
+    }
+
+    private JsonNode parse(final String line) {
+        try {
+            return Json.readTree(line);
+        } catch (final JsonException _) {
+            return null;
+        }
+    }
+
+    /**
+     * One stored conversation.
+     *
+     * @param title      the custom or generated title, empty when none
+     * @param lastPrompt the last prompt a person typed, clipped
+     */
+    public record Entry(String sessionId, Path file, String cwd, String branch, String title, String lastPrompt,
+            long modifiedMillis,
+                        long sizeBytes) {
     }
 }

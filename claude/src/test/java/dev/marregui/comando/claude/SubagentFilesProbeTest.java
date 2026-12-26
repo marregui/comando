@@ -21,14 +21,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a file at or under the limit renders whole; a last line longer than the limit leaves only the notice
 class SubagentFilesProbeTest {
 
+    private static final List<String> VALUES = List.of("null", "true", "7", "1.5", "\"s\"", "[]", "[1,\"x\",{}]", "{}",
+            "{\"a\":1}");
+
     @TempDir
     Path tmp;
-
-    private static final List<String> VALUES = List.of("null", "true", "7", "1.5", "\"s\"", "[]", "[1,\"x\",{}]", "{}", "{\"a\":1}");
-
-    private static String sentinel() {
-        return "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"SENTINEL\"}]}}";
-    }
 
     /// Each of nine JSON values, from `null` to a nested object, put in every field the renderer reads, renders without
     /// an exception, and a valid sentinel line after it still renders.
@@ -45,19 +42,28 @@ class SubagentFilesProbeTest {
                 "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":%s}]}}",
                 "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":%s}]}}",
                 "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":%s}]}}",
-                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":%s,\"name\":\"T\",\"input\":{}}]}}",
-                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":%s,\"input\":{}}]}}",
-                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"T\",\"input\":%s}]}}",
-                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"T\",\"input\":{\"command\":%s}}]}}",
-                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":%s,\"content\":\"r\"}]}}",
-                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\",\"content\":%s}]}}",
-                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\",\"content\":\"r\",\"is_error\":%s}]}}");
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":%s,\"name\":\"T\","
+                + "\"input\":{}}]}}",
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":%s,"
+                + "\"input\":{}}]}}",
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"T\","
+                + "\"input\":%s}]}}",
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"T\","
+                + "\"input\":{\"command\":%s}}]}}",
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":%s,"
+                + "\"content\":\"r\"}]}}",
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\","
+                + "\"content\":%s}]}}",
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\","
+                + "\"content\":\"r\",\"is_error\":%s}]}}");
         final List<String> failures = new ArrayList<>();
         int n = 0;
         for (final String t : templates) {
             for (final String v : VALUES) {
                 final Path f = tmp.resolve("probe-" + n++ + ".jsonl");
-                final String call = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"T\",\"input\":{}}]}}";
+                final String call =
+                        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"i\","
+                        + "\"name\":\"T\",\"input\":{}}]}}";
                 Files.writeString(f, call + "\n" + String.format(t, v) + "\n" + sentinel() + "\n");
                 try {
                     final String md = SubagentFiles.render(f, SubagentFiles.SCAN_BYTES);
@@ -80,7 +86,8 @@ class SubagentFilesProbeTest {
         final Path dir = Files.createDirectories(projects.resolve("-w/conv-1/subagents"));
         int n = 0;
         for (final String v : VALUES) {
-            Files.writeString(dir.resolve("agent-t" + n + ".meta.json"), "{\"toolUseId\":" + v + ",\"description\":" + v + ",\"agentType\":" + v + "}");
+            Files.writeString(dir.resolve("agent-t" + n + ".meta.json"), "{\"toolUseId\":" + v + ",\"description\":" + v
+                    + ",\"agentType\":" + v + "}");
             Files.writeString(dir.resolve("agent-r" + n + ".meta.json"), v);
             n++;
         }
@@ -110,7 +117,9 @@ class SubagentFilesProbeTest {
         final String a = "{\"type\":\"user\",\"message\":{\"content\":\"the task\"}}";
         final String b = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"t\"},"
                 + "{\"type\":\"tool_use\",\"id\":\"i\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]}}";
-        final String c = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\",\"content\":\"out\"}]}}";
+        final String c =
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"i\","
+                + "\"content\":\"out\"}]}}";
         Files.writeString(lf, a + "\n" + b + "\n" + c + "\n");
         Files.writeString(crlf, a + "\r\n" + b + "\r\n" + c + "\r\n");
         assertThat(SubagentFiles.render(crlf, SubagentFiles.SCAN_BYTES))
@@ -124,8 +133,10 @@ class SubagentFilesProbeTest {
         final long limit = 1000;
         final Path f = tmp.resolve("utf8.jsonl");
         final String euro = "€".repeat(400); // 1200 bytes
-        final String first = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + euro + "\"}]}}";
-        final String last = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"LAST\"}]}}";
+        final String first = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + euro
+                + "\"}]}}";
+        final String last =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"LAST\"}]}}";
         final byte[] all = (first + "\n" + last + "\n").getBytes(StandardCharsets.UTF_8);
         Files.write(f, all);
         final long from = all.length - limit;
@@ -154,9 +165,12 @@ class SubagentFilesProbeTest {
     @Test
     void aCutAtALineStartKeepsThatLine() throws IOException {
         final Path f = tmp.resolve("boundary.jsonl");
-        final String first = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"FIRST\"}]}}";
-        final String second = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"SECOND\"}]}}";
-        final String third = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"THIRD\"}]}}";
+        final String first =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"FIRST\"}]}}";
+        final String second =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"SECOND\"}]}}";
+        final String third =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"THIRD\"}]}}";
         Files.writeString(f, first + "\n" + second + "\n" + third + "\n");
         final long limit = (second + "\n" + third + "\n").getBytes(StandardCharsets.UTF_8).length;
 
@@ -171,15 +185,22 @@ class SubagentFilesProbeTest {
     @Test
     void aLastLineLongerThanTheLimitShowsOnlyTheNotice() throws IOException {
         final Path f = tmp.resolve("oneline.jsonl");
-        final String big = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + "z".repeat(5000) + "\"}]}}";
+        final String big = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\""
+                + "z".repeat(5000) + "\"}]}}";
         Files.writeString(f, "{\"type\":\"user\",\"message\":{\"content\":\"task\"}}\n" + big + "\n");
         final String md = SubagentFiles.render(f, 4096);
         assertThat(md.strip()).startsWith("> task\n\n_The conversation is longer than").doesNotContain("zzz");
     }
 
+    private static String sentinel() {
+        return "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"SENTINEL\"}]}}";
+    }
+
     private static Path sized(final Path f, final int size) throws IOException {
-        final String first = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"FIRST\"}]}}\n";
-        final String lastPrefix = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"LAST";
+        final String first =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"FIRST\"}]}}\n";
+        final String lastPrefix =
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"LAST";
         final String lastSuffix = "\"}]}}\n";
         final int pad = size - first.length() - lastPrefix.length() - lastSuffix.length();
         try (final OutputStream out = Files.newOutputStream(f)) {

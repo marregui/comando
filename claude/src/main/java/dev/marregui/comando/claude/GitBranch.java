@@ -28,7 +28,7 @@ public final class GitBranch {
                         return parseHead(Mapped.text(gitDir.resolve("HEAD")));
                     }
                 }
-            } catch (final IOException e) {
+            } catch (final IOException _) {
                 return "";
             }
         }

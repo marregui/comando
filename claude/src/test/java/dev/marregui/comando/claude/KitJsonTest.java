@@ -38,7 +38,8 @@ class KitJsonTest {
               ],
               "requirements": [
                 {"tool": "git", "check": ["git", "--version"],
-                 "install": {"macos": ["brew", "install", "git"], "windows": ["winget", "install", "--id", "Git.Git", "-e", "--silent"]}}
+                 "install": {"macos": ["brew", "install", "git"], "windows": ["winget", "install", "--id", "Git.Git", \
+            "-e", "--silent"]}}
               ],
               "credentials": [
                 {"key": "TICKETS_API_KEY", "for": "tickets-api.sh, /tickets", "where": "Tickets ▸ Settings ▸ API"}
@@ -48,10 +49,6 @@ class KitJsonTest {
               ]
             }
             """;
-
-    private static Path write(final Path dir, final String text) throws IOException {
-        return Files.writeString(Files.createDirectories(dir).resolve(KitRoot.FILE), text);
-    }
 
     /// The complete version-one fixture maps its name, brain, two folders, platform installs, credential, and scheduled
     /// job, preserving all manifest sections rather than only the root fields.
@@ -65,7 +62,8 @@ class KitJsonTest {
                 new FolderRoot("Scratchpad", "BRAIN/SCRATCHPAD", "", List.of(), "scratchpad", true, "INDEX.md"),
                 new FolderRoot("Memory", "BRAIN/MEMORY", "MEMORY.md", List.of("old"), "memory"));
         assertThat(kit.requirements()).containsExactly(new KitRoot.Requirement("git", List.of("git", "--version"),
-                Map.of("macos", List.of("brew", "install", "git"), "windows", List.of("winget", "install", "--id", "Git.Git", "-e", "--silent"))));
+                Map.of("macos", List.of("brew", "install", "git"), "windows",
+                List.of("winget", "install", "--id", "Git.Git", "-e", "--silent"))));
         assertThat(kit.credentials()).containsExactly(new KitRoot.Credential(
                 "TICKETS_API_KEY", "tickets-api.sh, /tickets", "Tickets ▸ Settings ▸ API"));
         assertThat(kit.jobs()).containsExactly(new KitRoot.Job("transcript-sweep", Map.of("daily", "07:15"),
@@ -81,9 +79,11 @@ class KitJsonTest {
         assertThat(kit.folders()).extracting(FolderRoot::path).containsExactly("BRAIN/SCRATCHPAD", ".");
         assertThat(tmp.resolve(kit.folders().get(1).path()).normalize()).as("the kit's folder itself").isEqualTo(tmp);
         for (final String brain : List.of("/abs/brain", "~/comando-brain", "../comando-brain")) {
-            assertThat(KitJson.read(write(tmp, KIT_JSON.replace("\"brain\": \"BRAIN\"", "\"brain\": \"" + brain + '"'))).brain()).isEqualTo(brain);
+            assertThat(KitJson.read(write(tmp, KIT_JSON.replace("\"brain\": \"BRAIN\"", "\"brain\": \"" + brain + '"')))
+                    .brain()).isEqualTo(brain);
         }
-        assertThat(KitJson.read(write(tmp, KIT_JSON.replace("\"brain\": \"BRAIN\",", ""))).brain()).as("none named").isEmpty();
+        assertThat(KitJson.read(write(tmp, KIT_JSON.replace("\"brain\": \"BRAIN\",", ""))).brain()).as("none named")
+                .isEmpty();
     }
 
     /// A folder's `root` is `kit` (the default) or `brain`, its path relative to that root; any other root leaves the
@@ -99,7 +99,8 @@ class KitJsonTest {
         final KitRoot.Manifest kit = KitJson.read(file);
         assertThat(kit.folders()).extracting(FolderRoot::name).containsExactly("Memory", "Kit", "Old");
         assertThat(kit.inBrain()).containsExactly("Memory");
-        assertThat(kit.problems()).containsExactly("folders[3] (Odd): \"root\" is \"home\"; it is \"kit\" (the default) or \"brain\"");
+        assertThat(kit.problems())
+                .containsExactly("folders[3] (Odd): \"root\" is \"home\"; it is \"kit\" (the default) or \"brain\"");
         assertThat(KitJson.repair(file)).hasSize(1);
         assertThat(KitJson.read(file).problems()).isEmpty();
         assertThat(KitJson.read(file).folders()).extracting(FolderRoot::name).containsExactly("Memory", "Kit", "Old");
@@ -109,13 +110,17 @@ class KitJsonTest {
     /// folder's tilde path each fail manifest reading rather than constructing a partial kit.
     @Test
     void aFileThatBreaksTheSchemaIsRefused(@TempDir final Path tmp) {
-        assertThatThrownBy(() -> KitJson.read(write(tmp, "{\"kit\": 1, \"name\": \"x\""))).as("cut short").isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> KitJson.read(write(tmp, "{\"kit\": 1, \"name\": \"x\""))).as("cut short")
+                .isInstanceOf(IOException.class);
         assertThatThrownBy(() -> KitJson.read(write(tmp, "[]"))).hasMessage("not a JSON object");
-        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1", "\"kit\": 2")))).hasMessageContaining("version 1");
-        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"name\": \"marregui\",", "")))).hasMessage("\"name\" is missing");
+        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1", "\"kit\": 2"))))
+                .hasMessageContaining("version 1");
+        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"name\": \"marregui\",", ""))))
+                .hasMessage("\"name\" is missing");
         assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("BRAIN/MEMORY", "../MEMORY"))))
                 .hasMessageContaining("folder Memory is not a folder inside the root");
-        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("BRAIN/MEMORY", "~/MEMORY")))).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("BRAIN/MEMORY", "~/MEMORY"))))
+                .isInstanceOf(IOException.class);
     }
 
     /// A manifest written without the version key is version 1 (record 133); a later version is refused with the
@@ -124,8 +129,10 @@ class KitJsonTest {
     void aManifestWithoutAVersionIsVersionOneAndALaterOneIsRefused(@TempDir final Path tmp) throws Exception {
         assertThat(KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1,", ""))).name()).isEqualTo("marregui");
         assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1", "\"kit\": 2"))))
-                .hasMessageContaining("\"kit\" is 2").hasMessageContaining("reads version 1").hasMessageContaining("upgrade comando");
-        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1", "\"kit\": \"one\"")))).hasMessageContaining("\"kit\" is");
+                .hasMessageContaining("\"kit\" is 2").hasMessageContaining("reads version 1")
+                .hasMessageContaining("upgrade comando");
+        assertThatThrownBy(() -> KitJson.read(write(tmp, KIT_JSON.replace("\"kit\": 1", "\"kit\": \"one\""))))
+                .hasMessageContaining("\"kit\" is");
     }
 
     /// A folder that breaks the rules every folder-tab folder meets (an icon outside the list, a listing file with a
@@ -139,7 +146,8 @@ class KitJsonTest {
         assertThat(kit.problems()).containsExactly(
                 "folders[0] (Scratchpad): the listing file must be a file name, such as INDEX.md: a/INDEX.md",
                 "folders[1] (Memory): the icon must be one of " + String.join(", ", FolderRoot.ICONS) + ": brain");
-        final KitRoot.Manifest twice = KitJson.read(write(tmp, KIT_JSON.replace("\"name\": \"Memory\"", "\"name\": \"Scratchpad\"")));
+        final KitRoot.Manifest twice =
+                KitJson.read(write(tmp, KIT_JSON.replace("\"name\": \"Memory\"", "\"name\": \"Scratchpad\"")));
         assertThat(twice.folders()).extracting(FolderRoot::name).containsExactly("Scratchpad");
         assertThat(twice.problems()).containsExactly("folders[1] (Scratchpad): the name is used by another folder");
     }
@@ -173,16 +181,11 @@ class KitJsonTest {
         KitJson.repair(file, shown);
         Files.writeString(file, KIT_JSON.replace("\"icon\": \"scratchpad\"", "\"icon\": \"nope\""));
         final String changed = Files.readString(file);
-        assertThatThrownBy(() -> KitJson.repair(file, shown)).hasMessageContaining("changed since its problems were shown");
+        assertThatThrownBy(() -> KitJson.repair(file, shown))
+                .hasMessageContaining("changed since its problems were shown");
         assertThat(Files.readString(file)).as("nothing removed").isEqualTo(changed);
         KitJson.repair(file, KitJson.read(file).problems());
         assertThat(backups(tmp)).as("one copy per repair").hasSize(2);
-    }
-
-    private static List<Path> backups(final Path dir) throws IOException {
-        try (final var files = Files.list(dir)) {
-            return files.filter(f -> f.getFileName().toString().startsWith(KitRoot.FILE + ".bak-")).sorted().toList();
-        }
     }
 
     /// The first folder that holds a manifest is the kit's (D7, D10): a malformed `~/.claude/comando-kit.json`, or one
@@ -198,14 +201,16 @@ class KitJsonTest {
         final KitRoot r = KitRoot.resolve(null, home, KitJson::read);
         assertThat(new KitRoot(r.dir(), r.kit(), r.userDir())).as("the user's own does not read: no kit, not another's")
                 .isEqualTo(new KitRoot(user, Optional.empty(), user));
-        assertThat(r.refused()).as("the user's own file is named, with why").contains(".claude/" + KitRoot.FILE + " is not used")
+        assertThat(r.refused()).as("the user's own file is named, with why")
+                .contains(".claude/" + KitRoot.FILE + " is not used")
                 .endsWith("Correct the file, then restart comando to run on the kit");
 
         write(user, "{\"kit\": 2, \"name\": \"mine\"}");
         final KitRoot newer = KitRoot.resolve(null, "", home, KitJson::read);
         assertThat(newer.dir()).as("a later version: no kit, not ~/comando-kit").isEqualTo(user);
         assertThat(newer.kit()).isEmpty();
-        assertThat(newer.problems()).singleElement().asString().contains(".claude/" + KitRoot.FILE).contains("the kit is newer than comando, upgrade comando");
+        assertThat(newer.problems()).singleElement().asString().contains(".claude/" + KitRoot.FILE)
+                .contains("the kit is newer than comando, upgrade comando");
     }
 
     /// An explicit configuration directory becomes the resolved root and expands each relative folder path below it.
@@ -216,7 +221,18 @@ class KitJsonTest {
 
         final KitRoot r = KitRoot.resolve(other.toString(), home, KitJson::read);
         assertThat(r.dir()).isEqualTo(other);
-        assertThat(r.folders()).extracting(FolderRoot::path).containsExactly(other.resolve("BRAIN/SCRATCHPAD").toString(),
+        assertThat(r.folders()).extracting(FolderRoot::path)
+                .containsExactly(other.resolve("BRAIN/SCRATCHPAD").toString(),
                 other.resolve("BRAIN/MEMORY").toString());
+    }
+
+    private static Path write(final Path dir, final String text) throws IOException {
+        return Files.writeString(Files.createDirectories(dir).resolve(KitRoot.FILE), text);
+    }
+
+    private static List<Path> backups(final Path dir) throws IOException {
+        try (final var files = Files.list(dir)) {
+            return files.filter(f -> f.getFileName().toString().startsWith(KitRoot.FILE + ".bak-")).sorted().toList();
+        }
     }
 }

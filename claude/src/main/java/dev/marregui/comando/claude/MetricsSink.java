@@ -45,7 +45,8 @@ import dev.marregui.comando.core.state.Notice;
  * that only the lines it refuses alone are lost; such a line is logged at most once a minute, and is no outage. The
  * first other failure after a write the server took, or after the start, is also a notice to the user, once for that
  * outage; the next outage, after a batch was taken again, is told again. What the close cuts off, the events still
- * queued and the lines of a batch not sent, is counted and logged once at the close.
+ * queued and the lines of a batch not sent, is counted and logged once at the close. An {@link Error} ends the errand:
+ * it is logged, and the events queued then and offered after are dropped and counted.
  */
 final class MetricsSink implements AutoCloseable {
 
@@ -107,6 +108,8 @@ final class MetricsSink implements AutoCloseable {
     private final Set<String> unknownLogged = new HashSet<>();
     /** Lines the close cut off before they were sent: written by the errand, read by {@link #close} once it stopped. */
     private final AtomicLong unsent = new AtomicLong();
+    /** An {@link Error} ended the errand: written by the errand, read by {@link #offer} on any thread. */
+    private volatile boolean broken;
     // the errand's only, from here on
     private long dropsLoggedAtNanos;
     private boolean dropsLoggedOnce;
@@ -200,7 +203,7 @@ final class MetricsSink implements AutoCloseable {
 
     /** Hands {@code event} to the errand; it must not change after. Never blocks, never throws. */
     void offer(final ObjectNode event) {
-        if (halt.get() || !queue.offer(event)) {
+        if (halt.get() || broken || !queue.offer(event)) {
             dropped.incrementAndGet();
         }
     }
@@ -211,25 +214,6 @@ final class MetricsSink implements AutoCloseable {
      */
     JsonNode exec(final URI base, final String sql, final Duration timeout) throws IOException, InterruptedException {
         return exec(base, sql, timeout, endpoint.secret());
-    }
-
-    /** {@link #exec} with {@code secret} as its bearer, none when it is empty: the server's, or none for the shadow. */
-    private JsonNode exec(
-            final URI base,
-            final String sql,
-            final Duration timeout,
-            final Optional<String> secret
-    ) throws IOException, InterruptedException {
-        final String query = URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20");
-        final HttpRequest request = authorized(HttpRequest.newBuilder(base.resolve("/exec?query=" + query)), secret)
-                .timeout(timeout).GET().build();
-        final HttpResponse<String> answer = http.send(request,
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (answer.statusCode() != 200) {
-            throw new IOException("cdb refused a query [status=" + answer.statusCode() + ", answer="
-                    + shortened(answer.body()) + ']');
-        }
-        return Json.readTree(answer.body());
     }
 
     /** Lines the server took. */
@@ -244,7 +228,7 @@ final class MetricsSink implements AutoCloseable {
         return failed.get();
     }
 
-    /** Events dropped at a full queue or after the close. */
+    /** Events dropped at a full queue, after the close, or once an {@link Error} ended the errand. */
     @TestOnly
     long droppedEvents() {
         return dropped.get();
@@ -285,26 +269,59 @@ final class MetricsSink implements AutoCloseable {
         return flat.length() <= 300 ? flat : flat.substring(0, 300) + "...";
     }
 
-    /** The errand: batches until the close, then what is left. */
+    /** {@link #exec} with {@code secret} as its bearer, none when it is empty: the server's, or none for the shadow. */
+    private JsonNode exec(
+            final URI base,
+            final String sql,
+            final Duration timeout,
+            final Optional<String> secret
+    ) throws IOException, InterruptedException {
+        final String query = URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20");
+        final HttpRequest request = authorized(HttpRequest.newBuilder(base.resolve("/exec?query=" + query)), secret)
+                .timeout(timeout).GET().build();
+        final HttpResponse<String> answer = http.send(request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (answer.statusCode() != 200) {
+            throw new IOException("cdb refused a query [status=" + answer.statusCode() + ", answer="
+                    + shortened(answer.body()) + ']');
+        }
+        return Json.readTree(answer.body());
+    }
+
+    /**
+     * The errand: batches until the close, then what is left. An {@link Error} ends it: it is logged, and the sink
+     * takes no more events.
+     */
     private void drain() {
         final List<String> batch = new ArrayList<>();
+        int from = 0;
         boolean more = true;
-        while (more) {
-            batch.clear();
-            more = collect(batch);
-            int from = 0;
-            while (from < batch.size() && !Thread.currentThread().isInterrupted()) {
-                final List<String> chunk = batch.subList(from, Math.min(batch.size(), from + BATCH_LINES));
-                deliver(chunk);
-                shadow(chunk);
-                from += BATCH_LINES;
+        try {
+            while (more) {
+                from = 0;
+                batch.clear();
+                more = collect(batch);
+                while (from < batch.size() && !Thread.currentThread().isInterrupted()) {
+                    final List<String> chunk = batch.subList(from, Math.min(batch.size(), from + BATCH_LINES));
+                    deliver(chunk);
+                    from += BATCH_LINES;
+                    shadow(chunk);
+                }
+                if (Thread.currentThread().isInterrupted()) {
+                    // the close cut the errand: the batch's lines not tried are counted, the queue's rest by the close
+                    unsent.addAndGet(Math.max(0, batch.size() - from));
+                    more = false;
+                }
+                reportDrops();
             }
-            if (Thread.currentThread().isInterrupted()) {
-                // the close cut the errand: the batch's lines not tried are counted, the queue's rest by the close
-                unsent.addAndGet(Math.max(0, batch.size() - from));
-                more = false;
-            }
-            reportDrops();
+        } catch (final Error e) {
+            // the flag before the count: an event offered after it is dropped, one that slips past it the close counts
+            broken = true;
+            final long queued = dropQueued();
+            final int lost = Math.max(0, batch.size() - from);
+            failed.addAndGet(lost);
+            LOG.log(System.Logger.Level.ERROR, "metrics sink failed and takes no more events [queuedEvents=" + queued
+                    + ", unsentLines=" + lost + ']', e);
         }
         LOG.log(System.Logger.Level.INFO, "metrics sink stopped [sentLines=" + sent.get() + ", failedLines="
                 + failed.get() + ", droppedEvents=" + dropped.get() + ", skippedEvents=" + skipped.get() + ']');
@@ -620,6 +637,17 @@ final class MetricsSink implements AutoCloseable {
      * once; no notice, as the state loop is closing too.
      */
     private void reportLostAtClose() {
+        final long queued = dropQueued();
+        final long lines = unsent.get();
+        failed.addAndGet(lines);
+        if (queued + lines > 0L) {
+            LOG.log(System.Logger.Level.WARNING, "metric events lost at close [queuedEvents=" + queued
+                    + ", unsentLines=" + lines + ", wait=" + CLOSE_WAIT + ']');
+        }
+    }
+
+    /** Empties the queue and counts its events as dropped; how many they were. */
+    private long dropQueued() {
         long queued = 0L;
         for (ObjectNode e = queue.poll(); e != null; e = queue.poll()) {
             if (e != WAKE) {
@@ -627,12 +655,7 @@ final class MetricsSink implements AutoCloseable {
             }
         }
         dropped.addAndGet(queued);
-        final long lines = unsent.get();
-        failed.addAndGet(lines);
-        if (queued + lines > 0L) {
-            LOG.log(System.Logger.Level.WARNING, "metric events lost at close [queuedEvents=" + queued
-                    + ", unsentLines=" + lines + ", wait=" + CLOSE_WAIT + ']');
-        }
+        return queued;
     }
 
     private void reportDrops() {

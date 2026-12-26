@@ -20,7 +20,8 @@ class SessionCatalogueTest {
     /// Transcript entries are newest first and retain the latest branch, custom title, and human prompt.
     /// Two dated JSONL files and an unrelated text file distinguish ordering, extraction, and filtering.
     @Test
-    void listsConversationsNewestFirstWithTheirDirectoryTitleAndLastPrompt(@TempDir final Path projects) throws Exception {
+    void listsConversationsNewestFirstWithTheirDirectoryTitleAndLastPrompt(@TempDir final Path projects)
+            throws Exception {
         final Path project = Files.createDirectories(projects.resolve("-Users-x-alpha"));
         final Path older = project.resolve("11111111-aaaa.jsonl");
         Files.writeString(older, """
@@ -43,7 +44,8 @@ class SessionCatalogueTest {
 
         final List<SessionCatalogue.Entry> entries = new SessionCatalogue(projects).scan(10);
 
-        assertThat(entries).extracting(SessionCatalogue.Entry::sessionId).containsExactly("22222222-bbbb", "11111111-aaaa");
+        assertThat(entries).extracting(SessionCatalogue.Entry::sessionId)
+                .containsExactly("22222222-bbbb", "11111111-aaaa");
         final SessionCatalogue.Entry e = entries.getFirst();
         assertThat(e.cwd()).isEqualTo("/Users/x/alpha");
         assertThat(e.branch()).isEqualTo("fix/1");

@@ -24,10 +24,6 @@ import dev.marregui.comando.core.json.JsonNode;
  */
 final class RunSettings {
 
-    /** What a message ran at; either part empty when the transcript does not say. */
-    record Ran(String model, String effort) {
-    }
-
     /** The bytes read from the transcript's end: the latest message's lines are well within them. */
     static final int TAIL = 256 * 1024;
 
@@ -81,37 +77,13 @@ final class RunSettings {
                 }
                 at = lineStart == 0L ? -1L : lastIndexOf(tail, needle, lineStart - 1L);
             }
-        } catch (final IOException | JsonException e) {
+        } catch (final IOException | JsonException _) {
             // a line cut by the end of a write, or a file being rewritten: the next message reads again
-        } catch (final InternalError e) {
+        } catch (final InternalError _) {
             // the file was cut shorter while mapped: the JDK reports the fault on the mapped page as an InternalError;
             // this reader holds no state the read could have left half-done, and the next message reads again
         }
         return Optional.empty();
-    }
-
-    /** The conversation's transcript, {@code <projects>/<project>/<id>.jsonl}, found once per conversation. */
-    private Path file(final String conversationId) {
-        if (conversationId.equals(conversation) && file != null) {
-            return file;
-        }
-        conversation = conversationId;
-        file = null;
-        if (!Files.isDirectory(projectsDir)) {
-            return null;
-        }
-        try (final var projects = Files.newDirectoryStream(projectsDir)) {
-            for (final Path project : projects) {
-                final Path candidate = project.resolve(conversationId + ".jsonl");
-                if (Files.isRegularFile(candidate)) {
-                    file = candidate;
-                    break;
-                }
-            }
-        } catch (final IOException e) {
-            // the projects folder could not be listed: found on a later message
-        }
-        return file;
     }
 
     /**
@@ -145,5 +117,33 @@ final class RunSettings {
             }
         }
         return true;
+    }
+
+    /** The conversation's transcript, {@code <projects>/<project>/<id>.jsonl}, found once per conversation. */
+    private Path file(final String conversationId) {
+        if (conversationId.equals(conversation) && file != null) {
+            return file;
+        }
+        conversation = conversationId;
+        file = null;
+        if (!Files.isDirectory(projectsDir)) {
+            return null;
+        }
+        try (final var projects = Files.newDirectoryStream(projectsDir)) {
+            for (final Path project : projects) {
+                final Path candidate = project.resolve(conversationId + ".jsonl");
+                if (Files.isRegularFile(candidate)) {
+                    file = candidate;
+                    break;
+                }
+            }
+        } catch (final IOException _) {
+            // the projects folder could not be listed: found on a later message
+        }
+        return file;
+    }
+
+    /** What a message ran at; either part empty when the transcript does not say. */
+    record Ran(String model, String effort) {
     }
 }

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,10 +35,10 @@ class SubagentTailEdgesTest {
 
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    @TempDir
-    Path tmp;
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
+    @TempDir
+    Path tmp;
     private ClaudeAdapter adapter;
     private Path subagents;
 
@@ -60,36 +61,6 @@ class SubagentTailEdgesTest {
         adapter.close();
     }
 
-    private void live() {
-        adapter.start(SessionSpec.fresh("work", tmp.toString()));
-        sink.await(Intent.SessionStarted.class, WAIT);
-    }
-
-    private void agent(final String id, final String description) throws IOException {
-        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"), "{\"agentType\":\"general-purpose\",\"description\":\""
-                + description + "\",\"toolUseId\":\"toolu_" + id + "\"}");
-        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(id + "-first") + "\n");
-    }
-
-    private static String text(final String t) {
-        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"" + t + "\"}]}}";
-    }
-
-    /** The sub-agent tab shown whose transcript holds {@code marker} (record 109). */
-    private Intent.ShowView shownWith(final String marker) {
-        return sink.await(Intent.ShowView.class, v -> v.spec() instanceof ViewSpec.Agent a && says(a, marker), WAIT);
-    }
-
-    private boolean says(final ViewSpec.Agent a, final String marker) {
-        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey(a.session(), a.toolUseId()));
-        for (int i = 0; i < t.size(); i++) {
-            if (t.get(i) instanceof Block.AssistantText x && x.text().contains(marker)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /// Rendering the last bytes of a CRLF file from just after a line's `\r\n`, from between its `\r` and `\n`, and
     /// from on its `\r` each drops the cut line and keeps the following lines whole, under the "longer than" notice.
     @Test
@@ -101,7 +72,8 @@ class SubagentTailEdgesTest {
         Files.writeString(f, first + "\r\n" + second + "\r\n" + third + "\r\n");
         final long afterCrLf = (second + "\r\n" + third + "\r\n").getBytes(StandardCharsets.UTF_8).length;
         final String md = SubagentFiles.render(f, afterCrLf);
-        assertThat(md).startsWith("_The conversation is longer than").doesNotContain("FIRST").contains("SECOND", "THIRD");
+        assertThat(md).startsWith("_The conversation is longer than").doesNotContain("FIRST")
+                .contains("SECOND", "THIRD");
 
         // the cut between the \r and the \n ending FIRST: the line from the cut is only "\n"; SECOND is whole
         final String md2 = SubagentFiles.render(f, afterCrLf + 1);
@@ -165,7 +137,8 @@ class SubagentTailEdgesTest {
         assertThat(adapter.followedSubagents()).isEqualTo(ClaudeAdapter.TAILS);
         assertThat(adapter.followedSubagents()).as("A followed").isPositive();
 
-        assertThat(b.title()).as("B's title while A, titled '%s', is still followed", a.title()).isNotEqualTo(a.title());
+        assertThat(b.title()).as("B's title while A, titled '%s', is still followed", a.title())
+                .isNotEqualTo(a.title());
     }
 
     /// A FIFO in place of a sub-agent's transcript is refused, not opened: the session is told the transcript cannot be
@@ -173,17 +146,52 @@ class SubagentTailEdgesTest {
     @Test
     void aFifoInPlaceOfTheTranscriptIsRefusedWithANotice() throws Exception {
         live();
-        Files.writeString(subagents.resolve("agent-s.meta.json"), "{\"description\":\"Slow\",\"toolUseId\":\"toolu_s\"}");
+        Files.writeString(subagents.resolve("agent-s.meta.json"),
+                "{\"description\":\"Slow\",\"toolUseId\":\"toolu_s\"}");
         final Path fifo = subagents.resolve("agent-s.jsonl");
         final Process mk = new ProcessBuilder("mkfifo", fifo.toString()).start();
-        assertThat(mk.waitFor()).isZero();
+        assertThat(mk.waitFor(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+        assertThat(mk.exitValue()).isZero();
         final int before = sink.intents().size();
 
         adapter.showSubagent("work", "conv-1", "toolu_s");
 
-        final Intent.Notify notice = sink.await(Intent.Notify.class, n -> n.text().contains("cannot read the sub-agent"), WAIT);
+        final Intent.Notify notice = sink.await(Intent.Notify.class,
+                n -> n.text().contains("cannot read the sub-agent"), WAIT);
         assertThat(notice.level()).isEqualTo(Notice.Level.WARN);
         assertThat(sink.intents().subList(before, sink.intents().size()))
                 .as("no view opened for the refused transcript").noneMatch(Intent.ShowView.class::isInstance);
+    }
+
+    private static String text(final String t) {
+        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\""
+                + t + "\"}]}}";
+    }
+
+    private void live() {
+        adapter.start(SessionSpec.fresh("work", tmp.toString()));
+        sink.await(Intent.SessionStarted.class, WAIT);
+    }
+
+    private void agent(final String id, final String description) throws IOException {
+        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"),
+                "{\"agentType\":\"general-purpose\",\"description\":\""
+                + description + "\",\"toolUseId\":\"toolu_" + id + "\"}");
+        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(id + "-first") + "\n");
+    }
+
+    /** The sub-agent tab shown whose transcript holds {@code marker} (record 109). */
+    private Intent.ShowView shownWith(final String marker) {
+        return sink.await(Intent.ShowView.class, v -> v.spec() instanceof ViewSpec.Agent a && says(a, marker), WAIT);
+    }
+
+    private boolean says(final ViewSpec.Agent a, final String marker) {
+        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey(a.session(), a.toolUseId()));
+        for (int i = 0; i < t.size(); i++) {
+            if (t.get(i) instanceof Block.AssistantText x && x.text().contains(marker)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

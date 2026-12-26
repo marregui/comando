@@ -192,11 +192,11 @@ final class DeliveredPrompts {
         try {
             OwnerOnly.folder(file.getParent());
             if (rewrite) {
-                final long began = kept ? beganMillis : sentMillis;
+                final long startMillis = kept ? beganMillis : sentMillis;
                 final Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-                Files.writeString(tmp, VersionedLines.text(FORMAT, VERSION, lines(began)));
+                Files.writeString(tmp, VersionedLines.text(FORMAT, VERSION, lines(startMillis)));
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                beganMillis = began;
+                beganMillis = startMillis;
             } else {
                 Files.writeString(file, line(entries.getLast()) + '\n', StandardOpenOption.APPEND);
             }
@@ -245,10 +245,10 @@ final class DeliveredPrompts {
         }
     }
 
-    private List<String> lines(final long began) {
+    private List<String> lines(final long beganMillis) {
         final List<String> out = new ArrayList<>(entries.size() + 1);
-        if (began != Long.MIN_VALUE) {
-            out.add(BEGAN + began);
+        if (beganMillis != Long.MIN_VALUE) {
+            out.add(BEGAN + beganMillis);
         }
         for (final Entry e : entries) {
             out.add(line(e));

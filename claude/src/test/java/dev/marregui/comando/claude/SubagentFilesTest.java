@@ -43,7 +43,8 @@ class SubagentFilesTest {
         final Path project = Files.createDirectories(projects.resolve("-w"));
         Files.writeString(project.resolve("conv-1.jsonl"), "");
         subagents = Files.createDirectories(project.resolve("conv-1/subagents"));
-        for (final String f : List.of("agent-a1.jsonl", "agent-a1.meta.json", "agent-a2.meta.json", "agent-a3.meta.json")) {
+        for (final String f : List.of("agent-a1.jsonl", "agent-a1.meta.json", "agent-a2.meta.json",
+                "agent-a3.meta.json")) {
             try (final InputStream in = getClass().getResourceAsStream("/subagents/" + f)) {
                 Files.write(subagents.resolve(f), in.readAllBytes());
             }
@@ -132,7 +133,8 @@ class SubagentFilesTest {
         final String md = SubagentFiles.render(f, limit);
 
         assertThat(md).as("the task stays first, so a refreshed view keeps its start")
-                .startsWith("> THE FIRST PROMPT\n\n_The conversation is longer than 2.0 MB: only its last 2.0 MB are read._");
+                .startsWith(
+                "> THE FIRST PROMPT\n\n_The conversation is longer than 2.0 MB: only its last 2.0 MB are read._");
         assertThat(md).contains("THE LAST WORD");
         assertThat(md.length()).isLessThan((int) limit + 1000);
     }
@@ -167,9 +169,11 @@ class SubagentFilesTest {
 
         final String md = SubagentFiles.render(f, SubagentFiles.SCAN_BYTES);
 
-        assertThat(md).startsWith("> THE TASK\n\n_Earlier steps are not shown: the view keeps the last 100 tool calls._");
+        assertThat(md).startsWith(
+                "> THE TASK\n\n_Earlier steps are not shown: the view keeps the last 100 tool calls._");
         assertThat(md.lines().filter(l -> l.startsWith("- `"))).hasSize(SubagentFiles.LAST_TOOLS);
-        assertThat(md).contains("- `Bash` step [151] → out [151]", "- `Bash` step [250] → out [250]").doesNotContain("[150]");
+        assertThat(md).contains("- `Bash` step [151] → out [151]", "- `Bash` step [250] → out [250]")
+                .doesNotContain("[150]");
         assertThat(md.strip()).endsWith("_100 of 250 tool calls shown._");
     }
 
@@ -241,7 +245,8 @@ class SubagentFilesTest {
         final SubagentFiles.Conversation c =
                 new SubagentFiles.Conversation(subagents.resolve("agent-a1.jsonl"), SubagentFiles.SCAN_BYTES);
         c.read();
-        assertThat(c.render("_footer_")).startsWith("> Count the widgets").endsWith("There are 3 widgets.\n\n_footer_\n");
+        assertThat(c.render("_footer_")).startsWith("> Count the widgets")
+                .endsWith("There are 3 widgets.\n\n_footer_\n");
     }
 
     /// A transcript not written yet has size 0, read without a [NoSuchFileException] thrown: a tail reads it every
@@ -263,16 +268,19 @@ class SubagentFilesTest {
     }
 
     private static String assistantText(final String text) {
-        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"" + text + "\"}]}}";
+        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\""
+                + text + "\"}]}}";
     }
 
     private static String assistantToolUse(final String id, final String name, final String input) {
-        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"" + id
+        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\","
+                + "\"id\":\"" + id
                 + "\",\"name\":\"" + name + "\",\"input\":" + input + "}]}}";
     }
 
     private static String toolResult(final String id, final String text) {
-        return "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"" + id
+        return "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\","
+                + "\"tool_use_id\":\"" + id
                 + "\",\"content\":\"" + text + "\"}]}}";
     }
 }

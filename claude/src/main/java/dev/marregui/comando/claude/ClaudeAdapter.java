@@ -21,6 +21,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.intent.Intent;
@@ -51,7 +53,33 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
 
+    /**
+     * The per-server timeout written into a session's MCP configuration: it also raises Claude Code's idle window, so
+     * an approval card can wait for the user. It is five minutes past the approval timeout (24 h), so comando denies a
+     * card before Claude Code drops the call (the user's decision, 2026-11-10: a card waits while its session waits).
+     */
+    public static final Duration MCP_TIMEOUT = Duration.ofHours(24).plusMinutes(5);
+
+    /** The most sub-agent views that follow their file at once; opening another stops the oldest. */
+    static final int TAILS = 4;
+    /** How often a followed sub-agent's file is looked at: a choice, soon enough for a reader of its view. */
+    static final long TAIL_EVERY_MILLIS = 2_000;
+    /**
+     * A sub-agent's file that has not grown for this long stops being followed, a backstop: a sub-agent writes nothing
+     * while a tool runs or the model answers, often for minutes, so its end is read from the stream or its meta file.
+     */
+    static final long TAIL_IDLE_MILLIS = 10 * 60_000;
+    /** What a sub-agent's tab says of its following (record 109): its view's {@link ViewSpec.Agent#state()}. */
+    static final String FOLLOWING = "Updating while the sub-agent runs.";
+    static final String ENDED = "The sub-agent ended.";
+    static final String STOPPED_SESSION = "Not updated any more: the session stopped.";
+    static final String STOPPED_IDLE = "Not updated any more: the sub-agent wrote nothing for "
+            + TAIL_IDLE_MILLIS / 60_000 + " min. The transcript link on its card follows it again.";
+    static final String STOPPED_TOO_MANY = "Not updated any more: " + TAILS
+            + " newer sub-agent views follow theirs. The transcript link on its card follows it again.";
     private static final System.Logger LOG = System.getLogger(ClaudeAdapter.class.getName());
+    /** How long close and forget wait for a process they killed: a choice, ample for the system to end it. */
+    private static final long KILLED_WAIT_MILLIS = 500;
 
     private final IntentSink sink;
     private final TranscriptRegistry transcripts;
@@ -64,88 +92,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     private final ScheduledExecutorService timer =
             Threads.timedStrand("claude-timer");
-    private volatile boolean closed;
     /** Reads the plans' usage limits; a thread of its own, as a read can take seconds. */
     private final ScheduledExecutorService planUsage =
             Threads.timedStrand("plan-usage");
-    /** The last Codex read's problem, so that the same one is logged once; touched only on {@link #planUsage}. */
-    private String lastCodexProblem = "";
-
-    /**
-     * The per-server timeout written into a session's MCP configuration: it also raises Claude Code's idle window, so
-     * an approval card can wait for the user. It is five minutes past the approval timeout (24 h), so comando denies a
-     * card before Claude Code drops the call (the user's decision, 2026-11-10: a card waits while its session waits).
-     */
-    public static final Duration MCP_TIMEOUT = Duration.ofHours(24).plusMinutes(5);
-
-    /** The most sub-agent views that follow their file at once; opening another stops the oldest. */
-    static final int TAILS = 4;
-    static final long TAIL_EVERY_MILLIS = 2_000;
-    /** How long close and forget wait for a process they killed: a choice, ample for the system to end it. */
-    private static final long KILLED_WAIT_MILLIS = 500;
-    /** The follow period in force; tests shorten it. */
-    long tailEveryMillis = TAIL_EVERY_MILLIS;
-    /**
-     * A sub-agent's file that has not grown for this long stops being followed, a backstop: a sub-agent writes nothing
-     * while a tool runs or the model answers, often for minutes, so its end is read from the stream or its meta file.
-     */
-    static final long TAIL_IDLE_MILLIS = 10 * 60_000;
-    /** The idle backstop in force; tests shorten it. */
-    long tailIdleMillis = TAIL_IDLE_MILLIS;
-    /** What a sub-agent's tab says of its following (record 109): its view's {@link ViewSpec.Agent#state()}. */
-    static final String FOLLOWING = "Updating while the sub-agent runs.";
-    static final String ENDED = "The sub-agent ended.";
-    static final String STOPPED_SESSION = "Not updated any more: the session stopped.";
-    static final String STOPPED_IDLE = "Not updated any more: the sub-agent wrote nothing for " + TAIL_IDLE_MILLIS / 60_000
-            + " min. The transcript link on its card follows it again.";
-    static final String STOPPED_TOO_MANY = "Not updated any more: " + TAILS
-            + " newer sub-agent views follow theirs. The transcript link on its card follows it again.";
-    /**
-     * Where the turns', sub-agents' and plan usage's metrics go (record 110); none until {@link #metrics} sets them.
-     */
-    private volatile MetricsLog metrics = MetricsLog.NONE;
-
-    /** Keeps the metrics in {@code log}; called before the first session starts. */
-    public void metrics(final MetricsLog log) {
-        metrics = log;
-    }
-
-    /**
-     * Whether comando runs the sessions' checkpoints (record 129): false, the default, for tests and tools, whose
-     * reducer never checkpoints; the window's threshold is always on (10 % or more).
-     */
-    private volatile boolean checkpointByComando;
-
-    /**
-     * From now on every session launched gets {@code CONTEXT_CHECKPOINT_BY=comando}: comando's reducer runs its
-     * checkpoint at the window's threshold; called before the first session starts.
-     */
-    public void checkpointByComando() {
-        checkpointByComando = true;
-    }
-
-    /**
-     * A sub-agent ended: its {@code agent} event gets what its own file says it spent (the models it ran on, its model
-     * calls and tokens), read on the sub-agent thread, then is written. Without its file, it is written as it is.
-     */
-    private void agentSpend(final ObjectNode event) {
-        final MetricsLog log = metrics;
-        try {
-            subagents.execute(() -> {
-                try {
-                    SubagentFiles.find(settings.projectsDir(), event.path("conversation").asString(""),
-                                    event.path("tool_use_id").asString(""))
-                            .ifPresent(f -> event.set("spend", SubagentFiles.spend(f.transcript())));
-                } catch (final RuntimeException e) {
-                    LOG.log(System.Logger.Level.WARNING, "cannot read a sub-agent's spend [toolUseId=" + event.path("tool_use_id").asString("") + ']', e);
-                }
-                log.write(event);
-            });
-        } catch (final RejectedExecutionException e) {
-            log.write(event);
-        }
-    }
-
     /** Reads sub-agent files and follows the open ones; a thread of its own, as a read can take a while. */
     private final ScheduledExecutorService subagents =
             Threads.timedStrand("subagent-tail");
@@ -161,37 +110,6 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             return size() > 256;
         }
     };
-
-    public ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp, final ClaudeSettings settings) {
-        this(sink, transcripts, mcp, settings, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS));
-    }
-
-    /** As the public constructor, with {@code drain} in place of {@link ClaudeProcess#DRAIN_MILLIS}; for tests. */
-    ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp, final ClaudeSettings settings,
-                  final Duration drain) {
-        this.sink = sink;
-        this.transcripts = transcripts;
-        this.mcp = mcp;
-        this.settings = settings;
-        this.drain = drain;
-        deleteStaleConfigs(settings.runDir());
-        this.processes = SessionProcesses.in(settings.runDir());
-    }
-
-    /** MCP configurations a previous run left behind when it was killed; their tokens are dead, the files go. */
-    private static void deleteStaleConfigs(final Path runDir) {
-        if (runDir == null || !Files.isDirectory(runDir)) {
-            return;
-        }
-        try (final var files = Files.newDirectoryStream(runDir, "*.mcp.json")) {
-            for (final Path f : files) {
-                Files.deleteIfExists(f);
-            }
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "cannot clean [dir=" + runDir + ']', e);
-        }
-    }
-
     /**
      * Every run whose process started and whose exit is not handled yet, with its session's name: written on the
      * session's strand, read by {@link #close} after the strands stop, so a run whose SIGTERM task never ran (a strand
@@ -202,96 +120,56 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     private final Set<Path> toldRefused = ConcurrentHashMap.newKeySet();
     /** Each process's stdin writer and exit waiter; closed at the end of {@link #close}, after the processes. */
     private final Errands helpers = new Errands("claude-process");
+    /** The follow period in force; tests shorten it. */
+    long tailEveryMillis = TAIL_EVERY_MILLIS;
+    /** The idle backstop in force; tests shorten it. */
+    long tailIdleMillis = TAIL_IDLE_MILLIS;
+    /**
+     * Set once by {@link #close}; read by the port's callers, the strands, the plan-usage and the sub-agent threads.
+     */
+    private volatile boolean closed;
+    /** The last Codex read's problem, so that the same one is logged once; touched only on {@link #planUsage}. */
+    private String lastCodexProblem = "";
+    /**
+     * Where the turns', sub-agents' and plan usage's metrics go (record 110); none until {@link #metrics} sets them.
+     * Written by the caller that sets the adapter up; read by the strands and the plan-usage thread.
+     */
+    private volatile MetricsLog metrics = MetricsLog.NONE;
+    /**
+     * Whether comando runs the sessions' checkpoints (record 129): false, the default, for tests and tools, whose
+     * reducer never checkpoints; the window's threshold is always on (10 % or more).
+     * Written by the caller that sets the adapter up; read by the strands.
+     */
+    private volatile boolean checkpointByComando;
 
-    /** One process of a session, with what belongs to it alone. Strand-confined. */
-    private static final class Run {
-        ClaudeProcess process;
-        Path mcpConfig;
-        McpGateway.Ticket ticket;
-        /** The process's file in the run folder; null until it started. */
-        SessionProcesses.Kept kept;
-        boolean stopping;
-
-        boolean isAlive() {
-            return process != null && process.isAlive();
-        }
+    public ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp,
+            final ClaudeSettings settings) {
+        this(sink, transcripts, mcp, settings, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS));
     }
 
-    /** Per-session state; every field is confined to the strand. */
-    private final class Session {
-        final String name;
-        final Transcript transcript;
-        final StreamMapper mapper;
-        final ExecutorService strand;
-        Run current;
-        Path workDir;
-        String branch = "";
-        final SessionSubjects subjects = new SessionSubjects(settings.projectsDir());
-        SessionSubject subject = SessionSubject.NONE;
-        /** The last start failed and said so; a prompt sent after it adds no second error. Cleared by a start. */
-        boolean startFailed;
-        /** The prompts comando delivered to the session; read from its file at first use, null until then. */
-        DeliveredPrompts delivered;
-        /** A process of the session runs; read by the sub-agent thread, which follows running sessions only. */
-        volatile boolean live;
+    /** As the public constructor, with {@code drain} in place of {@link ClaudeProcess#DRAIN_MILLIS}; for tests. */
+    ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp,
+            final ClaudeSettings settings, final Duration drain) {
+        this.sink = sink;
+        this.transcripts = transcripts;
+        this.mcp = mcp;
+        this.settings = settings;
+        this.drain = drain;
+        deleteStaleConfigs(settings.runDir());
+        this.processes = SessionProcesses.in(settings.runDir());
+    }
 
-        Session(final String name) {
-            this.name = name;
-            this.transcript = transcripts.of(name);
-            this.mapper = new StreamMapper(name, transcript, sink);
-            // the CLI's own settings, beside its projects folder: the base effort the stream does not report
-            this.mapper.effortFrom(model ->
-                    BaseEffort.base(settings.projectsDir().resolveSibling("settings.json"), model));
-            // what each message ran at, from the transcript the CLI writes a little after the stream's event
-            this.mapper.ranFrom(new RunSettings(settings.projectsDir())::of, retry -> {
-                try {
-                    timer.schedule(() -> run(retry), StreamMapper.RAN_RETRY_MILLIS, TimeUnit.MILLISECONDS);
-                } catch (final RejectedExecutionException e) {
-                    // closing: what the message ran at no longer matters
-                }
-            });
-            this.mapper.metrics(metrics, ClaudeAdapter.this::agentSpend);
-            this.mapper.conversations(id -> {
-                if (current != null && current.kept != null) {
-                    current.kept.conversation(id);
-                }
-            });
-            this.strand = Threads.strand("claude-strand-" + name);
-        }
-
-        void run(final Runnable task) {
-            try {
-                strand.execute(() -> {
-                    try {
-                        task.run();
-                    } catch (final RuntimeException e) {
-                        LOG.log(System.Logger.Level.ERROR, "session task failed [session=" + name + ']', e);
-                    }
-                });
-            } catch (final RejectedExecutionException e) {
-                LOG.log(System.Logger.Level.DEBUG, "session closed, task dropped [session=" + name + ']');
-            }
-        }
+    /** Keeps the metrics in {@code log}; called before the first session starts. */
+    public void metrics(final MetricsLog log) {
+        metrics = log;
     }
 
     /**
-     * The session, made on first use; one made during or after {@link #close} takes no task, so no process starts then.
-     * An existing session keeps its strand: close queues each process's SIGTERM there.
+     * From now on every session launched gets {@code CONTEXT_CHECKPOINT_BY=comando}: comando's reducer runs its
+     * checkpoint at the window's threshold; called before the first session starts.
      */
-    private Session session(final String name) {
-        final Session known = sessions.get(name);
-        if (known != null) {
-            return known;
-        }
-        final boolean[] made = new boolean[1];
-        final Session s = sessions.computeIfAbsent(name, n -> {
-            made[0] = true;
-            return new Session(n);
-        });
-        if (made[0] && closed) {
-            s.strand.shutdown();
-        }
-        return s;
+    public void checkpointByComando() {
+        checkpointByComando = true;
     }
 
     @Override
@@ -347,40 +225,6 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             }
             sendLine(s, preface + text, delivered);
         });
-    }
-
-    /**
-     * The session's record of the prompts comando delivered to it, a file a later comando wrote told to the user once
-     * a run; on the session's strand.
-     */
-    private DeliveredPrompts delivered(final Session s) {
-        if (s.delivered == null) {
-            final Path file = DeliveredPrompts.fileOf(settings.deliveredDir(), s.name);
-            s.delivered = DeliveredPrompts.read(file);
-            if (!s.delivered.refused().isEmpty() && toldRefused.add(file)) {
-                sink.dispatch(new Intent.Notify(Notice.Level.WARN,
-                        "Session " + s.name + ": delivered/" + s.delivered.refused(), false));
-            }
-        }
-        return s.delivered;
-    }
-
-    /** Writes one user message to the running process; on the session's strand. */
-    private void sendLine(final Session s, final String text, final boolean delivered) {
-        final ObjectNode line = Json.object();
-        line.put("type", "user");
-        if (delivered) {
-            line.put("isSynthetic", true);
-        }
-        final ObjectNode message = line.putObject("message");
-        message.put("role", "user");
-        message.put("content", text);
-        if (!s.current.process.send(line.toString())) {
-            // the process's input closed under it (it is exiting): the prompt went nowhere, and the turn says so
-            s.mapper.note(Block.NoteKind.ERROR, "The session's input has closed; the prompt was not sent");
-            s.transcript.changed();
-            sink.dispatch(new Intent.SessionTurnEnded(s.name, 0, -1.0, -1L, 0L, true, "session input closed"));
-        }
     }
 
     @Override
@@ -457,7 +301,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             s.mapper.endRunningTools(); // a call the stored conversation never answered will not be answered now
             // the session bar's context from the start
             s.mapper.reportContext(metrics.lastContext(spec.claudeSessionId()));
-            s.mapper.note(Block.NoteKind.INFO, "Stored conversation " + spec.claudeSessionId() + " loaded; start the session to continue it");
+            s.mapper.note(Block.NoteKind.INFO, "Stored conversation " + spec.claudeSessionId()
+                    + " loaded; start the session to continue it");
             if (!spec.carried().isEmpty()) {
                 s.mapper.carried(spec.carried());
             }
@@ -512,57 +357,242 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                     if (closed) {
                         return; // quitting: a read or a follow cut short is no failure
                     }
-                    LOG.log(System.Logger.Level.ERROR, "cannot open a sub-agent [session=" + name + ", toolUseId=" + toolUseId + ']', e);
-                    subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + name + ": cannot open the sub-agent's transcript", false));
+                    LOG.log(System.Logger.Level.ERROR, "cannot open a sub-agent [session=" + name + ", toolUseId="
+                            + toolUseId + ']', e);
+                    subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + name
+                            + ": cannot open the sub-agent's transcript", false));
                 }
             });
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             LOG.log(System.Logger.Level.DEBUG, "adapter closed, sub-agent not shown [session=" + name + ']');
+        }
+    }
+
+    /**
+     * Reads the plans' usage limits now and then every {@code every}, and sends each read to the status bar: Claude's
+     * through Claude Code's local {@code /usage} command (no prompt, no tokens, no saved session), then Codex's through
+     * {@code codex app-server} (no prompt either), one after the other on the same strand.
+     */
+    public void watchPlanUsage(final Duration every) {
+        final String codex = CodexUsageReader.findExecutable();
+        planUsage.scheduleWithFixedDelay(() -> {
+            // an exception escaping a periodic task cancels every later run
+            try {
+                final PlanUsage usage =
+                        PlanUsageReader.read(settings.executable(), settings.launch(), settings.runDir());
+                if (stopping()) {
+                    // close interrupted the read: nothing to tell, and no Codex read starts after it
+                    return;
+                }
+                if (!usage.problem().isEmpty()) {
+                    LOG.log(System.Logger.Level.WARNING, "cannot read the plan's usage limits [problem="
+                            + usage.problem() + ']');
+                }
+                sink.dispatch(new Intent.PlanUsageRead(usage));
+                usageMetrics(usage);
+                final PlanUsage codexUsage =
+                        CodexUsageReader.read(codex, CodexUsageReader.TIMEOUT, ZoneId.systemDefault());
+                if (stopping()) {
+                    return;
+                }
+                // logged when it changes: without Codex installed, every read fails the same way
+                if (!codexUsage.problem().isEmpty() && !codexUsage.problem().equals(lastCodexProblem)) {
+                    LOG.log(System.Logger.Level.INFO, "cannot read the Codex plan's usage limits [problem="
+                            + codexUsage.problem() + ']');
+                }
+                lastCodexProblem = codexUsage.problem();
+                sink.dispatch(new Intent.PlanUsageRead(codexUsage));
+                usageMetrics(codexUsage);
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, "cannot read the plan usage", e);
+            }
+        }, 0, every.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    /** Stops every process (SIGTERM, then kill) and the strands. Idempotent. */
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        // a read that outlasts the wait sends nothing: it checks closed first
+        ExecutorStop.now("claude", Map.of("plan-usage", planUsage, "subagent-tail", subagents));
+        // SIGTERM to every process, collected on each strand; the strands then stop, so no exit handler runs and
+        // this method cleans up after the processes itself: SIGKILL after the grace period, config files with
+        // their bearer tokens deleted, tokens revoked
+        final Map<String, Run> runs = new ConcurrentHashMap<>();
+        final Map<String, ExecutorService> strands = new LinkedHashMap<>();
+        for (final Session s : sessions.values()) {
+            s.run(() -> {
+                if (s.current != null) {
+                    runs.put(s.name, s.current);
+                    if (s.current.isAlive()) {
+                        s.current.stopping = true;
+                        s.current.process.terminate();
+                    }
+                }
+            });
+            strands.put(s.name, s.strand);
+        }
+        // one bound for every session together, so a close with many sessions waits as long as with one
+        ExecutorStop.drain("claude", ExecutorStop.WAIT, strands);
+        // a run whose strand was cut before its SIGTERM task ran: ended here, without the grace
+        final Map<Run, String> ending = new IdentityHashMap<>();
+        runs.forEach((name, run) -> ending.put(run, name));
+        started.forEach((run, name) -> {
+            if (ending.putIfAbsent(run, name) == null) {
+                LOG.log(System.Logger.Level.WARNING, "claude process not stopped by its strand, killed [session=" + name
+                        + ']');
+            }
+        });
+        final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        for (final Map.Entry<Run, String> e : ending.entrySet()) {
+            final Run run = e.getKey();
+            if (run.process != null) {
+                run.process.awaitExit(Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())));
+                // also when Claude Code exited in time: a child that ignored the SIGTERM is still running
+                run.process.kill();
+                // a killed process is gone within milliseconds; its file goes with it, or stays for the next comando
+                run.process.awaitExit(KILLED_WAIT_MILLIS);
+                run.process.closeInput();
+            }
+            release(run);
+            deleteConfig(run);
+            mcp.unregister(e.getValue(), run.ticket);
+        }
+        started.clear();
+        helpers.close();
+        ExecutorStop.now("claude", Map.of("claude-timer", timer));
+    }
+
+    /** How many sub-agent views follow their file; waits up to 10 s for the tail thread's queued work first. */
+    @TestOnly
+    int followedSubagents() throws Exception {
+        return subagents.submit(tails::size).get(10, TimeUnit.SECONDS);
+    }
+
+    /** MCP configurations a previous run left behind when it was killed; their tokens are dead, the files go. */
+    private static void deleteStaleConfigs(final Path runDir) {
+        if (runDir == null || !Files.isDirectory(runDir)) {
+            return;
+        }
+        try (final var files = Files.newDirectoryStream(runDir, "*.mcp.json")) {
+            for (final Path f : files) {
+                Files.deleteIfExists(f);
+            }
+        } catch (final IOException e) {
+            LOG.log(System.Logger.Level.DEBUG, "cannot clean [dir=" + runDir + ']', e);
+        }
+    }
+
+    /** The working folder's branch; none in the kit, where every session may start: it says nothing of the work. */
+    private static String branchOf(final Session s, final Path workDir) {
+        return s.subjects.inKit(workDir) ? "" : GitBranch.of(workDir);
+    }
+
+    private static void release(final Run run) {
+        if (run.kept != null) {
+            run.kept.release();
+        }
+    }
+
+    private static void deleteConfig(final Run run) {
+        if (run.mcpConfig != null) {
+            try {
+                Files.deleteIfExists(run.mcpConfig);
+            } catch (final IOException e) {
+                LOG.log(System.Logger.Level.DEBUG, "cannot delete [file=" + run.mcpConfig + ']', e);
+            }
+            run.mcpConfig = null;
+        }
+    }
+
+    /**
+     * A sub-agent ended: its {@code agent} event gets what its own file says it spent (the models it ran on, its model
+     * calls and tokens), read on the sub-agent thread, then is written. Without its file, it is written as it is.
+     */
+    private void agentSpend(final ObjectNode event) {
+        final MetricsLog log = metrics;
+        try {
+            subagents.execute(() -> {
+                try {
+                    SubagentFiles.find(settings.projectsDir(), event.path("conversation").asString(""),
+                                    event.path("tool_use_id").asString(""))
+                            .ifPresent(f -> event.set("spend", SubagentFiles.spend(f.transcript())));
+                } catch (final RuntimeException e) {
+                    LOG.log(System.Logger.Level.WARNING, "cannot read a sub-agent's spend [toolUseId="
+                            + event.path("tool_use_id").asString("") + ']', e);
+                }
+                log.write(event);
+            });
+        } catch (final RejectedExecutionException _) {
+            log.write(event);
+        }
+    }
+
+    /**
+     * The session, made on first use; one made during or after {@link #close} takes no task, so no process starts then.
+     * An existing session keeps its strand: close queues each process's SIGTERM there.
+     */
+    private Session session(final String name) {
+        final Session known = sessions.get(name);
+        if (known != null) {
+            return known;
+        }
+        final boolean[] made = new boolean[1];
+        final Session s = sessions.computeIfAbsent(name, n -> {
+            made[0] = true;
+            return new Session(n);
+        });
+        if (made[0] && closed) {
+            s.strand.shutdown();
+        }
+        return s;
+    }
+
+    /**
+     * The session's record of the prompts comando delivered to it, a file a later comando wrote told to the user once
+     * a run; on the session's strand.
+     */
+    private DeliveredPrompts delivered(final Session s) {
+        if (s.delivered == null) {
+            final Path file = DeliveredPrompts.fileOf(settings.deliveredDir(), s.name);
+            s.delivered = DeliveredPrompts.read(file);
+            if (!s.delivered.refused().isEmpty() && toldRefused.add(file)) {
+                sink.dispatch(new Intent.Notify(Notice.Level.WARN,
+                        "Session " + s.name + ": delivered/" + s.delivered.refused(), false));
+            }
+        }
+        return s.delivered;
+    }
+
+    /** Writes one user message to the running process; on the session's strand. */
+    private void sendLine(final Session s, final String text, final boolean delivered) {
+        final ObjectNode line = Json.object();
+        line.put("type", "user");
+        if (delivered) {
+            line.put("isSynthetic", true);
+        }
+        final ObjectNode message = line.putObject("message");
+        message.put("role", "user");
+        message.put("content", text);
+        if (!s.current.process.send(line.toString())) {
+            // the process's input closed under it (it is exiting): the prompt went nowhere, and the turn says so
+            s.mapper.note(Block.NoteKind.ERROR, "The session's input has closed; the prompt was not sent");
+            s.transcript.changed();
+            sink.dispatch(new Intent.SessionTurnEnded(s.name, 0, -1.0, -1L, 0L, true, "session input closed"));
         }
     }
 
     // ---- sub-agents, on their own thread
 
-    /**
-     * A sub-agent's view, a session of its own (record 109): its file's lines, read as it grows, are mapped into its
-     * transcript as a stored conversation's are; the mapper tells the window nothing, the sub-agent being no session.
-     */
-    private static final class Tail {
-        final String session;
-        final String toolUseId;
-        final String title;
-        final String description;
-        final SubagentFiles.Found found;
-        final SubagentFiles.Conversation conversation;
-        final Transcript transcript;
-        final StreamMapper mapper;
-        long size;
-        long grewAt;
-        ScheduledFuture<?> future;
-
-        Tail(final String session, final String toolUseId, final String title, final String description, final SubagentFiles.Found found,
-             final SubagentFiles.Conversation conversation, final Transcript transcript, final StreamMapper mapper) {
-            this.session = session;
-            this.toolUseId = toolUseId;
-            this.title = title;
-            this.description = description;
-            this.found = found;
-            this.conversation = conversation;
-            this.transcript = transcript;
-            this.mapper = mapper;
-            conversation.onLine(mapper::acceptHistory);
-        }
-
-        ViewSpec.Agent spec(final String state) {
-            return new ViewSpec.Agent(session, toolUseId, description, state);
-        }
-    }
-
     private void openSubagent(final String name, final String claudeSessionId, final String toolUseId) {
         final Optional<SubagentFiles.Found> found =
                 SubagentFiles.find(settings.projectsDir(), claudeSessionId, toolUseId);
         if (found.isEmpty()) {
-            subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + name + ": transcript not found for this sub-agent", false));
+            subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + name
+                    + ": transcript not found for this sub-agent", false));
             return;
         }
         final SubagentFiles.Found f = found.get();
@@ -573,7 +603,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         transcript.clear();
         final Tail t = new Tail(name, toolUseId, title(description, toolUseId), description,
                 f, new SubagentFiles.Conversation(f.transcript(), SubagentFiles.SCAN_BYTES),
-                transcript, new StreamMapper(name, transcript, intent -> { }));
+                transcript, new StreamMapper(name, transcript, _ -> { }));
         t.size = SubagentFiles.size(f.transcript());
         final Session s = sessions.get(name);
         // a stopped session's sub-agents write no more
@@ -587,7 +617,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         if (!follow) {
             return;
         }
-        t.grewAt = System.nanoTime();
+        t.grewNanos = System.nanoTime();
         tails.put(toolUseId, t);
         while (tails.size() > TAILS) {
             stopTail(tails.firstEntry().getKey(), STOPPED_TOO_MANY);
@@ -597,7 +627,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             try {
                 follow(toolUseId, t);
             } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "sub-agent follow failed [session=" + t.session + ", toolUseId=" + toolUseId + ']', e);
+                LOG.log(System.Logger.Level.ERROR, "sub-agent follow failed [session=" + t.session + ", toolUseId="
+                        + toolUseId + ']', e);
                 stopTail(toolUseId, null);
             }
         }, tailEveryMillis, tailEveryMillis, TimeUnit.MILLISECONDS);
@@ -643,7 +674,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         if (tails.get(toolUseId) != t) {
             return;
         }
-        final long now = System.nanoTime();
+        final long nowNanos = System.nanoTime();
         final Session s = sessions.get(t.session);
         if (s == null) {
             stopTail(toolUseId, null); // forgotten: its stop is queued behind
@@ -656,9 +687,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         final long size = SubagentFiles.size(t.found.transcript());
         if (size != t.size) {
             t.size = size;
-            t.grewAt = now;
+            t.grewNanos = nowNanos;
             readSubagent(t, false);
-        } else if (now - t.grewAt >= TimeUnit.MILLISECONDS.toNanos(tailIdleMillis)) {
+        } else if (nowNanos - t.grewNanos >= TimeUnit.MILLISECONDS.toNanos(tailIdleMillis)) {
             stopTail(toolUseId, STOPPED_IDLE);
         }
     }
@@ -672,12 +703,15 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         try {
             t.conversation.read();
         } catch (final IOException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot read the sub-agent transcript [file=" + t.found.transcript() + ']', e);
-            subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + t.session + ": cannot read the sub-agent's transcript", false));
+            LOG.log(System.Logger.Level.WARNING, "cannot read the sub-agent transcript [file=" + t.found.transcript()
+                    + ']', e);
+            subagentSays(new Intent.Notify(Notice.Level.WARN, "Session " + t.session
+                    + ": cannot read the sub-agent's transcript", false));
             return false;
         }
         if (!cut && t.conversation.cut()) {
-            t.mapper.note(Block.NoteKind.INFO, "The conversation is longer than " + SubagentFiles.SCAN_BYTES / (1024 * 1024)
+            t.mapper.note(Block.NoteKind.INFO, "The conversation is longer than "
+                    + SubagentFiles.SCAN_BYTES / (1024 * 1024)
                     + " MB: only its last " + SubagentFiles.SCAN_BYTES / (1024 * 1024) + " MB are read");
         }
         if (end) {
@@ -713,14 +747,9 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 });
                 ids.forEach(id -> stopTail(id, reason));
             });
-        } catch (final RejectedExecutionException e) {
+        } catch (final RejectedExecutionException _) {
             LOG.log(System.Logger.Level.DEBUG, "adapter closed [session=" + session + ']');
         }
-    }
-
-    /** For tests: how many sub-agent views follow their file; waits for the tail thread's queued work first. */
-    int followedSubagents() throws Exception {
-        return subagents.submit(tails::size).get();
     }
 
     // ---- strand work
@@ -771,7 +800,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         try {
             final RootLaunch launch = settings.launch().forSession(spec.name(), spec.workDir()).madeBy(spec.createdBy())
                     .checkpointBy(checkpointByComando);
-            final var argv = launch.argv(ClaudeCommand.of(settings.executable(), spec, newId, run.mcpConfig, settings.uiInstructions()));
+            final var argv = launch.argv(
+                    ClaudeCommand.of(settings.executable(), spec, newId, run.mcpConfig, settings.uiInstructions()));
             s.workDir = workDir;
             s.mapper.resetStreams();
             run.process = ClaudeProcess.start(s.name, argv, workDir, launch, helpers,
@@ -790,7 +820,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
                 s.subjects.forget();
                 s.mapper.forgetBlocks();
             }
-            LOG.log(System.Logger.Level.INFO, "claude started [session=" + s.name + ", pid=" + run.process.pid() + ", mode=" + spec.startMode()
+            LOG.log(System.Logger.Level.INFO, "claude started [session=" + s.name + ", pid=" + run.process.pid()
+                    + ", mode=" + spec.startMode()
                     + ", env=" + launch + ']');
             if (!ended.isEmpty()) {
                 s.mapper.note(Block.NoteKind.INFO, ended);
@@ -862,7 +893,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         s.current = null;
         s.live = false;
         stopTails(s.name, STOPPED_SESSION);
-        sink.dispatch(new Intent.SessionExited(s.name, clean ? 0 : code, lastLine(err)));
+        sink.dispatch(new Intent.SessionExited(s.name, clean ? 0 : code, ChildStderr.lastLine(err)));
     }
 
     private void stopProcess(final Session s) {
@@ -898,11 +929,6 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         readSubject(s, s.workDir);
     }
 
-    /** The working folder's branch; none in the kit, where every session may start: it says nothing of the work. */
-    private static String branchOf(final Session s, final Path workDir) {
-        return s.subjects.inKit(workDir) ? "" : GitBranch.of(workDir);
-    }
-
     /** Reads the blocks added since the last pass and tells the window when what the session works on changed. */
     private void readSubject(final Session s, final Path workDir) {
         final SessionSubject read = s.subjects.pass(s.transcript, workDir);
@@ -936,30 +962,14 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         if (!Files.isDirectory(settings.runDir())) {
             OwnerOnly.folder(settings.runDir());
         }
-        final Path file = settings.runDir().resolve(name.replaceAll("[^A-Za-z0-9._-]", "_") + '-' + UUID.randomUUID() + ".mcp.json");
+        final Path file = settings.runDir()
+                .resolve(name.replaceAll("[^A-Za-z0-9._-]", "_") + '-' + UUID.randomUUID() + ".mcp.json");
         // the file holds the session's bearer token: owner-only from its creation, never readable in between
         OwnerOnly.file(file);
         // the run's before the write: a write that fails leaves a file the failed start deletes
         run.mcpConfig = file;
         Files.writeString(file, root.toString());
         return file;
-    }
-
-    private static void release(final Run run) {
-        if (run.kept != null) {
-            run.kept.release();
-        }
-    }
-
-    private static void deleteConfig(final Run run) {
-        if (run.mcpConfig != null) {
-            try {
-                Files.deleteIfExists(run.mcpConfig);
-            } catch (final IOException e) {
-                LOG.log(System.Logger.Level.DEBUG, "cannot delete [file=" + run.mcpConfig + ']', e);
-            }
-            run.mcpConfig = null;
-        }
     }
 
     private Path findTranscript(final String sessionId) {
@@ -978,50 +988,6 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             LOG.log(System.Logger.Level.WARNING, "cannot list [dir=" + dir + ']', e);
         }
         return null;
-    }
-
-    private static String lastLine(final String text) {
-        final int i = text.lastIndexOf('\n');
-        return i < 0 ? text : text.substring(i + 1);
-    }
-
-    /**
-     * Reads the plans' usage limits now and then every {@code every}, and sends each read to the status bar: Claude's
-     * through Claude Code's local {@code /usage} command (no prompt, no tokens, no saved session), then Codex's through
-     * {@code codex app-server} (no prompt either), one after the other on the same strand.
-     */
-    public void watchPlanUsage(final Duration every) {
-        final String codex = CodexUsageReader.findExecutable();
-        planUsage.scheduleWithFixedDelay(() -> {
-            // an exception escaping a periodic task cancels every later run
-            try {
-                final PlanUsage usage =
-                        PlanUsageReader.read(settings.executable(), settings.launch(), settings.runDir());
-                if (stopping()) {
-                    // close interrupted the read: nothing to tell, and no Codex read starts after it
-                    return;
-                }
-                if (!usage.problem().isEmpty()) {
-                    LOG.log(System.Logger.Level.WARNING, "cannot read the plan's usage limits [problem=" + usage.problem() + ']');
-                }
-                sink.dispatch(new Intent.PlanUsageRead(usage));
-                usageMetrics(usage);
-                final PlanUsage codexUsage =
-                        CodexUsageReader.read(codex, CodexUsageReader.TIMEOUT, ZoneId.systemDefault());
-                if (stopping()) {
-                    return;
-                }
-                // logged when it changes: without Codex installed, every read fails the same way
-                if (!codexUsage.problem().isEmpty() && !codexUsage.problem().equals(lastCodexProblem)) {
-                    LOG.log(System.Logger.Level.INFO, "cannot read the Codex plan's usage limits [problem=" + codexUsage.problem() + ']');
-                }
-                lastCodexProblem = codexUsage.problem();
-                sink.dispatch(new Intent.PlanUsageRead(codexUsage));
-                usageMetrics(codexUsage);
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.ERROR, "cannot read the plan usage", e);
-            }
-        }, 0, every.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /** Whether the plan-usage task is to stop: the adapter closes, or its strand was interrupted by the close. */
@@ -1045,59 +1011,110 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         }
     }
 
-    /** Stops every process (SIGTERM, then kill) and the strands. Idempotent. */
-    @Override
-    public void close() {
-        if (closed) {
-            return;
+    /** One process of a session, with what belongs to it alone. Strand-confined. */
+    private static final class Run {
+        ClaudeProcess process;
+        Path mcpConfig;
+        McpGateway.Ticket ticket;
+        /** The process's file in the run folder; null until it started. */
+        SessionProcesses.Kept kept;
+        boolean stopping;
+
+        boolean isAlive() {
+            return process != null && process.isAlive();
         }
-        closed = true;
-        // a read that outlasts the wait sends nothing: it checks closed first
-        ExecutorStop.now("claude", Map.of("plan-usage", planUsage, "subagent-tail", subagents));
-        // SIGTERM to every process, collected on each strand; the strands then stop, so no exit handler runs and
-        // this method cleans up after the processes itself: SIGKILL after the grace period, config files with
-        // their bearer tokens deleted, tokens revoked
-        final Map<String, Run> runs = new ConcurrentHashMap<>();
-        final Map<String, ExecutorService> strands = new LinkedHashMap<>();
-        for (final Session s : sessions.values()) {
-            s.run(() -> {
-                if (s.current != null) {
-                    runs.put(s.name, s.current);
-                    if (s.current.isAlive()) {
-                        s.current.stopping = true;
-                        s.current.process.terminate();
-                    }
+    }
+
+    /** Per-session state; every field is confined to the strand. */
+    private final class Session {
+        final String name;
+        final Transcript transcript;
+        final StreamMapper mapper;
+        final ExecutorService strand;
+        final SessionSubjects subjects = new SessionSubjects(settings.projectsDir());
+        Run current;
+        Path workDir;
+        String branch = "";
+        SessionSubject subject = SessionSubject.NONE;
+        /** The last start failed and said so; a prompt sent after it adds no second error. Cleared by a start. */
+        boolean startFailed;
+        /** The prompts comando delivered to the session; read from its file at first use, null until then. */
+        DeliveredPrompts delivered;
+        /** A process of the session runs. Written on its strand; read by the sub-agent thread, which follows it. */
+        volatile boolean live;
+
+        Session(final String name) {
+            this.name = name;
+            this.transcript = transcripts.of(name);
+            this.mapper = new StreamMapper(name, transcript, sink);
+            // the CLI's own settings, beside its projects folder: the base effort the stream does not report
+            this.mapper.effortFrom(model ->
+                    BaseEffort.base(settings.projectsDir().resolveSibling("settings.json"), model));
+            // what each message ran at, from the transcript the CLI writes a little after the stream's event
+            this.mapper.ranFrom(new RunSettings(settings.projectsDir())::of, retry -> {
+                try {
+                    timer.schedule(() -> run(retry), StreamMapper.RAN_RETRY_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (final RejectedExecutionException _) {
+                    // closing: what the message ran at no longer matters
                 }
             });
-            strands.put(s.name, s.strand);
+            this.mapper.metrics(metrics, ClaudeAdapter.this::agentSpend);
+            this.mapper.conversations(id -> {
+                if (current != null && current.kept != null) {
+                    current.kept.conversation(id);
+                }
+            });
+            this.strand = Threads.strand("claude-strand-" + name);
         }
-        // one bound for every session together, so a close with many sessions waits as long as with one
-        ExecutorStop.drain("claude", ExecutorStop.WAIT, strands);
-        // a run whose strand was cut before its SIGTERM task ran: ended here, without the grace
-        final Map<Run, String> ending = new IdentityHashMap<>();
-        runs.forEach((name, run) -> ending.put(run, name));
-        started.forEach((run, name) -> {
-            if (ending.putIfAbsent(run, name) == null) {
-                LOG.log(System.Logger.Level.WARNING, "claude process not stopped by its strand, killed [session=" + name + ']');
+
+        void run(final Runnable task) {
+            try {
+                strand.execute(() -> {
+                    try {
+                        task.run();
+                    } catch (final RuntimeException e) {
+                        LOG.log(System.Logger.Level.ERROR, "session task failed [session=" + name + ']', e);
+                    }
+                });
+            } catch (final RejectedExecutionException _) {
+                LOG.log(System.Logger.Level.DEBUG, "session closed, task dropped [session=" + name + ']');
             }
-        });
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        for (final Map.Entry<Run, String> e : ending.entrySet()) {
-            final Run run = e.getKey();
-            if (run.process != null) {
-                run.process.awaitExit(Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
-                // also when Claude Code exited in time: a child that ignored the SIGTERM is still running
-                run.process.kill();
-                // a killed process is gone within milliseconds; its file goes with it, or stays for the next comando
-                run.process.awaitExit(KILLED_WAIT_MILLIS);
-                run.process.closeInput();
-            }
-            release(run);
-            deleteConfig(run);
-            mcp.unregister(e.getValue(), run.ticket);
         }
-        started.clear();
-        helpers.close();
-        ExecutorStop.now("claude", Map.of("claude-timer", timer));
+    }
+
+    /**
+     * A sub-agent's view, a session of its own (record 109): its file's lines, read as it grows, are mapped into its
+     * transcript as a stored conversation's are; the mapper tells the window nothing, the sub-agent being no session.
+     */
+    private static final class Tail {
+        final String session;
+        final String toolUseId;
+        final String title;
+        final String description;
+        final SubagentFiles.Found found;
+        final SubagentFiles.Conversation conversation;
+        final Transcript transcript;
+        final StreamMapper mapper;
+        long size;
+        long grewNanos;
+        ScheduledFuture<?> future;
+
+        Tail(final String session, final String toolUseId, final String title, final String description,
+                final SubagentFiles.Found found, final SubagentFiles.Conversation conversation,
+                final Transcript transcript, final StreamMapper mapper) {
+            this.session = session;
+            this.toolUseId = toolUseId;
+            this.title = title;
+            this.description = description;
+            this.found = found;
+            this.conversation = conversation;
+            this.transcript = transcript;
+            this.mapper = mapper;
+            conversation.onLine(mapper::acceptHistory);
+        }
+
+        ViewSpec.Agent spec(final String state) {
+            return new ViewSpec.Agent(session, toolUseId, description, state);
+        }
     }
 }

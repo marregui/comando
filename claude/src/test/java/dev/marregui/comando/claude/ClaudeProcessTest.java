@@ -41,7 +41,8 @@ class ClaudeProcessTest {
         final List<String> lines = new CopyOnWriteArrayList<>();
         final AtomicInteger code = new AtomicInteger(-1);
         final CountDownLatch exited = new CountDownLatch(1);
-        ClaudeProcess.start("t", List.of("sh", "-c", "printf 'a\\nb\\n'; exit 3"), dir, RootLaunch.INHERIT, HELPERS, lines::add, c -> {
+        ClaudeProcess.start("t", List.of("sh", "-c", "printf 'a\\nb\\n'; exit 3"), dir, RootLaunch.INHERIT, HELPERS,
+                lines::add, c -> {
             code.set(c);
             exited.countDown();
         });
@@ -56,7 +57,8 @@ class ClaudeProcessTest {
     void theExitIsReportedWhileAChildStillHoldsTheOutputOpen(@TempDir final Path dir) throws Exception {
         final List<String> lines = new CopyOnWriteArrayList<>();
         final CountDownLatch exited = new CountDownLatch(1);
-        ClaudeProcess.start("t", List.of("sh", "-c", "sleep 60 & echo $!; exit 0"), dir, RootLaunch.INHERIT, HELPERS, lines::add, c -> exited.countDown());
+        ClaudeProcess.start("t", List.of("sh", "-c", "sleep 60 & echo $!; exit 0"), dir, RootLaunch.INHERIT, HELPERS,
+                lines::add, _ -> exited.countDown());
         try {
             assertThat(exited.await(ClaudeProcess.DRAIN_MILLIS + 8_000, TimeUnit.MILLISECONDS)).isTrue();
         } finally {
@@ -72,8 +74,9 @@ class ClaudeProcessTest {
     void stderrsLastLinesAreKeptAtTheExitAndItsFileIsDeleted(@TempDir final Path dir) throws Exception {
         final CountDownLatch exited = new CountDownLatch(1);
         final AtomicReference<ClaudeProcess> process = new AtomicReference<>();
-        process.set(ClaudeProcess.start("t", List.of("sh", "-c", "i=0; while [ $i -lt 100 ]; do echo \"err $i\" 1>&2; i=$((i+1)); done; exit 1"),
-                dir, RootLaunch.INHERIT, HELPERS, line -> { }, c -> exited.countDown()));
+        process.set(ClaudeProcess.start("t",
+                List.of("sh", "-c", "i=0; while [ $i -lt 100 ]; do echo \"err $i\" 1>&2; i=$((i+1)); done; exit 1"),
+                dir, RootLaunch.INHERIT, HELPERS, _ -> { }, _ -> exited.countDown()));
         assertThat(exited.await(10, TimeUnit.SECONDS)).isTrue();
         // read before the exit is told, so it is there once it has been
         final List<String> tail = process.get().stderrTail().lines().toList();
@@ -89,8 +92,9 @@ class ClaudeProcessTest {
         final AtomicReference<ClaudeProcess> process = new AtomicReference<>();
         // 2,000 lines of 50 characters: about 100 KB, past the bound
         process.set(ClaudeProcess.start("t", List.of("sh", "-c",
-                        "i=0; while [ $i -lt 2000 ]; do printf 'line %04d %s\\n' $i 0123456789012345678901234567890123456789 1>&2; i=$((i+1)); done; exit 1"),
-                dir, RootLaunch.INHERIT, HELPERS, line -> { }, c -> exited.countDown()));
+                        "i=0; while [ $i -lt 2000 ]; do printf 'line %04d %s\\n' $i "
+                        + "0123456789012345678901234567890123456789 1>&2; i=$((i+1)); done; exit 1"),
+                dir, RootLaunch.INHERIT, HELPERS, _ -> { }, _ -> exited.countDown()));
         assertThat(exited.await(20, TimeUnit.SECONDS)).isTrue();
         final List<String> tail = process.get().stderrTail().lines().toList();
         assertThat(tail).hasSize(40).allMatch(l -> l.matches("line \\d{4} 0123456789012345678901234567890123456789"));
@@ -102,11 +106,28 @@ class ClaudeProcessTest {
     @Test
     void aLineAfterTheWriterEndedIsRefused(@TempDir final Path dir) throws Exception {
         final CountDownLatch exited = new CountDownLatch(1);
-        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "exec 0<&-; exit 0"), dir, RootLaunch.INHERIT, HELPERS, line -> { },
-                c -> exited.countDown());
+        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "exec 0<&-; exit 0"), dir,
+                RootLaunch.INHERIT, HELPERS, _ -> { },
+                _ -> exited.countDown());
         assertThat(exited.await(10, TimeUnit.SECONDS)).isTrue();
         p.closeInput();
         Awaitility.await("the writer ended").atMost(GONE).until(() -> !p.send("{}"));
+    }
+
+    /// Once the input is closed, the very next line is refused, though the process still runs and never read a line.
+    @Test
+    void aLineAfterTheInputClosedIsRefusedAtOnce(@TempDir final Path dir) throws Exception {
+        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "exec sleep 30"), dir,
+                RootLaunch.INHERIT, HELPERS, _ -> { }, _ -> { });
+        try {
+            // larger than the pipe: the writer is held by it, so only the close itself can refuse the next line
+            assertThat(p.send("x".repeat(1 << 20))).as("a line before the close").isTrue();
+            p.closeInput();
+            assertThat(p.send("{}")).as("a line after the close").isFalse();
+            assertThat(p.isAlive()).isTrue();
+        } finally {
+            p.kill();
+        }
     }
 
     /// A process asked for once its owner's errands have closed (comando closing) is not left running: the start
@@ -115,7 +136,8 @@ class ClaudeProcessTest {
     void aStartAfterTheOwnerClosedIsRefused(@TempDir final Path dir) {
         final Errands closed = new Errands("closed");
         closed.close();
-        assertThatThrownBy(() -> ClaudeProcess.start("t", List.of("sh", "-c", "sleep 30"), dir, RootLaunch.INHERIT, closed, line -> { }, c -> { }))
+        assertThatThrownBy(() -> ClaudeProcess.start("t", List.of("sh", "-c", "sleep 30"), dir, RootLaunch.INHERIT,
+                closed, _ -> { }, _ -> { }))
                 .isInstanceOf(IOException.class).hasMessage("comando is closing");
     }
 
@@ -139,7 +161,8 @@ class ClaudeProcessTest {
     @Test
     void aSessionsOnlyPlatformThreadIsItsStdoutReader(@TempDir final Path dir) throws Exception {
         final CountDownLatch exited = new CountDownLatch(1);
-        final ClaudeProcess p = ClaudeProcess.start("budget", List.of("sh", "-c", "read x; exit 0"), dir, RootLaunch.INHERIT, HELPERS, line -> { }, c -> exited.countDown());
+        final ClaudeProcess p = ClaudeProcess.start("budget", List.of("sh", "-c", "read x; exit 0"), dir,
+                RootLaunch.INHERIT, HELPERS, _ -> { }, _ -> exited.countDown());
         try {
             final List<String> platform = Thread.getAllStackTraces().keySet().stream().filter(t -> !t.isVirtual())
                     .map(Thread::getName).filter(n -> n.startsWith("claude-")).toList();
@@ -155,8 +178,9 @@ class ClaudeProcessTest {
     @Test
     void terminateEndsTheProcessesClaudeStarted(@TempDir final Path dir) throws Exception {
         final List<String> lines = new CopyOnWriteArrayList<>();
-        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "nohup sleep 60 >/dev/null 2>&1 & echo $!; wait"),
-                dir, RootLaunch.INHERIT, HELPERS, lines::add, c -> { });
+        final ClaudeProcess p = ClaudeProcess.start("t",
+                List.of("sh", "-c", "nohup sleep 60 >/dev/null 2>&1 & echo $!; wait"),
+                dir, RootLaunch.INHERIT, HELPERS, lines::add, _ -> { });
         final long grandchild = awaitPid(lines);
         try {
             p.terminate();
@@ -173,8 +197,9 @@ class ClaudeProcessTest {
     @Test
     void killEndsAChildThatIgnoredTheTerminateAfterClaudeExited(@TempDir final Path dir) throws Exception {
         final List<String> lines = new CopyOnWriteArrayList<>();
-        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "(trap '' TERM HUP; exec sleep 61) & echo $!; wait"),
-                dir, RootLaunch.INHERIT, HELPERS, lines::add, c -> { });
+        final ClaudeProcess p = ClaudeProcess.start("t",
+                List.of("sh", "-c", "(trap '' TERM HUP; exec sleep 61) & echo $!; wait"),
+                dir, RootLaunch.INHERIT, HELPERS, lines::add, _ -> { });
         final long grandchild = awaitPid(lines);
         try {
             p.terminate();
@@ -184,6 +209,23 @@ class ClaudeProcessTest {
             Awaitility.await("the grandchild ended").atMost(GONE).until(() -> !alive(grandchild));
         } finally {
             ProcessHandle.of(grandchild).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /// An error thrown by the line handler ends the process, so its exit is reported; it is not left running with
+    /// nobody reading its output.
+    @Test
+    void anErrorInTheReaderEndsTheProcess(@TempDir final Path dir) throws Exception {
+        final CountDownLatch exited = new CountDownLatch(1);
+        final ClaudeProcess p = ClaudeProcess.start("t", List.of("sh", "-c", "echo a; exec sleep 20"), dir,
+                RootLaunch.INHERIT, HELPERS, _ -> {
+                    throw new AssertionError("thrown by the test");
+                }, _ -> exited.countDown());
+        try {
+            // well under the 20 s the process would live on its own
+            assertThat(exited.await(10, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            p.kill();
         }
     }
 

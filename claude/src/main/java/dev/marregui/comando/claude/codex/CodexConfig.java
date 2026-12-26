@@ -95,7 +95,7 @@ final class CodexConfig {
             if (!Files.isDirectory(dir)) {
                 continue;
             }
-            try (Stream<Path> files = Files.list(dir)) {
+            try (final Stream<Path> files = Files.list(dir)) {
                 for (final Path file : files.filter(p -> p.toString().endsWith(".rules")).toList()) {
                     if (!restrictiveRules(Mapped.text(file))) {
                         return "cannot show that the Codex execpolicy rules in " + file + " only restrict commands; "

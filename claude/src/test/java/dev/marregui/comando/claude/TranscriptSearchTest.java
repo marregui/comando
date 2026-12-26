@@ -12,6 +12,10 @@ import java.nio.file.attribute.FileTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.model.SearchHit;
 import dev.marregui.comando.core.model.SearchQuery;
@@ -34,15 +39,16 @@ import static org.assertj.core.api.Assertions.tuple;
 /// - A snippet is one line of at most 200 chars around the match.
 /// - A hit names its conversation and the title it goes by.
 /// - Conversations are read newest first, top level only.
+/// - Several conversations are read at once; their hits come in order, on the thread that scans.
 /// - A scan stops when told; a file cut while mapped counts as failed.
 class TranscriptSearchTest {
 
     private static final String ID = "0b5e7a1c-2d3e-4f50-8a9b-0c1d2e3f4a5b";
     private static final BooleanSupplier GOES_ON = () -> false;
 
+    private final List<SearchHit> hits = new ArrayList<>();
     @TempDir
     Path projects;
-    private final List<SearchHit> hits = new ArrayList<>();
     private Path project;
 
     @BeforeEach
@@ -157,8 +163,10 @@ class TranscriptSearchTest {
     @Test
     void toolsThinkingAndOwnLinesDoNotCount() throws Exception {
         store(ID, """
-                {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Write","input":{"content":"zebra"}}]}}
-                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"zebra"}]}}
+                {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Write",\
+                "input":{"content":"zebra"}}]}}
+                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t",\
+                "content":"zebra"}]}}
                 {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"zebra"}]}}
                 {"type":"user","isMeta":true,"message":{"role":"user","content":"zebra"}}
                 {"type":"user","isSidechain":true,"message":{"role":"user","content":"zebra"}}
@@ -177,7 +185,8 @@ class TranscriptSearchTest {
         store(ID, """
                 {"type":"user","message":{"role":"user","content":"one zebra"}}
                 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"two zebra"}]}}
-                {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"no"},{"type":"text","text":"three zebra"}]}}
+                {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"no"},{"type":"text",\
+                "text":"three zebra"}]}}
                 """);
         search("zebra");
         assertThat(hits).extracting(SearchHit::snippet).containsExactly("one zebra", "two zebra", "three zebra");
@@ -296,6 +305,58 @@ class TranscriptSearchTest {
         assertThat(hits).extracting(SearchHit::modifiedMillis).containsExactly(3_000L, 2_000L, 1_000L);
     }
 
+    /// Two conversations are read at the same time: each reader is held at its first look at `ended` until another
+    /// one is there too, which one reader alone would never see.
+    @Test
+    void conversationsAreReadAtTheSameTime() throws Exception {
+        store("a", line("user", "zebra"));
+        store("b", line("user", "zebra"));
+        final Thread scanning = Thread.currentThread();
+        final Set<Thread> readers = ConcurrentHashMap.newKeySet();
+        final CountDownLatch two = new CountDownLatch(2);
+        final AtomicInteger met = new AtomicInteger();
+        new TranscriptSearch(projects).scan(query("zebra"), collect(), () -> {
+            if (Thread.currentThread() != scanning && readers.add(Thread.currentThread())) {
+                two.countDown();
+                try {
+                    if (two.await(10, TimeUnit.SECONDS)) {
+                        met.incrementAndGet();
+                    }
+                } catch (final InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return false;
+        });
+        assertThat(met.get()).isGreaterThanOrEqualTo(2);
+        assertThat(hits).hasSize(2);
+    }
+
+    /// Many conversations with more hits each than are held ahead still give every hit once, newest conversation first
+    /// and in the order of its lines, all on the scanning thread.
+    @Test
+    void hitsComeInOrderFromManyConversations() throws Exception {
+        final int files = 40;
+        final int each = 200;
+        final List<String> expected = new ArrayList<>();
+        for (int f = 0; f < files; f++) {
+            final StringBuilder lines = new StringBuilder();
+            for (int i = 0; i < each; i++) {
+                lines.append(line("user", "zebra " + f + '/' + i));
+                expected.add("zebra " + f + '/' + i);
+            }
+            Files.setLastModifiedTime(store("c" + f, lines.toString()), FileTime.fromMillis(1_000_000L - f * 1_000L));
+        }
+        final Set<Thread> handing = ConcurrentHashMap.newKeySet();
+        final int failed = new TranscriptSearch(projects).scan(query("zebra"), h -> {
+            handing.add(Thread.currentThread());
+            return hits.add(h);
+        }, GOES_ON);
+        assertThat(failed).isZero();
+        assertThat(hits).extracting(SearchHit::snippet).containsExactlyElementsOf(expected);
+        assertThat(handing).containsExactly(Thread.currentThread());
+    }
+
     /// A sub-agent's transcript one folder down, a file of another kind and one straight in the projects folder are
     /// not conversations.
     @Test
@@ -314,7 +375,7 @@ class TranscriptSearchTest {
         store("a", line("user", "zebra") + line("user", "zebra"));
         store("b", line("user", "zebra"));
         final AtomicInteger seen = new AtomicInteger();
-        new TranscriptSearch(projects).scan(query("zebra"), h -> seen.incrementAndGet() < 1, GOES_ON);
+        new TranscriptSearch(projects).scan(query("zebra"), _ -> seen.incrementAndGet() < 1, GOES_ON);
         assertThat(seen).hasValue(1);
     }
 
@@ -365,6 +426,27 @@ class TranscriptSearchTest {
         assertThat(hits).extracting(SearchHit::conversation).startsWith("cut").endsWith("next");
     }
 
+    /// A file whose read throws a `RuntimeException` counts as failed and its reader goes on to the next: with as many
+    /// such files as there are readers at most, a file after them all is still read.
+    @Test
+    void aFileWhoseReadThrowsCountsAsFailedAndItsReaderGoesOn() throws Exception {
+        final int bad = Math.max(2, Runtime.getRuntime().availableProcessors() / 2);
+        for (int i = 0; i < bad + 2; i++) {
+            store("c" + i, line("user", "zebra"));
+        }
+        final Thread scanning = Thread.currentThread();
+        final AtomicInteger left = new AtomicInteger(bad);
+        final int failed = new TranscriptSearch(projects).scan(query("zebra"), collect(), () -> {
+            // a reader asks while it reads a file, and there alone is a mapped file's reader on its stack
+            if (Thread.currentThread() != scanning && reading() && left.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                throw new IllegalStateException("thrown by the test");
+            }
+            return false;
+        });
+        assertThat(failed).isEqualTo(bad);
+        assertThat(hits).hasSize(2);
+    }
+
     /// A line that does not parse, as the last of a file being written, is passed over; an empty file holds nothing.
     @Test
     void aLineThatDoesNotParseIsPassedOver() throws Exception {
@@ -385,6 +467,16 @@ class TranscriptSearchTest {
         assertThat(hits).isEmpty();
     }
 
+    /** Whether the caller runs inside the read of a mapped file. */
+    private static boolean reading() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(f -> f.getClassName()
+                .equals(Mapped.class.getName())));
+    }
+
+    private static SearchQuery query(final String text) {
+        return new SearchQuery(text, List.of(), true);
+    }
+
     private Path store(final String id, final String lines) throws Exception {
         return Files.writeString(project.resolve(id + ".jsonl"), lines);
     }
@@ -399,10 +491,6 @@ class TranscriptSearchTest {
 
     private int search(final String text) {
         return new TranscriptSearch(projects).scan(query(text), collect(), GOES_ON);
-    }
-
-    private static SearchQuery query(final String text) {
-        return new SearchQuery(text, List.of(), true);
     }
 
     private Predicate<SearchHit> collect() {

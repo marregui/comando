@@ -14,6 +14,10 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -211,6 +215,87 @@ class CodexRpcTest {
                     child.get().waitFor(WAIT.toMillis(), TimeUnit.MILLISECONDS);
                 }
             }
+        }
+    }
+
+    /// A server that never reads its input cannot hold the close: a message larger than the pipe waits to be written,
+    /// and the close still ends the server within its grace period and the wait after the kill.
+    @Test
+    void closeEndsAServerThatDoesNotReadItsInput() throws Exception {
+        final CodexRpc rpc = CodexRpc.start("deaf", List.of("/bin/sleep", "20"), tmp, listener);
+        final long tookMillis;
+        try (final Errands sending = new Errands("test-rpc-send")) {
+            final Thread sender = sending.start("test-rpc-send-s",
+                    () -> rpc.notify("big", Json.object().put("text", "x".repeat(1 << 20))));
+            // the sender has either handed the message over, or has had time to fill the pipe and be held by it
+            sender.join(Duration.ofMillis(500));
+            final long startNanos = System.nanoTime();
+            rpc.close();
+            tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        }
+
+        assertThat(tookMillis).isLessThan(3 * CodexRpc.CLOSE_WAIT_MILLIS);
+        assertThat(listener.calls).singleElement().satisfies(exit -> assertThat(exit).startsWith("exited "));
+    }
+
+    /// An error thrown while a message is handled ends the server, so the exit is reported and what is pending fails;
+    /// the server is not left running with nobody reading it.
+    @Test
+    void anErrorInTheReaderEndsTheServer() throws Exception {
+        final List<String> argv = List.of("/bin/sh", "-c", "echo '{\"method\":\"boom\"}'; exec sleep 20");
+        final CompletableFuture<Integer> exit = new CompletableFuture<>();
+        try (final CodexRpc rpc = CodexRpc.start("error", argv, tmp, new CodexRpc.Listener() {
+            @Override
+            public void notification(final String method, final ObjectNode params) {
+                throw new AssertionError("thrown by the test");
+            }
+
+            @Override
+            public ObjectNode request(final String method, final ObjectNode params) {
+                return null;
+            }
+
+            @Override
+            public void exited(final int code, final String error) {
+                exit.complete(code);
+            }
+        })) {
+            // well under the 20 s the server would live on its own
+            assertThat(exit.get(10, TimeUnit.SECONDS)).isNotZero();
+            assertThat(rpc.isAlive()).isFalse();
+        }
+    }
+
+    /// A line that is no JSON is skipped with a warning, which shows in a log kept at its default level; the message
+    /// after it still arrives.
+    @Test
+    void aLineThatIsNoJsonIsSkippedWithAWarning() throws Exception {
+        final List<LogRecord> records = new CopyOnWriteArrayList<>();
+        final Handler handler = new Handler() {
+            @Override
+            public void publish(final LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {
+                // nothing is held back
+            }
+
+            @Override
+            public void close() {
+                // nothing to release
+            }
+        };
+        final Logger logger = Logger.getLogger(CodexRpc.class.getName());
+        logger.addHandler(handler);
+        final List<String> argv = List.of("/bin/sh", "-c",
+                "echo 'not json'; echo '{\"method\":\"after\"}'; exec sleep 20");
+        try (final CodexRpc _ = CodexRpc.start("noise", argv, tmp, listener)) {
+            Awaitility.await().atMost(WAIT).until(() -> listener.calls.contains("notification after"));
+            assertThat(records).extracting(LogRecord::getLevel).contains(Level.WARNING);
+        } finally {
+            logger.removeHandler(handler);
         }
     }
 

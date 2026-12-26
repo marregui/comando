@@ -28,36 +28,28 @@ class StreamMapperTest {
     private final Transcript transcript = new Transcript();
     private final StreamMapper mapper = new StreamMapper("work", transcript, sink);
 
-    private List<Block> blocks() {
-        final List<Block> out = new ArrayList<>();
-        for (int i = 0; i < transcript.size(); i++) {
-            out.add(transcript.get(i));
-        }
-        return out;
-    }
-
-    private <T extends Block> List<T> blocks(final Class<T> type) {
-        return blocks().stream().filter(type::isInstance).map(type::cast).toList();
-    }
-
     /// A summary an earlier checkpoint carried (record 86) shows as a note and the answer of a turn that ended; a clear
     /// shows its own note, and its turn ends.
     @Test
     void aCarriedSummaryShowsAsAnAnswerAndAClearShowsItself() {
         final String reset = "{\"type\":\"conversation_reset\",\"trigger\":\"clear\"}";
-        final String result = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"total_cost_usd\":0,"
+        final String result =
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"total_cost_usd\":0,"
                 + "\"duration_ms\":3,\"num_turns\":0}";
         mapper.carried("## Reflected\nmemory written");
         assertThat(blocks()).hasSize(3);
         assertThat(blocks().get(0)).isInstanceOfSatisfying(Block.Note.class,
-                n -> assertThat(n.text()).isEqualTo("Conversation cleared after the checkpoint; its summary below goes in front of the next prompt"));
+                n -> assertThat(n.text())
+                .isEqualTo(
+                "Conversation cleared after the checkpoint; its summary below goes in front of the next prompt"));
         assertThat(blocks().get(1)).isInstanceOfSatisfying(Block.AssistantText.class,
                 t -> assertThat(t.text()).isEqualTo("## Reflected\nmemory written"));
         assertThat(blocks().get(2)).isEqualTo(Block.TurnEnd.stored());
 
         mapper.accept(reset);
         mapper.accept(result);
-        assertThat(blocks(Block.Note.class)).last().extracting(Block.Note::text).asString().startsWith("Conversation cleared (clear)");
+        assertThat(blocks(Block.Note.class)).last().extracting(Block.Note::text).asString()
+                .startsWith("Conversation cleared (clear)");
         assertThat(blocks(Block.TurnEnd.class)).hasSize(2);
         assertThat(sink.of(Intent.SessionTurnEnded.class)).as("the clear's turn ends").hasSize(1);
     }
@@ -97,7 +89,8 @@ class StreamMapperTest {
         // the context is the last API call's input, not result.usage, which sums every call of the turn
         assertThat(ends).extracting(Intent.SessionTurnEnded::contextTokens).containsExactly(34_699L, 35_134L);
         assertThat(blocks(Block.TurnEnd.class)).hasSize(2);
-        assertThat(ends).as("each turn's last answer, which a checkpoint carries").extracting(Intent.SessionTurnEnded::result)
+        assertThat(ends).as("each turn's last answer, which a checkpoint carries")
+                .extracting(Intent.SessionTurnEnded::result)
                 .containsExactly("DONE", "You answered **red**.");
         assertThat(blocks(Block.Note.class)).filteredOn(n -> n.kind() == Block.NoteKind.INIT).hasSize(1);
     }
@@ -110,18 +103,22 @@ class StreamMapperTest {
         mapper.prompt("Run the shell command: touch probe-file.txt", "one", false);
         Fixtures.stream("approvals-and-question").forEach(mapper::accept);
         final List<Intent.SessionContext> live = sink.of(Intent.SessionContext.class);
-        assertThat(live).as("one a model call, before each turn's end").hasSizeGreaterThan(sink.of(Intent.SessionTurnEnded.class).size());
+        assertThat(live).as("one a model call, before each turn's end")
+                .hasSizeGreaterThan(sink.of(Intent.SessionTurnEnded.class).size());
         assertThat(live).allSatisfy(c -> assertThat(c.tokens()).isPositive());
         assertThat(live.getLast().tokens()).isEqualTo(35_134L);
 
         final RecordingSink stored = new RecordingSink();
         final StreamMapper replay = new StreamMapper("old", new Transcript(), stored);
-        replay.acceptHistory("{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"m\","
+        replay.acceptHistory(
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"m\","
                 + "\"content\":[{\"type\":\"text\",\"text\":\"hi\"}],\"stop_reason\":\"end_turn\","
-                + "\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":400000}}}");
+                + "\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,"
+                + "\"cache_read_input_tokens\":400000}}}");
         assertThat(stored.of(Intent.SessionContext.class)).as("nothing while replaying").isEmpty();
         replay.reportContext(Optional.of(new long[]{588_979L, 1_000_000L}));
-        assertThat(stored.of(Intent.SessionContext.class)).containsExactly(new Intent.SessionContext("old", 400_110L, 1_000_000L));
+        assertThat(stored.of(Intent.SessionContext.class))
+                .containsExactly(new Intent.SessionContext("old", 400_110L, 1_000_000L));
 
         final RecordingSink empty = new RecordingSink();
         final StreamMapper none = new StreamMapper("new", new Transcript(), empty);
@@ -132,34 +129,63 @@ class StreamMapperTest {
         assertThat(empty.of(Intent.SessionContext.class)).as("nothing known, nothing sent").hasSize(1);
     }
 
+    /// Two sub-agents write at once, each a message of several blocks, one event a block: every block keeps its index
+    /// in its own message, whatever the other wrote between, and a later message counts from its first block again.
+    @Test
+    void theBlocksOfSubagentsThatWriteAtOnceKeepTheirIndexes() {
+        for (final String[] event : new String[][]{{"m1", "a"}, {"m2", "b"}, {"m1", "a"}, {"m2", "b"}, {"m3", "a"},
+                {"m2", "b"}}) {
+            mapper.accept("{\"type\":\"assistant\",\"parent_tool_use_id\":\"" + event[1] + "\",\"message\":{\"id\":\""
+                    + event[0] + "\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"t\"}]}}");
+        }
+        assertThat(blocks(Block.AssistantText.class)).extracting(t -> t.messageId() + ':' + t.index())
+                .containsExactly("m1:0", "m2:0", "m1:1", "m2:1", "m3:0", "m2:2");
+    }
+
     /// A turn that ends in `error_during_execution` without an abort's `terminal_reason` failed (a crash or a startup
     /// failure, as Claude Code documents it): it reads as a failure with the subtype and the CLI's `errors`, not as the
     /// user's interrupt; with `aborted_streaming` or `aborted_tools` it reads "interrupted".
     @Test
     void anErrorThatEndsTheLoopIsAFailureUnlessTheTurnWasAborted() {
-        mapper.accept("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"stop_reason\":null,"
-                + "\"errors\":[\"sandbox required but unavailable\"],\"total_cost_usd\":0,\"duration_ms\":5,\"num_turns\":0}");
-        mapper.accept("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"terminal_reason\":\"aborted_streaming\","
+        mapper.accept(
+                "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"stop_reason\":null,"
+                + "\"errors\":[\"sandbox required but "
+                + "unavailable\"],\"total_cost_usd\":0,\"duration_ms\":5,\"num_turns\":0}");
+        mapper.accept(
+                "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,"
+                + "\"terminal_reason\":\"aborted_streaming\","
                 + "\"total_cost_usd\":0,\"duration_ms\":5,\"num_turns\":1}");
-        mapper.accept("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"terminal_reason\":\"aborted_tools\","
+        mapper.accept(
+                "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,"
+                + "\"terminal_reason\":\"aborted_tools\","
                 + "\"total_cost_usd\":0,\"duration_ms\":5,\"num_turns\":1}");
         assertThat(sink.of(Intent.SessionTurnEnded.class)).allMatch(Intent.SessionTurnEnded::error)
                 .extracting(Intent.SessionTurnEnded::message)
-                .containsExactly("error_during_execution; sandbox required but unavailable", "interrupted", "interrupted");
+                .containsExactly("error_during_execution; sandbox required but unavailable", "interrupted",
+                "interrupted");
         assertThat(blocks(Block.TurnEnd.class)).extracting(Block.TurnEnd::text)
-                .containsExactly("error_during_execution; sandbox required but unavailable", "interrupted", "interrupted");
+                .containsExactly("error_during_execution; sandbox required but unavailable", "interrupted",
+                "interrupted");
     }
 
     /// A plain-text banner of the loop (`system/informational`, recorded from 2.1.316: a model the organisation
     /// restricts replaced by another) reaches the transcript as a note; a `warning` level says so in front.
     @Test
     void anInformationalBannerReachesTheTranscript() {
-        mapper.accept("{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Model \\\"claude-nonexistent-model-x\\\" is restricted "
-                + "by your organization's settings. Using claude-opus-5-5 instead.\",\"isMeta\":false,\"level\":\"warning\",\"session_id\":\"s\"}");
-        mapper.accept("{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Plan mode on\",\"level\":\"info\",\"session_id\":\"s\"}");
-        mapper.accept("{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"  \",\"level\":\"info\",\"session_id\":\"s\"}");
+        mapper.accept(
+                "{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Model "
+                + "\\\"claude-nonexistent-model-x\\\" is restricted "
+                + "by your organization's settings. Using claude-opus-5-5 "
+                + "instead.\",\"isMeta\":false,\"level\":\"warning\",\"session_id\":\"s\"}");
+        mapper.accept(
+                "{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Plan mode "
+                + "on\",\"level\":\"info\",\"session_id\":\"s\"}");
+        mapper.accept(
+                "{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"  "
+                + "\",\"level\":\"info\",\"session_id\":\"s\"}");
         assertThat(blocks(Block.Note.class)).extracting(Block.Note::text).containsExactly(
-                "Warning: Model \"claude-nonexistent-model-x\" is restricted by your organization's settings. Using claude-opus-5-5 instead.",
+                "Warning: Model \"claude-nonexistent-model-x\" is restricted by your organization's settings. Using "
+                + "claude-opus-5-5 instead.",
                 "Plan mode on");
     }
 
@@ -200,15 +226,18 @@ class StreamMapperTest {
     @Test
     void clearRecordingStartsANewConversationWithAnEmptyContext() {
         Fixtures.stream("clear").forEach(mapper::accept);
-        final List<String> conversations = sink.of(Intent.SessionInit.class).stream().map(i -> i.info().claudeSessionId()).distinct().toList();
+        final List<String> conversations = sink.of(Intent.SessionInit.class).stream()
+                .map(i -> i.info().claudeSessionId()).distinct().toList();
         assertThat(conversations).as("the clear's init names a new conversation").hasSize(2);
         // one, then the clear's turn (no model call), then two in the new conversation
-        final List<Long> context = sink.of(Intent.SessionTurnEnded.class).stream().map(Intent.SessionTurnEnded::contextTokens).toList();
+        final List<Long> context = sink.of(Intent.SessionTurnEnded.class).stream()
+                .map(Intent.SessionTurnEnded::contextTokens).toList();
         assertThat(context).hasSize(3);
         assertThat(context.get(0)).isPositive();
         assertThat(context.get(1)).as("cleared").isZero();
         assertThat(context.get(2)).isPositive();
-        assertThat(blocks(Block.Note.class)).extracting(Block.Note::text).contains("Conversation cleared (clear); a new one starts");
+        assertThat(blocks(Block.Note.class)).extracting(Block.Note::text)
+                .contains("Conversation cleared (clear); a new one starts");
     }
 
     /// Streamed text deltas grow one streaming block in place, and the complete message replaces it with a finished
@@ -216,15 +245,19 @@ class StreamMapperTest {
     @Test
     void streamedTextGrowsInPlaceAndTheFinalMessageReplacesIt() {
         mapper.accept("""
-                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}""");
+                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,\
+                "event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}""");
         mapper.accept("""
-                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}}""");
+                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,\
+                "event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}}}""");
         mapper.accept("""
-                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}}""");
+                {"type":"stream_event","api_message_id":"m1","parent_tool_use_id":null,\
+                "event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}}""");
         assertThat(blocks()).singleElement().isEqualTo(new Block.AssistantText("m1", 0, "Hello", true, ""));
 
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"text","text":"Hello."}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"text",\
+                "text":"Hello."}]}}""");
         assertThat(blocks()).singleElement().isEqualTo(new Block.AssistantText("m1", 0, "Hello.", false, ""));
     }
 
@@ -233,13 +266,16 @@ class StreamMapperTest {
     @Test
     void subagentBlocksCarryTheirParent() {
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"prompt":"look"}}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use",\
+                "id":"t1","name":"Agent","input":{"prompt":"look"}}]}}""");
         mapper.accept("""
                 {"type":"user","parent_tool_use_id":"t1","message":{"content":"look"}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":"t1","message":{"id":"m2","content":[{"type":"text","text":"found it"}]}}""");
+                {"type":"assistant","parent_tool_use_id":"t1","message":{"id":"m2","content":[{"type":"text",\
+                "text":"found it"}]}}""");
         mapper.accept("""
-                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"report"}]}]}}""");
+                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                "tool_use_id":"t1","content":[{"type":"text","text":"report"}]}]}}""");
 
         assertThat(blocks()).hasSize(3);
         assertThat(blocks().get(1)).usingRecursiveComparison().ignoringFields("atMillis")
@@ -254,29 +290,39 @@ class StreamMapperTest {
     @Test
     void aSubagentEndsAtItsCallsResultOrForABackgroundOneAtItsTaskNotification() {
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"fg","name":"Agent","input":{"prompt":"look"}}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use",\
+                "id":"fg","name":"Agent","input":{"prompt":"look"}}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[{"type":"tool_use","id":"bg","name":"Agent","input":{"prompt":"wait","run_in_background":true}}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[{"type":"tool_use",\
+                "id":"bg","name":"Agent","input":{"prompt":"wait","run_in_background":true}}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","content":[{"type":"tool_use","id":"sh","name":"Bash","input":{"command":"ls"}}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","content":[{"type":"tool_use",\
+                "id":"sh","name":"Bash","input":{"command":"ls"}}]}}""");
         assertThat(mapper.agentEnded("fg")).isFalse();
 
         mapper.accept("""
-                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"bg","content":[{"type":"text","text":"Async agent launched successfully. (This tool result is internal metadata.)\\nagentId: a8280b64a05ce6dc1 (internal ID)\\nThe agent is working in the background."}]}]}}""");
+                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                "tool_use_id":"bg","content":[{"type":"text","text":"Async agent launched successfully. (This tool \
+                result is internal metadata.)\\nagentId: a8280b64a05ce6dc1 (internal ID)\\nThe agent is working in the \
+                background."}]}]}}""");
         mapper.accept("""
-                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"sh","content":"out"}]}}""");
+                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                "tool_use_id":"sh","content":"out"}]}}""");
         assertThat(mapper.agentEnded("bg")).as("a launch is no end").isFalse();
         assertThat(mapper.agentEnded("sh")).as("not a sub-agent").isFalse();
 
         mapper.accept("""
-                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"fg","content":[{"type":"text","text":"report"}]}]}}""");
+                {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                "tool_use_id":"fg","content":[{"type":"text","text":"report"}]}]}}""");
         assertThat(mapper.agentEnded("fg")).isTrue();
 
         mapper.accept("""
-                {"type":"system","subtype":"task_notification","task_id":"a8280b64a05ce6dc1","tool_use_id":"bg","status":"running","summary":"wait"}""");
+                {"type":"system","subtype":"task_notification","task_id":"a8280b64a05ce6dc1","tool_use_id":"bg",\
+                "status":"running","summary":"wait"}""");
         assertThat(mapper.agentEnded("bg")).isFalse();
         mapper.accept("""
-                {"type":"system","subtype":"task_notification","task_id":"a8280b64a05ce6dc1","tool_use_id":"bg","status":"completed","output_file":"","summary":"wait"}""");
+                {"type":"system","subtype":"task_notification","task_id":"a8280b64a05ce6dc1","tool_use_id":"bg",\
+                "status":"completed","output_file":"","summary":"wait"}""");
         assertThat(mapper.agentEnded("bg")).isTrue();
     }
 
@@ -287,9 +333,11 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"why is it slow"},"cwd":"/w"}""");
         mapper.acceptHistory("""
-                {"type":"user","isMeta":true,"message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}""");
+                {"type":"user","isMeta":true,"message":{"role":"user",\
+                "content":"<system-reminder>x</system-reminder>"}}""");
         mapper.acceptHistory("""
-                {"type":"user","message":{"role":"user","content":"<command-name>/compact</command-name><command-args>focus</command-args>"}}""");
+                {"type":"user","message":{"role":"user",\
+                "content":"<command-name>/compact</command-name><command-args>focus</command-args>"}}""");
         mapper.acceptHistory("""
                 {"type":"ai-title","aiTitle":"slow"}""");
         assertThat(blocks()).containsExactly(
@@ -382,23 +430,30 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"why is it slow"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":false,"message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Looking."}]}}""");
+                {"type":"assistant","isSidechain":false,"message":{"id":"m1","role":"assistant",\
+                "stop_reason":"tool_use","content":[{"type":"text","text":"Looking."}]}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":false,"message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
+                {"type":"assistant","isSidechain":false,"message":{"id":"m1","role":"assistant",\
+                "stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
         mapper.acceptHistory("""
-                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}""");
+                {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1",\
+                "content":"x"}]}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":true,"message":{"id":"s1","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"a subagent's end"}]}}""");
+                {"type":"assistant","isSidechain":true,"message":{"id":"s1","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"a subagent's end"}]}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":false,"message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"thinking","thinking":"so"}]}}""");
+                {"type":"assistant","isSidechain":false,"message":{"id":"m2","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"thinking","thinking":"so"}]}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":false,"message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The cache misses."}]}}""");
+                {"type":"assistant","isSidechain":false,"message":{"id":"m2","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"The cache misses."}]}}""");
         mapper.acceptHistory("""
                 {"type":"system","subtype":"stop_hook_summary","isSidechain":false}""");
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"and now"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","isSidechain":false,"message":{"id":"m3","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}""");
+                {"type":"assistant","isSidechain":false,"message":{"id":"m3","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}""");
         mapper.endHistory();
         mapper.endHistory();
 
@@ -408,8 +463,10 @@ class StreamMapperTest {
             case Block.TurnEnd t -> t.timed() ? "timed end" : "end";
             default -> b.getClass().getSimpleName();
         }).toList();
-        assertThat(shape).as("an end after the message's last line, none for a subagent, one at the end of the file").containsExactly(
-                "prompt why is it slow", "text Looking.", "ToolCall", "text a subagent's end", "Thinking", "text The cache misses.", "end",
+        assertThat(shape).as("an end after the message's last line, none for a subagent, one at the end of the file")
+                .containsExactly(
+                "prompt why is it slow", "text Looking.", "ToolCall", "text a subagent's end", "Thinking",
+                "text The cache misses.", "end",
                 "prompt and now", "text Fixed.", "end");
     }
 
@@ -419,7 +476,8 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"go"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"text","text":"Checking."}]}}""");
+                {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"tool_use",\
+                "content":[{"type":"text","text":"Checking."}]}}""");
         mapper.endHistory();
         assertThat(blocks(Block.TurnEnd.class)).isEmpty();
     }
@@ -428,16 +486,21 @@ class StreamMapperTest {
     @Test
     void aStoredTurnLendsNoTimeFromATurnThatNeverEnded() {
         mapper.acceptHistory("""
-                {"type":"user","timestamp":"2026-01-01T10:00:00.000Z","message":{"role":"user","content":"stopped the next minute"}}""");
+                {"type":"user","timestamp":"2026-01-01T10:00:00.000Z","message":{"role":"user","content":"stopped the \
+                next minute"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-01T10:00:20.000Z","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
+                {"type":"assistant","timestamp":"2026-01-01T10:00:20.000Z","message":{"id":"m1","role":"assistant",\
+                "stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
         mapper.acceptHistory("""
-                {"type":"user","timestamp":"2026-01-02T10:00:00.000Z","message":{"role":"user","content":"the next day"}}""");
+                {"type":"user","timestamp":"2026-01-02T10:00:00.000Z","message":{"role":"user","content":"the next \
+                day"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:00:05.000Z","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:00:05.000Z","message":{"id":"m2","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
         mapper.endHistory();
 
-        assertThat(blocks().getLast()).isEqualTo(Block.TurnEnd.stored(5_000L).at(Instant.parse("2026-01-02T10:00:05Z").toEpochMilli()));
+        assertThat(blocks().getLast())
+                .isEqualTo(Block.TurnEnd.stored(5_000L).at(Instant.parse("2026-01-02T10:00:05Z").toEpochMilli()));
     }
 
     /// A stored turn's span runs from its first stored line to its last, through the lines of its tool calls, and
@@ -448,17 +511,22 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","timestamp":"2026-01-02T10:00:00.000Z","message":{"role":"user","content":"go"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:01:00.000Z","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:01:00.000Z","message":{"id":"m1","role":"assistant",\
+                "stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}""");
         mapper.acceptHistory("""
-                {"type":"user","timestamp":"2026-01-02T10:02:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}""");
+                {"type":"user","timestamp":"2026-01-02T10:02:00.000Z","message":{"role":"user",\
+                "content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:06:30.000Z","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:06:30.000Z","message":{"id":"m2","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
         mapper.acceptHistory("""
                 {"type":"system","timestamp":"2026-01-02T10:09:00.000Z","subtype":"stop_hook_summary"}""");
         mapper.acceptHistory("""
-                {"type":"user","timestamp":"2026-01-02T11:00:00.000Z","message":{"role":"user","content":"and now"}}""");
+                {"type":"user","timestamp":"2026-01-02T11:00:00.000Z","message":{"role":"user","content":"and \
+                now"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T11:00:05.000Z","message":{"id":"m3","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T11:00:05.000Z","message":{"id":"m3","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}""");
         mapper.endHistory();
 
         assertThat(blocks(Block.TurnEnd.class)).extracting(Block.TurnEnd::spanMillis).containsExactly(390_000L, 5_000L);
@@ -473,18 +541,23 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"no times"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"One."}]}}""");
+                {"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"end_turn",\
+                "content":[{"type":"text","text":"One."}]}}""");
         mapper.acceptHistory("""
                 {"type":"user","timestamp":"yesterday","message":{"role":"user","content":"a bad time"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:00:00.000Z","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Two."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:00:00.000Z","message":{"id":"m2","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Two."}]}}""");
         mapper.acceptHistory("""
-                {"type":"user","timestamp":"2026-01-02T10:00:09.000Z","message":{"role":"user","content":"time goes back"}}""");
+                {"type":"user","timestamp":"2026-01-02T10:00:09.000Z","message":{"role":"user","content":"time goes \
+                back"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:00:00.000Z","message":{"id":"m3","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Three."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:00:00.000Z","message":{"id":"m3","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Three."}]}}""");
         mapper.endHistory();
 
-        assertThat(blocks(Block.TurnEnd.class)).usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis").containsExactly(Block.TurnEnd.stored(),
+        assertThat(blocks(Block.TurnEnd.class)).usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis")
+                .containsExactly(Block.TurnEnd.stored(),
                 Block.TurnEnd.stored(), Block.TurnEnd.stored());
     }
 
@@ -495,7 +568,8 @@ class StreamMapperTest {
         mapper.acceptHistory("""
                 {"type":"user","timestamp":"2026-01-02T10:00:00.000Z","message":{"role":"user","content":"go"}}""");
         mapper.acceptHistory("""
-                {"type":"assistant","timestamp":"2026-01-02T10:06:30.000Z","message":{"id":"m1","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
+                {"type":"assistant","timestamp":"2026-01-02T10:06:30.000Z","message":{"id":"m1","role":"assistant",\
+                "stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}""");
         mapper.acceptHistory("""
                 {"type":"user","message":{"role":"user","content":"no time"}}""");
         mapper.endHistory();
@@ -511,7 +585,8 @@ class StreamMapperTest {
     void livePromptsAndTurnEndsCarryComandosClock() {
         final long beforeMillis = System.currentTimeMillis();
         mapper.prompt("ping", "panel one", false);
-        mapper.accept("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"total_cost_usd\":0,"
+        mapper.accept(
+                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"\",\"total_cost_usd\":0,"
                 + "\"duration_ms\":3,\"num_turns\":1}");
         final long afterMillis = System.currentTimeMillis();
 
@@ -538,31 +613,42 @@ class StreamMapperTest {
     void theBackgroundSetIsTheSessionsBackgroundWork() {
         // shapes as Claude Code 2.1.300 sends them for a background agent that runs a shell command of its own
         mapper.accept("""
-                {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","run_id":"r1","task_type":"local_agent","subagent_type":"general-purpose","description":"Background sleep and pong"}]}""");
+                {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","run_id":"r1",\
+                "task_type":"local_agent","subagent_type":"general-purpose","description":"Background sleep and \
+                pong"}]}""");
         mapper.accept("""
-                {"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"t1","description":"Background sleep and pong","is_backgrounded":true,"task_type":"local_agent"}""");
+                {"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"t1","description":"Background \
+                sleep and pong","is_backgrounded":true,"task_type":"local_agent"}""");
         mapper.accept("""
-                {"type":"system","subtype":"task_started","task_id":"b2","owned_by_subagent":true,"description":"Sleep for 5 seconds","is_backgrounded":false,"parent_task_id":"a1","task_type":"local_bash"}""");
+                {"type":"system","subtype":"task_started","task_id":"b2","owned_by_subagent":true,"description":"Sleep \
+                for 5 seconds","is_backgrounded":false,"parent_task_id":"a1","task_type":"local_bash"}""");
         mapper.accept("""
-                {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"Background sleep and pong"},{"task_id":"d1","task_type":"dream","description":"dreaming","ambient":true}]}""");
+                {"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1",\
+                "task_type":"local_agent","description":"Background sleep and pong"},{"task_id":"d1",\
+                "task_type":"dream","description":"dreaming","ambient":true}]}""");
         mapper.accept("""
-                {"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"t1","status":"completed","summary":"done"}""");
+                {"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"t1","status":"completed",\
+                "summary":"done"}""");
         mapper.accept("""
                 {"type":"system","subtype":"background_tasks_changed","tasks":[]}""");
 
         final BackgroundTask agent = new BackgroundTask("a1", "local_agent", "Background sleep and pong", 0L);
-        assertThat(sink.of(Intent.SessionTasksChanged.class)).as("the agent's own command and a task Claude Code runs by itself are not in it")
-                .extracting(Intent.SessionTasksChanged::open).containsExactly(List.of(agent), List.of(agent), List.of());
+        assertThat(sink.of(Intent.SessionTasksChanged.class))
+                .as("the agent's own command and a task Claude Code runs by itself are not in it")
+                .extracting(Intent.SessionTasksChanged::open)
+                .containsExactly(List.of(agent), List.of(agent), List.of());
     }
 
     /// A model call of the main conversation reports the turn as running; a call of a background sub-agent does not.
     @Test
     void aCallOfTheMainConversationRunsATurnAndASubagentCallDoesNot() {
         mapper.accept("""
-                {"type":"stream_event","parent_tool_use_id":"t1","event":{"type":"message_start","message":{"id":"s1"}}}""");
+                {"type":"stream_event","parent_tool_use_id":"t1","event":{"type":"message_start",\
+                "message":{"id":"s1"}}}""");
         assertThat(sink.of(Intent.SessionTurnRunning.class)).as("a background agent's call starts no turn").isEmpty();
         mapper.accept("""
-                {"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"m1"}}}""");
+                {"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start",\
+                "message":{"id":"m1"}}}""");
         assertThat(sink.of(Intent.SessionTurnRunning.class)).containsExactly(new Intent.SessionTurnRunning("work"));
     }
 
@@ -577,9 +663,13 @@ class StreamMapperTest {
     /// reports how many, and finds none the second time.
     @Test
     void endingRunningToolsClosesOnlyTheCallsWithoutAResult() {
-        mapper.accept("{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"Bash\",\"input\":{}},"
+        mapper.accept(
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"id\":\"a\","
+                + "\"name\":\"Bash\",\"input\":{}},"
                 + "{\"type\":\"tool_use\",\"id\":\"b\",\"name\":\"Read\",\"input\":{}}]}}");
-        mapper.accept("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"content\":\"ok\"}]}}");
+        mapper.accept(
+                "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"b\","
+                + "\"content\":\"ok\"}]}}");
 
         assertThat(mapper.endRunningTools()).isEqualTo(1);
 
@@ -605,40 +695,62 @@ class StreamMapperTest {
             return Optional.ofNullable(written.get(message));
         }, retries::add);
         mapper.accept("""
-                {"type":"system","subtype":"init","session_id":"conv-1","model":"claude-opus-5-5","cwd":"/w","claude_code_version":"2.1.310","permissionMode":"default"}""");
+                {"type":"system","subtype":"init","session_id":"conv-1","model":"claude-opus-5-5","cwd":"/w",\
+                "claude_code_version":"2.1.310","permissionMode":"default"}""");
         written.put("m1", new RunSettings.Ran("claude-opus-5-5", "medium"));
         written.put("m2", new RunSettings.Ran("claude-opus-5-5", "high"));
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"deep"}}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-opus-5-5",\
+                "content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"deep"}}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"again"}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-opus-5-5",\
+                "content":[{"type":"text","text":"again"}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":"t9","message":{"id":"s1","model":"claude-haiku-5-5","content":[{"type":"text","text":"inside"}]}}""");
+                {"type":"assistant","parent_tool_use_id":"t9","message":{"id":"s1","model":"claude-haiku-5-5",\
+                "content":[{"type":"text","text":"inside"}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","model":"claude-opus-5-5","content":[{"type":"text","text":"deep"}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","model":"claude-opus-5-5",\
+                "content":[{"type":"text","text":"deep"}]}}""");
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","model":"claude-sonnet-5-5","content":[{"type":"text","text":"not written yet"}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m3","model":"claude-sonnet-5-5",\
+                "content":[{"type":"text","text":"not written yet"}]}}""");
         assertThat(retries).as("m3 not written: one read later is armed").hasSize(1);
         mapper.accept("""
-                {"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":3,"num_turns":3}""");
+                {"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":3,\
+                "num_turns":3}""");
         retries.getFirst().run();
 
         assertThat(sink.of(Intent.SessionRanAt.class)).containsExactly(
                 new Intent.SessionRanAt("work", "claude-opus-5-5", "medium", true),
                 new Intent.SessionRanAt("work", "claude-opus-5-5", "high", false),
                 new Intent.SessionRanAt("work", "claude-sonnet-5-5", "", false));
-        assertThat(asked).as("one read per message, m3's last at the turn's end, none on the retry after it").containsExactly(
+        assertThat(asked).as("one read per message, m3's last at the turn's end, none on the retry after it")
+                .containsExactly(
                 "conv-1/m1", "conv-1/m2", "conv-1/m3", "conv-1/m3");
         final List<Intent> all = sink.intents();
         assertThat(all.indexOf(new Intent.SessionRanAt("work", "claude-sonnet-5-5", "", false)))
                 .isLessThan(all.indexOf(sink.of(Intent.SessionTurnEnded.class).getFirst()));
 
         mapper.accept("""
-                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m4","model":"claude-opus-5-5","content":[{"type":"text","text":"next turn"}]}}""");
+                {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m4","model":"claude-opus-5-5",\
+                "content":[{"type":"text","text":"next turn"}]}}""");
         assertThat(retries).as("m4 not written yet").hasSize(2);
         written.put("m4", new RunSettings.Ran("claude-opus-5-5", "low"));
         retries.getLast().run();
-        assertThat(sink.of(Intent.SessionRanAt.class)).last().as("the next turn's first message, read on the retry").isEqualTo(
+        assertThat(sink.of(Intent.SessionRanAt.class)).last().as("the next turn's first message, read on the retry")
+                .isEqualTo(
                 new Intent.SessionRanAt("work", "claude-opus-5-5", "low", true));
+    }
+
+    private List<Block> blocks() {
+        final List<Block> out = new ArrayList<>();
+        for (int i = 0; i < transcript.size(); i++) {
+            out.add(transcript.get(i));
+        }
+        return out;
+    }
+
+    private <T extends Block> List<T> blocks(final Class<T> type) {
+        return blocks().stream().filter(type::isInstance).map(type::cast).toList();
     }
 }

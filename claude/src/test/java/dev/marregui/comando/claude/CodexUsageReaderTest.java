@@ -29,20 +29,6 @@ class CodexUsageReaderTest {
     /// reset tied to `NOW` passes in real time (`WEEK_ON` did on 2026-11-02 and turned the week's 3 % into 0).
     private static final long FAR_RESET = 4_000_000_000L;
 
-    /** The answer of {@code codex app-server} to {@code account/rateLimits/read} on a Plus plan, codex-cli 0.163.0. */
-    private static String answer(final double session, final long sessionResets, final double week) {
-        return answer(session, sessionResets, week, WEEK_ON);
-    }
-
-    private static String answer(final double session, final long sessionResets, final double week, final long weekResets) {
-        return """
-                {"id":2,"result":{"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","limitName":null,\
-                "primary":{"usedPercent":%s,"windowDurationMins":300,"resetsAt":%d},\
-                "secondary":{"usedPercent":%s,"windowDurationMins":10080,"resetsAt":%d},\
-                "credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"planType":"plus","rateLimitReachedType":null}}}"""
-                .formatted(session, sessionResets, week, weekResets);
-    }
-
     @TempDir
     Path dir;
 
@@ -74,7 +60,8 @@ class CodexUsageReaderTest {
         assertThat(CodexUsageReader.answer("{\"id\":1,\"result\":{}}", NOW, MADRID)).isNull();
         assertThat(CodexUsageReader.answer("{\"method\":\"account/updated\",\"params\":{}}", NOW, MADRID)).isNull();
         assertThat(CodexUsageReader.answer("not json", NOW, MADRID)).isNull();
-        assertThat(CodexUsageReader.answer("{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"not signed in\"}}", NOW, MADRID).problem())
+        assertThat(CodexUsageReader.answer("{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"not signed in\"}}", NOW,
+                MADRID).problem())
                 .isEqualTo("not signed in");
         assertThat(CodexUsageReader.answer("{\"id\":2,\"result\":{\"rateLimits\":{}}}", NOW, MADRID).problem())
                 .isEqualTo("no rate limits in Codex's answer");
@@ -128,7 +115,8 @@ class CodexUsageReaderTest {
                 while IFS= read -r line; do
                   printf '%%s\\n' "$line" >> '%s'
                   case "$line" in
-                    *'"id":2'*) printf '%%s\\n%%s\\n%%s\\n' '{"id":1,"result":{}}' '{"method":"account/updated","params":{"planType":"plus"}}' '%s'; exit 0 ;;
+                    *'"id":2'*) printf '%%s\\n%%s\\n%%s\\n' '{"id":1,"result":{}}' '{"method":"account/updated",\
+                "params":{"planType":"plus"}}' '%s'; exit 0 ;;
                   esac
                 done
                 """.formatted(requests, answer(4, FAR_RESET, 3, FAR_RESET).replace("'", "'\\''")));
@@ -143,17 +131,21 @@ class CodexUsageReaderTest {
     @Test
     void anAnswerInAModelBucketFallsBackToTheAccountBucket() {
         final String account = answer(80, FIVE_HOURS_ON, 3);
-        final String accountLimits = account.substring(account.indexOf("\"rateLimits\":") + "\"rateLimits\":".length(), account.length() - 2);
-        final String line = "{\"id\":2,\"result\":{\"rateLimits\":{\"limitId\":\"premium\",\"primary\":null,\"secondary\":null},"
+        final String accountLimits = account.substring(account.indexOf("\"rateLimits\":") + "\"rateLimits\":".length(),
+                account.length() - 2);
+        final String line =
+                "{\"id\":2,\"result\":{\"rateLimits\":{\"limitId\":\"premium\",\"primary\":null,\"secondary\":null},"
                 + "\"rateLimitsByLimitId\":{\"codex\":" + accountLimits + "}}}";
-        assertThat(CodexUsageReader.answer(line, NOW, MADRID).windows()).extracting(PlanUsage.Window::percent).containsExactly(80, 3);
+        assertThat(CodexUsageReader.answer(line, NOW, MADRID).windows()).extracting(PlanUsage.Window::percent)
+                .containsExactly(80, 3);
     }
 
     /// A server that exits before answering reports its exit code rather than waiting for the timeout.
     /// The script exits with code 7 without reading stdin.
     @Test
     void aServerThatExitsAtOnceSaysSoNotATimeout() throws Exception {
-        final PlanUsage u = CodexUsageReader.read(script("dead", "exit 7\n").toString(), Duration.ofSeconds(10), MADRID);
+        final PlanUsage u = CodexUsageReader.read(script("dead", "exit 7\n").toString(), Duration.ofSeconds(10),
+                MADRID);
         assertThat(u.problem()).isEqualTo("'codex app-server' exited with code 7 without answering");
     }
 
@@ -162,9 +154,9 @@ class CodexUsageReaderTest {
     @Test
     void aReadThatHangsIsStoppedAndSaysSo() throws Exception {
         final Path exe = script("hang", "exec sleep 30\n");
-        final long start = System.nanoTime();
+        final long startNanos = System.nanoTime();
         final PlanUsage u = CodexUsageReader.read(exe.toString(), Duration.ofMillis(300), MADRID);
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos)).isLessThan(Duration.ofSeconds(5));
         assertThat(u.windows()).isEmpty();
         assertThat(u.problem()).isEqualTo("'codex app-server' did not answer within 300 ms");
     }
@@ -188,6 +180,22 @@ class CodexUsageReaderTest {
         assertThat(u.provider()).isEqualTo(PlanUsage.CODEX);
         assertThat(u.windows()).isEmpty();
         assertThat(u.problem()).startsWith("cannot run '");
+    }
+
+    /** The answer of {@code codex app-server} to {@code account/rateLimits/read} on a Plus plan, codex-cli 0.163.0. */
+    private static String answer(final double session, final long sessionResets, final double week) {
+        return answer(session, sessionResets, week, WEEK_ON);
+    }
+
+    private static String answer(final double session, final long sessionResets, final double week,
+            final long weekResets) {
+        return """
+                {"id":2,"result":{"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","limitName":null,\
+                "primary":{"usedPercent":%s,"windowDurationMins":300,"resetsAt":%d},\
+                "secondary":{"usedPercent":%s,"windowDurationMins":10080,"resetsAt":%d},\
+                "credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"planType":"plus",\
+                "rateLimitReachedType":null}}}"""
+                .formatted(session, sessionResets, week, weekResets);
     }
 
     private Path script(final String name, final String body) throws Exception {

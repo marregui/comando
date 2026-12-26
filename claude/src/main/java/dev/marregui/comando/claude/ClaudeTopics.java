@@ -32,21 +32,21 @@ import dev.marregui.comando.core.view.Clip;
  */
 public final class ClaudeTopics implements TopicPort, AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(ClaudeTopics.class.getName());
     /** A read that hangs is stopped after this; a slow one takes what it takes. */
     static final Duration TIMEOUT = Duration.ofSeconds(30);
     static final String MODEL = "haiku";
-    static final String SYSTEM = "You summarise, for a tab's card, what a coding session is working on, or what a document is about. "
-            + "Write one or two short sentences, at most 200 characters in all: the repository or project by its folder name, "
-            + "the task, and the step it is on now. When the text gives a most recent paragraph, the summary is about that "
-            + "command and where the session's last response left it; the rest is context. Be specific: name the files, "
-            + "classes, tickets or commands the text names. "
+    static final String SYSTEM =
+            "You summarise, for a tab's card, what a coding session is working on, or what a document is about. "
+            + "Write one or two short sentences, at most 200 characters in all: the repository or project by its "
+            + "folder name, the task, and the step it is on now. When the text gives a most recent paragraph, the "
+            + "summary is about that command and where the session's last response left it; the rest is context. "
+            + "Be specific: name the files, classes, tickets or commands the text names. "
             + "Never repeat the full path or the session's name. No preamble, no heading, no quotes, no markdown.";
     /** A summary longer than this is cut: the card shows about four lines. */
     static final int MAX_TEXT = 260;
-
-    private record Ask(String key, String source, Consumer<Topic> done) {
-    }
+    /** The most of the command's answer kept: its JSON is a few kilobytes. */
+    static final int MAX_OUT = 1 << 20;
+    private static final System.Logger LOG = System.getLogger(ClaudeTopics.class.getName());
 
     private final Function<String, Topic> reader;
     private final Object lock = new Object();
@@ -56,6 +56,7 @@ public final class ClaudeTopics implements TopicPort, AutoCloseable {
             Threads.strand("topic-reader");
     /** The last problem logged, so a reader that keeps failing logs once. Worker thread only. */
     private String lastProblem = "";
+    /** Set once by {@link #close}; read by the callers and the worker. */
     private volatile boolean closed;
 
     public ClaudeTopics(final String executable, final RootLaunch launch, final Path workDir) {
@@ -86,10 +87,98 @@ public final class ClaudeTopics implements TopicPort, AutoCloseable {
             // one task per waiting key: a task reads whichever ask is first when it runs
             try {
                 worker.execute(this::readFirst);
-            } catch (final RejectedExecutionException e) {
+            } catch (final RejectedExecutionException _) {
                 // closed meanwhile; the ask is dropped with the others
             }
         }
+    }
+
+    /**
+     * Drops the asks still waiting and stops the reader; a read under way is stopped and reports nothing. Idempotent.
+     */
+    @Override
+    public void close() {
+        synchronized (lock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            waiting.clear();
+        }
+        ExecutorStop.now("claude-topics", Map.of("topic-reader", worker));
+    }
+
+    /** Runs one read; blocks up to {@code timeout}. */
+    static Topic read(
+            final String executable,
+            final RootLaunch launch,
+            final Path workDir,
+            final String source,
+            final Duration timeout) {
+        try {
+            final Processes.Result r = Processes.run(
+                    launch.argv(List.of(executable, "--safe-mode", "-p", "--model", MODEL, "--effort", "low",
+                    "--tools", "", "--system-prompt", SYSTEM, "--no-session-persistence", "--output-format", "json")),
+                    env -> {
+                launch.environment(env);
+                env.put("MAX_THINKING_TOKENS", "0");
+            }, workDir != null && Files.isDirectory(workDir) ? workDir : null, source.getBytes(StandardCharsets.UTF_8),
+                    timeout, MAX_OUT);
+            if (r.timedOut()) {
+                final long timeoutMillis = timeout.toMillis();
+                return Topic.failed("Haiku did not answer within "
+                                + (timeoutMillis % 1_000 == 0 ? timeoutMillis / 1_000 + " s" : timeoutMillis + " ms"),
+                        System.currentTimeMillis());
+            }
+            return parse(r.out(), System.currentTimeMillis());
+        } catch (final IOException e) {
+            return Topic.failed("cannot run '" + executable + "': " + e.getMessage(), System.currentTimeMillis());
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return Topic.failed("interrupted", System.currentTimeMillis());
+        }
+    }
+
+    /** The topic in the command's JSON result, or why there is none. */
+    static Topic parse(final String output, final long readAtMillis) {
+        JsonNode root;
+        try {
+            root = Json.readTree(output == null ? "" : output.strip());
+        } catch (final JsonException _) {
+            return Topic.failed("unreadable answer from Haiku", readAtMillis);
+        }
+        if (root == null || !root.isObject()) {
+            return Topic.failed("no answer from Haiku", readAtMillis);
+        }
+        final String text = root.path("result").asString("");
+        if (root.path("is_error").asBoolean(false)) {
+            return Topic.failed(text.isBlank() ? "Haiku failed" : Clip.keepStart(firstLine(text), 200), readAtMillis);
+        }
+        final String summary = clean(text.strip().replaceAll("\\s+", " "));
+        return summary.isEmpty() ? Topic.failed("an empty answer from Haiku", readAtMillis)
+                : new Topic(Clip.keepStart(summary, MAX_TEXT), readAtMillis, "");
+    }
+
+    /** Without the quotes, backticks or "Summary:" heading a model adds against its instructions. */
+    static String clean(final String text) {
+        String s = text.strip();
+        if (s.regionMatches(true, 0, "summary:", 0, 8)) {
+            s = s.substring(8).strip();
+        }
+        while (s.length() >= 2 && "\"'`“”".indexOf(s.charAt(0)) >= 0
+                && "\"'`“”".indexOf(s.charAt(s.length() - 1)) >= 0) {
+            s = s.substring(1, s.length() - 1).strip();
+        }
+        return s;
+    }
+
+    private static String firstLine(final String text) {
+        for (final String line : text.split("\\R")) {
+            if (!line.isBlank()) {
+                return line.strip();
+            }
+        }
+        return "";
     }
 
     private void readFirst() {
@@ -117,88 +206,6 @@ public final class ClaudeTopics implements TopicPort, AutoCloseable {
         }
     }
 
-    /** Runs one read; blocks up to {@code timeout}. */
-    static Topic read(
-            final String executable,
-            final RootLaunch launch,
-            final Path workDir,
-            final String source,
-            final Duration timeout) {
-        try {
-            final Processes.Result r = Processes.run(launch.argv(List.of(executable, "--safe-mode", "-p", "--model", MODEL, "--effort", "low",
-                    "--tools", "", "--system-prompt", SYSTEM, "--no-session-persistence", "--output-format", "json")), env -> {
-                launch.environment(env);
-                env.put("MAX_THINKING_TOKENS", "0");
-            }, workDir != null && Files.isDirectory(workDir) ? workDir : null, source.getBytes(StandardCharsets.UTF_8), timeout, MAX_OUT);
-            if (r.timedOut()) {
-                final long ms = timeout.toMillis();
-                return Topic.failed("Haiku did not answer within " + (ms % 1_000 == 0 ? ms / 1_000 + " s" : ms + " ms"),
-                        System.currentTimeMillis());
-            }
-            return parse(r.out(), System.currentTimeMillis());
-        } catch (final IOException e) {
-            return Topic.failed("cannot run '" + executable + "': " + e.getMessage(), System.currentTimeMillis());
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Topic.failed("interrupted", System.currentTimeMillis());
-        }
-    }
-
-    /** The most of the command's answer kept: its JSON is a few kilobytes. */
-    static final int MAX_OUT = 1 << 20;
-
-    /** The topic in the command's JSON result, or why there is none. */
-    static Topic parse(final String output, final long readAtMillis) {
-        JsonNode root;
-        try {
-            root = Json.readTree(output == null ? "" : output.strip());
-        } catch (final JsonException e) {
-            return Topic.failed("unreadable answer from Haiku", readAtMillis);
-        }
-        if (root == null || !root.isObject()) {
-            return Topic.failed("no answer from Haiku", readAtMillis);
-        }
-        final String text = root.path("result").asString("");
-        if (root.path("is_error").asBoolean(false)) {
-            return Topic.failed(text.isBlank() ? "Haiku failed" : Clip.keepStart(firstLine(text), 200), readAtMillis);
-        }
-        final String summary = clean(text.strip().replaceAll("\\s+", " "));
-        return summary.isEmpty() ? Topic.failed("an empty answer from Haiku", readAtMillis) : new Topic(Clip.keepStart(summary, MAX_TEXT), readAtMillis, "");
-    }
-
-    private static String firstLine(final String text) {
-        for (final String line : text.split("\\R")) {
-            if (!line.isBlank()) {
-                return line.strip();
-            }
-        }
-        return "";
-    }
-
-    /** Without the quotes, backticks or "Summary:" heading a model adds against its instructions. */
-    static String clean(final String text) {
-        String s = text.strip();
-        if (s.regionMatches(true, 0, "summary:", 0, 8)) {
-            s = s.substring(8).strip();
-        }
-        while (s.length() >= 2 && "\"'`“”".indexOf(s.charAt(0)) >= 0 && "\"'`“”".indexOf(s.charAt(s.length() - 1)) >= 0) {
-            s = s.substring(1, s.length() - 1).strip();
-        }
-        return s;
-    }
-
-    /**
-     * Drops the asks still waiting and stops the reader; a read under way is stopped and reports nothing. Idempotent.
-     */
-    @Override
-    public void close() {
-        synchronized (lock) {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            waiting.clear();
-        }
-        ExecutorStop.now("claude-topics", Map.of("topic-reader", worker));
+    private record Ask(String key, String source, Consumer<Topic> done) {
     }
 }

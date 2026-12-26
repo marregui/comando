@@ -21,10 +21,6 @@ class MetricsLinesTest {
 
     private final MetricsLines lines = new MetricsLines("/data");
 
-    private static JsonNode event(final String text) {
-        return Json.readTree(text);
-    }
-
     /// A finished turn is one `comando_turn` line with its tags, numbers, error flag, total cost and raw usage, and
     /// one `comando_turn_model` line for its model with the model's own counts and raw object.
     @Test
@@ -134,5 +130,9 @@ class MetricsLinesTest {
         assertThat(lines.of(event("{\"ts\":\"2026-10-28T10:00:00Z\",\"event\":\"hook\",\"name\":\"x\"}"))).isEmpty();
         assertThat(lines.of(event("{\"ts\":\"yesterday\",\"event\":\"usage\",\"pct\":1.0}"))).isEmpty();
         assertThat(lines.of(event("{\"event\":\"usage\",\"pct\":1.0}"))).isEmpty();
+    }
+
+    private static JsonNode event(final String text) {
+        return Json.readTree(text);
     }
 }

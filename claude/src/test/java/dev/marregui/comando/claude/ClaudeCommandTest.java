@@ -24,7 +24,8 @@ class ClaudeCommandTest {
     void newSessionGetsItsIdAndComandosTools() {
         final List<String> argv = ClaudeCommand.of("claude", SessionSpec.fresh("alpha", "/w"), "id-new",
                 Path.of("/run/x.json"), "ui text");
-        assertThat(String.join(" ", argv)).startsWith("claude -p --input-format stream-json --output-format stream-json --verbose")
+        assertThat(String.join(" ", argv))
+                .startsWith("claude -p --input-format stream-json --output-format stream-json --verbose")
                 .contains("--include-hook-events", "--session-id id-new", "--name alpha", "--mcp-config /run/x.json",
                         "--permission-prompt-tool mcp__comando__approve", "--append-system-prompt ui text")
                 .doesNotContain("--model", "--resume", "--max-budget-usd");
@@ -36,7 +37,8 @@ class ClaudeCommandTest {
     void resumeAndForkUseTheStoredId() {
         final SessionSpec spec = new SessionSpec("alpha", "/w", "opus", "high", 5.0, "id-1", StartMode.FORK, "", "");
         final String argv = String.join(" ", ClaudeCommand.of("claude", spec, "", null, "ui text"));
-        assertThat(argv).contains("--resume id-1 --fork-session", "--model opus", "--effort high", "--max-budget-usd 5.0")
+        assertThat(argv).contains("--resume id-1 --fork-session", "--model opus", "--effort high",
+                "--max-budget-usd 5.0")
                 .doesNotContain("--session-id", "--mcp-config", "--permission-prompt-tool", "--append-system-prompt");
     }
 

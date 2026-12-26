@@ -15,17 +15,20 @@ import dev.marregui.comando.core.model.HomeDir;
  * @param uiInstructions text passed with {@code --append-system-prompt}; empty for none
  * @param launch        what each process gets from the kit root: its folder and the kit's settings
  */
-public record ClaudeSettings(String executable, Path runDir, Path projectsDir, String uiInstructions, RootLaunch launch) {
+public record ClaudeSettings(String executable, Path runDir, Path projectsDir, String uiInstructions,
+        RootLaunch launch) {
 
     /** Every process on the environment comando was started with ({@link RootLaunch#INHERIT}); for tests. */
-    public ClaudeSettings(final String executable, final Path runDir, final Path projectsDir, final String uiInstructions) {
+    public ClaudeSettings(final String executable, final Path runDir, final Path projectsDir,
+            final String uiInstructions) {
         this(executable, runDir, projectsDir, uiInstructions, RootLaunch.INHERIT);
     }
 
     /** Finds {@code claude}: a GUI app launched from Finder has a short PATH, so known install paths come first. */
     public static String findExecutable() {
         final String home = System.getProperty("user.home");
-        for (final String candidate : List.of(home + "/.local/bin/claude", home + "/.claude/local/claude", "/opt/homebrew/bin/claude",
+        for (final String candidate : List.of(home + "/.local/bin/claude", home + "/.claude/local/claude",
+                "/opt/homebrew/bin/claude",
                 "/usr/local/bin/claude")) {
             if (Files.isExecutable(Path.of(candidate))) {
                 return candidate;
