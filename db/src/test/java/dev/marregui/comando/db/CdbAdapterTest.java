@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// and how open, test, run, close and the adapter's own close answer when the database cannot be opened.
 /// - A host of `cdb` or `cdb:<folder>` is a cdb connection; the folder resolves under the default root, `~` under the
 ///   user's home.
-/// - SYMBOL, VARCHAR, JSON, UUID and the arrays read as text; the other types as their own kind.
+/// - SYMBOL, VARCHAR, JSON, UUID, BINARY and the arrays read as text; the other types as their own kind.
 /// - A folder that cannot hold a database fails the open, the run and Claude's query, and the test says so.
 /// - A connection closed, or the adapter closed, leaves no strand; work after the adapter's close is refused.
 /// - Each run gets a [CdbCancel] of its own, and the adapter's cancel of a running request cancels it.
@@ -95,7 +95,7 @@ class CdbAdapterTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
-    /// SYMBOL, VARCHAR, JSON, UUID and the arrays are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own
+    /// SYMBOL, VARCHAR, JSON, UUID, BINARY and the arrays are text; BOOLEAN, LONG, DOUBLE and TIMESTAMP keep their own
     /// kind, and TIMESTAMP_NS reads as a timestamp.
     @Test
     void eachCdbTypeReadsAsItsKind() {
@@ -108,18 +108,20 @@ class CdbAdapterTest {
         assertThat(CdbResultView.kindOf(CdbType.VARCHAR)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.JSON)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.UUID)).isEqualTo(ColumnKind.TEXT);
+        assertThat(CdbResultView.kindOf(CdbType.BINARY)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.DOUBLE_ARRAY)).isEqualTo(ColumnKind.TEXT);
         assertThat(CdbResultView.kindOf(CdbType.LONG_ARRAY)).isEqualTo(ColumnKind.TEXT);
     }
 
-    /// A UUID and an array show the text the PG wire gives for the same statement, a NULL element as `NULL` and an
-    /// empty array as `{}`; a NULL of either stays NULL.
+    /// A UUID, an array and bytes show the text the PG wire gives for the same statement, a NULL element as `NULL`, an
+    /// empty array as `{}` and no bytes as `\x`; a NULL of any of them stays NULL.
     @Test
-    void aUuidAndAnArrayShowTheTextThePgWireGives() throws Exception {
+    void aUuidAnArrayAndBytesShowTheTextThePgWireGives() throws Exception {
         final String sql = "select '0F8FAD5B-d9cb-469f-a165-70867728950e'::uuid id, ARRAY[1.5, null, -2.0] doubles,"
-                + " ARRAY[1, null, -3] longs, ARRAY[]::long[] empty, null::uuid no_id, null::double[] no_doubles";
+                + " ARRAY[1, null, -3] longs, ARRAY[]::long[] empty, '\\x01FF00'::binary bytes, '\\x'::binary no_byte,"
+                + " null::uuid no_id, null::double[] no_doubles, null::binary no_bytes";
         final List<String> texts = List.of("0f8fad5b-d9cb-469f-a165-70867728950e", "{1.5,NULL,-2.0}", "{1,NULL,-3}",
-                "{}");
+                "{}", "\\x01ff00", "\\x");
 
         try (Cdb db = Cdb.open(home.resolve("rich"))) {
             final CdbResultView view = new CdbResultView(1L, db.run(sql, 10));
