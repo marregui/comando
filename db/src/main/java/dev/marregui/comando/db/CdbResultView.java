@@ -1,6 +1,7 @@
 package dev.marregui.comando.db;
 
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.stream.Collectors;
 
 import dev.marregui.cdb.CdbResult;
@@ -124,8 +125,8 @@ final class CdbResultView implements ResultView {
     }
 
     /**
-     * A text column's value, a UUID or an array as the PG wire writes it, so both routes to a cdb show one text; any
-     * other column's display text, as {@link ColumnarResult} gives it.
+     * A text column's value, a UUID, an array or bytes as the PG wire writes it, so both routes to a cdb show one
+     * text; any other column's display text, as {@link ColumnarResult} gives it.
      */
     @Override
     public String getText(final int row, final int column) {
@@ -147,18 +148,19 @@ final class CdbResultView implements ResultView {
             case LONG_ARRAY -> Arrays.stream(result.getLongArray(row, column))
                     .mapToObj(value -> value == Long.MIN_VALUE ? "NULL" : Long.toString(value))
                     .collect(Collectors.joining(",", "{", "}"));
+            case BINARY -> "\\x" + HexFormat.of().formatHex(result.getBinary(row, column));
             default -> result.getText(row, column);
         };
     }
 
-    /** The storage class a column of {@code type} is read as: SYMBOL, VARCHAR, JSON, UUID and the arrays as text. */
+    /** The storage class a column of {@code type} is read as: text for all but numbers, timestamps and BOOLEAN. */
     static ColumnKind kindOf(final CdbType type) {
         return switch (type) {
             case BOOLEAN -> ColumnKind.BOOLEAN;
             case LONG -> ColumnKind.LONG;
             case DOUBLE -> ColumnKind.DOUBLE;
             case TIMESTAMP, TIMESTAMP_NS -> ColumnKind.TIMESTAMP;
-            case SYMBOL, VARCHAR, JSON, UUID, DOUBLE_ARRAY, LONG_ARRAY -> ColumnKind.TEXT;
+            case SYMBOL, VARCHAR, JSON, UUID, BINARY, DOUBLE_ARRAY, LONG_ARRAY -> ColumnKind.TEXT;
         };
     }
 
