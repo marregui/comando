@@ -40,19 +40,6 @@ class ToolsAdapterReposTest {
 
     private final RecordingSink sink = new RecordingSink();
 
-    private ToolsAdapter adapter() {
-        return new ToolsAdapter(sink, new ConsoleRegistry(), () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")));
-    }
-
-    private static FolderRoot folder(final String name, final Path path) {
-        return new FolderRoot(name, path.toString(), "", List.of());
-    }
-
-    /** The names of the entries at the top of a folder's tree as sent. */
-    private static List<String> labels(final Intent.FolderLoaded loaded) {
-        return loaded.tree().children().stream().map(ViewSpec.TreeNode::label).toList();
-    }
-
     /// Watching a folder inside a test repository with changes sends one ReposLoaded for the repository's top, listing
     /// the added, deleted, renamed and modified files and the untracked folder in path order.
     @Test
@@ -150,20 +137,6 @@ class ToolsAdapterReposTest {
         assertThat(labels(sink.of(Intent.FolderLoaded.class).getLast())).as("the last tree").doesNotContain("dist");
     }
 
-    /** A git that answers {@code status} only once the file {@code go} exists, and anything else at once. */
-    private static Git gatedGit(final Path dir, final Path go) throws IOException {
-        final Path fake = dir.resolve("gated-git.sh");
-        Files.writeString(fake, """
-                #!/bin/sh
-                case "$*" in
-                  *status*) while [ ! -e '%s' ]; do sleep 0.05; done ;;
-                esac
-                exec git "$@"
-                """.formatted(go));
-        assertThat(fake.toFile().setExecutable(true)).isTrue();
-        return new Git(fake.toString());
-    }
-
     /// With a git whose status takes 0.5 s and leaves one more untracked file each run, the poll every 20 ms reads the
     /// repository once, then not again for ten times as long as that read took; a forced read (the Changes view
     /// watching again) still reads at once, and the poll reads again once the back-off has passed.
@@ -199,22 +172,11 @@ class ToolsAdapterReposTest {
         }
     }
 
-    /** The paths of the untracked changes of the one repository sent. */
-    private static List<String> untracked(final Intent.ReposLoaded loaded) {
-        return loaded.repos().stream().flatMap(r -> r.changes().stream())
-                .filter(c -> c.kind() == RepoStatus.Kind.UNTRACKED).map(RepoStatus.FileChange::path).toList();
-    }
-
-    private ToolsAdapter adapter(final Git git) {
-        return new ToolsAdapter(sink, new ConsoleRegistry(),
-                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")),
-                ToolsAdapter.Trash.NONE, git);
-    }
-
     /// A nested repository (the brain inside the kit, ignored by the kit) is read as a repository of its own, each
     /// listing only its own changes.
     @Test
-    void aFolderThatIsARepositorysTopIsReadBesideTheRepositoryItIgnoresInside(@TempDir final Path dir) throws Exception {
+    void aFolderThatIsARepositorysTopIsReadBesideTheRepositoryItIgnoresInside(@TempDir final Path dir)
+            throws Exception {
         final Path kit = dir.toRealPath();
         GitTest.git(kit, "init", "-q");
         Files.writeString(kit.resolve(".gitignore"), "BRAIN/\n");
@@ -235,8 +197,10 @@ class ToolsAdapterReposTest {
                     folder("Memory", brain.resolve("MEMORY"))), true);
             final Intent.ReposLoaded loaded = sink.await(Intent.ReposLoaded.class, r -> r.repos().size() == 2, WAIT);
             assertThat(loaded.repos()).extracting(RepoStatus::root).containsExactly(kit.toString(), brain.toString());
-            assertThat(loaded.repos().get(0).changes()).extracting(RepoStatus.FileChange::path).containsExactly("hooks/guard.py");
-            assertThat(loaded.repos().get(1).changes()).extracting(RepoStatus.FileChange::path).containsExactly("MEMORY/m.md");
+            assertThat(loaded.repos().get(0).changes()).extracting(RepoStatus.FileChange::path)
+                    .containsExactly("hooks/guard.py");
+            assertThat(loaded.repos().get(1).changes()).extracting(RepoStatus.FileChange::path)
+                    .containsExactly("MEMORY/m.md");
         }
     }
 
@@ -280,24 +244,11 @@ class ToolsAdapterReposTest {
         }
     }
 
-    /** A Trash that moves each file into {@code bin}, keeping what went there by its old path. */
-    private static ToolsAdapter.Trash binIn(final Path bin, final List<Path> moved) {
-        return file -> {
-            Files.createDirectories(bin);
-            Files.move(file, bin.resolve(moved.size() + "-" + file.getFileName()));
-            moved.add(file);
-            return true;
-        };
-    }
-
-    private ToolsAdapter adapter(final ToolsAdapter.Trash trash) {
-        return new ToolsAdapter(sink, new ConsoleRegistry(), () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), trash);
-    }
-
     /// Rolling back modified, deleted, renamed, added and new files restores `HEAD`, leaves nothing to commit, says how
     /// many files went back, and moves the replaced versions to the Trash.
     @Test
-    void rollingBackTakesEveryKindOfChangeToHeadAndKeepsWhatItReplacedInTheTrash(@TempDir final Path dir) throws Exception {
+    void rollingBackTakesEveryKindOfChangeToHeadAndKeepsWhatItReplacedInTheTrash(@TempDir final Path dir)
+            throws Exception {
         final Path root = GitTest.repo(Files.createDirectories(dir.resolve("repo")).toRealPath());
         final List<Path> moved = new CopyOnWriteArrayList<>();
         List<RepoStatus.FileChange> all;
@@ -351,7 +302,8 @@ class ToolsAdapterReposTest {
     void withoutATrashAChangedFileStaysAsItIs(@TempDir final Path dir) throws Exception {
         final Path root = GitTest.repo(dir.toRealPath());
         try (final ToolsAdapter tools = adapter(ToolsAdapter.Trash.NONE)) {
-            tools.rollBack(root.toString(), List.of(new RepoStatus.FileChange("src/main/A.java", "", RepoStatus.Kind.MODIFIED)));
+            tools.rollBack(root.toString(),
+                    List.of(new RepoStatus.FileChange("src/main/A.java", "", RepoStatus.Kind.MODIFIED)));
             final Intent.Notify n = sink.await(Intent.Notify.class, WAIT);
             assertThat(n.text()).isEqualTo("Nothing rolled back; A.java: this desktop has no Trash; left as it is");
         }
@@ -391,12 +343,68 @@ class ToolsAdapterReposTest {
                 exit 0
                 """.formatted(written));
         assertThat(fake.toFile().setExecutable(true)).isTrue();
-        final ToolsAdapter tools = new ToolsAdapter(sink, new ConsoleRegistry(), () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")),
+        final ToolsAdapter tools = new ToolsAdapter(sink, new ConsoleRegistry(),
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")),
                 ToolsAdapter.Trash.NONE, new Git(fake.toString()));
         tools.unstage(dir.toString(), List.of("a.txt"));
 
         tools.close();
 
         assertThat(written).as("the unstage ran to its end before close returned").exists();
+    }
+
+    private static FolderRoot folder(final String name, final Path path) {
+        return new FolderRoot(name, path.toString(), "", List.of());
+    }
+
+    /** The names of the entries at the top of a folder's tree as sent. */
+    private static List<String> labels(final Intent.FolderLoaded loaded) {
+        return loaded.tree().children().stream().map(ViewSpec.TreeNode::label).toList();
+    }
+
+    /** A git that answers {@code status} only once the file {@code go} exists, and anything else at once. */
+    private static Git gatedGit(final Path dir, final Path go) throws IOException {
+        final Path fake = dir.resolve("gated-git.sh");
+        Files.writeString(fake, """
+                #!/bin/sh
+                case "$*" in
+                  *status*) while [ ! -e '%s' ]; do sleep 0.05; done ;;
+                esac
+                exec git "$@"
+                """.formatted(go));
+        assertThat(fake.toFile().setExecutable(true)).isTrue();
+        return new Git(fake.toString());
+    }
+
+    /** The paths of the untracked changes of the one repository sent. */
+    private static List<String> untracked(final Intent.ReposLoaded loaded) {
+        return loaded.repos().stream().flatMap(r -> r.changes().stream())
+                .filter(c -> c.kind() == RepoStatus.Kind.UNTRACKED).map(RepoStatus.FileChange::path).toList();
+    }
+
+    /** A Trash that moves each file into {@code bin}, keeping what went there by its old path. */
+    private static ToolsAdapter.Trash binIn(final Path bin, final List<Path> moved) {
+        return file -> {
+            Files.createDirectories(bin);
+            Files.move(file, bin.resolve(moved.size() + "-" + file.getFileName()));
+            moved.add(file);
+            return true;
+        };
+    }
+
+    private ToolsAdapter adapter() {
+        return new ToolsAdapter(sink, new ConsoleRegistry(),
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")));
+    }
+
+    private ToolsAdapter adapter(final Git git) {
+        return new ToolsAdapter(sink, new ConsoleRegistry(),
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")),
+                ToolsAdapter.Trash.NONE, git);
+    }
+
+    private ToolsAdapter adapter(final ToolsAdapter.Trash trash) {
+        return new ToolsAdapter(sink, new ConsoleRegistry(),
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), trash);
     }
 }

@@ -52,12 +52,14 @@ public final class McpTools {
     static final String APPROVE = "approve";
     /** What the audit log says of a call comando allowed itself. */
     static final String SELF_ALLOWED = "Allow[self: session in bypass]";
+    /** The rows a call returns when it names no limit: set with the tool's first version, no measurement recorded. */
     static final int MAX_SQL_ROWS = 200;
     /**
      * The most rows one call returns, {@code db_run_sql}'s {@code max_rows} and {@code result_read}'s {@code limit}:
      * set with the tool's first version, not measured; the {@link #MAX_RESULT_CHARS} budget cuts a page sooner.
      */
     static final int MAX_PAGE_ROWS = 10_000;
+    /** The text one answer holds: set with the tools' first version, no measurement recorded. */
     static final int MAX_RESULT_CHARS = 64 * 1024;
     /** The id prefix of a held result: {@code r} and the run's request id. */
     static final String RESULT_PREFIX = "r";
@@ -75,6 +77,7 @@ public final class McpTools {
     static final int MAX_SCANS = 2;
     /** Blocks {@code session_read} shows without a cursor: the end of the transcript. */
     static final int READ_TAIL = 40;
+    /** The longest wait {@code session_read} grants (record 41); a peer's answer is given up after the same time. */
     static final int MAX_WAIT_SECONDS = 600;
     static final String REDACTED = "***";
 
@@ -99,11 +102,14 @@ public final class McpTools {
      * read by the request threads; null until then.
      */
     private volatile ResultRegistry results;
-    /** Panels that take no text: a log follows its program and is never written. */
-    private volatile Predicate<PanelId> readOnly = panel -> false;
+    /**
+     * Panels that take no text: a log follows its program and is never written. Written once by the application thread
+     * before the server starts, read by the request threads.
+     */
+    private volatile Predicate<PanelId> readOnly = _ -> false;
 
-    public McpTools(final IntentSink sink, final Supplier<AppState> state, final TranscriptRegistry transcripts, final QueryPort db, final AuditLog audit, final Clock clock,
-                    final Duration approvalTimeout) {
+    public McpTools(final IntentSink sink, final Supplier<AppState> state, final TranscriptRegistry transcripts,
+                    final QueryPort db, final AuditLog audit, final Clock clock, final Duration approvalTimeout) {
         this.audit = audit;
         cards = new ApprovalCards(sink, clock, approvalTimeout);
         approvals = new ApprovalTools(sink, state, audit, cards);
@@ -221,7 +227,8 @@ public final class McpTools {
     }
 
     /** The JSON Claude Code expects back from a permission-prompt tool. */
-    String permissionResult(final String session, final String tool, final ObjectNode input, final ApprovalDecision decision) {
+    String permissionResult(final String session, final String tool, final ObjectNode input,
+                            final ApprovalDecision decision) {
         return approvals.permissionResult(session, tool, input, decision);
     }
 
@@ -270,32 +277,18 @@ public final class McpTools {
     /**
      * {@code node} as JSON text, every field whose name matches {@link #SECRET_KEY}, at any depth, holding
      * {@link #REDACTED}: the audit log is a plain file on disk, and Claude's arguments can carry a password
-     * ({@code connection_save}). {@code node} itself is not changed.
+     * ({@code connection_save}). {@code node} itself is not changed. Only as much of a large node is copied and written
+     * as the log keeps: the first {@link AuditLog#MAX_FIELD} characters are those of the whole node's text, and what is
+     * left out lies past them.
      */
     static String redacted(final JsonNode node) {
-        final JsonNode copy = node.deepCopy();
-        blankSecrets(copy);
-        return copy.toString();
+        return new Redaction().copy(node).toString();
     }
 
     /** For tests: approvals waiting for an answer. */
     @TestOnly
     Map<Long, CompletableFuture<ApprovalDecision>> pending() {
         return cards.pending();
-    }
-
-    private static void blankSecrets(final JsonNode node) {
-        if (node instanceof final ObjectNode o) {
-            for (final String key : List.copyOf(o.propertyNames())) {
-                if (SECRET_KEY.matcher(key).find()) {
-                    o.put(key, REDACTED);
-                } else {
-                    blankSecrets(o.get(key));
-                }
-            }
-        } else if (node.isArray()) {
-            node.forEach(McpTools::blankSecrets);
-        }
     }
 
     private Outcome invoke(final String session, final String name, final JsonNode args) {
@@ -351,6 +344,52 @@ public final class McpTools {
 
         static Outcome fail(final String text) {
             return new Outcome(text == null || text.isBlank() ? "failed without a message" : text, true);
+        }
+    }
+
+    /** One copy of a node without its secrets, which stops once its text is sure to pass {@link AuditLog#MAX_FIELD}. */
+    private static final class Redaction {
+
+        /** At least one more than the log keeps, so what is cut here is cut there too, with its mark. */
+        private static final int KEPT = AuditLog.MAX_FIELD + 1;
+
+        /** The characters copied so far, counted low: a value's quotes, escapes and commas are not in it. */
+        private int copied;
+
+        JsonNode copy(final JsonNode node) {
+            if (node instanceof final ObjectNode o) {
+                final ObjectNode out = Json.object();
+                for (final Map.Entry<String, JsonNode> e : o.properties()) {
+                    if (copied >= KEPT) {
+                        break;
+                    }
+                    final String key = clip(e.getKey(), KEPT);
+                    copied += key.length();
+                    if (SECRET_KEY.matcher(e.getKey()).find()) {
+                        out.put(key, REDACTED);
+                    } else {
+                        out.set(key, copy(e.getValue()));
+                    }
+                }
+                return out;
+            }
+            if (node.isArray()) {
+                final ArrayNode out = Json.array();
+                for (final JsonNode child : node) {
+                    if (copied >= KEPT) {
+                        break;
+                    }
+                    copied++;
+                    out.add(copy(child));
+                }
+                return out;
+            }
+            if (node.isString()) {
+                final String text = node.asString("");
+                copied += Math.min(text.length(), KEPT);
+                return text.length() <= KEPT ? node : Json.array().add(clip(text, KEPT)).get(0);
+            }
+            return node;
         }
     }
 }

@@ -35,6 +35,7 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 final class FolderTree {
 
+    /** The levels read below a folder, a deeper one is shown as not read (record 49). */
     static final int MAX_DEPTH = 12;
     /** Entries kept in the whole tree at most; past it a folder ends with {@link ViewSpec.TreeNode#MORE}. */
     static final int MAX_ENTRIES = 20_000;
@@ -43,42 +44,38 @@ final class FolderTree {
      * costs a bounded listing too.
      */
     static final int MAX_LISTED = 4 * MAX_ENTRIES;
-
-    /** Lists a directory; {@link Files#list} but for tests that count what is read. */
-    interface Lister {
-        Stream<Path> list(Path dir) throws IOException;
-    }
-
-    /** What the whole tree may still take: entries shown and names listed. */
-    private static final class Budget {
-        int entries = MAX_ENTRIES;
-        int listed = MAX_LISTED;
-    }
-
     /** The error mark the sidebar's tree shows in red, then why. */
     static final String UNREADABLE = "✗ cannot be read: ";
-
+    /** Reads every subfolder: {@link #tree(FolderRoot, Lister, Predicate, Predicate)} for a folder read whole. */
+    static final Predicate<Path> WHOLE = _ -> true;
+    /**
+     * The index file, then folders not named after a date, then date-named folders oldest first, then files; names
+     * ignoring case.
+     */
+    static final Comparator<Entry> ORDER = Comparator.comparingInt(Entry::rank).thenComparing(Entry::lower)
+            .thenComparing(Entry::name);
     private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+    /** What a subfolder not read holds: one entry saying so. */
+    private static final List<ViewSpec.TreeNode> NOT_READ = List.of(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE,
+            ViewSpec.TreeNode.NOT_READ, List.of()));
 
     private FolderTree() {
     }
 
     /** The folder's tree; throws when the folder itself cannot be read. */
     static ViewSpec.TreeNode tree(final FolderRoot folder) throws IOException {
-        return tree(folder, Files::list, p -> false);
+        return tree(folder, Files::list, _ -> false);
     }
 
     static ViewSpec.TreeNode tree(final FolderRoot folder, final Lister lister) throws IOException {
-        return tree(folder, lister, p -> false);
+        return tree(folder, lister, _ -> false);
     }
 
     /** The folder's tree without the entries {@code skip} names, such as those git ignores. */
-    static ViewSpec.TreeNode tree(final FolderRoot folder, final Lister lister, final Predicate<Path> skip) throws IOException {
+    static ViewSpec.TreeNode tree(final FolderRoot folder, final Lister lister, final Predicate<Path> skip)
+            throws IOException {
         return tree(folder, lister, skip, WHOLE);
     }
-
-    /** Reads every subfolder: {@link #tree(FolderRoot, Lister, Predicate, Predicate)} for a folder read whole. */
-    static final Predicate<Path> WHOLE = p -> true;
 
     /**
      * The folder's tree as deep as {@code open} asks: the folder's own entries, and the entries of each subfolder of a
@@ -87,14 +84,12 @@ final class FolderTree {
      * holds is a {@link ViewSpec.TreeNode#MORE} entry detailed {@link ViewSpec.TreeNode#NOT_READ}. {@link #WHOLE} reads
      * every level.
      */
-    static ViewSpec.TreeNode tree(final FolderRoot folder, final Lister lister, final Predicate<Path> skip, final Predicate<Path> open)
+    static ViewSpec.TreeNode tree(final FolderRoot folder, final Lister lister, final Predicate<Path> skip,
+                                  final Predicate<Path> open)
             throws IOException {
         return new ViewSpec.TreeNode(folder.name(), HomeDir.shorten(folder.path()),
                 children(folder, Path.of(folder.path()), 1, new Budget(), lister, skip, open));
     }
-
-    /** What a subfolder not read holds: one entry saying so. */
-    private static final List<ViewSpec.TreeNode> NOT_READ = List.of(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, ViewSpec.TreeNode.NOT_READ, List.of()));
 
     /** What a folder that cannot be read shows: its name and path, and one entry saying why, marked as an error. */
     static ViewSpec.TreeNode unreadable(final FolderRoot folder, final Exception e) {
@@ -117,8 +112,10 @@ final class FolderTree {
      * The entries of {@code dir}, ordered, within what {@code budget} leaves: no more names are listed than it allows
      * (plus one, to know there are more), and no more entries are looked at or sorted than it shows.
      */
-    private static List<ViewSpec.TreeNode> children(final FolderRoot folder, final Path dir, final int depth, final Budget budget, final Lister lister,
-                                                    final Predicate<Path> skip, final Predicate<Path> open) throws IOException {
+    private static List<ViewSpec.TreeNode> children(final FolderRoot folder, final Path dir, final int depth,
+                                                    final Budget budget, final Lister lister,
+                                                    final Predicate<Path> skip, final Predicate<Path> open)
+            throws IOException {
         if (budget.listed <= 0 || budget.entries <= 0) {
             // the tree's bound is spent: the folder is not listed at all
             return List.of(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, "more entries than the tab reads", List.of()));
@@ -138,19 +135,22 @@ final class FolderTree {
         final int canShow = Math.min(shown.size(), Math.max(budget.entries, 0));
         more |= shown.size() > canShow;
         final String index = depth == 1 ? folder.index() : "";
-        final List<Entry> entries = shown.subList(0, canShow).stream().map(p -> Entry.of(p, index)).sorted(ORDER).toList();
+        final List<Entry> entries = shown.subList(0, canShow).stream().map(p -> Entry.of(p, index))
+                .sorted(ORDER).toList();
         budget.entries -= entries.size();
         final List<ViewSpec.TreeNode> out = new ArrayList<>(entries.size() + 1);
         // this folder's subfolders show, with their entries, when it is the top folder or open; else they are not read
         final boolean listsSubfolders = depth == 1 || open.test(dir);
         for (final Entry e : entries) {
             if (e.kind() == Kind.FILE) {
-                out.add(new ViewSpec.TreeNode(e.name(), e.size(), ViewSpec.TreeNode.fileLink(e.path().toString(), 0), List.of()));
+                out.add(new ViewSpec.TreeNode(e.name(), e.size(), ViewSpec.TreeNode.fileLink(e.path().toString(), 0),
+                        List.of()));
             } else if (e.kind() == Kind.LINKED_FOLDER) {
                 out.add(new ViewSpec.TreeNode(e.name(), "link to a folder, not followed", List.of()));
             } else if (depth >= MAX_DEPTH) {
                 out.add(new ViewSpec.TreeNode(e.name(), "not read: " + MAX_DEPTH + " levels deep",
-                        List.of(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, "deeper than the tab reads", List.of()))));
+                        List.of(new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, "deeper than the tab reads",
+                                List.of()))));
             } else if (!listsSubfolders) {
                 out.add(new ViewSpec.TreeNode(e.name(), "", NOT_READ));
             } else {
@@ -181,6 +181,26 @@ final class FolderTree {
         return (n == 1 ? "1 entry" : n + " entries") + (part ? " or more" : "");
     }
 
+    /** The size of the file {@code p} leads to, as the tree shows it; empty when it cannot be read. */
+    private static String size(final Path p) {
+        try {
+            return Formats.bytes(Files.size(p));
+        } catch (final IOException _) {
+            return "";
+        }
+    }
+
+    /** Lists a directory; {@link Files#list} but for tests that count what is read. */
+    interface Lister {
+        Stream<Path> list(Path dir) throws IOException;
+    }
+
+    /** What the whole tree may still take: entries shown and names listed. */
+    private static final class Budget {
+        int entries = MAX_ENTRIES;
+        int listed = MAX_LISTED;
+    }
+
     /** What an entry is: a folder, a symbolic link to a folder (listed, not followed), or a file. */
     enum Kind {
         FOLDER, LINKED_FOLDER, FILE
@@ -207,29 +227,15 @@ final class FolderTree {
             BasicFileAttributes a;
             try {
                 a = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            } catch (final IOException e) {
+            } catch (final IOException _) {
                 a = null; // gone since it was listed, or not readable: a file of no known size
             }
             final Kind kind = a != null && a.isDirectory() ? Kind.FOLDER
                     : a != null && a.isSymbolicLink() && Files.isDirectory(p) ? Kind.LINKED_FOLDER : Kind.FILE;
             final int rank = kind != Kind.FILE ? (DAY.matcher(name).matches() ? 1 : 0) : name.equals(index) ? -1 : 2;
-            final String size = kind != Kind.FILE || a == null ? "" : a.isSymbolicLink() ? FolderTree.size(p) : Formats.bytes(a.size());
+            final String size = kind != Kind.FILE || a == null ? "" : a.isSymbolicLink() ? FolderTree.size(p)
+                    : Formats.bytes(a.size());
             return new Entry(p, name, name.toLowerCase(Locale.ROOT), kind, rank, size);
-        }
-    }
-
-    /**
-     * The index file, then folders not named after a date, then date-named folders oldest first, then files; names
-     * ignoring case.
-     */
-    static final Comparator<Entry> ORDER = Comparator.comparingInt(Entry::rank).thenComparing(Entry::lower).thenComparing(Entry::name);
-
-    /** The size of the file {@code p} leads to, as the tree shows it; empty when it cannot be read. */
-    private static String size(final Path p) {
-        try {
-            return Formats.bytes(Files.size(p));
-        } catch (final IOException e) {
-            return "";
         }
     }
 }

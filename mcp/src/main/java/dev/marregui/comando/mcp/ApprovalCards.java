@@ -45,8 +45,11 @@ final class ApprovalCards {
             new ConcurrentHashMap<>();
     /** The session each pending approval was asked by, so a session's exit denies what it still waits on. */
     private final ConcurrentHashMap<Long, String> askedBy = new ConcurrentHashMap<>();
-    /** Whether a session's process still runs; set by the server, which knows its tickets. */
-    private volatile Predicate<String> live = session -> true;
+    /**
+     * Whether a session's process still runs; written by the thread that starts the server, which knows its tickets,
+     * and read by the request threads that wait on cards.
+     */
+    private volatile Predicate<String> live = _ -> true;
     /**
      * Where each card's wait goes once it closes; written once by the application thread when its metrics log is
      * built, read by the request threads that wait on cards, which keep nothing before then.
@@ -136,13 +139,13 @@ final class ApprovalCards {
             }
             outcome = outcomeOf(d);
             return d;
-        } catch (final TimeoutException e) {
+        } catch (final TimeoutException _) {
             // nothing is kept for later: a question the session still needs is asked again as a new card
             outcome = WaitLog.Outcome.NO_ANSWER;
             final String waited = waited(approvalTimeout);
             sink.dispatch(new Intent.ApprovalWithdrawn(id, "no answer within " + waited));
             return new ApprovalDecision.Deny("No answer from the user within " + waited + ".");
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             outcome = WaitLog.Outcome.SHUTDOWN;
             Thread.currentThread().interrupt();
             sink.dispatch(new Intent.ApprovalWithdrawn(id, "comando is shutting down"));

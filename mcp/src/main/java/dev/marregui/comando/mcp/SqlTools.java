@@ -93,13 +93,13 @@ final class SqlTools {
                 sink.dispatch(new Intent.SchemaChanged(spec.name()));
             }
             return Outcome.fail(e.getCause().getMessage());
-        } catch (final TimeoutException e) {
+        } catch (final TimeoutException _) {
             // withdrawn: a statement still queued behind the user's runs will not run after Claude was told it failed
             result.cancel(false);
             return Outcome.fail("no result within 90 s on " + spec.name()
                     + "; a statement still queued behind the user's runs was withdrawn "
                     + "and will not run; one already running ends at its 60 s statement timeout");
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             // comando is closing: a statement still queued must not run after the caller was told it failed
             result.cancel(false);
             Thread.currentThread().interrupt();
@@ -126,10 +126,10 @@ final class SqlTools {
             return Outcome.ok(CopyText.format(result.get(60, TimeUnit.SECONDS)));
         } catch (final ExecutionException e) {
             return Outcome.fail(e.getCause().getMessage());
-        } catch (final TimeoutException e) {
+        } catch (final TimeoutException _) {
             result.cancel(false);
             return Outcome.fail("no answer within 60 s");
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             result.cancel(false);
             Thread.currentThread().interrupt();
             return Outcome.fail("interrupted");

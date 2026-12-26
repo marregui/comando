@@ -29,10 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a command that removes files, a question, a plan and a session not in bypass still get a card
 class SelfAllowTest {
 
+    private final List<Intent> intents = new CopyOnWriteArrayList<>();
     @TempDir
     Path audit;
-
-    private final List<Intent> intents = new CopyOnWriteArrayList<>();
 
     @AfterEach
     void kitDefaults() {
@@ -76,7 +75,8 @@ class SelfAllowTest {
     void aRemovalStillGoesToTheUser() throws Exception {
         final McpTools tools = tools("bypassPermissions");
         for (final String command : List.of("rm -rf build", "cd /tmp && rm -rf x", "ls; rmdir d",
-                "git ls-files | xargs -0 rm", "find . -name '*.o' -exec rm {} +", "sudo -n rm -f /etc/x", "for f in a b; do rm $f; done", "{ rm x; }",
+                "git ls-files | xargs -0 rm", "find . -name '*.o' -exec rm {} +", "sudo -n rm -f /etc/x",
+                "for f in a b; do rm $f; done", "{ rm x; }",
                 "/bin/rm x", "bash -c 'rm x'", "xargs -I {} rm {}", "find . -execdir rm {} +", "command rm x")) {
             intents.clear();
             approve(tools, "Bash", Json.object().put("command", command).toString());
@@ -112,17 +112,17 @@ class SelfAllowTest {
         assertThat(carded()).as("a session not in bypass").isTrue();
     }
 
+    private static JsonNode approve(final McpTools tools, final String tool, final String input) throws Exception {
+        final McpTools.Outcome out = tools.call("work", McpTools.APPROVE,
+                Json.readTree("{\"tool_name\":\"" + tool + "\",\"input\":" + input + ",\"tool_use_id\":\"t1\"}"));
+        return out.error() ? Json.object().put("behavior", "error") : Json.readTree(out.text());
+    }
+
     /// Tools whose session `work` reported `mode`; a card waits 50 ms and is denied, so a test that raises one goes on.
     private McpTools tools(final String mode) {
         final SessionInfo info = new SessionInfo("conversation", "opus", "/w", "2.1", mode, List.of());
         return new McpTools(intents::add, () -> States.twoPanels().withSession("work", s -> s.withInfo(info)),
                 new TranscriptRegistry(), null, new AuditLog(audit), new FakeClock(), Duration.ofMillis(50));
-    }
-
-    private static JsonNode approve(final McpTools tools, final String tool, final String input) throws Exception {
-        final McpTools.Outcome out = tools.call("work", McpTools.APPROVE,
-                Json.readTree("{\"tool_name\":\"" + tool + "\",\"input\":" + input + ",\"tool_use_id\":\"t1\"}"));
-        return out.error() ? Json.object().put("behavior", "error") : Json.readTree(out.text());
     }
 
     private boolean carded() {
@@ -141,7 +141,7 @@ class SelfAllowTest {
 
     private String auditText() throws Exception {
         final StringBuilder all = new StringBuilder();
-        try (Stream<Path> files = Files.list(audit)) {
+        try (final Stream<Path> files = Files.list(audit)) {
             for (final Path f : files.toList()) {
                 all.append(Files.readString(f));
             }

@@ -30,7 +30,8 @@ class AuditLogTest {
             days = files.toList();
         }
         assertThat(days).hasSize(1);
-        assertThat(Files.getPosixFilePermissions(days.getFirst())).isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThat(Files.getPosixFilePermissions(days.getFirst()))
+                .isEqualTo(PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.readAllLines(days.getFirst())).hasSize(2);
     }
 }

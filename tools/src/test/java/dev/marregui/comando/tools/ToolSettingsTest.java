@@ -26,7 +26,8 @@ class ToolSettingsTest {
         final Path notRunnable = Files.writeString(first.resolve("gradle-serial"), "#!/bin/sh\n");
         final Path serial = Files.writeString(second.resolve("gradle-serial"), "#!/bin/sh\n");
         Files.setPosixFilePermissions(serial, PosixFilePermissions.fromString("rwxr-xr-x"));
-        final String path = String.join(File.pathSeparator, "", dir.resolve("none").toString(), first.toString(), second.toString());
+        final String path = String.join(File.pathSeparator, "", dir.resolve("none").toString(), first.toString(),
+                second.toString());
 
         assertThat(ToolSettings.of(path).gradleSerial()).as("the first that runs").contains(serial);
         Files.setPosixFilePermissions(notRunnable, PosixFilePermissions.fromString("rwxr-xr-x"));

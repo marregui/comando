@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
@@ -21,9 +24,11 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.core.console.ConsoleRegistry;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.FolderRoot;
+import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.result.Formats;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.testkit.RecordingSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,23 +48,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ToolsAdapterTest {
 
     private static final Duration WAIT = Duration.ofSeconds(20);
-
-    private final RecordingSink sink = new RecordingSink();
-    private final ConsoleRegistry consoles = new ConsoleRegistry();
-
-    private ToolsAdapter adapter() {
-        return new ToolsAdapter(sink, consoles, () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")));
-    }
-
-    private static FolderRoot folder(final String name, final Path path, final String... excludes) {
-        return new FolderRoot(name, path.toString(), "", List.of(excludes));
-    }
-
     private static final String REPORT = """
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuite name="dev.x.LaneTest" tests="2" skipped="0" failures="1" errors="0" time="0.5">
               <testcase name="cancelReturnsFast()" classname="dev.x.LaneTest" time="0.4">
-                <failure message="expected: 1 but was: 2" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: expected: 1 but was: 2
+                <failure message="expected: 1 but was: 2" type="org.opentest4j.AssertionFailedError">\
+            org.opentest4j.AssertionFailedError: expected: 1 but was: 2
             \tat dev.x.LaneTest.cancelReturnsFast(LaneTest.java:42)
             </failure>
               </testcase>
@@ -67,20 +61,8 @@ class ToolsAdapterTest {
             </testsuite>
             """;
 
-    /** A project whose gradlew prints its arguments and writes one JUnit report with a failure. */
-    private static Path fakeBuild(final Path dir) throws Exception {
-        final Path src = dir.resolve("db/src/test/java/dev/x");
-        Files.createDirectories(src);
-        Files.writeString(src.resolve("LaneTest.java"), "class LaneTest {}\n");
-        final Path report = dir.resolve("db/build/test-results/test");
-        Files.createDirectories(report);
-        Files.writeString(dir.resolve("report.xml"), REPORT);
-        final Path gradlew = dir.resolve("gradlew");
-        Files.writeString(gradlew, "#!/bin/sh\necho \"args: $*\"\ncp report.xml db/build/test-results/test/TEST-dev.x.LaneTest.xml\nexit 1\n");
-        Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.createDirectories(dir.resolve("db/sub"));
-        return dir;
-    }
+    private final RecordingSink sink = new RecordingSink();
+    private final ConsoleRegistry consoles = new ConsoleRegistry();
 
     /// A run asked for after the adapter closed ends at once with `Not started: comando is closing` and no command
     /// line.
@@ -113,8 +95,8 @@ class ToolsAdapterTest {
         assertThat(suite.children().getFirst().link()).endsWith("db/src/test/java/dev/x/LaneTest.java#42");
         assertThat(end.failures()).containsKey("LaneTest.cancelReturnsFast()");
         // the quotes group the argument as a shell would and do not reach Gradle
-        assertThat(consoles.of(7L).text(0)).contains("--console=plain :db:test --tests Lane*").contains("args: --console=plain :db:test --tests Lane*")
-                .contains("Exit code 1");
+        assertThat(consoles.of(7L).text(0)).contains("--console=plain :db:test --tests Lane*")
+                .contains("args: --console=plain :db:test --tests Lane*").contains("Exit code 1");
     }
 
     /// A build folder the run cannot read does not stop it: the run ends and the readable reports still count.
@@ -138,7 +120,8 @@ class ToolsAdapterTest {
     @Test
     void argumentsSplitLikeAShell() {
         assertThat(Args.split("stalls --thread 'event-loop-*'")).containsExactly("stalls", "--thread", "event-loop-*");
-        assertThat(Args.split("--thread \"C2 CompilerThread*\" x\\ y")).containsExactly("--thread", "C2 CompilerThread*", "x y");
+        assertThat(Args.split("--thread \"C2 CompilerThread*\" x\\ y"))
+                .containsExactly("--thread", "C2 CompilerThread*", "x y");
         assertThat(Args.split("  ")).isEmpty();
         assertThat(Args.split("a '' b")).containsExactly("a", "", "b");
         Assertions.assertThatThrownBy(() -> Args.split("a 'b")).isInstanceOf(IllegalArgumentException.class);
@@ -152,23 +135,23 @@ class ToolsAdapterTest {
         assertThat(consoles.of(3L).text(0)).contains("No gradlew");
     }
 
-    /// Cancelling a run whose script started a child ends it cancelled within 5 s, the child with it.
+    /// Cancelling a run whose script started a child ends it cancelled within 5 s, and that child, `sleep`, is stopped.
     @Test
     void cancelStopsTheProcessTree(@TempDir final Path dir) throws Exception {
         final Path gradlew = dir.resolve("gradlew");
-        Files.writeString(gradlew, "#!/bin/sh\necho started\nsleep 30 &\nwait\n");
+        Files.writeString(gradlew, "#!/bin/sh\nsleep 30 &\necho $! > pid\necho started\nwait\n");
         Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
         final ToolsAdapter tools = adapter();
         tools.runGradle(5L, dir.toString(), "build");
-        final long deadline = System.currentTimeMillis() + 10_000;
-        while (!consoles.of(5L).text(0).contains("started") && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
+        Await.until("the script\'s first line", () -> consoles.of(5L).text(0).contains("started"));
+        final ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(dir.resolve("pid")).strip()))
+                .orElseThrow(() -> new AssertionError("the script's child is gone before the cancel"));
         final long t0 = System.nanoTime();
         tools.cancelRun(5L);
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
         assertThat(end.cancelled()).isTrue();
         assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofSeconds(5));
+        assertThat(child.onExit()).as("the child the script started").succeedsWithin(Duration.ofSeconds(5));
     }
 
     /// Forgetting a run while it goes keeps its console until the run ends, then releases it.
@@ -179,10 +162,7 @@ class ToolsAdapterTest {
         Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
         final ToolsAdapter tools = adapter();
         tools.runGradle(3L, dir.toString(), "build");
-        final long deadline = System.currentTimeMillis() + 10_000;
-        while (!consoles.of(3L).text(0).contains("started") && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
+        Await.until("the script\'s first line", () -> consoles.of(3L).text(0).contains("started"));
         tools.forgetRun(3L); // the view closed; the run goes on
         assertThat(consoles.size()).isEqualTo(1);
         sink.await(Intent.CommandFinished.class, WAIT);
@@ -197,10 +177,7 @@ class ToolsAdapterTest {
         Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
         final ToolsAdapter tools = adapter();
         tools.runGradle(6L, dir.toString(), "build");
-        final long deadline = System.currentTimeMillis() + 10_000;
-        while (!consoles.of(6L).text(0).contains("started") && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
+        Await.until("the script\'s first line", () -> consoles.of(6L).text(0).contains("started"));
         final long t0 = System.nanoTime();
         tools.cancelRun(6L);
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
@@ -221,7 +198,8 @@ class ToolsAdapterTest {
         adapter().runGradle(8L, dir.toString(), "build");
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
         assertThat(end.exitCode()).isZero();
-        assertThat(Duration.ofNanos(System.nanoTime() - t0)).as("not the child's 8 s").isLessThan(Duration.ofSeconds(6));
+        assertThat(Duration.ofNanos(System.nanoTime() - t0)).as("not the child's 8 s")
+                .isLessThan(Duration.ofSeconds(6));
         // the notice shows when the reader is still waiting on the pipe; at the exit the JDK's process reaper drains
         // and closes the pipe (on Linux and macOS alike) unless the reader is inside a read then, so which one happens
         // is a matter of thread timing, and in the drained case the reader ends with nothing to report
@@ -246,8 +224,8 @@ class ToolsAdapterTest {
         sink.await(Intent.CommandFinished.class, e -> e.runId() == 2L, WAIT);
 
         assertThat(consoles.of(1L).text(0)).startsWith("$ " + dir.resolve("gradlew"));
-        assertThat(consoles.of(2L).text(0)).as("the wrapper appeared between runs").startsWith("$ " + serial + " " + dir + " build")
-                .contains("serial " + dir + " build");
+        assertThat(consoles.of(2L).text(0)).as("the wrapper appeared between runs")
+                .startsWith("$ " + serial + " " + dir + " build").contains("serial " + dir + " build");
     }
 
     /// A read sends every tree, unchanged ones too; a newly watched folder is read at once; unchanged polls send
@@ -262,7 +240,8 @@ class ToolsAdapterTest {
             sink.await(Intent.FolderLoaded.class, l -> l.folder().name().equals("B"), WAIT);
             sink.await(Intent.FolderLoaded.class, l -> l.folder().name().equals("A"), WAIT);
             tools.readFolders(List.of(a));
-            sink.await(Intent.FolderLoaded.class, l -> l.folder().name().equals("A") && sink.of(Intent.FolderLoaded.class).size() == 3, WAIT);
+            sink.await(Intent.FolderLoaded.class,
+                    l -> l.folder().name().equals("A") && sink.of(Intent.FolderLoaded.class).size() == 3, WAIT);
             assertThat(sink.of(Intent.FolderLoaded.class)).as("a read sends even an unchanged tree").hasSize(3);
         }
         // a fresh adapter: on the one above, the watch would forget what was sent of B, and a read's second pass still
@@ -276,7 +255,8 @@ class ToolsAdapterTest {
             Files.createDirectory(dir.resolve("b").resolve("unwatched"));
             Files.createDirectory(dir.resolve("a").resolve("changed"));
             sink.await(Intent.FolderLoaded.class, l -> l.tree().children().size() == 2, WAIT);
-            assertThat(sink.of(Intent.FolderLoaded.class)).as("unchanged polls send nothing; a folder not watched is not read")
+            assertThat(sink.of(Intent.FolderLoaded.class))
+                    .as("unchanged polls send nothing; a folder not watched is not read")
                     .extracting(l -> l.folder().name()).containsExactly("A", "A");
 
             sink.clear();
@@ -284,6 +264,68 @@ class ToolsAdapterTest {
             final Intent.FolderLoaded edited = sink.await(Intent.FolderLoaded.class, WAIT);
             assertThat(edited.tree().children()).as("a folder watched with new settings is read with them at once")
                     .extracting(ViewSpec.TreeNode::label).containsExactly("PLAN.md");
+        }
+    }
+
+    /// A poll that ends in a `RuntimeException` is followed by the next: a folder changed after it is still sent.
+    @Test
+    void anExceptionDuringAPollDoesNotEndThePolling(@TempDir final Path dir) throws Exception {
+        final FolderRoot a = folder("A", Files.createDirectories(dir.resolve("a")));
+        final AtomicBoolean fail = new AtomicBoolean();
+        final CountDownLatch failed = new CountDownLatch(1);
+        final IntentSink failing = intent -> {
+            if (intent instanceof Intent.FolderLoaded && fail.compareAndSet(true, false)) {
+                failed.countDown();
+                throw new IllegalStateException("a poll's failure");
+            }
+            sink.dispatch(intent);
+        };
+        try (final ToolsAdapter tools = new ToolsAdapter(failing, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")))) {
+            tools.watchFolders(List.of(a));
+            sink.await(Intent.FolderLoaded.class, WAIT);
+            tools.pollFolders(Duration.ofMillis(20));
+            fail.set(true);
+            Files.writeString(dir.resolve("a").resolve("one.md"), "1");
+            assertThat(failed.await(WAIT.toSeconds(), TimeUnit.SECONDS)).as("a poll failed").isTrue();
+            Files.writeString(dir.resolve("a").resolve("two.md"), "2");
+            sink.await(Intent.FolderLoaded.class, l -> l.tree().children().size() == 2, WAIT);
+        }
+    }
+
+    /// A poll that ends in an `Error` is the last: a folder changed after it is not sent within 25 polls' time.
+    @Test
+    void anErrorDuringAPollEndsThePolling(@TempDir final Path dir) throws Exception {
+        final FolderRoot a = folder("A", Files.createDirectories(dir.resolve("a")));
+        final CountDownLatch failed = new CountDownLatch(1);
+        final AtomicBoolean polledAgain = new AtomicBoolean();
+        final IntentSink failing = intent -> {
+            // the read that watching a folder starts sends too, from its own thread
+            if (intent instanceof Intent.FolderLoaded && Thread.currentThread().getName().contains("folder-poll")) {
+                if (failed.getCount() == 0) {
+                    polledAgain.set(true);
+                }
+                failed.countDown();
+                throw new StackOverflowError("a poll's error");
+            }
+            sink.dispatch(intent);
+        };
+        try (final ToolsAdapter tools = new ToolsAdapter(failing, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")))) {
+            tools.watchFolders(List.of(a));
+            sink.await(Intent.FolderLoaded.class, WAIT);
+            tools.pollFolders(Duration.ofMillis(20));
+            // the first change may be sent by the read that watching started: a later one is the poll's
+            for (int i = 0; i < 50 && failed.getCount() > 0; i++) {
+                Files.writeString(dir.resolve("a").resolve("change" + i + ".md"), "1");
+                failed.await(200, TimeUnit.MILLISECONDS);
+            }
+            assertThat(failed.getCount()).as("polls left to fail").isZero();
+            Files.writeString(dir.resolve("a").resolve("after.md"), "2");
+            // nothing orders the absence, the polling being over: 500 ms is 25 polls, and one would send the change
+            final long changedNanos = System.nanoTime();
+            Await.until("25 polls' time", () -> System.nanoTime() - changedNanos >= 500_000_000L);
+            assertThat(polledAgain).isFalse();
         }
     }
 
@@ -300,15 +342,19 @@ class ToolsAdapterTest {
         final ViewSpec.TreeNode tree = FolderTree.tree(folder("A", dir), d -> {
             listed.add(d);
             return Files.list(d);
-        }, p -> false, d -> open.contains(d.toString()));
+        }, _ -> false, d -> open.contains(d.toString()));
 
         assertThat(listed).as("the top folder, the subfolders it shows, and those the open one shows")
-                .containsExactlyInAnyOrder(dir, dir.resolve("open"), dir.resolve("open").resolve("inner"), dir.resolve("closed"));
-        final ViewSpec.TreeNode notRead = new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, ViewSpec.TreeNode.NOT_READ, List.of());
+                .containsExactlyInAnyOrder(dir, dir.resolve("open"), dir.resolve("open").resolve("inner"),
+                        dir.resolve("closed"));
+        final ViewSpec.TreeNode notRead = new ViewSpec.TreeNode(ViewSpec.TreeNode.MORE, ViewSpec.TreeNode.NOT_READ,
+                List.of());
         assertThat(child(tree, "closed", "inner").children()).containsExactly(notRead);
         assertThat(child(tree, "open", "inner", "deep").children()).containsExactly(notRead);
-        assertThat(FolderTree.tree(folder("A", dir), Files::list, p -> false, FolderTree.WHOLE)).as("read whole, every level")
-                .satisfies(t -> assertThat(child(t, "closed", "inner").children()).extracting(ViewSpec.TreeNode::label).containsExactly("x.md"));
+        assertThat(FolderTree.tree(folder("A", dir), Files::list, _ -> false, FolderTree.WHOLE))
+                .as("read whole, every level")
+                .satisfies(t -> assertThat(child(t, "closed", "inner").children()).extracting(ViewSpec.TreeNode::label)
+                        .containsExactly("x.md"));
     }
 
     /// A folder watched as deep as the tab shows is polled that deep: a file written inside a subfolder of a closed one
@@ -323,8 +369,10 @@ class ToolsAdapterTest {
             tools.pollFolders(Duration.ofMillis(20));
             Files.writeString(inner.resolve("x.md"), "x");
             Files.writeString(dir.resolve("a").resolve("top.md"), "top");
-            final Intent.FolderLoaded polled = sink.await(Intent.FolderLoaded.class, l -> l.tree().children().size() == 2, WAIT);
-            assertThat(child(polled.tree(), "closed", "inner").children()).as("nothing inside the closed subfolder is read")
+            final Intent.FolderLoaded polled = sink.await(Intent.FolderLoaded.class,
+                    l -> l.tree().children().size() == 2, WAIT);
+            assertThat(child(polled.tree(), "closed", "inner").children())
+                    .as("nothing inside the closed subfolder is read")
                     .extracting(ViewSpec.TreeNode::detail).containsExactly(ViewSpec.TreeNode.NOT_READ);
         }
     }
@@ -341,18 +389,10 @@ class ToolsAdapterTest {
             sink.clear();
             tools.watchFolders(List.of(a), Map.of("A", List.of(dir.resolve("a").resolve("closed").toString())));
             final Intent.FolderLoaded opened = sink.await(Intent.FolderLoaded.class, WAIT);
-            assertThat(child(opened.tree(), "closed", "inner").children()).as("the subfolder opened is read at once, one level inside it")
+            assertThat(child(opened.tree(), "closed", "inner").children())
+                    .as("the subfolder opened is read at once, one level inside it")
                     .extracting(ViewSpec.TreeNode::label).containsExactly("x.md");
         }
-    }
-
-    /** The node at {@code labels} below {@code tree}, one label per level. */
-    private static ViewSpec.TreeNode child(final ViewSpec.TreeNode tree, final String... labels) {
-        ViewSpec.TreeNode at = tree;
-        for (final String label : labels) {
-            at = at.children().stream().filter(c -> c.label().equals(label)).findFirst().orElseThrow(() -> new AssertionError("no " + label));
-        }
-        return at;
     }
 
     /// A missing folder's tree holds one `✗ cannot be read: no such folder` node, reads as unreadable, and raises no
@@ -362,7 +402,8 @@ class ToolsAdapterTest {
         adapter().readFolders(List.of(folder("Gone", dir.resolve("missing"))));
         final ViewSpec.TreeNode tree = sink.await(Intent.FolderLoaded.class, WAIT).tree();
         assertThat(tree.label()).isEqualTo("Gone");
-        assertThat(tree.children()).singleElement().extracting(ViewSpec.TreeNode::label).isEqualTo("✗ cannot be read: no such folder");
+        assertThat(tree.children()).singleElement().extracting(ViewSpec.TreeNode::label)
+                .isEqualTo("✗ cannot be read: no such folder");
         assertThat(FolderTree.isUnreadable(tree)).isTrue();
         assertThat(sink.of(Intent.Notify.class)).as("no notice at every refresh").isEmpty();
     }
@@ -370,7 +411,8 @@ class ToolsAdapterTest {
     /// A scratchpad tree lists folders before files, day folders in date order, every level, files with a link to line
     /// 0 and folders without one, and leaves out hidden, build and excluded entries.
     @Test
-    void aFolderTreeOrdersDaysAndDocumentsAndLeavesOutHiddenBuildAndExcludedEntries(@TempDir final Path dir) throws Exception {
+    void aFolderTreeOrdersDaysAndDocumentsAndLeavesOutHiddenBuildAndExcludedEntries(@TempDir final Path dir)
+            throws Exception {
         Files.writeString(dir.resolve("PLAN.md"), "# plan");
         Files.createDirectories(dir.resolve("notes"));
         for (final String left : List.of(".git", "build", "node_modules", "Tools")) {
@@ -389,8 +431,8 @@ class ToolsAdapterTest {
         assertThat(root.label()).isEqualTo("Scratchpad");
         assertThat(root.children()).extracting(ViewSpec.TreeNode::label)
                 .containsExactly("notes", "2026-10-11", "2026-10-12", "PLAN.md");
-        assertThat(root.children().get(2).children()).as("folders first, then files by name").extracting(ViewSpec.TreeNode::label)
-                .containsExactly("work", "ALPHA.md", "READ-01-X.md");
+        assertThat(root.children().get(2).children()).as("folders first, then files by name")
+                .extracting(ViewSpec.TreeNode::label).containsExactly("work", "ALPHA.md", "READ-01-X.md");
         assertThat(root.children().get(2).children().getFirst().children()).as("every level, not three")
                 .extracting(ViewSpec.TreeNode::label).containsExactly("deep", "spec.md");
         assertThat(root.children().get(2).children().getFirst().children().getFirst().children())
@@ -399,19 +441,11 @@ class ToolsAdapterTest {
         assertThat(root.children().getFirst().link()).as("a folder has no link").isEmpty();
     }
 
-    /** A Trash that moves each entry into {@code bin}, as the desktop's would, and records it. */
-    private ToolsAdapter withTrash(final Path bin, final List<Path> trashed) {
-        return new ToolsAdapter(sink, consoles, () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), file -> {
-            Files.move(file, bin.resolve(file.getFileName() + "-" + trashed.size()));
-            trashed.add(file);
-            return true;
-        });
-    }
-
     /// Moving a file and then a folder to the Trash removes their lines from the nearest listing file, says how many
     /// lines went, and leaves no temporary file beside the listing.
     @Test
-    void entriesGoToTheTrashAndLeaveTheirOwnLinesInTheNearestListingAndTheOpenFoldersShowIt(@TempDir final Path dir, @TempDir final Path bin) throws Exception {
+    void entriesGoToTheTrashAndLeaveTheirOwnLinesInTheNearestListingAndTheOpenFoldersShowIt(@TempDir final Path dir,
+            @TempDir final Path bin) throws Exception {
         final Path day = Files.createDirectories(dir.resolve("2026-10-18"));
         final Path work = Files.createDirectories(day.resolve("work"));
         final Path read = Files.writeString(day.resolve("READ-01-X-OCT-18.md"), "# x");
@@ -439,22 +473,26 @@ class ToolsAdapterTest {
         assertThat(done.text()).isEqualTo("Moved READ-01-X-OCT-18.md to the Trash; 2 lines out of 2026-10-18/ALPHA.md");
         assertThat(trashed).containsExactly(read);
         assertThat(day.resolve("ALPHA.md")).content().doesNotContain("READ-01").contains("| `work/` |");
-        sink.await(Intent.FolderLoaded.class, l -> l.tree().children().getFirst().children().stream().noneMatch(c -> c.label().startsWith("READ")), WAIT);
+        sink.await(Intent.FolderLoaded.class, l -> l.tree().children().getFirst().children().stream()
+                .noneMatch(c -> c.label().startsWith("READ")), WAIT);
 
         tools.deleteFiles(pad, List.of(mine.toString(), work.toString()));
         final Intent.Notify folder = sink.await(Intent.Notify.class, n -> n.text().startsWith("Moved work"), WAIT);
-        assertThat(folder.text()).as("a file inside a folder asked for goes with it").isEqualTo("Moved work to the Trash; 1 line out of 2026-10-18/ALPHA.md");
+        assertThat(folder.text()).as("a file inside a folder asked for goes with it")
+                .isEqualTo("Moved work to the Trash; 1 line out of 2026-10-18/ALPHA.md");
         assertThat(trashed).containsExactly(read, work);
         assertThat(day.resolve("ALPHA.md")).content().doesNotContain("work/");
         try (final var left = Files.list(day)) {
-            assertThat(left.map(p -> p.getFileName().toString())).as("no temporary file left").containsExactly("ALPHA.md");
+            assertThat(left.map(p -> p.getFileName().toString())).as("no temporary file left")
+                    .containsExactly("ALPHA.md");
         }
     }
 
     /// Without a Trash nothing is moved and nothing deleted; a missing entry, a path outside the folder, and an entry
     /// of a folder not marked deletable are refused.
     @Test
-    void nothingGoesWithoutATrashAndNeitherTheFolderNorAnythingOutsideItEverGoes(@TempDir final Path dir, @TempDir final Path bin) throws Exception {
+    void nothingGoesWithoutATrashAndNeitherTheFolderNorAnythingOutsideItEverGoes(@TempDir final Path dir,
+            @TempDir final Path bin) throws Exception {
         final Path a = Files.writeString(dir.resolve("a.md"), "a");
         final Path outside = Files.writeString(bin.resolve("outside.md"), "o");
         final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), FolderRoot.FOLDER, true, "");
@@ -466,8 +504,10 @@ class ToolsAdapterTest {
         final List<Path> trashed = new CopyOnWriteArrayList<>();
         final ToolsAdapter tools = withTrash(Files.createDirectories(bin.resolve("bin")), trashed);
         tools.deleteFiles(pad, List.of(dir.toString(), outside.toString(), dir.resolve("gone.md").toString()));
-        final Intent.Notify refused = sink.await(Intent.Notify.class, n -> n.level() == Notice.Level.ERROR && n.text().contains("outside.md"), WAIT);
-        assertThat(refused.text()).startsWith("Nothing moved to the Trash; cannot move ").contains("gone.md: no such file or folder");
+        final Intent.Notify refused = sink.await(Intent.Notify.class,
+                n -> n.level() == Notice.Level.ERROR && n.text().contains("outside.md"), WAIT);
+        assertThat(refused.text()).startsWith("Nothing moved to the Trash; cannot move ")
+                .contains("gone.md: no such file or folder");
         assertThat(trashed).isEmpty();
         assertThat(outside).exists();
 
@@ -479,7 +519,8 @@ class ToolsAdapterTest {
     /// When a day's listing goes to the Trash with its entries, the listing above is left as it was, and an entry the
     /// Trash refuses is named while the others still go.
     @Test
-    void aListingThatGoesWithItsEntriesIsNotReplacedByOneAboveAndARefusedEntryDoesNotStopTheRest(@TempDir final Path dir, @TempDir final Path bin) throws Exception {
+    void aListingThatGoesWithItsEntriesIsNotReplacedByOneAboveAndARefusedEntryDoesNotStopTheRest(
+            @TempDir final Path dir, @TempDir final Path bin) throws Exception {
         final Path day = Files.createDirectories(dir.resolve("2026-10-18"));
         final Path alpha = Files.writeString(day.resolve("ALPHA.md"), "- `x.md`: x\n");
         final Path x = Files.writeString(day.resolve("x.md"), "x");
@@ -488,7 +529,8 @@ class ToolsAdapterTest {
         final FolderRoot pad = new FolderRoot("Scratchpad", dir.toString(), "", List.of(), FolderRoot.FOLDER, true,
                 "ALPHA.md");
         final List<Path> trashed = new CopyOnWriteArrayList<>();
-        final ToolsAdapter tools = new ToolsAdapter(sink, consoles, () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), file -> {
+        final ToolsAdapter tools = new ToolsAdapter(sink, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), file -> {
             if (file.equals(locked)) {
                 throw new IOException("the Trash refused it");
             }
@@ -500,7 +542,8 @@ class ToolsAdapterTest {
         final Intent.Notify n = sink.await(Intent.Notify.class, WAIT);
         assertThat(n.text()).isEqualTo("Moved 2 entries to the Trash; cannot move locked.md: the Trash refused it");
         assertThat(trashed).containsExactly(alpha, x);
-        assertThat(dir.resolve("ALPHA.md")).as("the day's listing went too: the one above is not the day's").hasContent("- `2026-10-18/x.md`: listed above too\n");
+        assertThat(dir.resolve("ALPHA.md")).as("the day's listing went too: the one above is not the day's")
+                .hasContent("- `2026-10-18/x.md`: listed above too\n");
     }
 
     /// The folder's index file comes first at the top level only, then folders, then files; without an index, folders
@@ -512,12 +555,15 @@ class ToolsAdapterTest {
         Files.writeString(dir.resolve("agent.md"), "a");
         Files.createDirectories(dir.resolve("archive")).resolve("MEMORY.md").toFile().createNewFile();
         Files.writeString(dir.resolve("archive").resolve("a.md"), "a");
-        final ViewSpec.TreeNode root = FolderTree.tree(new FolderRoot("Memory", dir.toString(), "MEMORY.md", List.of()));
-        assertThat(root.children()).extracting(ViewSpec.TreeNode::label).containsExactly("MEMORY.md", "archive", "agent.md", "feedback.md");
+        final ViewSpec.TreeNode root = FolderTree.tree(new FolderRoot("Memory", dir.toString(), "MEMORY.md",
+                List.of()));
+        assertThat(root.children()).extracting(ViewSpec.TreeNode::label)
+                .containsExactly("MEMORY.md", "archive", "agent.md", "feedback.md");
         assertThat(root.children().get(1).children()).as("a file named as the index deeper down is any file")
                 .extracting(ViewSpec.TreeNode::label).containsExactly("a.md", "MEMORY.md");
         assertThat(FolderTree.tree(folder("Memory", dir)).children()).as("no index set: folders first")
-                .extracting(ViewSpec.TreeNode::label).containsExactly("archive", "agent.md", "feedback.md", "MEMORY.md");
+                .extracting(ViewSpec.TreeNode::label).containsExactly("archive", "agent.md", "feedback.md",
+                        "MEMORY.md");
     }
 
     /// A folder with more than [FolderTree#MAX_ENTRIES] entries lists that many and ends with the more marker.
@@ -538,9 +584,11 @@ class ToolsAdapterTest {
     void aFolderOfAMillionNamesIsListedOnlyUpToTheBoundShownOrHidden(@TempDir final Path dir) throws Exception {
         for (final String prefix : List.of("note", ".hidden")) {
             final AtomicInteger pulled = new AtomicInteger();
-            final FolderTree.Lister million = d -> IntStream.range(0, 1_000_000).mapToObj(i -> d.resolve(prefix + i)).peek(p -> pulled.incrementAndGet());
+            final FolderTree.Lister million = d -> IntStream.range(0, 1_000_000).mapToObj(i -> d.resolve(prefix + i))
+                    .peek(_ -> pulled.incrementAndGet());
             final ViewSpec.TreeNode tree = FolderTree.tree(folder("Big", dir), million);
-            assertThat(pulled.get()).as(prefix + ": one past the bound is listed, to know there are more").isEqualTo(FolderTree.MAX_LISTED + 1);
+            assertThat(pulled.get()).as(prefix + ": one past the bound is listed, to know there are more")
+                    .isEqualTo(FolderTree.MAX_LISTED + 1);
             assertThat(tree.children().getLast().label()).isEqualTo(ViewSpec.TreeNode.MORE);
             assertThat(tree.children()).hasSize(prefix.startsWith(".") ? 1 : FolderTree.MAX_ENTRIES + 1);
         }
@@ -565,7 +613,8 @@ class ToolsAdapterTest {
         };
         final ViewSpec.TreeNode tree = FolderTree.tree(folder("Many", dir), lister);
         assertThat(listedAfter).as("the first folder spent the bound: none after it is listed").hasValue(0);
-        assertThat(tree.children().get(1).children()).singleElement().extracting(ViewSpec.TreeNode::label).isEqualTo(ViewSpec.TreeNode.MORE);
+        assertThat(tree.children().get(1).children()).singleElement().extracting(ViewSpec.TreeNode::label)
+                .isEqualTo(ViewSpec.TreeNode.MORE);
     }
 
     /// A subfolder without read permission shows `cannot be read` with a `permission denied` child, its siblings stand,
@@ -580,7 +629,8 @@ class ToolsAdapterTest {
             assertThat(tree.children()).extracting(ViewSpec.TreeNode::label).containsExactly("locked", "README.md");
             final ViewSpec.TreeNode lockedNode = tree.children().getFirst();
             assertThat(lockedNode.detail()).isEqualTo("cannot be read");
-            assertThat(lockedNode.children()).singleElement().extracting(ViewSpec.TreeNode::label).isEqualTo("✗ cannot be read: permission denied");
+            assertThat(lockedNode.children()).singleElement().extracting(ViewSpec.TreeNode::label)
+                    .isEqualTo("✗ cannot be read: permission denied");
             assertThat(FolderTree.isUnreadable(tree)).isFalse();
         } finally {
             Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"));
@@ -602,7 +652,8 @@ class ToolsAdapterTest {
         }
         assertThat(node.label()).isEqualTo("d" + (FolderTree.MAX_DEPTH - 1));
         assertThat(node.detail()).isEqualTo("not read: " + FolderTree.MAX_DEPTH + " levels deep");
-        assertThat(node.children()).singleElement().extracting(ViewSpec.TreeNode::label).isEqualTo(ViewSpec.TreeNode.MORE);
+        assertThat(node.children()).singleElement().extracting(ViewSpec.TreeNode::label)
+                .isEqualTo(ViewSpec.TreeNode.MORE);
     }
 
     /// A symbolic link to a folder is listed under its name with no file link, no children, and the detail `link to a
@@ -629,6 +680,53 @@ class ToolsAdapterTest {
         Files.createSymbolicLink(dir.resolve("c.md"), dir.resolve("gone.md"));
         final List<ViewSpec.TreeNode> files = FolderTree.tree(folder("Root", dir)).children();
         assertThat(files).extracting(ViewSpec.TreeNode::label).containsExactly("a.md", "b.md", "c.md");
-        assertThat(files).extracting(ViewSpec.TreeNode::detail).containsExactly(Formats.bytes(2_048), Formats.bytes(2_048), "");
+        assertThat(files).extracting(ViewSpec.TreeNode::detail)
+                .containsExactly(Formats.bytes(2_048), Formats.bytes(2_048), "");
+    }
+
+    private static FolderRoot folder(final String name, final Path path, final String... excludes) {
+        return new FolderRoot(name, path.toString(), "", List.of(excludes));
+    }
+
+    /** A project whose gradlew prints its arguments and writes one JUnit report with a failure. */
+    private static Path fakeBuild(final Path dir) throws Exception {
+        final Path src = dir.resolve("db/src/test/java/dev/x");
+        Files.createDirectories(src);
+        Files.writeString(src.resolve("LaneTest.java"), "class LaneTest {}\n");
+        final Path report = dir.resolve("db/build/test-results/test");
+        Files.createDirectories(report);
+        Files.writeString(dir.resolve("report.xml"), REPORT);
+        final Path gradlew = dir.resolve("gradlew");
+        Files.writeString(gradlew,
+                "#!/bin/sh\necho \"args: $*\"\n"
+                        + "cp report.xml db/build/test-results/test/TEST-dev.x.LaneTest.xml\nexit 1\n");
+        Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.createDirectories(dir.resolve("db/sub"));
+        return dir;
+    }
+
+    /** The node at {@code labels} below {@code tree}, one label per level. */
+    private static ViewSpec.TreeNode child(final ViewSpec.TreeNode tree, final String... labels) {
+        ViewSpec.TreeNode at = tree;
+        for (final String label : labels) {
+            at = at.children().stream().filter(c -> c.label().equals(label)).findFirst()
+                    .orElseThrow(() -> new AssertionError("no " + label));
+        }
+        return at;
+    }
+
+    private ToolsAdapter adapter() {
+        return new ToolsAdapter(sink, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")));
+    }
+
+    /** A Trash that moves each entry into {@code bin}, as the desktop's would, and records it. */
+    private ToolsAdapter withTrash(final Path bin, final List<Path> trashed) {
+        return new ToolsAdapter(sink, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), file -> {
+            Files.move(file, bin.resolve(file.getFileName() + "-" + trashed.size()));
+            trashed.add(file);
+            return true;
+        });
     }
 }

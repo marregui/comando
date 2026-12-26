@@ -9,6 +9,7 @@ import dev.marregui.comando.core.model.ApprovalKind;
 /** One line describing a permission request, for cards, lists and notifications. */
 final class Summaries {
 
+    /** The characters a summary keeps, so it stays one line: set with the first version, no measurement recorded. */
     private static final int MAX = 160;
 
     private Summaries() {
@@ -17,7 +18,8 @@ final class Summaries {
     static String of(final String tool, final JsonNode input) {
         String s = switch (tool) {
             case "Bash" -> input.path("command").asString("");
-            case "Edit", "MultiEdit", "Write", "NotebookEdit", "Read" -> tool + ' ' + input.path("file_path").asString(input.path("notebook_path").asString(""));
+            case "Edit", "MultiEdit", "Write", "NotebookEdit", "Read" -> tool + ' '
+                    + input.path("file_path").asString(input.path("notebook_path").asString(""));
             case "WebFetch" -> "Fetch " + input.path("url").asString("");
             case "WebSearch" -> "Search " + input.path("query").asString("");
             case "AskUserQuestion", ApprovalKind.ASK_USER ->
@@ -35,6 +37,7 @@ final class Summaries {
             return "";
         }
         final Map.Entry<String, JsonNode> f = fields.next();
-        return " " + f.getKey() + '=' + (f.getValue().isValueNode() && !f.getValue().isNull() ? f.getValue().asString("") : f.getValue().toString());
+        return " " + f.getKey() + '=' + (f.getValue().isValueNode() && !f.getValue().isNull()
+                ? f.getValue().asString("") : f.getValue().toString());
     }
 }

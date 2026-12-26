@@ -32,8 +32,8 @@ class GitTest {
      * Runs git in {@code dir} as a test sets a repository up, with an identity of its own and no user configuration.
      */
     static void git(final Path dir, final String... args) throws IOException, InterruptedException {
-        final List<String> cmd = new ArrayList<>(List.of("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-                "-c", "init.defaultBranch=main", "-C", dir.toString()));
+        final List<String> cmd = new ArrayList<>(List.of("git", "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-C", dir.toString()));
         cmd.addAll(List.of(args));
         final ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
         pb.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -127,17 +127,21 @@ class GitTest {
     void textsAreHeadsVersionAndTheWorkingTrees(@TempDir final Path dir) throws Exception {
         final Path root = repo(dir.toRealPath());
         try (final Git git = new Git()) {
-            final ChangeTexts modified = git.texts(root, new RepoStatus.FileChange("src/main/A.java", "", RepoStatus.Kind.MODIFIED));
+            final ChangeTexts modified = git.texts(root, new RepoStatus.FileChange("src/main/A.java", "",
+                    RepoStatus.Kind.MODIFIED));
             assertThat(modified.note()).isEmpty();
             assertThat(modified.before()).contains("x = 1");
             assertThat(modified.after()).contains("x = 2");
-            final ChangeTexts renamed = git.texts(root, new RepoStatus.FileChange("new name.txt", "old.txt", RepoStatus.Kind.RENAMED));
+            final ChangeTexts renamed = git.texts(root, new RepoStatus.FileChange("new name.txt", "old.txt",
+                    RepoStatus.Kind.RENAMED));
             assertThat(renamed.before()).isEqualTo("same\n");
             assertThat(renamed.after()).isEqualTo("same\n");
-            final ChangeTexts deleted = git.texts(root, new RepoStatus.FileChange("gone.txt", "", RepoStatus.Kind.DELETED));
+            final ChangeTexts deleted = git.texts(root, new RepoStatus.FileChange("gone.txt", "",
+                    RepoStatus.Kind.DELETED));
             assertThat(deleted.before()).isEqualTo("bye\n");
             assertThat(deleted.after()).isEmpty();
-            final ChangeTexts untracked = git.texts(root, new RepoStatus.FileChange("notes/deep/n.md", "", RepoStatus.Kind.UNTRACKED));
+            final ChangeTexts untracked = git.texts(root, new RepoStatus.FileChange("notes/deep/n.md", "",
+                    RepoStatus.Kind.UNTRACKED));
             assertThat(untracked.before()).isEmpty();
             assertThat(untracked.after()).isEqualTo("# n\n");
         }
@@ -164,7 +168,8 @@ class GitTest {
         Files.writeString(root.resolve("a.txt"), "a\n");
         git(root, "add", "a.txt");
         try (final Git git = new Git()) {
-            assertThat(git.status(root).status().changes()).containsExactly(new RepoStatus.FileChange("a.txt", "", RepoStatus.Kind.ADDED));
+            assertThat(git.status(root).status().changes()).containsExactly(new RepoStatus.FileChange("a.txt", "",
+                    RepoStatus.Kind.ADDED));
             final ChangeTexts t = git.texts(root, new RepoStatus.FileChange("a.txt", "", RepoStatus.Kind.MODIFIED));
             assertThat(t.before()).isEmpty();
             assertThat(t.after()).isEqualTo("a\n");
@@ -185,8 +190,8 @@ class GitTest {
         final Path german = dir.resolve("german-git.sh");
         Files.writeString(german, "#!/bin/sh\nLANG=de_DE.UTF-8 LANGUAGE=de exec git \"$@\"\n");
         assertThat(german.toFile().setExecutable(true)).isTrue();
-        final ProcessBuilder probe = new ProcessBuilder(german.toString(), "-C", root.toString(), "cat-file", "-p", "HEAD:a.txt")
-                .redirectErrorStream(true);
+        final ProcessBuilder probe = new ProcessBuilder(german.toString(), "-C", root.toString(), "cat-file", "-p",
+                "HEAD:a.txt").redirectErrorStream(true);
         probe.environment().remove("LC_ALL");
         final Process p = probe.start();
         final String said = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -194,7 +199,8 @@ class GitTest {
         assumeTrue(!said.isBlank() && !said.startsWith("fatal:"), () -> "git has no German messages here: " + said);
 
         try (final Git git = new Git(german.toString())) {
-            final ChangeTexts t = git.texts(root.toRealPath(), new RepoStatus.FileChange("a.txt", "", RepoStatus.Kind.MODIFIED));
+            final ChangeTexts t = git.texts(root.toRealPath(), new RepoStatus.FileChange("a.txt", "",
+                    RepoStatus.Kind.MODIFIED));
             assertThat(t.note()).as("git said in German: %s", said).isEmpty();
             assertThat(t.before()).isEmpty();
             assertThat(t.after()).isEqualTo("a\n");
@@ -260,8 +266,8 @@ class GitTest {
         final Git.Read read = Git.parse(root, out.getBytes(StandardCharsets.UTF_8), false);
         assertThat(read.status().branch()).isEqualTo("topic");
         assertThat(read.status().shortHead()).as("the commit checked out, abbreviated").isEqualTo("c312e98");
-        assertThat(Git.parse(root, "# branch.oid (initial)\0# branch.head main\0".getBytes(StandardCharsets.UTF_8), false).status().head())
-                .as("before the first commit").isEmpty();
+        assertThat(Git.parse(root, "# branch.oid (initial)\0# branch.head main\0".getBytes(StandardCharsets.UTF_8),
+                false).status().head()).as("before the first commit").isEmpty();
         assertThat(read.status().changes()).containsExactly(
                 new RepoStatus.FileChange("added", "", RepoStatus.Kind.ADDED),
                 new RepoStatus.FileChange("clash", "", RepoStatus.Kind.CONFLICTED),
@@ -280,8 +286,8 @@ class GitTest {
         final String out = String.join("\0",
                 "1 .A N... 000000 000000 100644 0 0 intent",
                 "2 RD N... 100644 100644 000000 a a R100 moved", "orig", "");
-        assertThat(Git.parse(Path.of("/r"), out.getBytes(StandardCharsets.UTF_8), false).status().changes()).containsExactly(
-                new RepoStatus.FileChange("intent", "", RepoStatus.Kind.ADDED),
+        assertThat(Git.parse(Path.of("/r"), out.getBytes(StandardCharsets.UTF_8), false).status().changes())
+                .containsExactly(new RepoStatus.FileChange("intent", "", RepoStatus.Kind.ADDED),
                 new RepoStatus.FileChange("orig", "", RepoStatus.Kind.DELETED));
     }
 
@@ -303,8 +309,8 @@ class GitTest {
             git(root, "add", "a.txt");
             git(root, "commit", "-q", "-m", "first");
             Files.writeString(root.resolve("b.txt"), "b\n");
-            assertThat(git.texts(root, new RepoStatus.FileChange("b.txt", "", RepoStatus.Kind.MODIFIED))).as("a path HEAD lacks")
-                    .satisfies(t -> {
+            assertThat(git.texts(root, new RepoStatus.FileChange("b.txt", "", RepoStatus.Kind.MODIFIED)))
+                    .as("a path HEAD lacks").satisfies(t -> {
                         assertThat(t.note()).isEmpty();
                         assertThat(t.before()).isEmpty();
                         assertThat(t.after()).isEqualTo("b\n");
@@ -312,22 +318,16 @@ class GitTest {
         }
         final String missing = "echo \"fatal: path 'a.txt' does not exist in 'HEAD'\" >&2\nexit 128\n";
         try (final Git refusing = new Git(fakeGit(dir, "refusing", "exit 128", missing).toString());
-             final Git saysOtherwise = new Git(fakeGit(dir, "terse", "exit 1", "echo 'fatal: something else' >&2\nexit 128\n").toString())) {
+             final Git saysOtherwise = new Git(fakeGit(dir, "terse", "exit 1",
+                     "echo 'fatal: something else' >&2\nexit 128\n").toString())) {
             assertThat(refusing.texts(root, changed).note()).as("worded as missing, refused by its exit code")
                     .isEqualTo("the HEAD version cannot be read: fatal: path 'a.txt' does not exist in 'HEAD'");
-            assertThat(saysOtherwise.texts(root, changed)).as("worded otherwise, missing by its exit code").satisfies(t -> {
+            assertThat(saysOtherwise.texts(root, changed)).as("worded otherwise, missing by its exit code")
+                    .satisfies(t -> {
                 assertThat(t.note()).isEmpty();
                 assertThat(t.before()).isEmpty();
             });
         }
-    }
-
-    /// A git stand-in: `rev-parse` runs `revParse`; every other command runs `rest`.
-    private static Path fakeGit(final Path dir, final String name, final String revParse, final String rest) throws IOException {
-        final Path exe = dir.resolve(name + ".sh");
-        Files.writeString(exe, "#!/bin/sh\ncase \"$*\" in *rev-parse*) " + revParse + ";; esac\n" + rest);
-        assertThat(exe.toFile().setExecutable(true)).isTrue();
-        return exe;
     }
 
     /// A removed submodule lists as DELETED, and its texts carry the note `a submodule: not compared`.
@@ -341,7 +341,8 @@ class GitTest {
         git(root, "commit", "-q", "-m", "with a submodule");
         git(root, "update-index", "--force-remove", "sub");
         try (final Git git = new Git()) {
-            assertThat(git.status(root).status().changes()).containsExactly(new RepoStatus.FileChange("sub", "", RepoStatus.Kind.DELETED));
+            assertThat(git.status(root).status().changes()).containsExactly(new RepoStatus.FileChange("sub", "",
+                    RepoStatus.Kind.DELETED));
             final ChangeTexts t = git.texts(root, new RepoStatus.FileChange("sub", "", RepoStatus.Kind.DELETED));
             assertThat(t.note()).isEqualTo("a submodule: not compared");
         }
@@ -377,5 +378,14 @@ class GitTest {
         final RepoStatus s = Git.parse(Path.of("/r"), out.toString().getBytes(StandardCharsets.UTF_8), false).status();
         assertThat(s.changes()).hasSize(RepoStatus.MAX_CHANGES);
         assertThat(s.truncated()).isTrue();
+    }
+
+    /// A git stand-in: `rev-parse` runs `revParse`; every other command runs `rest`.
+    private static Path fakeGit(final Path dir, final String name, final String revParse, final String rest)
+            throws IOException {
+        final Path exe = dir.resolve(name + ".sh");
+        Files.writeString(exe, "#!/bin/sh\ncase \"$*\" in *rev-parse*) " + revParse + ";; esac\n" + rest);
+        assertThat(exe.toFile().setExecutable(true)).isTrue();
+        return exe;
     }
 }

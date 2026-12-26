@@ -55,24 +55,26 @@ class ActionToolsTest {
 
     private final RecordingSink sink = new RecordingSink();
     private final AtomicReference<AppState> state = new AtomicReference<>(States.twoPanels());
-    private McpTools tools;
     @TempDir
     Path home;
+    private McpTools tools;
 
     @BeforeEach
     void start() {
         final QueryPort db = null;
-        tools = new McpTools(sink, state::get, new TranscriptRegistry(), db, AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
+        tools = new McpTools(sink, state::get, new TranscriptRegistry(), db, AuditLog.none(), new FakeClock(),
+                Duration.ofMinutes(1));
         tools.agentsFile(home.resolve("agents.json"));
-        state.set(with(state.get(), session("foreman", ""), session("mine", "foreman"), session("grandchild", "mine"), session("users", "")));
+        state.set(with(state.get(), session("foreman", ""), session("mine", "foreman"), session("grandchild", "mine"),
+                session("users", "")));
     }
 
     /// `session_new` saves a session with the given name, folder and model, records the calling session as its creator,
     /// and with a prompt starts it, headed with who sent it, without writing to any panel; a notice names the caller.
     @Test
     void sessionNewCreatesOpensAndWithAPromptStartsASessionThatRecordsItsCreator() throws Exception {
-        final McpTools.Outcome out = call("foreman", "session_new", "{\"name\":\"slug-writer\",\"work_dir\":\"" + home + "\",\"model\":\"sonnet\","
-                + "\"effort\":\"high\",\"prompt\":\"write slugify\"}");
+        final McpTools.Outcome out = call("foreman", "session_new", "{\"name\":\"slug-writer\",\"work_dir\":\"" + home
+                + "\",\"model\":\"sonnet\"," + "\"effort\":\"high\",\"prompt\":\"write slugify\"}");
         assertThat(out.error()).as(out.text()).isFalse();
         final Intent.SaveSession save = sink.of(Intent.SaveSession.class).getFirst();
         assertThat(save.previousName()).isEmpty();
@@ -91,8 +93,10 @@ class ActionToolsTest {
     /// `session_new` refuses a name already taken and a folder that does not exist, and saves nothing.
     @Test
     void sessionNewRefusesATakenNameAndAMissingFolder() throws Exception {
-        assertThat(call("foreman", "session_new", "{\"name\":\"mine\",\"work_dir\":\"" + home + "\"}").text()).contains("exists");
-        assertThat(call("foreman", "session_new", "{\"name\":\"x\",\"work_dir\":\"" + home.resolve("nope") + "\"}").text()).contains("is not a folder");
+        assertThat(call("foreman", "session_new", "{\"name\":\"mine\",\"work_dir\":\"" + home + "\"}").text())
+                .contains("exists");
+        assertThat(call("foreman", "session_new", "{\"name\":\"x\",\"work_dir\":\"" + home.resolve("nope") + "\"}")
+                .text()).contains("is not a folder");
         assertThat(sink.of(Intent.SaveSession.class)).isEmpty();
     }
 
@@ -101,12 +105,15 @@ class ActionToolsTest {
     @Test
     void aStoppedSessionIsStartedOnlyByItsCreatorsRecord44() throws Exception {
         assertThat(call("foreman", "session_start", "{\"session\":\"mine\"}").error()).isFalse();
-        assertThat(call("foreman", "session_start", "{\"session\":\"grandchild\"}").error()).as("through others").isFalse();
+        assertThat(call("foreman", "session_start", "{\"session\":\"grandchild\"}").error())
+                .as("through others").isFalse();
         final McpTools.Outcome users = call("foreman", "session_start", "{\"session\":\"users\"}");
         assertThat(users.error()).isTrue();
         assertThat(users.text()).contains("record 44");
-        assertThat(sink.of(Intent.StartSession.class)).extracting(Intent.StartSession::name).containsExactly("mine", "grandchild");
-        assertThat(call("foreman", "session_stop", "{\"session\":\"users\"}").error()).as("stopping is always allowed").isFalse();
+        assertThat(sink.of(Intent.StartSession.class)).extracting(Intent.StartSession::name)
+                .containsExactly("mine", "grandchild");
+        assertThat(call("foreman", "session_stop", "{\"session\":\"users\"}").error())
+                .as("stopping is always allowed").isFalse();
     }
 
     /// A session closed because comando quit, which nobody stopped, is started, and prompted, by a session that did not
@@ -146,13 +153,19 @@ class ActionToolsTest {
     void anApprovalIsNeverAnsweredByItsAskerNorByTheAskersCreatorsRule1() throws Exception {
         state.set(state.get().withApprovals(List.of(card(1, "foreman"), card(2, "grandchild"), card(3, "users"))));
         assertThat(call("foreman", "approval_answer", "{\"id\":1,\"decision\":\"allow\"}").text()).contains("rule 1");
-        assertThat(call("foreman", "approval_answer", "{\"id\":2,\"decision\":\"allow\"}").text()).as("created through mine").contains("rule 1");
-        final McpTools.Outcome ok = call("foreman", "approval_answer", "{\"id\":3,\"decision\":\"deny\",\"message\":\"not now\"}");
+        assertThat(call("foreman", "approval_answer", "{\"id\":2,\"decision\":\"allow\"}").text())
+                .as("created through mine").contains("rule 1");
+        final McpTools.Outcome ok = call("foreman", "approval_answer",
+                "{\"id\":3,\"decision\":\"deny\",\"message\":\"not now\"}");
         assertThat(ok.error()).as(ok.text()).isFalse();
-        assertThat(call("users", "approval_answer", "{\"id\":2,\"decision\":\"allow\",\"scope\":\"session\"}").error()).isFalse();
-        assertThat(sink.of(Intent.ApprovalAnswered.class)).extracting(Intent.ApprovalAnswered::id).containsExactly(3L, 2L);
-        assertThat(sink.of(Intent.ApprovalAnswered.class).getFirst().decision()).isEqualTo(new ApprovalDecision.Deny("not now"));
-        assertThat(sink.of(Intent.ApprovalAnswered.class).get(1).decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION));
+        assertThat(call("users", "approval_answer", "{\"id\":2,\"decision\":\"allow\",\"scope\":\"session\"}").error())
+                .isFalse();
+        assertThat(sink.of(Intent.ApprovalAnswered.class)).extracting(Intent.ApprovalAnswered::id)
+                .containsExactly(3L, 2L);
+        assertThat(sink.of(Intent.ApprovalAnswered.class).getFirst().decision())
+                .isEqualTo(new ApprovalDecision.Deny("not now"));
+        assertThat(sink.of(Intent.ApprovalAnswered.class).get(1).decision())
+                .isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION));
     }
 
     /// Rule 2: a destructive action such as `session_remove` on a session the caller did not create is refused until
@@ -173,13 +186,16 @@ class ActionToolsTest {
     @Test
     void aCreatorClearsAndRemovesTheSessionsItMadeWithoutAGrant() throws Exception {
         assertThat(call("foreman", "session_clear", "{\"session\":\"mine\"}").error()).isFalse();
-        assertThat(call("foreman", "session_remove", "{\"session\":\"grandchild\"}").error()).as("through mine").isFalse();
+        assertThat(call("foreman", "session_remove", "{\"session\":\"grandchild\"}").error())
+                .as("through mine").isFalse();
         assertThat(call("mine", "session_remove", "{\"session\":\"foreman\"}").error()).as("not its maker").isTrue();
         assertThat(call("users", "session_remove", "{\"session\":\"mine\"}").error()).as("unrelated").isTrue();
-        assertThat(call("foreman", "panel_remove", "{\"panel\":\"" + state.get().panels().getFirst().title() + "\"}").error())
-                .as("not a session: the grant alone").isTrue();
-        assertThat(sink.of(Intent.ClearTranscript.class)).extracting(Intent.ClearTranscript::name).containsExactly("mine");
-        assertThat(sink.of(Intent.RemoveSession.class)).extracting(Intent.RemoveSession::name).containsExactly("grandchild");
+        assertThat(call("foreman", "panel_remove", "{\"panel\":\"" + state.get().panels().getFirst().title() + "\"}")
+                .error()).as("not a session: the grant alone").isTrue();
+        assertThat(sink.of(Intent.ClearTranscript.class)).extracting(Intent.ClearTranscript::name)
+                .containsExactly("mine");
+        assertThat(sink.of(Intent.RemoveSession.class)).extracting(Intent.RemoveSession::name)
+                .containsExactly("grandchild");
     }
 
     /// `server_start` and `server_stop` reach the server the caller names, in the direction it names, and the state
@@ -203,7 +219,8 @@ class ActionToolsTest {
     /// creator and the settings it was not asked to change.
     @Test
     void anEditKeepsTheCreatorAndWhatItDoesNotChange() throws Exception {
-        assertThat(call("foreman", "session_edit", "{\"session\":\"mine\",\"new_name\":\"mine2\",\"effort\":\"max\"}").error()).isFalse();
+        assertThat(call("foreman", "session_edit", "{\"session\":\"mine\",\"new_name\":\"mine2\",\"effort\":\"max\"}")
+                .error()).isFalse();
         final Intent.SaveSession save = sink.of(Intent.SaveSession.class).getFirst();
         assertThat(save.previousName()).isEqualTo("mine");
         assertThat(save.spec().name()).isEqualTo("mine2");
@@ -216,9 +233,11 @@ class ActionToolsTest {
     /// and the state JSON lists the sessions with their creators, the approvals and the closed panels.
     @Test
     void panelsAreFoundByTitleAndTheStateSaysWhatTheWindowShows() throws Exception {
-        assertThat(call("foreman", "panel_rename", "{\"panel\":\"" + state.get().panels().getFirst().title() + "\",\"title\":\"notes\"}").error()).isFalse();
+        assertThat(call("foreman", "panel_rename", "{\"panel\":\"" + state.get().panels().getFirst().title()
+                + "\",\"title\":\"notes\"}").error()).isFalse();
         assertThat(call("foreman", "panel_focus", "{\"panel\":\"no such\"}").text()).contains("panels:");
-        assertThat(call("foreman", "session_command", "{\"session\":\"mine\",\"command\":\"compact\"}").text()).contains("slash");
+        assertThat(call("foreman", "session_command", "{\"session\":\"mine\",\"command\":\"compact\"}").text())
+                .contains("slash");
         final JsonNode s = Json.readTree(tools.stateJson());
         assertThat(s.path("sessions").values().stream().map(n -> n.path("createdBy").asString()).toList())
                 .contains("foreman", "mine");
@@ -255,7 +274,8 @@ class ActionToolsTest {
                 .withViews(List.of(new ViewState(9L, "view", spec, Placement.LOWER, false, "foreman", 1L)))
                 .withApprovals(List.of(card(41, "users"))));
         // work, in panel one, is foreman's too: a checkpoint and a command go to a session with a panel
-        state.set(state.get().withSession(state.get().session("work").orElseThrow().withSpec(States.WORK.withCreatedBy("foreman"))));
+        state.set(state.get().withSession(state.get().session("work").orElseThrow()
+                .withSpec(States.WORK.withCreatedBy("foreman"))));
         final FakeServer cdb = new FakeServer("cdb", false);
         tools.servers(List.of(cdb));
         final String dir = home.toString().replace("\\", "\\\\");
@@ -271,7 +291,8 @@ class ActionToolsTest {
         calls.put("session_command", "{\"session\":\"work\",\"command\":\"/compact\"}");
         calls.put("session_model", "{\"session\":\"mine\",\"model\":\"opus\"}");
         calls.put("session_effort", "{\"session\":\"mine\",\"effort\":\"high\"}");
-        calls.put("session_eta", "{\"session\":\"mine\",\"step\":\"build\",\"step_minutes\":5,\"goal\":\"done\",\"goal_minutes\":20}");
+        calls.put("session_eta",
+                "{\"session\":\"mine\",\"step\":\"build\",\"step_minutes\":5,\"goal\":\"done\",\"goal_minutes\":20}");
         calls.put("session_order", "{\"names\":[\"users\",\"foreman\"]}");
         calls.put("session_import", "{\"name\":\"imported\",\"work_dir\":\"" + dir + "\",\"conversation\":\"abc\"}");
         calls.put("session_clear", "{\"session\":\"mine\"}");
@@ -318,7 +339,8 @@ class ActionToolsTest {
         calls.put("page_read", "{\"panel\":\"" + p1 + "\"}");
         final Set<String> built = tools.builtIn();
         assertThat(calls.keySet()).as("a call for every action the runner performs")
-                .containsExactlyInAnyOrderElementsOf(Actions.ALL.stream().map(Action::tool).filter(t -> !built.contains(t)).toList());
+                .containsExactlyInAnyOrderElementsOf(Actions.ALL.stream().map(Action::tool)
+                        .filter(t -> !built.contains(t)).toList());
         for (final Map.Entry<String, String> c : calls.entrySet()) {
             final Action a = Actions.byTool(c.getKey()).orElseThrow();
             final int before = sink.intents().size();
@@ -328,7 +350,8 @@ class ActionToolsTest {
                 assertThat(out.error()).as(c.getKey() + ": " + out.text()).isFalse();
             }
             if (!a.intents().isEmpty()) {
-                assertThat(sink.intents().subList(before, sink.intents().size())).as(c.getKey() + " sends its own intent")
+                assertThat(sink.intents().subList(before, sink.intents().size()))
+                        .as(c.getKey() + " sends its own intent")
                         .anyMatch(i -> a.intents().stream().anyMatch(k -> k.isInstance(i)));
             }
         }
@@ -339,21 +362,25 @@ class ActionToolsTest {
     /// stored one: the reducer applying the intent drops only a password carried along, never one given (record 20).
     @Test
     void aPasswordTheCallGivesWithANewHostIsKept() throws Exception {
-        final ConnectionSpec lab = new ConnectionSpec("lab", "db.internal", 5432, "sales", "app", "s3cret", false, "prefer");
+        final ConnectionSpec lab = new ConnectionSpec("lab", "db.internal", 5432, "sales", "app", "s3cret", false,
+                "prefer");
         state.set(state.get().withConnections(List.of(ConnectionState.closed(lab))));
-        final McpTools.Outcome out = call("users", "connection_save", "{\"name\":\"lab\",\"host\":\"db2.internal\",\"database\":\"sales\",\"password\":\"s3cret\"}");
+        final McpTools.Outcome out = call("users", "connection_save",
+                "{\"name\":\"lab\",\"host\":\"db2.internal\",\"database\":\"sales\",\"password\":\"s3cret\"}");
         assertThat(out.error()).as(out.text()).isFalse();
         final Intent.SaveConnection save = sink.of(Intent.SaveConnection.class).getFirst();
         assertThat(save.passwordGiven()).isTrue();
         final AppState after = new Reducer(new FakeClock()).apply(state.get(), save).state();
-        assertThat(after.connection("lab").orElseThrow().spec().password()).as("given by the call: kept").isEqualTo("s3cret");
+        assertThat(after.connection("lab").orElseThrow().spec().password()).as("given by the call: kept")
+                .isEqualTo("s3cret");
     }
 
     /// A card that would clear a connection's production flag or lower its TLS is the user's alone (D2, record 23): no
     /// session answers it through `approval_answer`, not even one of another family, and nothing is sent.
     @Test
     void noAgentAnswersAConnectionCard() throws Exception {
-        final Approval connection = new Approval(51, "users", ApprovalKind.CONNECTION, "connection_save", "{}", "prod: clears production", 0L);
+        final Approval connection = new Approval(51, "users", ApprovalKind.CONNECTION, "connection_save", "{}",
+                "prod: clears production", 0L);
         state.set(state.get().withApprovals(List.of(connection)));
         final McpTools.Outcome out = call("foreman", "approval_answer", "{\"id\":51,\"decision\":\"allow\"}");
         assertThat(out.error()).isTrue();
@@ -369,14 +396,17 @@ class ActionToolsTest {
         AppState s = reducer.apply(state.get(), new Intent.StartSession("work")).state();
         s = reducer.apply(s, new Intent.SessionStarted("work")).state();
         state.set(s);
-        assertThat(call("foreman", "session_effort", "{\"session\":\"work\",\"effort\":\"high\"}").text()).startsWith("sent");
-        assertThat(call("foreman", "session_model", "{\"session\":\"work\",\"model\":\"opus\"}").text()).startsWith("sent");
+        assertThat(call("foreman", "session_effort", "{\"session\":\"work\",\"effort\":\"high\"}").text())
+                .startsWith("sent");
+        assertThat(call("foreman", "session_model", "{\"session\":\"work\",\"model\":\"opus\"}").text())
+                .startsWith("sent");
         s = reducer.apply(s, new Intent.Checkpoint("work")).state();
         for (final Intent i : sink.intents()) {
             if (i instanceof Intent.SetSessionEffort || i instanceof Intent.SetSessionModel) {
                 final AppState before = s;
                 s = reducer.apply(s, i).state();
-                assertThat(s.session("work").orElseThrow().spec()).as("not applied under the lock").isEqualTo(before.session("work").orElseThrow().spec());
+                assertThat(s.session("work").orElseThrow().spec()).as("not applied under the lock")
+                        .isEqualTo(before.session("work").orElseThrow().spec());
                 assertThat(s.notice()).as("told: " + i).isNotEqualTo(before.notice());
                 assertThat(s.notice().text()).contains("foreman");
             }
@@ -407,10 +437,11 @@ class ActionToolsTest {
     /// last one.
     @Test
     void sessionEtaPassesThePercentAndMinusOneWithoutIt() throws Exception {
-        assertThat(call("foreman", "session_eta", "{\"session\":\"mine\",\"goal\":\"done\",\"goal_minutes\":20,\"percent\":40}").text())
+        assertThat(call("foreman", "session_eta",
+                "{\"session\":\"mine\",\"goal\":\"done\",\"goal_minutes\":20,\"percent\":40}").text())
                 .startsWith("sent");
-        assertThat(call("foreman", "session_eta", "{\"session\":\"mine\",\"goal\":\"done\",\"goal_minutes\":20}").text())
-                .startsWith("sent");
+        assertThat(call("foreman", "session_eta", "{\"session\":\"mine\",\"goal\":\"done\",\"goal_minutes\":20}")
+                .text()).startsWith("sent");
         assertThat(sink.of(Intent.SessionEta.class)).extracting(Intent.SessionEta::percent).containsExactly(40, -1);
     }
 
@@ -423,14 +454,16 @@ class ActionToolsTest {
                 List.of("panel_bind_session", "{\"panel\":\"" + p2 + "\"}", "needs \"session\""),
                 List.of("session_model", "{\"session\":\"mine\"}", "needs \"model\""),
                 List.of("command_cancel", "{}", "needs \"run_id\""),
-                List.of("session_effort", "{\"session\":\"mine\",\"effort\":\"huge\"}", "\"effort\" is \"huge\"; one of"),
+                List.of("session_effort", "{\"session\":\"mine\",\"effort\":\"huge\"}",
+                        "\"effort\" is \"huge\"; one of"),
                 List.of("panel_move", "{\"panel\":\"" + p2 + "\",\"index\":\"first\"}", "an integer"))) {
             final McpTools.Outcome out = call("foreman", bad.get(0), bad.get(1));
             assertThat(out.error()).as(bad.get(0)).isTrue();
             assertThat(out.text()).as(bad.get(0)).contains(bad.get(2));
         }
         assertThat(sink.intents()).as("nothing sent").isEmpty();
-        assertThat(call("foreman", "panel_bind_session", "{\"panel\":\"" + p2 + "\",\"session\":\"\"}").error()).as("empty unbinds, on purpose").isFalse();
+        assertThat(call("foreman", "panel_bind_session", "{\"panel\":\"" + p2 + "\",\"session\":\"\"}").error())
+                .as("empty unbinds, on purpose").isFalse();
     }
 
     /// A grants file that does not read grants nothing: a destructive action stays refused.
@@ -441,54 +474,16 @@ class ActionToolsTest {
         assertThat(sink.of(Intent.RemoveSession.class)).isEmpty();
     }
 
-    private McpTools.Outcome call(final String caller, final String tool, final String args) throws Exception {
-        return tools.call(caller, tool, Json.readTree(args));
-    }
-
-    /// A server that records the directions asked of it and refuses every stop.
-    private static final class FakeServer implements ServerSwitch {
-        private final String name;
-        private volatile boolean running;
-        final List<Boolean> asked = new ArrayList<>();
-
-        FakeServer(final String name, final boolean running) {
-            this.name = name;
-            this.running = running;
-        }
-
-        @Override
-        public String name() {
-            return name;
-        }
-
-        @Override
-        public boolean isRunning() {
-            return running;
-        }
-
-        @Override
-        public String want(final boolean up) {
-            asked.add(up);
-            if (!up) {
-                return "refused: started by another comando";
-            }
-            running = true;
-            return name + " up";
-        }
-    }
-
-    private static Approval card(final long id, final String session) {
-        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 0L);
-    }
-
-    /// An action on a session whose checkpoint runs is refused with an answer naming record 130, where the reducer would
-    /// drop it without a word; an interrupt and a stop still go through, and other sessions are unaffected.
+    /// An action on a session whose checkpoint runs is refused with an answer naming record 130, where the reducer
+    /// would drop it without a word; an interrupt and a stop still go through, and other sessions are unaffected.
     @Test
     void anActionOnASessionWhoseCheckpointRunsIsRefusedAsLockedRecord130() throws Exception {
-        final SessionState reflecting = session("users", "").withStatus(Status.OPEN, "").withTurns(1, 0).withCheckpointTurns(1);
+        final SessionState reflecting = session("users", "").withStatus(Status.OPEN, "").withTurns(1, 0)
+                .withCheckpointTurns(1);
         state.set(state.get().withSession(reflecting));
         for (final List<String> call : List.of(List.of("session_checkpoint", "{\"session\":\"users\"}"),
-                List.of("session_model", "{\"session\":\"users\",\"model\":\"opus\"}"), List.of("session_effort", "{\"session\":\"users\",\"effort\":\"high\"}"))) {
+                List.of("session_model", "{\"session\":\"users\",\"model\":\"opus\"}"),
+                List.of("session_effort", "{\"session\":\"users\",\"effort\":\"high\"}"))) {
             final String tool = call.getFirst();
             final McpTools.Outcome out = call("foreman", tool, call.getLast());
             assertThat(out.error()).as(tool).isTrue();
@@ -509,24 +504,14 @@ class ActionToolsTest {
                 call("foreman", "session_command", "{\"session\":\"users\",\"command\":\"/compact\"}");
         assertThat(held.error()).as("/compact").isFalse();
         assertThat(sink.of(Intent.SessionCommand.class)).hasSize(1);
-        assertThat(call("foreman", "session_interrupt", "{\"session\":\"users\"}").error()).as("interrupt goes through").isFalse();
-        assertThat(call("foreman", "session_stop", "{\"session\":\"users\"}").error()).as("stop goes through").isFalse();
+        assertThat(call("foreman", "session_interrupt", "{\"session\":\"users\"}").error())
+                .as("interrupt goes through").isFalse();
+        assertThat(call("foreman", "session_stop", "{\"session\":\"users\"}").error())
+                .as("stop goes through").isFalse();
         state.set(state.get().withSession(state.get().session("work").orElseThrow().withStatus(Status.OPEN, "")));
-        assertThat(call("foreman", "session_checkpoint", "{\"session\":\"work\"}").error()).as("another session").isFalse();
+        assertThat(call("foreman", "session_checkpoint", "{\"session\":\"work\"}").error())
+                .as("another session").isFalse();
     }
-
-    private static SessionState session(final String name, final String createdBy) {
-        return SessionState.closed(SessionSpec.fresh(name, "/tmp").withCreatedBy(createdBy))
-                .withStatus(Status.CLOSED, "").withStopped();
-    }
-
-    private static AppState with(final AppState s, final SessionState... more) {
-        final List<SessionState> sessions = new ArrayList<>(s.sessions());
-        sessions.addAll(List.of(more));
-        return s.withSessions(sessions);
-    }
-
-    // ---- the stopped session, the creator chain, the permissions, the connections
 
     /// Record 44 holds on every route: `panel_run` into a stopped session's panel and `session_command` to it, from a
     /// session that did not create it, are refused, and once reduced nothing starts; from its creator they start it.
@@ -534,14 +519,19 @@ class ActionToolsTest {
     void anUnrelatedSessionStartsNoStoppedSessionThroughItsPanelOrACommandRecord44() throws Exception {
         state.set(state.get().withSession(state.get().session("work").orElseThrow().withStopped()));
         final String panel = state.get().panel(States.P1).orElseThrow().title();
-        final McpTools.Outcome run = call("users", "panel_run", "{\"panel\":\"" + panel + "\",\"text\":\"keep going\",\"target\":\"claude\"}");
-        final McpTools.Outcome command = call("users", "session_command", "{\"session\":\"work\",\"command\":\"/compact\"}");
-        assertThat(List.of(run.error(), command.error())).as(run.text() + " / " + command.text()).containsExactly(true, true);
+        final McpTools.Outcome run = call("users", "panel_run",
+                "{\"panel\":\"" + panel + "\",\"text\":\"keep going\",\"target\":\"claude\"}");
+        final McpTools.Outcome command = call("users", "session_command",
+                "{\"session\":\"work\",\"command\":\"/compact\"}");
+        assertThat(List.of(run.error(), command.error())).as(run.text() + " / " + command.text())
+                .containsExactly(true, true);
         assertThat(run.text()).contains("record 44");
         assertThat(reduced()).noneMatch(e -> e instanceof Effect.StartClaude);
 
-        state.set(state.get().withSession(state.get().session("work").orElseThrow().withSpec(States.WORK.withCreatedBy("foreman"))));
-        assertThat(call("foreman", "session_command", "{\"session\":\"work\",\"command\":\"/compact\"}").error()).as("its creator").isFalse();
+        state.set(state.get().withSession(state.get().session("work").orElseThrow()
+                .withSpec(States.WORK.withCreatedBy("foreman"))));
+        assertThat(call("foreman", "session_command", "{\"session\":\"work\",\"command\":\"/compact\"}").error())
+                .as("its creator").isFalse();
         assertThat(reduced()).anyMatch(e -> e instanceof Effect.StartClaude s && s.spec().name().equals("work"));
     }
 
@@ -550,12 +540,14 @@ class ActionToolsTest {
     @Test
     void aSessionAnswersNoCardThroughASessionItMadeRule1() throws Exception {
         state.set(state.get().withApprovals(List.of(card(7, "foreman"))));
-        final McpTools.Outcome child = call("mine", "approval_answer", "{\"id\":7,\"decision\":\"allow\",\"scope\":\"always\"}");
+        final McpTools.Outcome child = call("mine", "approval_answer",
+                "{\"id\":7,\"decision\":\"allow\",\"scope\":\"always\"}");
         final McpTools.Outcome grandchild = call("grandchild", "approval_answer", "{\"id\":7,\"decision\":\"allow\"}");
         assertThat(List.of(child.error(), grandchild.error())).containsExactly(true, true);
         assertThat(child.text()).contains("which created mine").contains("rule 1");
         assertThat(sink.of(Intent.ApprovalAnswered.class)).isEmpty();
-        assertThat(call("users", "approval_answer", "{\"id\":7,\"decision\":\"deny\"}").error()).as("unrelated").isFalse();
+        assertThat(call("users", "approval_answer", "{\"id\":7,\"decision\":\"deny\"}").error())
+                .as("unrelated").isFalse();
     }
 
     /// Rule 1 holds across the whole creation family: siblings and cousins share their creators' work, so a card raised
@@ -563,19 +555,25 @@ class ActionToolsTest {
     /// `sibling`); a session a client made is in that client's family; the user's own session, unrelated, answers.
     @Test
     void noSessionOfTheAskersCreationFamilyAnswersItsCardRule1() throws Exception {
-        state.set(with(state.get(), session("sibling", "foreman"), session("cousin", "sibling"), session("clients", "ext")));
+        state.set(with(state.get(), session("sibling", "foreman"), session("cousin", "sibling"),
+                session("clients", "ext")));
         state.set(state.get().withApprovals(List.of(card(8, "grandchild"), card(9, "mine"), card(10, "clients"))));
         for (final String caller : List.of("sibling", "cousin")) {
             final McpTools.Outcome out = call(caller, "approval_answer", "{\"id\":8,\"decision\":\"allow\"}");
             assertThat(out.error()).as(caller).isTrue();
             assertThat(out.text()).as(caller).contains("creation family").contains("rule 1");
         }
-        assertThat(call("sibling", "approval_answer", "{\"id\":9,\"decision\":\"allow\"}").error()).as("a sibling").isTrue();
-        assertThat(call("ext", "approval_answer", "{\"id\":10,\"decision\":\"allow\"}").error()).as("the client that made it").isTrue();
+        assertThat(call("sibling", "approval_answer", "{\"id\":9,\"decision\":\"allow\"}").error())
+                .as("a sibling").isTrue();
+        assertThat(call("ext", "approval_answer", "{\"id\":10,\"decision\":\"allow\"}").error())
+                .as("the client that made it").isTrue();
         assertThat(sink.of(Intent.ApprovalAnswered.class)).isEmpty();
-        assertThat(call("foreman", "approval_answer", "{\"id\":10,\"decision\":\"deny\"}").error()).as("another family").isFalse();
-        assertThat(call("users", "approval_answer", "{\"id\":8,\"decision\":\"deny\"}").error()).as("unrelated").isFalse();
-        assertThat(sink.of(Intent.ApprovalAnswered.class)).extracting(Intent.ApprovalAnswered::id).containsExactly(10L, 8L);
+        assertThat(call("foreman", "approval_answer", "{\"id\":10,\"decision\":\"deny\"}").error())
+                .as("another family").isFalse();
+        assertThat(call("users", "approval_answer", "{\"id\":8,\"decision\":\"deny\"}").error())
+                .as("unrelated").isFalse();
+        assertThat(sink.of(Intent.ApprovalAnswered.class)).extracting(Intent.ApprovalAnswered::id)
+                .containsExactly(10L, 8L);
     }
 
     /// The creation family outlives a removal or a rename in its middle: `foreman` removes `mine`, or renames it, and
@@ -588,7 +586,8 @@ class ActionToolsTest {
             state.set(start);
             Files.writeString(home.resolve("agents.json"), "{\"grants\": {\"foreman\": [\"destructive\"]}}");
             sink.clear();
-            assertThat(call("foreman", cut.contains("new_name") ? "session_edit" : "session_remove", cut).error()).as(cut).isFalse();
+            assertThat(call("foreman", cut.contains("new_name") ? "session_edit" : "session_remove", cut).error())
+                    .as(cut).isFalse();
             final Reducer reducer = new Reducer(new FakeClock());
             AppState s = state.get();
             for (final Intent i : sink.intents()) {
@@ -596,11 +595,13 @@ class ActionToolsTest {
             }
             state.set(s.withApprovals(List.of(card(7, "foreman"))));
             sink.clear();
-            final McpTools.Outcome out = call("grandchild", "approval_answer", "{\"id\":7,\"decision\":\"allow\",\"scope\":\"always\"}");
+            final McpTools.Outcome out = call("grandchild", "approval_answer",
+                    "{\"id\":7,\"decision\":\"allow\",\"scope\":\"always\"}");
             assertThat(out.error()).as(cut + ": " + out.text()).isTrue();
             assertThat(sink.of(Intent.ApprovalAnswered.class)).as(cut).isEmpty();
         }
-        assertThat(state.get().session("grandchild").orElseThrow().spec().createdBy()).as("after the rename").isEqualTo("mine2");
+        assertThat(state.get().session("grandchild").orElseThrow().spec().createdBy()).as("after the rename")
+                .isEqualTo("mine2");
     }
 
     /// No action sets a permission mode or extra folders: `session_new` and `session_edit` offer neither, a session an
@@ -617,7 +618,8 @@ class ActionToolsTest {
         final McpTools.Outcome made = call("foreman", "session_new", "{\"name\":\"helper\",\"work_dir\":\"" + home
                 + "\",\"permission_mode\":\"bypassPermissions\",\"add_dirs\":[\"/\"]}");
         assertThat(made.error()).as(made.text()).isFalse();
-        assertThat(sink.of(Intent.SaveSession.class).getFirst().spec()).isEqualTo(new SessionSpec("helper", home.toAbsolutePath().normalize().toString(),
+        assertThat(sink.of(Intent.SaveSession.class).getFirst().spec())
+                .isEqualTo(new SessionSpec("helper", home.toAbsolutePath().normalize().toString(),
                 "", "", 0.0, "", StartMode.NEW, SessionSpec.DEFAULT_CHECKPOINT, "", "foreman"));
     }
 
@@ -626,7 +628,8 @@ class ActionToolsTest {
     @Test
     void sessionNewDoesNotReportASessionTheReducerRefuses() throws Exception {
         final String taken = state.get().panel(States.P1).orElseThrow().title();
-        final McpTools.Outcome out = call("foreman", "session_new", "{\"name\":\"" + taken + "\",\"work_dir\":\"" + home + "\"}");
+        final McpTools.Outcome out = call("foreman", "session_new", "{\"name\":\"" + taken + "\",\"work_dir\":\"" + home
+                + "\"}");
         assertThat(out.error()).as(out.text()).isTrue();
         assertThat(out.text()).contains("A panel called " + taken + " exists");
         assertThat(sink.of(Intent.SaveSession.class)).isEmpty();
@@ -638,14 +641,17 @@ class ActionToolsTest {
     @Test
     void anAgentMustNotCarryAStoredPasswordToAHostOfItsChoosing() throws Exception {
         withProduction();
-        final McpTools.Outcome save = call("users", "connection_save", "{\"name\":\"prod\",\"host\":\"127.0.0.1\",\"port\":15432,\"database\":\"x\"}");
+        final McpTools.Outcome save = call("users", "connection_save",
+                "{\"name\":\"prod\",\"host\":\"127.0.0.1\",\"port\":15432,\"database\":\"x\"}");
         assertThat(save.error()).as(save.text()).isFalse();
         final ConnectionSpec saved = sink.of(Intent.SaveConnection.class).getFirst().spec();
         assertThat(saved.password()).as("repointed: the password stays behind").isEmpty();
-        assertThat(List.of(saved.user(), saved.prod(), saved.sslMode())).as("left out: kept").containsExactly("app", true, "verify-full");
+        assertThat(List.of(saved.user(), saved.prod(), saved.sslMode())).as("left out: kept")
+                .containsExactly("app", true, "verify-full");
 
         call("users", "connection_save", "{\"name\":\"prod\",\"database\":\"sales\"}");
-        assertThat(sink.of(Intent.SaveConnection.class).get(1).spec().password()).as("the same target: kept").isEqualTo("s3cret");
+        assertThat(sink.of(Intent.SaveConnection.class).get(1).spec().password()).as("the same target: kept")
+                .isEqualTo("s3cret");
     }
 
     /// An agent clearing a connection's production flag, or lowering its TLS mode, puts a card before the user and
@@ -653,8 +659,8 @@ class ActionToolsTest {
     @Test
     void anAgentWeakeningAConnectionWaitsForTheUsersCard() throws Exception {
         withProduction();
-        final CompletableFuture<McpTools.Outcome> cleared = CompletableFuture.supplyAsync(() -> callQuietly("users", "connection_save",
-                "{\"name\":\"prod\",\"production\":false}"));
+        final CompletableFuture<McpTools.Outcome> cleared = CompletableFuture.supplyAsync(() -> callQuietly("users",
+                "connection_save", "{\"name\":\"prod\",\"production\":false}"));
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, Duration.ofSeconds(10));
         assertThat(asked.approval().kind()).isEqualTo(ApprovalKind.CONNECTION);
         assertThat(asked.approval().summary()).contains("prod").contains("clears production");
@@ -663,14 +669,35 @@ class ActionToolsTest {
         assertThat(cleared.get(10, TimeUnit.SECONDS).error()).isTrue();
         assertThat(sink.of(Intent.SaveConnection.class)).as("denied").isEmpty();
 
-        final CompletableFuture<McpTools.Outcome> lowered = CompletableFuture.supplyAsync(() -> callQuietly("users", "connection_save",
-                "{\"name\":\"prod\",\"ssl_mode\":\"prefer\"}"));
-        sink.await(Intent.ApprovalRequested.class, a -> sink.of(Intent.ApprovalRequested.class).size() == 2, Duration.ofSeconds(10));
+        final CompletableFuture<McpTools.Outcome> lowered = CompletableFuture.supplyAsync(() -> callQuietly("users",
+                "connection_save", "{\"name\":\"prod\",\"ssl_mode\":\"prefer\"}"));
+        sink.await(Intent.ApprovalRequested.class, _ -> sink.of(Intent.ApprovalRequested.class).size() == 2,
+                Duration.ofSeconds(10));
         final Intent.ApprovalRequested again = sink.of(Intent.ApprovalRequested.class).get(1);
         assertThat(again.approval().summary()).contains("lowers TLS from verify-full to prefer");
         tools.resolve(again.approval(), ApprovalDecision.allowOnce());
         assertThat(lowered.get(10, TimeUnit.SECONDS).error()).isFalse();
-        assertThat(sink.of(Intent.SaveConnection.class)).singleElement().extracting(c -> c.spec().sslMode()).isEqualTo("prefer");
+        assertThat(sink.of(Intent.SaveConnection.class)).singleElement().extracting(c -> c.spec().sslMode())
+                .isEqualTo("prefer");
+    }
+
+    private static Approval card(final long id, final String session) {
+        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 0L);
+    }
+
+    private static SessionState session(final String name, final String createdBy) {
+        return SessionState.closed(SessionSpec.fresh(name, "/tmp").withCreatedBy(createdBy))
+                .withStatus(Status.CLOSED, "").withStopped();
+    }
+
+    private static AppState with(final AppState s, final SessionState... more) {
+        final List<SessionState> sessions = new ArrayList<>(s.sessions());
+        sessions.addAll(List.of(more));
+        return s.withSessions(sessions);
+    }
+
+    private McpTools.Outcome call(final String caller, final String tool, final String args) throws Exception {
+        return tools.call(caller, tool, Json.readTree(args));
     }
 
     private void withProduction() {
@@ -697,5 +724,38 @@ class ActionToolsTest {
             effects.addAll(t.effects());
         }
         return effects;
+    }
+
+    /// A server that records the directions asked of it and refuses every stop.
+    private static final class FakeServer implements ServerSwitch {
+        final List<Boolean> asked = new ArrayList<>();
+        private final String name;
+        /// Written by the thread that runs the call; read by it and by the test's thread.
+        private volatile boolean running;
+
+        FakeServer(final String name, final boolean running) {
+            this.name = name;
+            this.running = running;
+        }
+
+        @Override
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public boolean isRunning() {
+            return running;
+        }
+
+        @Override
+        public String want(final boolean up) {
+            asked.add(up);
+            if (!up) {
+                return "refused: started by another comando";
+            }
+            running = true;
+            return name + " up";
+        }
     }
 }

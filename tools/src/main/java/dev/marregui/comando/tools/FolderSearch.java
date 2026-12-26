@@ -128,12 +128,12 @@ public final class FolderSearch implements SearchPort.Source {
     private static final class Walk extends SimpleFileVisitor<Path> {
 
         final List<Target> files = new ArrayList<>();
-        int failed;
 
         private final Set<Path> seen = new HashSet<>();
         private final byte[] needle;
         private final Predicate<SearchHit> found;
         private final BooleanSupplier ended;
+        int failed;
         private FolderRoot folder;
         private Path root;
         /** The folder as the folder tabs list it: {@link #root} unless the tab's folder is a link to it. */
@@ -144,32 +144,6 @@ public final class FolderSearch implements SearchPort.Source {
             this.needle = needle;
             this.found = found;
             this.ended = ended;
-        }
-
-        boolean stopped() {
-            return refused || ended.getAsBoolean();
-        }
-
-        void folder(final FolderRoot next) {
-            if (stopped()) {
-                return;
-            }
-            folder = next;
-            try {
-                final Path path = Path.of(HomeDir.expand(next.path()));
-                // a walk does not follow links, and a folder of the tab may be one
-                root = Files.isSymbolicLink(path) ? path.toRealPath() : path;
-                listed = path;
-                Files.walkFileTree(root, this);
-            } catch (final IOException | RuntimeException e) {
-                failed++;
-                LOG.log(System.Logger.Level.DEBUG, "cannot walk folder [folder=" + next.name() + ']', e);
-            }
-        }
-
-        private boolean left(final Path p) {
-            final String name = p.getFileName().toString();
-            return name.startsWith(".") || folder.excludes(name);
         }
 
         @Override
@@ -207,19 +181,45 @@ public final class FolderSearch implements SearchPort.Source {
             return FileVisitResult.CONTINUE;
         }
 
+        @Override
+        public FileVisitResult visitFileFailed(final Path file, final IOException e) {
+            failed++;
+            LOG.log(System.Logger.Level.DEBUG, "cannot read entry [folder=" + folder.name() + ']', e);
+            return FileVisitResult.CONTINUE;
+        }
+
+        boolean stopped() {
+            return refused || ended.getAsBoolean();
+        }
+
+        void folder(final FolderRoot next) {
+            if (stopped()) {
+                return;
+            }
+            folder = next;
+            try {
+                final Path path = Path.of(HomeDir.expand(next.path()));
+                // a walk does not follow links, and a folder of the tab may be one
+                root = Files.isSymbolicLink(path) ? path.toRealPath() : path;
+                listed = path;
+                Files.walkFileTree(root, this);
+            } catch (final IOException | RuntimeException e) {
+                failed++;
+                LOG.log(System.Logger.Level.DEBUG, "cannot walk folder [folder=" + next.name() + ']', e);
+            }
+        }
+
+        private boolean left(final Path p) {
+            final String name = p.getFileName().toString();
+            return name.startsWith(".") || folder.excludes(name);
+        }
+
         private SearchHit nameHit(final Target target, final byte[] name, final int at) {
             final String before = new String(name, 0, at, StandardCharsets.UTF_8);
             final String match = new String(name, at, needle.length, StandardCharsets.UTF_8);
             return new SearchHit(SearchHit.Kind.NAME, target.source(), "", target.group(), 0,
                     new String(name, StandardCharsets.UTF_8), before.length(), match.length(), target.modifiedMillis())
                     .placed(target.root(), "");
-        }
-
-        @Override
-        public FileVisitResult visitFileFailed(final Path file, final IOException e) {
-            failed++;
-            LOG.log(System.Logger.Level.DEBUG, "cannot read entry [folder=" + folder.name() + ']', e);
-            return FileVisitResult.CONTINUE;
         }
     }
 
@@ -252,11 +252,6 @@ public final class FolderSearch implements SearchPort.Source {
             }
         }
 
-        /** Whether the forks should stop. Forks call it, so {@code ended} is read by several threads. */
-        private boolean stopped() {
-            return over || ended.getAsBoolean();
-        }
-
         /**
          * Reads every file or stops; returns the files not read. Every fork has ended, or been waited for, on return.
          */
@@ -271,6 +266,11 @@ public final class FolderSearch implements SearchPort.Source {
                 over = true;
                 collect(forks);
             }
+        }
+
+        /** Whether the forks should stop. Forks call it, so {@code ended} is read by several threads. */
+        private boolean stopped() {
+            return over || ended.getAsBoolean();
         }
 
         /** A fork: takes the next file, within what may be read ahead, until none is left or the search stops. */
@@ -428,6 +428,49 @@ public final class FolderSearch implements SearchPort.Source {
             return out;
         }
 
+        /** {@code text} without a closing sequence of {@code #}, which Markdown allows after a heading. */
+        private static String closing(final String text) {
+            int end = text.length();
+            while (end > 0 && text.charAt(end - 1) == HASH) {
+                end--;
+            }
+            return end == text.length() || end == 0 || text.charAt(end - 1) == ' ' ? text.substring(0, end).strip()
+                    : text;
+        }
+
+        private static boolean isContinuation(final byte b) {
+            return (b & 0xC0) == 0x80;
+        }
+
+        /** What precedes a match, without the line's indent and at most {@link #CHARS_BEFORE} chars. */
+        private static String before(final String text) {
+            final String kept = text.stripLeading();
+            if (kept.length() <= CHARS_BEFORE) {
+                return kept;
+            }
+            final int start = kept.length() - CHARS_BEFORE;
+            return kept.substring(Character.isLowSurrogate(kept.charAt(start)) ? start + 1 : start);
+        }
+
+        private static String clipped(final String text) {
+            if (text.length() <= SNIPPET_CHARS) {
+                return text;
+            }
+            final boolean splitsAPair = Character.isHighSurrogate(text.charAt(SNIPPET_CHARS - 1));
+            return text.substring(0, splitsAPair ? SNIPPET_CHARS - 1 : SNIPPET_CHARS);
+        }
+
+        /** {@code text} with a tab or any other control char as a space, which keeps every offset. */
+        private static String oneLine(final String text) {
+            final StringBuilder out = new StringBuilder(text);
+            for (int i = 0; i < out.length(); i++) {
+                if (Character.isISOControl(out.charAt(i))) {
+                    out.setCharAt(i, ' ');
+                }
+            }
+            return out.toString();
+        }
+
         /** The next match at or after {@code from}, a chunk at a time; -1 when there is none or the search stopped. */
         private long next(final long from) {
             for (long start = from; start < size; start += CHUNK_BYTES) {
@@ -513,16 +556,6 @@ public final class FolderSearch implements SearchPort.Source {
             depth = level;
         }
 
-        /** {@code text} without a closing sequence of {@code #}, which Markdown allows after a heading. */
-        private static String closing(final String text) {
-            int end = text.length();
-            while (end > 0 && text.charAt(end - 1) == HASH) {
-                end--;
-            }
-            return end == text.length() || end == 0 || text.charAt(end - 1) == ' ' ? text.substring(0, end).strip()
-                    : text;
-        }
-
         /** The headings above the line counted to, outermost first. */
         private String heading() {
             final StringBuilder out = new StringBuilder();
@@ -577,39 +610,6 @@ public final class FolderSearch implements SearchPort.Source {
                 end--;
             }
             return end;
-        }
-
-        private static boolean isContinuation(final byte b) {
-            return (b & 0xC0) == 0x80;
-        }
-
-        /** What precedes a match, without the line's indent and at most {@link #CHARS_BEFORE} chars. */
-        private static String before(final String text) {
-            final String kept = text.stripLeading();
-            if (kept.length() <= CHARS_BEFORE) {
-                return kept;
-            }
-            final int start = kept.length() - CHARS_BEFORE;
-            return kept.substring(Character.isLowSurrogate(kept.charAt(start)) ? start + 1 : start);
-        }
-
-        private static String clipped(final String text) {
-            if (text.length() <= SNIPPET_CHARS) {
-                return text;
-            }
-            final boolean splitsAPair = Character.isHighSurrogate(text.charAt(SNIPPET_CHARS - 1));
-            return text.substring(0, splitsAPair ? SNIPPET_CHARS - 1 : SNIPPET_CHARS);
-        }
-
-        /** {@code text} with a tab or any other control char as a space, which keeps every offset. */
-        private static String oneLine(final String text) {
-            final StringBuilder out = new StringBuilder(text);
-            for (int i = 0; i < out.length(); i++) {
-                if (Character.isISOControl(out.charAt(i))) {
-                    out.setCharAt(i, ' ');
-                }
-            }
-            return out.toString();
         }
     }
 }

@@ -50,9 +50,9 @@ record SlackThreadRead(String provider, String channelId, String messageTs, UUID
             final String prompt,
             final BooleanSupplier running
     ) {
-        final long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        final long deadlineNanos = System.nanoTime() + TIMEOUT.toNanos();
         while (true) {
-            final long leftNanos = deadline - System.nanoTime();
+            final long leftNanos = deadlineNanos - System.nanoTime();
             if (leftNanos <= 0) {
                 return fail("timed out waiting for a Slack read receipt");
             }

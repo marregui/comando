@@ -12,13 +12,12 @@ import dev.marregui.comando.core.transcript.Transcript;
  */
 final class TranscriptText {
 
+    /** The characters shown of one prompt or answer: set with the first version, no measurement recorded. */
     static final int MAX_TEXT = 4_000;
+    /** The characters shown of a tool call's input: set as {@link #MAX_TEXT} was. */
     static final int MAX_TOOL_INPUT = 500;
+    /** The characters shown of a tool's result, a note or a turn's end: set as {@link #MAX_TEXT} was. */
     static final int MAX_TOOL_RESULT = 2_000;
-
-    /** The text, and the index to pass as {@code after} next time. */
-    record Read(String text, int next) {
-    }
 
     private TranscriptText() {
     }
@@ -59,12 +58,9 @@ final class TranscriptText {
             next = Math.min(next, unfinished);
         }
         final String head = "session " + session + " · " + status + " · " + size + " blocks, shown from " + after
-                + " · next read: after " + next + restarted + (next < size && unfinished < 0 ? "; more blocks follow" : "") + '\n';
+                + " · next read: after " + next + restarted
+                + (next < size && unfinished < 0 ? "; more blocks follow" : "") + '\n';
         return new Read(body.isEmpty() ? head + "(no blocks)\n" : head + body, next);
-    }
-
-    /** A turn {@link #answer} found: whether it ended, whether it failed, and Claude's text in it. */
-    record Turn(boolean ended, boolean failed, String text) {
     }
 
     /**
@@ -101,7 +97,17 @@ final class TranscriptText {
             lastEnd = i;
             lastError = end.error();
         }
-        return lastEnd < 0 ? new Turn(false, false, text(t, prompt, size)) : new Turn(true, lastError, text(t, prompt, lastEnd));
+        return lastEnd < 0 ? new Turn(false, false, text(t, prompt, size))
+                : new Turn(true, lastError, text(t, prompt, lastEnd));
+    }
+
+    static boolean finished(final Block b) {
+        return switch (b) {
+            case Block.AssistantText a -> !a.streaming();
+            case Block.Thinking th -> !th.streaming();
+            case Block.ToolCall c -> c.status() != Block.ToolStatus.RUNNING;
+            case Block.UserPrompt _, Block.Note _, Block.TurnEnd _ -> true;
+        };
     }
 
     /** Claude's top-level text strictly between {@code from} and {@code to}. */
@@ -118,28 +124,25 @@ final class TranscriptText {
         return out.toString();
     }
 
-    static boolean finished(final Block b) {
-        return switch (b) {
-            case Block.AssistantText a -> !a.streaming();
-            case Block.Thinking th -> !th.streaming();
-            case Block.ToolCall c -> c.status() != Block.ToolStatus.RUNNING;
-            default -> true;
-        };
-    }
-
     private static String entry(final int i, final Block b, final String assistant) {
         final String sub = b.parent().isEmpty() ? "" : "(subagent) ";
         final String line = switch (b) {
-            case Block.UserPrompt p -> "prompt" + (p.origin().isEmpty() ? "" : " from panel " + p.origin()) + ":\n" + indent(clip(p.text(), MAX_TEXT));
+            case Block.UserPrompt p -> "prompt" + (p.origin().isEmpty() ? "" : " from panel " + p.origin()) + ":\n"
+                    + indent(clip(p.text(), MAX_TEXT));
             case Block.AssistantText a -> assistant + (a.streaming() ? " (still writing)" : "") + ":\n"
                     + indent(clip(a.text(), MAX_TEXT));
-            case Block.Thinking th -> "thinking" + (th.tokens() > 0 ? " (" + th.tokens() + " tokens)" : "") + (th.streaming() ? " (still thinking)" : "");
-            case Block.ToolCall c -> "tool " + c.name() + " " + clip(c.inputJson(), MAX_TOOL_INPUT) + " → " + c.status().name().toLowerCase(Locale.ROOT)
+            case Block.Thinking th -> "thinking" + (th.tokens() > 0 ? " (" + th.tokens() + " tokens)" : "")
+                    + (th.streaming() ? " (still thinking)" : "");
+            case Block.ToolCall c -> "tool " + c.name() + " " + clip(c.inputJson(), MAX_TOOL_INPUT) + " → "
+                    + c.status().name().toLowerCase(Locale.ROOT)
                     + (c.resultText().isEmpty() ? "" : ":\n" + indent(clip(c.resultText(), MAX_TOOL_RESULT)));
-            case Block.Note n -> "note " + n.kind().name().toLowerCase(Locale.ROOT) + ": " + clip(n.text(), MAX_TOOL_RESULT);
+            case Block.Note n -> "note " + n.kind().name().toLowerCase(Locale.ROOT) + ": "
+                    + clip(n.text(), MAX_TOOL_RESULT);
             case Block.TurnEnd e when !e.timed() -> "turn ended (stored conversation)";
-            case Block.TurnEnd e -> String.format(Locale.ROOT, "turn %s: %d turns, %.1f s%s", e.error() ? "failed" : "ended",
-                    e.numTurns(), e.durationMillis() / 1000.0, e.text().isEmpty() || !e.error() ? "" : ": " + clip(e.text(), MAX_TOOL_RESULT));
+            case Block.TurnEnd e -> String.format(Locale.ROOT, "turn %s: %d turns, %.1f s%s",
+                    e.error() ? "failed" : "ended",
+                    e.numTurns(), e.durationMillis() / 1000.0, e.text().isEmpty() || !e.error() ? ""
+                    : ": " + clip(e.text(), MAX_TOOL_RESULT));
         };
         return "[" + i + "] " + sub + line + '\n';
     }
@@ -150,5 +153,13 @@ final class TranscriptText {
 
     private static String clip(final String s, final int max) {
         return McpTools.clip(s, max);
+    }
+
+    /** The text, and the index to pass as {@code after} next time. */
+    record Read(String text, int next) {
+    }
+
+    /** A turn {@link #answer} found: whether it ended, whether it failed, and Claude's text in it. */
+    record Turn(boolean ended, boolean failed, String text) {
     }
 }
