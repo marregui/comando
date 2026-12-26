@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - An edit key runs the focused component's own binding, and passes when it has none.
 /// - The key table lists every command with a key, escaped, under its place.
 /// - The table groups commands by place in the order each place first appears.
+/// - Each row of the fixed keys is one whole line.
 class CommandKeysTest {
 
     private static final int CMD = InputEvent.META_DOWN_MASK;
@@ -45,6 +46,15 @@ class CommandKeysTest {
                 Command.of("a", "Run | block", null, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, CMD), "Run", () -> { }),
                 Command.of("b", "No key", null, null, "Run", () -> { })));
         assertThat(md).contains("| Where | Command | Keys |", "| Run | Run \\| block |").doesNotContain("No key");
+    }
+
+    /// With no command, what is left is the fixed keys: each of their rows starts and ends with a `|` on its own line,
+    /// so none is broken in two or joined to the next.
+    @Test
+    void everyRowOfTheFixedKeysIsOneWholeLine() {
+        assertThat(Keys.markdown(List.of()).lines().filter(l -> !l.isBlank() && !l.startsWith("#")))
+                .isNotEmpty()
+                .allMatch(l -> l.startsWith("|") && l.endsWith("|"));
     }
 
     /// Commands of interleaved places come out grouped, the first place first, keeping their order within each place.

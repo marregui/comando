@@ -27,8 +27,8 @@ class ReflectionTest {
     }
 
     /// [Reflection#checkpointed] disarms until a turn ends below the threshold, at 40,000 tokens here, and the context
-    /// later crosses 400,000 tokens again, preventing consecutive checkpoints near the boundary; a checkpoint sent below
-    /// the threshold waits the same way, as the automatic checkpoint does.
+    /// later crosses 400,000 tokens again, preventing consecutive checkpoints near the boundary; a checkpoint sent
+    /// below the threshold waits the same way, as the automatic checkpoint does.
     @Test
     void aCheckpointWaitsForATurnBelowTheThresholdAndACrossingAgain() {
         Reflection r = Reflection.checkpointed();

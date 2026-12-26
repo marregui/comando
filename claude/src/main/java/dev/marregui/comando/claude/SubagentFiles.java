@@ -34,11 +34,6 @@ import dev.marregui.comando.core.json.ObjectNode;
  */
 final class SubagentFiles {
 
-    private static final byte[] ASSISTANT = ByteScan.needle("\"assistant\"");
-    /** What {@link #spend} reports, in the order of its totals. */
-    private static final List<String> SPEND_FIELDS = List.of("calls", "input", "output", "cache_read", "cache_create");
-    private static final System.Logger LOG = System.getLogger(SubagentFiles.class.getName());
-
     /** The most of a conversation read; a longer one is read from where its last this many bytes start. */
     static final long SCAN_BYTES = 256L * 1024 * 1024;
     /** The tool calls a view keeps, the latest; the steps before the oldest kept are not shown. */
@@ -51,13 +46,13 @@ final class SubagentFiles {
     static final int RESULT_CHARS = 200;
     /** The most of a file's first line read for its task when the file is cut. */
     static final long HEAD_BYTES = 64 * 1024;
+    private static final byte[] ASSISTANT = ByteScan.needle("\"assistant\"");
+    /** What {@link #spend} reports, in the order of its totals. */
+    private static final List<String> SPEND_FIELDS = List.of("calls", "input", "output", "cache_read", "cache_create");
+    private static final System.Logger LOG = System.getLogger(SubagentFiles.class.getName());
     private static final String META = ".meta.json";
 
     private SubagentFiles() {
-    }
-
-    /** A sub-agent's files and the description its Agent call gave it. */
-    record Found(Path transcript, Path meta, String description) {
     }
 
     /** The files of the sub-agent that the Agent call {@code toolUseId} of conversation {@code sessionId} started. */
@@ -81,20 +76,6 @@ final class SubagentFiles {
         return Optional.empty();
     }
 
-    private static Optional<Found> findIn(final Path dir, final String toolUseId) throws IOException {
-        try (final var metas = Files.newDirectoryStream(dir, "agent-*" + META)) {
-            for (final Path meta : metas) {
-                final JsonNode m = readMeta(meta);
-                if (m != null && toolUseId.equals(m.path("toolUseId").asString(""))) {
-                    final String name = meta.getFileName().toString();
-                    final Path transcript = dir.resolve(name.substring(0, name.length() - META.length()) + ".jsonl");
-                    return Optional.of(new Found(transcript, meta, m.path("description").asString(m.path("agentType").asString(""))));
-                }
-            }
-        }
-        return Optional.empty();
-    }
-
     /** The meta file's content; null when it cannot be read or is too large to be one. */
     static JsonNode readMeta(final Path meta) {
         try {
@@ -106,32 +87,6 @@ final class SubagentFiles {
             LOG.log(System.Logger.Level.DEBUG, "cannot read [file=" + meta + ']', e);
             return null;
         }
-    }
-
-    /** One assistant record into {@code totals}, in the order of {@link #SPEND_FIELDS}; a message is counted once. */
-    private static void addSpend(
-            final JsonNode n,
-            final Set<String> seen,
-            final Set<String> models,
-            final long[] totals
-    ) {
-        if (n == null || !n.path("type").asString("").equals("assistant")) {
-            return;
-        }
-        final JsonNode m = n.path("message");
-        final String id = m.path("id").asString("");
-        if (!id.isEmpty() && !seen.add(id)) {
-            return;
-        }
-        totals[0]++;
-        if (!m.path("model").asString("").isEmpty()) {
-            models.add(m.path("model").asString(""));
-        }
-        final JsonNode u = m.path("usage");
-        totals[1] += u.path("input_tokens").asLong(0);
-        totals[2] += u.path("output_tokens").asLong(0);
-        totals[3] += u.path("cache_read_input_tokens").asLong(0);
-        totals[4] += u.path("cache_creation_input_tokens").asLong(0);
     }
 
     /**
@@ -192,6 +147,108 @@ final class SubagentFiles {
         return c.render("");
     }
 
+    private static Optional<Found> findIn(final Path dir, final String toolUseId) throws IOException {
+        try (final var metas = Files.newDirectoryStream(dir, "agent-*" + META)) {
+            for (final Path meta : metas) {
+                final JsonNode m = readMeta(meta);
+                if (m != null && toolUseId.equals(m.path("toolUseId").asString(""))) {
+                    final String name = meta.getFileName().toString();
+                    final Path transcript = dir.resolve(name.substring(0, name.length() - META.length()) + ".jsonl");
+                    return Optional.of(new Found(transcript, meta, m.path("description")
+                            .asString(m.path("agentType").asString(""))));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** One assistant record into {@code totals}, in the order of {@link #SPEND_FIELDS}; a message is counted once. */
+    private static void addSpend(
+            final JsonNode n,
+            final Set<String> seen,
+            final Set<String> models,
+            final long[] totals
+    ) {
+        if (n == null || !n.path("type").asString("").equals("assistant")) {
+            return;
+        }
+        final JsonNode m = n.path("message");
+        final String id = m.path("id").asString("");
+        if (!id.isEmpty() && !seen.add(id)) {
+            return;
+        }
+        totals[0]++;
+        if (!m.path("model").asString("").isEmpty()) {
+            models.add(m.path("model").asString(""));
+        }
+        final JsonNode u = m.path("usage");
+        totals[1] += u.path("input_tokens").asLong(0);
+        totals[2] += u.path("output_tokens").asLong(0);
+        totals[3] += u.path("cache_read_input_tokens").asLong(0);
+        totals[4] += u.path("cache_creation_input_tokens").asLong(0);
+    }
+
+    /** The line's JSON; null when it is not whole JSON. */
+    private static JsonNode parse(final String line) {
+        if (line.isBlank()) {
+            return null;
+        }
+        try {
+            return Json.readTree(line);
+        } catch (final JsonException _) {
+            return null;
+        }
+    }
+
+    private static String quote(final String text) {
+        return "> " + text.strip().replace("\n", "\n> ");
+    }
+
+    /** What a tool call works on: the input a call is usually known by, else its first scalar, {@code key=value}. */
+    private static String summary(final JsonNode in) {
+        for (final String key : List.of("command", "file_path", "notebook_path", "pattern", "url", "query",
+                "description", "skill")) {
+            if (in.path(key).isString()) {
+                return in.path(key).asString("");
+            }
+        }
+        final var fields = in.properties().iterator();
+        while (fields.hasNext()) {
+            final var f = fields.next();
+            if (f.getValue().isValueNode()) {
+                return f.getKey() + "=" + f.getValue().asString("");
+            }
+        }
+        return "";
+    }
+
+    private static String resultText(final JsonNode content) {
+        if (content.isString()) {
+            return content.asString("");
+        }
+        final StringBuilder sb = new StringBuilder();
+        for (final JsonNode c : content) {
+            if (c.path("text").isString()) {
+                sb.append(c.path("text").asString("")).append(' ');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** {@code s} on one line, whitespace collapsed, clipped to {@link #RESULT_CHARS} characters. */
+    private static String oneLine(final String s) {
+        final String flat = s.strip().replaceAll("\\s+", " ");
+        return flat.length() <= RESULT_CHARS ? flat : flat.substring(0, RESULT_CHARS) + " …";
+    }
+
+    private static String megabytes(final long bytes) {
+        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    /** A sub-agent's files and the description its Agent call gave it. */
+    record Found(Path transcript, Path meta, String description) {
+    }
+
     /**
      * A sub-agent's conversation, read as its file grows: each {@link #read} parses only the whole lines added since
      * the last, so a long sub-agent followed every few seconds costs its growth, not its length. It keeps the task (the
@@ -204,6 +261,9 @@ final class SubagentFiles {
 
         private final Path file;
         private final long scanBytes;
+        private final ArrayDeque<Step> steps = new ArrayDeque<>();
+        /** The tool calls kept that wait for their result, by id. */
+        private final Map<String, Step> waiting = new HashMap<>();
         /** The byte the next read starts at, always a line's start; -1 before the first read. */
         private long offset = -1;
         /** The first read started after the file's start: it was longer than {@link #scanBytes}. */
@@ -211,31 +271,16 @@ final class SubagentFiles {
         /** No line was read yet: the next user text is the task. */
         private boolean first = true;
         private String task = "";
-        private final ArrayDeque<Step> steps = new ArrayDeque<>();
-        /** The tool calls kept that wait for their result, by id. */
-        private final Map<String, Step> waiting = new HashMap<>();
         /** Every tool call read, kept or not. */
         private int tools;
         private int toolsKept;
+        /** Hears every whole line read, before it is parsed here: a sub-agent's tab maps them into its transcript. */
+        private Consumer<String> lines = _ -> { };
 
         Conversation(final Path file, final long scanBytes) {
             this.file = file;
             this.scanBytes = scanBytes;
         }
-
-        /** One step: an answer's text, a prompt, or a tool call with its result once it arrives. */
-        private static final class Step {
-            final String toolId;
-            String text;
-
-            Step(final String toolId, final String text) {
-                this.toolId = toolId;
-                this.text = text;
-            }
-        }
-
-        /** Hears every whole line read, before it is parsed here: a sub-agent's tab maps them into its transcript. */
-        private Consumer<String> lines = line -> { };
 
         void onLine(final Consumer<String> listener) {
             lines = listener;
@@ -275,16 +320,6 @@ final class SubagentFiles {
             }
         }
 
-        private void reset() {
-            cut = false;
-            first = true;
-            task = "";
-            steps.clear();
-            waiting.clear();
-            tools = 0;
-            toolsKept = 0;
-        }
-
         /** The task, then the steps kept, then {@code footer} when not empty. */
         String render(final String footer) {
             final List<String> parts = new ArrayList<>();
@@ -293,7 +328,8 @@ final class SubagentFiles {
             }
             if (cut) {
                 // no size that grows: the view's start stays the same while the file grows
-                parts.add("_The conversation is longer than " + megabytes(scanBytes) + ": only its last " + megabytes(scanBytes)
+                parts.add("_The conversation is longer than " + megabytes(scanBytes) + ": only its last "
+                        + megabytes(scanBytes)
                         + " are read._");
             }
             if (tools > toolsKept) {
@@ -312,6 +348,40 @@ final class SubagentFiles {
                 parts.add(footer);
             }
             return String.join("\n\n", parts) + "\n";
+        }
+
+        /** The file's first line when it ends within {@link #HEAD_BYTES}; else empty. */
+        private static String firstLine(final Mapped m) {
+            final long end = Math.min(HEAD_BYTES, m.size());
+            for (long i = 0; i < end; i++) {
+                if (m.segment().get(ValueLayout.JAVA_BYTE, i) == '\n') {
+                    return m.text(0L, i);
+                }
+            }
+            return "";
+        }
+
+        /**
+         * The first line start at or after {@code pos}: {@code pos} itself when the byte before it ends a line;
+         * {@code size} when none.
+         */
+        private static long lineStart(final Mapped m, final long pos, final long size) {
+            for (long at = pos - 1; at < size; at++) {
+                if (m.segment().get(ValueLayout.JAVA_BYTE, at) == '\n') {
+                    return at + 1;
+                }
+            }
+            return size;
+        }
+
+        private void reset() {
+            cut = false;
+            first = true;
+            task = "";
+            steps.clear();
+            waiting.clear();
+            tools = 0;
+            toolsKept = 0;
         }
 
         /**
@@ -389,7 +459,8 @@ final class SubagentFiles {
                     }
                     case "tool_use" -> {
                         final String summary = oneLine(summary(c.path("input")));
-                        final Step call = new Step(c.path("id").asString(""), "- `" + c.path("name").asString("tool") + '`'
+                        final Step call = new Step(c.path("id").asString(""), "- `" + c.path("name").asString("tool")
+                                + '`'
                                 + (summary.isEmpty() ? "" : " " + summary));
                         tools++;
                         toolsKept++;
@@ -435,84 +506,15 @@ final class SubagentFiles {
             return "";
         }
 
-        /** The file's first line when it ends within {@link #HEAD_BYTES}; else empty. */
-        private static String firstLine(final Mapped m) {
-            final long end = Math.min(HEAD_BYTES, m.size());
-            for (long i = 0; i < end; i++) {
-                if (m.segment().get(ValueLayout.JAVA_BYTE, i) == '\n') {
-                    return m.text(0L, i);
-                }
-            }
-            return "";
-        }
+        /** One step: an answer's text, a prompt, or a tool call with its result once it arrives. */
+        private static final class Step {
+            final String toolId;
+            String text;
 
-        /**
-         * The first line start at or after {@code pos}: {@code pos} itself when the byte before it ends a line;
-         * {@code size} when none.
-         */
-        private static long lineStart(final Mapped m, final long pos, final long size) {
-            for (long at = pos - 1; at < size; at++) {
-                if (m.segment().get(ValueLayout.JAVA_BYTE, at) == '\n') {
-                    return at + 1;
-                }
-            }
-            return size;
-        }
-    }
-
-    /** The line's JSON; null when it is not whole JSON. */
-    private static JsonNode parse(final String line) {
-        if (line.isBlank()) {
-            return null;
-        }
-        try {
-            return Json.readTree(line);
-        } catch (final JsonException _) {
-            return null;
-        }
-    }
-
-    private static String quote(final String text) {
-        return "> " + text.strip().replace("\n", "\n> ");
-    }
-
-    /** What a tool call works on: the input a call is usually known by, else its first scalar, {@code key=value}. */
-    private static String summary(final JsonNode in) {
-        for (final String key : List.of("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill")) {
-            if (in.path(key).isString()) {
-                return in.path(key).asString("");
+            Step(final String toolId, final String text) {
+                this.toolId = toolId;
+                this.text = text;
             }
         }
-        final var fields = in.properties().iterator();
-        while (fields.hasNext()) {
-            final var f = fields.next();
-            if (f.getValue().isValueNode()) {
-                return f.getKey() + "=" + f.getValue().asString("");
-            }
-        }
-        return "";
-    }
-
-    private static String resultText(final JsonNode content) {
-        if (content.isString()) {
-            return content.asString("");
-        }
-        final StringBuilder sb = new StringBuilder();
-        for (final JsonNode c : content) {
-            if (c.path("text").isString()) {
-                sb.append(c.path("text").asString("")).append(' ');
-            }
-        }
-        return sb.toString();
-    }
-
-    /** {@code s} on one line, whitespace collapsed, clipped to {@link #RESULT_CHARS} characters. */
-    private static String oneLine(final String s) {
-        final String flat = s.strip().replaceAll("\\s+", " ");
-        return flat.length() <= RESULT_CHARS ? flat : flat.substring(0, RESULT_CHARS) + " …";
-    }
-
-    private static String megabytes(final long bytes) {
-        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 }

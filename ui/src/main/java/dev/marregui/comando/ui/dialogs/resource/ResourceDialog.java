@@ -3,7 +3,6 @@ package dev.marregui.comando.ui.dialogs.resource;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
@@ -12,8 +11,6 @@ import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
@@ -35,7 +32,6 @@ import java.util.regex.Pattern;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListModel;
-import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -53,9 +49,9 @@ import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
 import javax.swing.WindowConstants;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
+
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.Status;
@@ -65,12 +61,12 @@ import dev.marregui.comando.core.resource.Attribute;
 import dev.marregui.comando.core.resource.ResourceKind;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.ui.dialogs.FormRows;
 import dev.marregui.comando.ui.dialogs.sessions.StoredConversation;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.FileChoosers;
 import dev.marregui.comando.ui.kit.desktop.Platform;
-import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.text.Tooltips;
@@ -103,9 +99,6 @@ public final class ResourceDialog<S> {
 
     private static final System.Logger LOG = System.getLogger(ResourceDialog.class.getName());
 
-    /** The ⓘ after a label whose attribute says more; the sidebar's rows use the same mark. */
-    private static final Icon INFO = Icons.get("info", 12);
-
     /** The explanation behind a label's ⓘ: the sidebar's card, in its explaining form. */
     private final TabCard explainer = new TabCard();
 
@@ -113,7 +106,7 @@ public final class ResourceDialog<S> {
     private final IntentSink intents;
     private final Window owner;
     private final String noun;
-    private final boolean session;
+    private final Hooks hooks;
     private final JPanel content = new JPanel(new BorderLayout());
     private final Map<String, JComponent> fields = new LinkedHashMap<>();
     /** The resources left of the form, null for a kind listed elsewhere. */
@@ -122,12 +115,15 @@ public final class ResourceDialog<S> {
     private final JList<String> list = new JList<>(listModel);
     private final JButton cloneButton;
     private final JButton removeButton;
-    /** Under the context line: what the session's working folder's own settings add, empty when nothing. */
+    /** Under the context line: the kind's {@link Hooks.FolderNote}, empty when nothing. */
     private final JLabel project = Plain.only(new JLabel());
-    private final JLabel message = Plain.only(new JLabel());
     private final JButton openClose = new JButton();
     private final JButton save;
     private final JPanel advanced = new JPanel(new GridBagLayout());
+    private final FormRows rows = new FormRows(new WidthTracking(new GridBagLayout()), explainer);
+    private final FormRows advancedRows = new FormRows(advanced, explainer);
+    /** What Save, Test and the others did or refused, above the buttons. */
+    private final JLabel message = rows.message();
     private final JButton advancedToggle = new JButton();
     private final JPanel confirmRow = new JPanel(new BorderLayout(Theme.GAP, 0));
     private final JLabel confirmText = Plain.only(new JLabel());
@@ -158,7 +154,7 @@ public final class ResourceDialog<S> {
     private String advice = "";
     /** The notice subject whose newer notices the message shows, after Test, Connect or Start. */
     private String watched = "";
-    private long watchedSince;
+    private long watchedSinceMillis;
     private Notice shown;
     /** The resource asked to open: when it is open and no notice says otherwise, the message says so. */
     private String opening = "";
@@ -176,27 +172,23 @@ public final class ResourceDialog<S> {
         this.intents = intents;
         this.owner = owner;
         this.noun = config.kind().noun();
-        this.session = noun.equals("session");
-        final JPanel form = new WidthTracking(new GridBagLayout());
-        final GridBagConstraints g = new GridBagConstraints();
-        int row = 0;
-        int advancedRow = 0;
+        this.hooks = config.hooks();
         for (final Attribute a : config.kind().attributes()) {
             final JComponent field = field(a);
             fields.put(a.key(), field);
-            final JComponent cell = field instanceof JTextField t && (a.kind() == Attribute.Kind.DIRECTORY || a.kind() == Attribute.Kind.DIRECTORIES)
+            final JComponent cell = field instanceof JTextField t
+                    && (a.kind() == Attribute.Kind.DIRECTORY || a.kind() == Attribute.Kind.DIRECTORIES)
                     ? withChooser(t, a.label(), a.kind() == Attribute.Kind.DIRECTORIES) : field;
-            if (a.advanced()) {
-                advancedRow = addRow(advanced, advancedRow, a, cell);
-            } else {
-                row = addRow(form, row, a, cell);
-            }
+            (a.advanced() ? advancedRows : rows).row(a.label(), cell, a.key(), a.hint(), a.about());
         }
+        final JPanel form = rows.panel();
+        final GridBagConstraints g = new GridBagConstraints();
+        int row = rows.nextRow();
         if (advanced.getComponentCount() > 0) {
             advancedToggle.setBorderPainted(false);
             advancedToggle.setContentAreaFilled(false);
             advancedToggle.setHorizontalAlignment(JButton.LEADING);
-            advancedToggle.addActionListener(e -> setAdvancedOpen(!advanced.isVisible()));
+            advancedToggle.addActionListener(_ -> setAdvancedOpen(!advanced.isVisible()));
             g.gridx = 0;
             g.gridy = row++;
             g.gridwidth = 2;
@@ -216,11 +208,11 @@ public final class ResourceDialog<S> {
         g.weighty = 1;
         g.fill = GridBagConstraints.BOTH;
         form.add(new JPanel(), g);
-        final JScrollPane formScroll = new JScrollPane(form, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        final JScrollPane formScroll = new JScrollPane(form, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+                JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         formScroll.setBorder(BorderFactory.createEmptyBorder());
         formScroll.getVerticalScrollBar().setUnitIncrement(16);
 
-        message.setText(" ");
         message.setName("message");
         message.setForeground(Theme.MUTED);
         confirmRow.setName("confirm");
@@ -229,14 +221,14 @@ public final class ResourceDialog<S> {
         final JPanel confirmButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, Theme.GAP, 0));
         confirmButtons.add(confirmNo);
         confirmButtons.add(confirmYes);
-        confirmYes.addActionListener(e -> {
+        confirmYes.addActionListener(_ -> {
             final Runnable r = onConfirm;
             hideConfirm();
             if (r != null) {
                 r.run();
             }
         });
-        confirmNo.addActionListener(e -> hideConfirm());
+        confirmNo.addActionListener(_ -> hideConfirm());
         confirmRow.add(confirmText, BorderLayout.CENTER);
         confirmRow.add(confirmButtons, BorderLayout.EAST);
         confirmRow.setVisible(false);
@@ -253,27 +245,13 @@ public final class ResourceDialog<S> {
             line.setForeground(Theme.MUTED);
             final JPanel lines = new JPanel(new BorderLayout());
             lines.add(line, BorderLayout.NORTH);
-            if (session) {
-                // what the session's own folder adds on top of the kit's settings, read as its folder is set
+            final Hooks.FolderNote note = hooks.folderNote();
+            if (note != null) {
                 project.setName("project");
                 project.setForeground(Theme.MUTED);
                 lines.add(project, BorderLayout.SOUTH);
-                if (fields.get("workDir") instanceof JTextField dir) {
-                    dir.getDocument().addDocumentListener(new DocumentListener() {
-                        @Override
-                        public void insertUpdate(final DocumentEvent e) {
-                            readProject(dir.getText());
-                        }
-
-                        @Override
-                        public void removeUpdate(final DocumentEvent e) {
-                            readProject(dir.getText());
-                        }
-
-                        @Override
-                        public void changedUpdate(final DocumentEvent e) {
-                        }
-                    });
+                if (fields.get(note.key()) instanceof JTextField dir) {
+                    FormRows.onEdit(() -> readProject(note, dir.getText()), List.of(dir));
                 }
             }
             right.add(lines, BorderLayout.NORTH);
@@ -284,17 +262,13 @@ public final class ResourceDialog<S> {
         }
         if (config.open() != null) {
             actions.add(openClose);
-            openClose.addActionListener(e -> {
+            openClose.addActionListener(_ -> {
                 hideConfirm();
                 toggleOpen();
             });
         }
         if (config.assign() != null) {
-            // a session has its own panel, titled with its name (record 88): the button brings it forward
-            actions.add(button(session ? "Open its panel" : "Assign to panel", "pin", KeyText.of(session
-                            ? "Save if changed, then bring the session's own panel forward (⌘⏎)"
-                            : "Save if changed, then bind it to the focused panel (⌘⏎)"),
-                    this::assign));
+            actions.add(button(hooks.assign(), "pin", hooks.assignTip(), this::assign));
         }
         save = button("Save", "check", listing == null ? "Save the form and close (⏎)"
                 : "Save the form; the dialog stays open on it (⏎)", this::saveAndClose);
@@ -403,8 +377,7 @@ public final class ResourceDialog<S> {
 
     /** The window's title: what the form edits. */
     String title() {
-        final String capital = Character.toUpperCase(noun.charAt(0)) + noun.substring(1);
-        return editing.isEmpty() ? "New " + noun : capital + " " + editing;
+        return editing.isEmpty() ? "New " + noun : capital(noun) + " " + editing;
     }
 
     void prepareNew(final AppState s) {
@@ -425,10 +398,10 @@ public final class ResourceDialog<S> {
     void install(final JRootPane rootPane) {
         root = rootPane;
         rootPane.setDefaultButton(save);
-        rootPane.registerKeyboardAction(e -> escape(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+        rootPane.registerKeyboardAction(_ -> escape(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
         if (config.assign() != null) {
-            rootPane.registerKeyboardAction(e -> {
+            rootPane.registerKeyboardAction(_ -> {
                 hideConfirm();
                 assign();
             }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, Platform.menuShortcutMask()),
@@ -436,6 +409,7 @@ public final class ResourceDialog<S> {
         }
     }
 
+    @TestOnly
     JComponent content() {
         return content;
     }
@@ -469,6 +443,7 @@ public final class ResourceDialog<S> {
     }
 
     /** The line under the context line; for tests. */
+    @TestOnly
     String projectShown() {
         return project.getText();
     }
@@ -507,18 +482,15 @@ public final class ResourceDialog<S> {
     }
 
     /** The card behind the labels' ⓘ; for tests. */
+    @TestOnly
     TabCard explainer() {
         return explainer;
     }
 
-    /** Shows {@code a}'s explanation under {@code label}, or closes it when it is the one shown. */
+    /** What a click on {@code label}'s ⓘ does; for tests. */
+    @TestOnly
     void explain(final JLabel label, final Attribute a) {
-        if (a.key().equals(explainer.shown())) {
-            explainer.hide();
-        } else {
-            explainer.explain(a.key(), label, new Rectangle(0, 0, label.getWidth(), label.getHeight()), a.label(),
-                    a.about());
-        }
+        rows.explain(label, a.key(), a.label(), a.about());
     }
 
     /** Where the folder chooser opens: the field's first folder, else the home folder. */
@@ -527,12 +499,16 @@ public final class ResourceDialog<S> {
             if (!part.isBlank()) {
                 try {
                     return Path.of(part.strip());
-                } catch (final InvalidPathException e) {
+                } catch (final InvalidPathException _) {
                     break;
                 }
             }
         }
         return Path.of(System.getProperty("user.home"));
+    }
+
+    private static String capital(final String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     /** Selects {@code v}; a stored value outside the list is added, so a fixed list never changes it silently. */
@@ -594,7 +570,7 @@ public final class ResourceDialog<S> {
     /** The list, Add, Clone and Remove under it: a row picked shows in the form, asking first about unsaved changes. */
     private JComponent listPane() {
         list.setName("resources");
-        list.getAccessibleContext().setAccessibleName(Character.toUpperCase(noun.charAt(0)) + noun.substring(1) + "s");
+        list.getAccessibleContext().setAccessibleName(capital(noun) + "s");
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(listing.renderer());
         list.addListSelectionListener(e -> {
@@ -738,14 +714,14 @@ public final class ResourceDialog<S> {
         if (watched.isEmpty()) {
             return;
         }
-        final Notice n = outcome(s.notices(), watched, watchedSince);
+        final Notice n = outcome(s.notices(), watched, watchedSinceMillis);
         if (n != null && !n.equals(shown)) {
             shown = n;
             say(n.level() == Notice.Level.ERROR ? Theme.DANGER : Theme.MUTED, n.text());
         }
         if (!opening.isEmpty() && config.statuses().apply(s).getOrDefault(opening, Status.CLOSED) == Status.OPEN) {
             if (n == null || n.level() != Notice.Level.ERROR) {
-                say(Theme.MUTED, (session ? "Started " : "Connected ") + opening);
+                say(Theme.MUTED, hooks.opened() + " " + opening);
             }
             opening = "";
         }
@@ -753,7 +729,7 @@ public final class ResourceDialog<S> {
 
     private void watch(final String name) {
         watched = config.kind().noticeSubject(name);
-        watchedSince = System.currentTimeMillis();
+        watchedSinceMillis = System.currentTimeMillis();
         shown = null;
     }
 
@@ -803,7 +779,8 @@ public final class ResourceDialog<S> {
         retitle();
         // a new resource is named first: the keyboard goes to the first field, its default selected to type over;
         // later, as the dialog may only now be opening
-        final JComponent first = fields.values().stream().filter(JTextComponent.class::isInstance).findFirst().orElse(fields.values().iterator().next());
+        final JComponent first = fields.values().stream().filter(JTextComponent.class::isInstance).findFirst()
+                .orElse(fields.values().iterator().next());
         if (first instanceof JTextComponent t) {
             t.selectAll();
         }
@@ -836,11 +813,11 @@ public final class ResourceDialog<S> {
         }
     }
 
-    /** Reads, off the EDT, what {@code workDir}'s own settings add to the kit's, and shows it under the context line. */
-    private void readProject(final String workDir) {
+    /** Reads {@code note} of {@code folder} off the EDT and shows it under the context line. */
+    private void readProject(final Hooks.FolderNote note, final String folder) {
         final long mine = ++projectReads;
         UiErrands.start("project-settings", () -> {
-            final String line = ProjectSettings.line(workDir);
+            final String line = note.line().apply(folder);
             Edt.later(() -> {
                 if (mine == projectReads) {
                     project.setText(line);
@@ -859,10 +836,12 @@ public final class ResourceDialog<S> {
                 say(Theme.DANGER, "A " + config.kind().noun() + " named " + name + " exists; choose another name");
                 return false;
             }
-            final Status current = editing.isEmpty() ? Status.CLOSED : config.statuses().apply(state).getOrDefault(editing, Status.CLOSED);
-            if (!name.equals(editing) && !editing.isEmpty() && session && current != Status.CLOSED && current != Status.FAILED) {
+            final Status current = editing.isEmpty() ? Status.CLOSED
+                    : config.statuses().apply(state).getOrDefault(editing, Status.CLOSED);
+            if (!name.equals(editing) && !editing.isEmpty() && !hooks.renamedInUse() && current != Status.CLOSED
+                    && current != Status.FAILED) {
                 // the application refuses this rename; "Saved" would leave the form on a name that does not exist
-                say(Theme.DANGER, "Stop " + editing + " before renaming it");
+                say(Theme.DANGER, hooks.close().label() + " " + editing + " before renaming it");
                 return false;
             }
             final Intent saving = config.save().apply(editing, spec, Set.copyOf(typed));
@@ -926,7 +905,7 @@ public final class ResourceDialog<S> {
             intents.dispatch(config.close().apply(editing));
             watch(editing);
             opening = "";
-            say(Theme.MUTED, (session ? "Stopping " : "Disconnecting ") + editing);
+            say(Theme.MUTED, capital(hooks.close().doing()) + " " + editing);
             return;
         }
         boolean saved = false;
@@ -939,8 +918,8 @@ public final class ResourceDialog<S> {
         intents.dispatch(config.open().apply(editing));
         watch(editing);
         opening = editing;
-        final String verb = session ? "starting" : "connecting";
-        say(Theme.MUTED, saved ? "Saved and " + verb : Character.toUpperCase(verb.charAt(0)) + verb.substring(1) + " " + editing);
+        final String verb = hooks.open().doing();
+        say(Theme.MUTED, saved ? "Saved and " + verb : capital(verb) + " " + editing);
     }
 
     /**
@@ -959,9 +938,8 @@ public final class ResourceDialog<S> {
             saved = true;
         }
         intents.dispatch(config.assign().apply(state, editing));
-        // a session opens in its own panel, never another one
-        say(Theme.MUTED, session ? (saved ? "Saved and opened " : "Opened ") + editing + " in its own panel"
-                : (saved ? "Saved and assigned " : "Assigned ") + editing + " to panel " + state.focusedPanel().title());
+        final String done = hooks.assigned().apply(state, editing);
+        say(Theme.MUTED, saved ? "Saved and " + done : capital(done));
     }
 
     /**
@@ -1017,11 +995,13 @@ public final class ResourceDialog<S> {
         if (config.open() == null) {
             return;
         }
-        final Status st = editing.isEmpty() || state == null ? Status.CLOSED : config.statuses().apply(state).getOrDefault(editing, Status.CLOSED);
+        final Status st = editing.isEmpty() || state == null ? Status.CLOSED
+                : config.statuses().apply(state).getOrDefault(editing, Status.CLOSED);
         final boolean open = st.isUsable();
-        openClose.setText(open ? (session ? "Stop" : "Disconnect") : (session ? "Start" : "Connect"));
-        openClose.setIcon(Icons.get(open ? (session ? "stop" : "unplug") : (session ? "play" : "plug")));
-        openClose.setToolTipText(open ? null : "Save if changed, then " + (session ? "start the session" : "connect"));
+        final Hooks.Step step = open ? hooks.close() : hooks.open();
+        openClose.setText(step.label());
+        openClose.setIcon(Icons.get(step.icon()));
+        openClose.setToolTipText(open ? null : "Save if changed, then " + hooks.openTip());
     }
 
     private void readConversations() {
@@ -1040,7 +1020,8 @@ public final class ResourceDialog<S> {
     }
 
     private Optional<ConversationField> conversationField() {
-        return fields.values().stream().filter(ConversationField.class::isInstance).map(ConversationField.class::cast).findFirst();
+        return fields.values().stream().filter(ConversationField.class::isInstance).map(ConversationField.class::cast)
+                .findFirst();
     }
 
     /** The conversation ids the other sessions hold: the form's own is not among them. */
@@ -1057,7 +1038,9 @@ public final class ResourceDialog<S> {
         return ids;
     }
 
-    /** A stored conversation picked: the session runs in its folder, where Claude Code keeps it, and More shows that. */
+    /**
+     * A stored conversation picked: the session runs in its folder, where Claude Code keeps it, and More shows that.
+     */
     private void runIn(final String cwd) {
         if (cwd.isBlank() || !(fields.get("workDir") instanceof JTextField dir) || dir.getText().equals(cwd)) {
             return;
@@ -1076,9 +1059,7 @@ public final class ResourceDialog<S> {
     }
 
     private void say(final Color color, final String text) {
-        message.setForeground(color);
-        message.setText(text.isEmpty() ? " " : text);
-        message.setToolTipText(text.isEmpty() ? null : Plain.text(text)); // the whole text when the line cuts it
+        rows.say(color, text);
     }
 
     /**
@@ -1159,7 +1140,9 @@ public final class ResourceDialog<S> {
         }
     }
 
-    /** The form's values, over those it was filled with: a value the form does not show (a session's budget) is kept. */
+    /**
+     * The form's values, over those it was filled with: a value the form does not show (a session's budget) is kept.
+     */
     private Map<String, String> read() {
         final Map<String, String> m = new LinkedHashMap<>(filled);
         for (final Attribute a : config.kind().attributes()) {
@@ -1179,7 +1162,9 @@ public final class ResourceDialog<S> {
         return m;
     }
 
-    /** A text field changed: by the user, unless the form is being filled; a secret field the user typed into is noted. */
+    /**
+     * A text field changed: by the user, unless the form is being filled; a secret field the user typed into is noted.
+     */
     private void edited(final Attribute a) {
         if (!filling && a.kind() == Attribute.Kind.SECRET) {
             typed.add(a.key());
@@ -1206,28 +1191,13 @@ public final class ResourceDialog<S> {
                 c.setEditable(a.editable());
                 c.setRenderer(new EmptyAs(c));
                 showEmpty(c, a);
-                c.addActionListener(e -> formChanged());
+                c.addActionListener(_ -> formChanged());
                 yield c;
             }
             default -> new JTextField(24);
         };
         if (f instanceof JTextField t) {
-            t.getDocument().addDocumentListener(new DocumentListener() {
-                @Override
-                public void insertUpdate(final DocumentEvent e) {
-                    edited(a);
-                }
-
-                @Override
-                public void removeUpdate(final DocumentEvent e) {
-                    edited(a);
-                }
-
-                @Override
-                public void changedUpdate(final DocumentEvent e) {
-                    edited(a);
-                }
-            });
+            FormRows.onEdit(() -> edited(a), List.of(t));
         }
         f.setName(a.key());
         f.getAccessibleContext().setAccessibleName(a.label());
@@ -1238,94 +1208,18 @@ public final class ResourceDialog<S> {
         return f;
     }
 
-    /**
-     * The ⓘ after {@code label}: a click shows {@code a}'s explanation in the sidebar's card under the label, a second
-     * click closes it, and so does the pointer drifting off the label without reaching the card, or the card's close
-     * button (record 125).
-     */
-    private void explains(final JLabel label, final Attribute a) {
-        label.setIcon(INFO);
-        label.setHorizontalTextPosition(JLabel.LEADING);
-        label.setIconTextGap(4);
-        label.setName("about:" + a.key());
-        label.setToolTipText("What is " + a.label() + "? Click the ⓘ");
-        label.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        label.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(final MouseEvent e) {
-                explain(label, a);
-            }
-
-            @Override
-            public void mouseEntered(final MouseEvent e) {
-                if (a.key().equals(explainer.shown())) {
-                    explainer.stay();
-                }
-            }
-
-            @Override
-            public void mouseExited(final MouseEvent e) {
-                explainer.left();
-            }
-        });
-    }
-
-    /**
-     * A label, with the ⓘ after it when the attribute says more, the field and, under it, the hint in a muted line;
-     * returns the next free row.
-     */
-    private int addRow(final JPanel panel, final int row, final Attribute a, final JComponent cell) {
-        final GridBagConstraints g = new GridBagConstraints();
-        g.gridx = 0;
-        g.gridy = row;
-        g.anchor = GridBagConstraints.LINE_END;
-        g.insets = new Insets(3, 3, 0, 3);
-        final JLabel label = new JLabel(a.label());
-        label.setLabelFor(cell);
-        if (!a.about().isEmpty()) {
-            explains(label, a);
-        }
-        panel.add(label, g);
-        g.gridx = 1;
-        g.anchor = GridBagConstraints.LINE_START;
-        g.fill = GridBagConstraints.HORIZONTAL;
-        g.weightx = 1;
-        panel.add(cell, g);
-        if (a.hint().isEmpty()) {
-            return row + 1;
-        }
-        // no width of its own: the fields set the column's width, and a hint never widens the form past the dialog
-        final JLabel hint = new JLabel(a.hint()) {
-            @Override
-            public Dimension getPreferredSize() {
-                return new Dimension(0, super.getPreferredSize().height);
-            }
-        };
-        hint.setName("hint:" + a.key());
-        hint.setToolTipText(a.hint());
-        hint.setForeground(Theme.MUTED);
-        hint.setFont(Theme.font(hint.getFont(), Theme.TextSize.SMALL));
-        g.gridy = row + 1;
-        g.insets = new Insets(0, 6, 2, 3);
-        panel.add(hint, g);
-        return row + 2;
-    }
-
     private JComponent withChooser(final JTextField field, final String label, final boolean many) {
-        final JPanel p = new JPanel(new BorderLayout(4, 0));
-        p.add(field, BorderLayout.CENTER);
         final JButton browse = new JButton("…");
         browse.setToolTipText("Choose a folder");
         browse.getAccessibleContext().setAccessibleName("Choose " + label);
-        browse.addActionListener(e -> {
+        browse.addActionListener(_ -> {
             final String text = field.getText();
             FileChoosers.directory(content, label, chooserStart(text)).ifPresent(dir -> {
                 final String path = dir.toAbsolutePath().toString();
                 field.setText(many && !text.isBlank() ? text + File.pathSeparator + path : path);
             });
         });
-        p.add(browse, BorderLayout.EAST);
-        return p;
+        return FormRows.withButton(field, browse);
     }
 
     private JButton button(final String text, final String icon, final String tip, final Runnable r) {
@@ -1333,7 +1227,7 @@ public final class ResourceDialog<S> {
         if (tip != null) {
             b.setToolTipText(tip);
         }
-        b.addActionListener(e -> {
+        b.addActionListener(_ -> {
             hideConfirm();
             r.run();
         });
@@ -1342,7 +1236,8 @@ public final class ResourceDialog<S> {
 
     /**
      * What differs between connections and sessions. {@code test}, {@code open} (with {@code close}) and
-     * {@code assign} are null for a kind without them, and the dialog then has no such button.
+     * {@code assign} are null for a kind without them, and the dialog then has no such button; {@code hooks} hold what
+     * the dialog says and shows for the kind.
      */
     public record Config<S>(
             ResourceKind<S> kind,
@@ -1352,7 +1247,21 @@ public final class ResourceDialog<S> {
             Function<S, Intent> test,
             Function<String, Intent> open,
             Function<String, Intent> close,
-            BiFunction<AppState, String, Intent> assign) {
+            BiFunction<AppState, String, Intent> assign,
+            Hooks hooks) {
+
+        /** A configuration with the hooks of its {@code kind}. */
+        public Config(
+                final ResourceKind<S> kind,
+                final Function<AppState, List<S>> specs,
+                final Function<AppState, Map<String, Status>> statuses,
+                final Save<S> save,
+                final Function<S, Intent> test,
+                final Function<String, Intent> open,
+                final Function<String, Intent> close,
+                final BiFunction<AppState, String, Intent> assign) {
+            this(kind, specs, statuses, save, test, open, close, assign, Hooks.of(kind));
+        }
     }
 
     /**

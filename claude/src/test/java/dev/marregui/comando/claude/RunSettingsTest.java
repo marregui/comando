@@ -30,16 +30,19 @@ class RunSettingsTest {
     void aMessagesLineGivesItsModelAndItsPerTurnEffort() throws IOException {
         final Path file = transcript("conv-1", """
                 {"type":"user","message":{"role":"user","content":"go"}}
-                {"type":"assistant","effort":"medium","perTurnEffort":"medium","message":{"id":"m1","model":"claude-opus-5-5","content":[]}}
+                {"type":"assistant","effort":"medium","perTurnEffort":"medium","message":{"id":"m1",\
+                "model":"claude-opus-5-5","content":[]}}
                 {"type":"attachment","attachment":{"model":"claude-haiku-5-5"}}
-                {"type":"assistant","effort":"medium","perTurnEffort":"high","message":{"id":"m2","model":"claude-opus-5-5","content":[]}}
+                {"type":"assistant","effort":"medium","perTurnEffort":"high","message":{"id":"m2",\
+                "model":"claude-opus-5-5","content":[]}}
                 {"type":"assistant","effort":"low","message":{"id":"m3","model":"claude-sonnet-5-5","content":[]}}
                 """);
         final RunSettings settings = new RunSettings(projects);
 
         assertThat(settings.of("conv-1", "m1")).contains(new RunSettings.Ran("claude-opus-5-5", "medium"));
         assertThat(settings.of("conv-1", "m2")).contains(new RunSettings.Ran("claude-opus-5-5", "high"));
-        assertThat(settings.of("conv-1", "m3")).as("no per-turn effort: the session's").contains(new RunSettings.Ran("claude-sonnet-5-5", "low"));
+        assertThat(settings.of("conv-1", "m3")).as("no per-turn effort: the session's")
+                .contains(new RunSettings.Ran("claude-sonnet-5-5", "low"));
         assertThat(file).exists();
     }
 
@@ -54,7 +57,8 @@ class RunSettingsTest {
         assertThat(settings.of("conv-2", "m2")).isEmpty();
 
         Files.writeString(file, Files.readString(file)
-                + "{\"type\":\"assistant\",\"perTurnEffort\":\"xhigh\",\"message\":{\"id\":\"m2\",\"model\":\"claude-opus-5-5\",\"content\":[]}}\n");
+                + "{\"type\":\"assistant\",\"perTurnEffort\":\"xhigh\",\"message\":{\"id\":\"m2\","
+                + "\"model\":\"claude-opus-5-5\",\"content\":[]}}\n");
         assertThat(settings.of("conv-2", "m2")).contains(new RunSettings.Ran("claude-opus-5-5", "xhigh"));
         assertThat(settings.of("conv-none", "m1")).isEqualTo(Optional.empty());
         assertThat(settings.of("conv-2", "")).isEmpty();
@@ -64,14 +68,18 @@ class RunSettingsTest {
     @Test
     void theLatestMessageIsFoundInTheTailOfALargeFile() throws IOException {
         final StringBuilder big = new StringBuilder();
-        final String filler = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"" + "x".repeat(1_000) + "\"}}\n";
+        final String filler = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"" + "x".repeat(1_000)
+                + "\"}}\n";
         while (big.length() < RunSettings.TAIL * 2) {
             big.append(filler);
         }
-        big.append("{\"type\":\"assistant\",\"perTurnEffort\":\"high\",\"message\":{\"id\":\"last\",\"model\":\"claude-opus-5-5\",\"content\":[]}}\n");
+        big.append(
+                "{\"type\":\"assistant\",\"perTurnEffort\":\"high\",\"message\":{\"id\":\"last\","
+                + "\"model\":\"claude-opus-5-5\",\"content\":[]}}\n");
         transcript("conv-3", big.toString());
 
-        assertThat(new RunSettings(projects).of("conv-3", "last")).contains(new RunSettings.Ran("claude-opus-5-5", "high"));
+        assertThat(new RunSettings(projects).of("conv-3", "last"))
+                .contains(new RunSettings.Ran("claude-opus-5-5", "high"));
     }
 
     /// A line among others holding non-ASCII text (which made the old read decode the whole tail to UTF-16) is found,
@@ -80,7 +88,8 @@ class RunSettingsTest {
     void aLineAmongNonAsciiTextIsFoundAndParsed() throws IOException {
         transcript("conv-4", """
                 {"type":"user","message":{"role":"user","content":"señal — ünïcode ✓"}}
-                {"type":"assistant","perTurnEffort":"max","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"listo ✓"}]}}
+                {"type":"assistant","perTurnEffort":"max","message":{"id":"m1","model":"claude-opus-5-5",\
+                "content":[{"type":"text","text":"listo ✓"}]}}
                 {"type":"user","message":{"role":"user","content":"después — m1 ✓"}}
                 """);
 

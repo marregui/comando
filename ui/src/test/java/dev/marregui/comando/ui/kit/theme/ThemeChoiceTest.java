@@ -19,7 +19,8 @@ class ThemeChoiceTest {
         final Runnable stop = Theme.onTint(() -> heard.add(Theme.groundChosen() + "/" + Theme.tint()));
         try {
             Theme.choose(Ground.MIDNIGHT, Tint.ELECTRIC_BLUE);
-            assertThat(heard).as("one pass, never the new ground in the old tint").containsExactly("MIDNIGHT/ELECTRIC_BLUE");
+            assertThat(heard).as("one pass, never the new ground in the old tint")
+                    .containsExactly("MIDNIGHT/ELECTRIC_BLUE");
             Theme.choose(Ground.MIDNIGHT, Tint.ELECTRIC_BLUE);
             assertThat(heard).as("the theme chosen already").hasSize(1);
         } finally {

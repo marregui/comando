@@ -11,7 +11,6 @@ import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -37,11 +36,6 @@ class SidebarLookTest {
     private static final int WIDTH = 280;
     private static final int HEIGHT = 300;
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
     @AfterEach
     void defaultTint() {
         Theme.tint(Tint.TREASURE);
@@ -54,7 +48,8 @@ class SidebarLookTest {
         final FilesTab tab = tab();
         final JTree tree = tab.tree().tree();
         assertThat(List.of("BRAIN", "Scratchpad", "KB", "Memory", "KIT", "Notes"))
-                .extracting(l -> tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, l)).getLastPathComponent()))
+                .extracting(l ->
+                        tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, l)).getLastPathComponent()))
                 .containsExactly(null, null, null, null, "", "");
         assertThat(tree.getRowBounds(row(tree, "KIT")).height).as("the separator's space above its row")
                 .isGreaterThan(tree.getRowBounds(row(tree, "KB")).height);
@@ -63,10 +58,13 @@ class SidebarLookTest {
         for (int i = 0; i < tints.length; i++) {
             Theme.tint(tints[i]);
             final BufferedImage img = paint(tab.component());
-            assertThat(img.getRGB(WIDTH - 2, HEIGHT - 2) & 0xFFFFFF).as("the ground").isEqualTo(Theme.ground().getRGB() & 0xFFFFFF);
+            assertThat(img.getRGB(WIDTH - 2, HEIGHT - 2) & 0xFFFFFF).as("the ground")
+                    .isEqualTo(Theme.ground().getRGB() & 0xFFFFFF);
             final int kb = tree.getRowBounds(row(tree, "KB")).y + 4;
-            assertThat(near(new Color(img.getRGB(1, kb)), tints[i].at(0.3f), 60)).as("the selected row's bar in " + tints[i]).isTrue();
-            assertThat(count(img, Tint.over(Theme.ground(), tints[i].shade, 0.45f), 6)).as("the hairline in " + tints[i]).isGreaterThan(WIDTH);
+            assertThat(near(new Color(img.getRGB(1, kb)), tints[i].at(0.3f), 60))
+                    .as("the selected row's bar in " + tints[i]).isTrue();
+            assertThat(count(img, Tint.over(Theme.ground(), tints[i].shade, 0.45f), 6))
+                    .as("the hairline in " + tints[i]).isGreaterThan(WIDTH);
         }
     }
 
@@ -100,7 +98,7 @@ class SidebarLookTest {
     }
 
     private static FilesTab tab() {
-        final FilesTab tab = new FilesTab(i -> { }, p -> { }, p -> { }, (parent, text, title, options) -> 1);
+        final FilesTab tab = new FilesTab(_ -> { }, _ -> { }, _ -> { }, (_, _, _, _) -> 1);
         tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
                 folders()));
         tab.show(folders().getFirst(), new ViewSpec.TreeNode("Scratchpad", "", List.of(
@@ -123,7 +121,7 @@ class SidebarLookTest {
                 return i;
             }
         }
-        throw new AssertionError("no row " + label);
+        throw new AssertionError("no row [label=" + label + ']');
     }
 
     /// The Brain group is one BRAIN row holding its three folders; the KIT and Notes rows each start after a separator,
@@ -150,7 +148,8 @@ class SidebarLookTest {
     }
 
     private static boolean near(final Color a, final Color b, final int tolerance) {
-        return Math.abs(a.getRed() - b.getRed()) + Math.abs(a.getGreen() - b.getGreen()) + Math.abs(a.getBlue() - b.getBlue()) <= tolerance;
+        return Math.abs(a.getRed() - b.getRed()) + Math.abs(a.getGreen() - b.getGreen())
+                + Math.abs(a.getBlue() - b.getBlue()) <= tolerance;
     }
 
     private static int count(final BufferedImage img, final Color c, final int tolerance) {

@@ -129,8 +129,10 @@ class WindowLayoutTest {
         layout.panelDividers(Map.of(a, 300, b, 520));
         assertThat(new WindowLayout(prefs).panelDividers()).containsExactlyInAnyOrderEntriesOf(Map.of(a, 300, b, 520));
         layout.panelDividers(Map.of(b, 410));
-        assertThat(layout.panelDividers()).as("a panel gone takes its divider with it").containsExactlyEntriesOf(Map.of(b, 410));
-        assertThat(prefs.values()).as("the window's own divider is another key").doesNotContainKey("divider.lower.panel.a");
+        assertThat(layout.panelDividers()).as("a panel gone takes its divider with it")
+                .containsExactlyEntriesOf(Map.of(b, 410));
+        assertThat(prefs.values()).as("the window's own divider is another key")
+                .doesNotContainKey("divider.lower.panel.a");
     }
 
     /// A theme chosen is kept by its id, read back before the ground and tint; an id no theme offered has, as a theme

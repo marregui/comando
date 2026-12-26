@@ -35,7 +35,7 @@ class MappedCutTest {
 
     /// Each way of reading bytes off the mapping survives the cut, however often it ran before.
     @ParameterizedTest
-    @ValueSource(strings = {"stream", "bytes", "decode", "head"})
+    @ValueSource(strings = {"stream", "bytes", "decode", "head", "scan"})
     void aCompiledReadOfACutFileReportsItAndTheJvmLives(final String read) throws Exception {
         final Path file = dir.resolve("cut.txt");
         final Path crash = dir.resolve("crash.log");
@@ -97,6 +97,7 @@ class MappedCutTest {
                 }
                 case "bytes" -> Mapped.bytes(m.segment()).length;
                 case "decode" -> Mapped.decode(m.segment()).length();
+                case "scan" -> (int) ByteScan.indexOf(m.segment(), ByteScan.needle("xy"), 0L);
                 default -> Mapped.bytes(m.segment().asSlice(0L, m.size() / 2L + 1L)).length;
             };
         }

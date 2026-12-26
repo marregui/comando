@@ -25,6 +25,7 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
@@ -43,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// [SessionBar] shows the focused panel's session: its chip, plug, model, effort, context, Reflect, Compact and Clear.
 /// - it follows the focus, and a panel without a session shows only a chip to bind one
+/// - a state change that leaves the focused panel and its session as they were draws nothing
 /// - what the session does changes no control's place
 /// - the model and effort are menus that send the change
 /// - the context turns purple once a checkpoint is due, and only if the session has one
@@ -56,19 +58,43 @@ class SessionBarTest {
 
     private static final PanelId A = new PanelId("a");
 
+    /// A text put on the context label stays when a notice arrives and when another session changes; the shown
+    /// session's change draws the label again.
+    @Test
+    void aStateChangeOutsideTheShownSessionDrawsNothing() throws Exception {
+        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w")).withStatus(Status.OPEN, "");
+        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o"));
+        final AppState state = AppState.initial(List.of(new PanelState(A, "work", "", "work")), List.of(),
+                List.of(work, other));
+        final Notice saved = new Notice(Notice.Level.INFO, "Saved notes", 6L);
+        SwingUtilities.invokeAndWait(() -> {
+            final SessionBar bar = new SessionBar(_ -> { });
+            bar.render(state);
+            final JLabel context = label(bar, "Context");
+            context.setText("mark");
+            bar.render(state.withNotices(saved, List.of(saved)));
+            assertThat(context.getText()).as("a notice").isEqualTo("mark");
+            bar.render(state.withSessions(List.of(work, other.withStatus(Status.OPEN, ""))));
+            assertThat(context.getText()).as("another session").isEqualTo("mark");
+            bar.render(state.withSessions(List.of(work.withUsage(1.0, 412_000, 1_000_000, 1L), other)));
+            assertThat(context.getText()).as("the shown session").startsWith("ctx ");
+        });
+    }
+
     /// For a panel bound to an open session the bar shows its name with the session icon, the plug, the model, the
     /// effort and the context share with no cost; focusing a panel without a session leaves only "no session ▾" and
     /// hides the rest.
     @Test
     void theBarShowsTheFocusedPanelsSessionAndFollowsTheFocus() throws Exception {
-        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w").withModel("opus").withEffort("high"))
+        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w").withModel("opus")
+                .withEffort("high"))
                 .withStatus(Status.OPEN, "").withUsage(1.0, 412_000, 1_000_000, 1L);
         final PanelState own = new PanelState(A, "work", "", "work");
         final PanelState notes = new PanelState(new PanelId("n"), "notes", "", "");
         final AppState state = AppState.initial(List.of(own, notes), List.of(), List.of(work));
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             bar[0].render(state.withFocused(A));
         });
         assertThat(button(bar[0], "Session").getText()).as("no dot: the icon shows the state").isEqualTo("work");
@@ -80,10 +106,12 @@ class SessionBarTest {
         assertThat(button(bar[0], "Reflect").isVisible()).as("the default checkpoint command").isTrue();
         assertThat(button(bar[0], "Model").getText()).isEqualTo("opus ▾");
         assertThat(button(bar[0], "Effort").getText()).isEqualTo("high ▾");
-        assertThat(label(bar[0], "Context").getText()).isEqualTo("ctx " + Labels.tokens(412_000) + " (41%)").doesNotContain("$");
+        assertThat(label(bar[0], "Context").getText()).isEqualTo("ctx " + Labels.tokens(412_000) + " (41%)")
+                .doesNotContain("$");
 
         SwingUtilities.invokeAndWait(() -> bar[0].render(state.withFocused(notes.id())));
-        assertThat(button(bar[0], "Session").getText()).as("a panel without a session binds one").isEqualTo("no session ▾");
+        assertThat(button(bar[0], "Session").getText()).as("a panel without a session binds one")
+                .isEqualTo("no session ▾");
         for (final String name : List.of("Start or stop the session", "Start a new conversation", "Reflect",
                 "Compact the conversation", "Clear the conversation", "Model", "Effort")) {
             assertThat(button(bar[0], name).isVisible()).as(name).isFalse();
@@ -192,7 +220,7 @@ class SessionBarTest {
         final List<Integer> before = new ArrayList<>();
         final List<Integer> after = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             bar[0].render(AppState.initial(List.of(own), List.of(), List.of(idle)));
             before.addAll(places(bar[0]));
             bar[0].render(AppState.initial(List.of(own), List.of(), List.of(busy)));
@@ -228,7 +256,8 @@ class SessionBarTest {
             click(bar[0].modelMenu(), "opus");
             click(bar[0].effortMenu(), "max");
         });
-        assertThat(button(bar[0], "Model").getText()).as("named as the session's row names it").isEqualTo(SessionRow.modelName(x) + " ▾").isEqualTo("sonnet ▾");
+        assertThat(button(bar[0], "Model").getText()).as("named as the session's row names it")
+                .isEqualTo(SessionRow.modelName(x) + " ▾").isEqualTo("sonnet ▾");
         assertThat(button(bar[0], "Model").getToolTipText()).endsWith("click to change");
         assertThat(checked).containsExactly("sonnet");
         assertThat(intents).containsExactly(new Intent.SetSessionModel("eden", "opus"),
@@ -245,12 +274,16 @@ class SessionBarTest {
         final PanelState own = new PanelState(A, "work", "", "work");
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
-            bar[0].render(AppState.initial(List.of(own), List.of(), List.of(x.withReflection(new Reflection(false, true)))));
+            bar[0] = new SessionBar(_ -> { });
+            bar[0].render(AppState.initial(List.of(own), List.of(),
+                    List.of(x.withReflection(new Reflection(false, true)))));
         });
         assertThat(label(bar[0], "Context").getForeground()).isEqualTo(Theme.MUTED);
-        SwingUtilities.invokeAndWait(() -> bar[0].render(AppState.initial(List.of(own), List.of(), List.of(x.withReflection(new Reflection(true, false))))));
-        assertThat(label(bar[0], "Context").getForeground()).as("as the session's row in the sidebar").isEqualTo(Theme.THINKING);
+        SwingUtilities.invokeAndWait(() ->
+                bar[0].render(AppState.initial(List.of(own), List.of(),
+                        List.of(x.withReflection(new Reflection(true, false))))));
+        assertThat(label(bar[0], "Context").getForeground()).as("as the session's row in the sidebar")
+                .isEqualTo(Theme.THINKING);
         assertThat(label(bar[0], "Context").getToolTipText()).endsWith("Reflect beside it is due");
         SwingUtilities.invokeAndWait(() -> bar[0].render(AppState.initial(List.of(own), List.of(),
                 List.of(x.withSpec(Specs.withCheckpoint(x.spec(), "")).withReflection(new Reflection(true, false))))));
@@ -314,7 +347,7 @@ class SessionBarTest {
         final SessionBar[] bar = new SessionBar[1];
         final List<List<Boolean>> enabled = new ArrayList<>();
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             for (final SessionState x : List.of(open, stopped, stopping, locked)) {
                 bar[0].render(AppState.initial(List.of(own), List.of(), List.of(x)));
                 enabled.add(List.of(button(bar[0], "Reflect").isEnabled(),
@@ -356,7 +389,7 @@ class SessionBarTest {
         assertThat(SessionBar.reflectShare(x.withUsage(1.0, 900_000, 1_000_000, 1L), 40)).as("clamped").isEqualTo(1.0);
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
-            final SessionBar bar = new SessionBar(i -> { });
+            final SessionBar bar = new SessionBar(_ -> { });
             bar.render(AppState.initial(List.of(own), List.of(), List.of(x)));
             assertThat(centre(button(bar, "Reflect").getIcon())).as("dull before a turn reports the context")
                     .isEqualTo(0x6E6E6E);
@@ -388,7 +421,7 @@ class SessionBarTest {
         assertThat(SessionBar.blinks(x, 40)).as("unknown context").isFalse();
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
-            final SessionBar bar = new SessionBar(i -> { });
+            final SessionBar bar = new SessionBar(_ -> { });
             bar.render(AppState.initial(List.of(own), List.of(), List.of(near)));
             final Icon icon = button(bar, "Reflect").getIcon();
             final int lit = centre(icon);
@@ -417,7 +450,7 @@ class SessionBarTest {
         final List<String> bare = new ArrayList<>();
         final int[] items = new int[1];
         SwingUtilities.invokeAndWait(() -> {
-            final SessionBar bar = new SessionBar(i -> { });
+            final SessionBar bar = new SessionBar(_ -> { });
             final List<JPopupMenu> menus = new ArrayList<>();
             for (final AppState state : List.of(
                     AppState.initial(List.of(own, notes, doc, attached), List.of(), List.of(work)),
@@ -480,7 +513,8 @@ class SessionBarTest {
         assertThat(created).containsExactly("notes");
         SwingUtilities.invokeAndWait(() -> click(bar[0].sessionMenu(), "Open work  /w"));
         assertThat(intents).singleElement().isInstanceOfSatisfying(Intent.OpenSession.class,
-                o -> assertThat(o.session()).as("its own panel comes forward; this one is not taken").isEqualTo("work"));
+                o -> assertThat(o.session()).as("its own panel comes forward; this one is not taken")
+                        .isEqualTo("work"));
     }
 
     /// A session named `<html><b>bold</b>` shows its name literally, not rendered as HTML.
@@ -490,7 +524,7 @@ class SessionBarTest {
         final PanelState panel = new PanelState(A, "one", "", imported.name());
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             bar[0].render(AppState.initial(List.of(panel), List.of(), List.of(imported)));
         });
         assertThat(button(bar[0], "Session").getText()).contains("bold</b>").doesNotStartWith("<html>");
@@ -530,8 +564,9 @@ class SessionBarTest {
                 .withStatus(Status.OPEN, "").withUsage(1.0, 500_000, 1_000_000, 1L);
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
-            final SessionBar bar = new SessionBar(i -> { });
-            bar.render(AppState.initial(List.of(own), List.of(), List.of(x.withReflection(new Reflection(true, false)))));
+            final SessionBar bar = new SessionBar(_ -> { });
+            bar.render(AppState.initial(List.of(own), List.of(),
+                    List.of(x.withReflection(new Reflection(true, false)))));
             final List<Gauge> gauges = showing(bar.component());
             assertThat(gauges).hasSize(1);
             final Gauge gauge = gauges.getFirst();
@@ -543,7 +578,8 @@ class SessionBarTest {
                     .endsWith("Reflect beside it is due");
             assertThat(label(bar, "Context").isVisible()).as("the gauge stands for it").isFalse();
 
-            bar.render(AppState.initial(List.of(own), List.of(), List.of(x.withReflection(new Reflection(false, true)))));
+            bar.render(AppState.initial(List.of(own), List.of(),
+                    List.of(x.withReflection(new Reflection(false, true)))));
             assertThat(gauge.fill()).as("not due yet").isSameAs(Theme.tint().body);
             bar.render(AppState.initial(List.of(own), List.of(),
                     List.of(x.withSpec(Specs.withCheckpoint(x.spec(), ""))
@@ -562,7 +598,7 @@ class SessionBarTest {
                 .withStatus(Status.OPEN, "");
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
-            final SessionBar bar = new SessionBar(i -> { });
+            final SessionBar bar = new SessionBar(_ -> { });
             for (final SessionState s : List.of(x, x.withUsage(1.0, 500_000, 0, 1L))) {
                 bar.render(AppState.initial(List.of(own), List.of(), List.of(s)));
                 assertThat(showing(bar.component())).isEmpty();
@@ -576,10 +612,11 @@ class SessionBarTest {
     @ExtendWith(OnEdt.class)
     void underAPlainThemeTheContextStaysALabel() {
         final SessionState x = SessionState.closed(SessionSpec.fresh("work", "/w"))
-                .withStatus(Status.OPEN, "").withUsage(1.0, 500_000, 1_000_000, 1L).withReflection(new Reflection(true, false));
+                .withStatus(Status.OPEN, "").withUsage(1.0, 500_000, 1_000_000, 1L)
+                .withReflection(new Reflection(true, false));
         final PanelState own = new PanelState(A, "work", "", "work");
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
-            final SessionBar bar = new SessionBar(i -> { });
+            final SessionBar bar = new SessionBar(_ -> { });
             bar.render(AppState.initial(List.of(own), List.of(), List.of(x)));
             assertThat(showing(bar.component())).isEmpty();
             assertThat(label(bar, "Context").isVisible()).isTrue();
@@ -587,7 +624,6 @@ class SessionBarTest {
             assertThat(label(bar, "Context").getForeground()).isEqualTo(Theme.THINKING);
         });
     }
-
 
     /// [SessionBar#canWrapUp], then whether the Wrap up button is shown and enabled; read on the EDT.
     private static List<Boolean> wrapUpOn(final SessionBar bar) throws Exception {
@@ -681,7 +717,7 @@ class SessionBarTest {
                 return;
             }
         }
-        throw new AssertionError("no item " + text);
+        throw new AssertionError("no item [text=" + text + ']');
     }
 
     private static AbstractButton button(final SessionBar bar, final String name) {
@@ -697,7 +733,8 @@ class SessionBarTest {
         return out.getFirst();
     }
 
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final String name, final List<T> out) {
+    private static <T extends Component> void collect(final Component c, final Class<T> type, final String name,
+            final List<T> out) {
         if (type.isInstance(c) && name.equals(c.getAccessibleContext().getAccessibleName())) {
             out.add(type.cast(c));
         }

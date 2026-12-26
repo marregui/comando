@@ -2,7 +2,6 @@ package dev.marregui.comando.app;
 
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Graphics2D;
 import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
@@ -18,9 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
@@ -33,7 +30,6 @@ import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.Popup;
 import javax.swing.PopupFactory;
-import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 
@@ -70,6 +66,8 @@ import dev.marregui.comando.ui.widgets.search.SearchHub;
 import dev.marregui.comando.ui.widgets.search.SearchWidget;
 import dev.marregui.comando.ui.widgets.tree.TreeWidget;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The right-click menus of the widgets and of the jobs editor, each opened by a right-button press on a row of the
@@ -180,7 +178,7 @@ class WidgetMenusIconsUiTest {
 
         final RepoChanges repos = new RepoChanges();
         final ChangesWidget changes = onEdt(() -> {
-            final ChangesWidget w = new ChangesWidget(context(), repos, file -> { });
+            final ChangesWidget w = new ChangesWidget(context(), repos, _ -> { });
             repos.set(List.of(new RepoStatus(home.toString(), "main",
                     List.of(new RepoStatus.FileChange("notes.md", "", RepoStatus.Kind.MODIFIED)), false, "", "")));
             return w;
@@ -217,7 +215,7 @@ class WidgetMenusIconsUiTest {
         final SearchWidget search = onEdt(() -> new SearchWidget(new SearchHub(List::of, () -> new OneHit(home),
                 previews, opener)));
         onEdt(() -> {
-            find(search.component(), JTextField.class, f -> true).setText("notes");
+            find(search.component(), JTextField.class, _ -> true).setText("notes");
             return null;
         });
         open("a found line", search.component(), OneHit.SNIPPET, menus, lightMenus);
@@ -253,7 +251,7 @@ class WidgetMenusIconsUiTest {
     }
 
     private static WidgetContext context() {
-        return new WidgetContext(intent -> { }, new ActionRegistry());
+        return new WidgetContext(_ -> { }, new ActionRegistry());
     }
 
     private static ViewSpec.TreeNode node(final String label, final ViewSpec.TreeNode... children) {
@@ -372,37 +370,6 @@ class WidgetMenusIconsUiTest {
         return sum / (3L * image.getWidth() * image.getHeight()) > MIDDLE;
     }
 
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
-    }
-
     /// Puts `component` in the window, right-clicks the row labelled `label` of the tree in it once that row shows,
     /// and records the menu that opens under `name`.
     private void open(
@@ -414,7 +381,7 @@ class WidgetMenusIconsUiTest {
     ) throws Exception {
         final JTree tree = onEdt(() -> {
             show(component);
-            return find(component, JTree.class, t -> true);
+            return find(component, JTree.class, _ -> true);
         });
         final AtomicReference<Rectangle> row = new AtomicReference<>();
         Awaitility.await("the row " + label).atMost(WAIT).until(() -> {

@@ -15,8 +15,8 @@ import dev.marregui.comando.ui.kit.text.MarkdownHtml;
 import dev.marregui.comando.ui.widgets.editor.CommandEditor;
 
 /**
- * Takes a panel to one of its headings: the preview scrolls it to the top, now when it is laid out, else once it is;
- * the text puts its line at the top. EDT only.
+ * Takes a panel to one of its headings: the preview scrolls it to the top, now when its page is shown and laid out,
+ * else once it is; the text puts its line at the top. EDT only.
  */
 final class PanelHeadings {
 
@@ -26,6 +26,8 @@ final class PanelHeadings {
     private final BooleanSupplier previewing;
     /** A heading the preview scrolls to once it is laid out; null when none waits. */
     private String pendingHeading;
+    /** The page asked for is not shown yet, so the heading may not be in the one on screen. */
+    private boolean pageAwaited;
 
     PanelHeadings(
             final CommandEditor editor,
@@ -58,7 +60,7 @@ final class PanelHeadings {
                 final int max = Math.max(0, area.getHeight() - port.getExtentSize().height);
                 port.setViewPosition(new Point(port.getViewPosition().x, Math.min(max, (int) r.getY())));
             }
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return;
         }
         area.requestFocusInWindow();
@@ -78,7 +80,7 @@ final class PanelHeadings {
 
     /** The preview was laid out: the heading waiting for it scrolls to the top. */
     void laidOut() {
-        if (pendingHeading == null || !previewing.getAsBoolean() || renderedScroll.getHeight() <= 0) {
+        if (pendingHeading == null || pageAwaited || !previewing.getAsBoolean() || renderedScroll.getHeight() <= 0) {
             return;
         }
         final String heading = pendingHeading;
@@ -86,8 +88,20 @@ final class PanelHeadings {
         rendered.scrollToHeading(heading);
     }
 
+    /** The preview's page is being rendered: a heading asked for waits until {@link #pageShown}. */
+    void awaitPage() {
+        pageAwaited = true;
+    }
+
+    /** The preview shows the page rendered: a heading waiting for it scrolls to the top once it is laid out. */
+    void pageShown() {
+        pageAwaited = false;
+        laidOut();
+    }
+
     /** The text shows: no heading waits for the preview. */
     void forget() {
         pendingHeading = null;
+        pageAwaited = false;
     }
 }

@@ -1164,7 +1164,9 @@ class CodexAdapterTest {
         sink.await(Intent.SessionInit.class, WAIT);
         adapter.loadHistory(resumed("thr-1"));
 
-        Awaitility.await().during(Duration.ofMillis(500)).atMost(WAIT).until(() -> received("thread/read").isEmpty());
+        // as long as the closed read above: a read would start a server of its own, which takes about 0.6 s
+        Awaitility.await().during(Duration.ofSeconds(3)).atMost(WAIT)
+                .until(() -> received("thread/read").isEmpty());
     }
 
     /// A request the server never answers fails the run once the answer wait passes: the session exits with a
@@ -1200,6 +1202,7 @@ class CodexAdapterTest {
         awaitLine("notification turn/started");
         adapter.interrupt("s");
         Awaitility.await().atMost(WAIT).until(() -> received("turn/interrupt").size() == 1);
+        // an exit would follow the answer wait at once: three of them leave two for it to arrive
         Awaitility.await().during(Duration.ofMillis(SHORT_ANSWER_WAIT_MILLIS * 3L))
                 .atMost(Duration.ofMillis(SHORT_ANSWER_WAIT_MILLIS * 3L + 5_000L))
                 .until(() -> sink.of(Intent.SessionExited.class).isEmpty());

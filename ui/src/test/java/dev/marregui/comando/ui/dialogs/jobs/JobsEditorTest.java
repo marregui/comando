@@ -16,7 +16,6 @@ import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.text.JTextComponent;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,49 +40,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class JobsEditorTest {
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private final List<String> did = new ArrayList<>();
-
-    private static KitJobs.Entry entry(final KitJob j, final boolean running) {
-        return new KitJobs.Entry(j, true, true, true, running, "2026-10-26T07:30+01:00", 0, j.enabled() ? "2026-11-02T07:30+01:00" : "",
-                "/k/.kit-jobs/" + j.name() + ".log");
-    }
-
     private static final KitJob DRIFT = new KitJob("kb-drift", "KB drift report", List.of("MON"), "07:30",
             List.of("bin/kb-drift", "--days", "7"), Map.of("KB_DRIFT_TRIGGER", "{scheduler}"), "", true);
-    private static final KitJob BRIEF = new KitJob("daily-brief", "", List.of("MON", "TUE", "WED", "THU", "FRI"), "10:15",
-            List.of("bin/daily-brief"), Map.of(), "", false);
+    private static final KitJob BRIEF = new KitJob("daily-brief", "", List.of("MON", "TUE", "WED", "THU", "FRI"),
+            "10:15", List.of("bin/daily-brief"), Map.of(), "", false);
 
-    private JobsEditor editor() {
-        return editor(List.of(entry(DRIFT, false), entry(BRIEF, false)));
-    }
-
-    private JobsEditor editor(final List<KitJobs.Entry> entries) {
-        return new JobsEditor(entries, Path.of("/k"), new JobsEditor.Actions() {
-            @Override
-            public Optional<Path> program(final Component owner, final Path bin) {
-                return Optional.of(bin.resolve("curator"));
-            }
-
-            @Override
-            public void run(final String name) {
-                did.add("run " + name);
-            }
-
-            @Override
-            public void open(final Path file) {
-                did.add("open " + file);
-            }
-        });
-    }
-
-    private static void type(final JobsEditor e, final String key, final String text) {
-        ((JTextComponent) e.field(key)).setText(text);
-    }
+    private final List<String> did = new ArrayList<>();
+    @TempDir
+    Path kit;
 
     /// The list opens clean and valid, and hands back the jobs it was given.
     @Test
@@ -210,7 +174,8 @@ class JobsEditorTest {
         assertThat(e.messageShown()).startsWith("Program:");
         assertThat(e.valid()).isFalse();
         type(e, KitJob.COMMAND_FIELD, "bin/curator");
-        assertThat(e.jobs().orElseThrow()).extracting(KitJob::when).containsExactly("MON 07:30", "MON-FRI 10:15", "MON-FRI 09:00");
+        assertThat(e.jobs().orElseThrow()).extracting(KitJob::when)
+                .containsExactly("MON 07:30", "MON-FRI 10:15", "MON-FRI 09:00");
         e.add();
         assertThat(e.list().getSelectedValue().toString()).isEqualTo("job-2");
         e.remove();
@@ -253,7 +218,8 @@ class JobsEditorTest {
     /// kept as written.
     @Test
     void outerSpacesAreKeptAsWritten() {
-        final KitJob spaced = new KitJob("s", " spaced ", List.of("MON"), "07:30", List.of("bin/s"), Map.of("A", "x "), "", true);
+        final KitJob spaced = new KitJob("s", " spaced ", List.of("MON"), "07:30", List.of("bin/s"), Map.of("A", "x "),
+                "", true);
         final JobsEditor e = new JobsEditor(List.of(entry(spaced, false)), Path.of("/k"), new JobsEditor.Actions() {
             @Override
             public Optional<Path> program(final Component owner, final Path bin) {
@@ -270,47 +236,6 @@ class JobsEditorTest {
         });
         assertThat(e.dirty()).isFalse();
         assertThat(e.jobs()).contains(List.of(spaced));
-    }
-
-    @TempDir
-    Path kit;
-
-    /// An editor on a real kit folder: `kb-drift`'s program and log exist there, `curator` failed its last run and
-    /// `cdb-serve` is a service.
-    private JobsEditor onKit() throws IOException {
-        Files.createDirectories(kit.resolve("tools/kb-drift"));
-        Files.writeString(kit.resolve("tools/kb-drift/kb-drift"), "#!/bin/sh\n");
-        Files.createDirectories(kit.resolve(".kit-jobs"));
-        Files.writeString(kit.resolve(".kit-jobs/kb-drift.log"), "ran\n");
-        final KitJob drift = new KitJob("kb-drift", "", List.of("MON"), "07:30", List.of("tools/kb-drift/kb-drift"),
-                Map.of(), "", true);
-        final KitJob curator = new KitJob("curator", "", List.of("MON"), "07:45", List.of("tools/curator/curator"),
-                Map.of(), "", true);
-        final KitJob serve = new KitJob("cdb-serve", "", List.of(), "", List.of("tools/cdb-serve/cdb-serve"), Map.of(),
-                "", true, true);
-        final List<KitJobs.Entry> entries = List.of(
-                new KitJobs.Entry(drift, true, true, true, false, "2026-11-16T07:30+01:00", 0, "2026-11-23T07:30+01:00",
-                        kit.resolve(".kit-jobs/kb-drift.log").toString()),
-                new KitJobs.Entry(curator, true, true, true, false, "2026-11-16T07:45+01:00", 1,
-                        "2026-11-23T07:45+01:00", kit.resolve(".kit-jobs/curator.log").toString()),
-                new KitJobs.Entry(serve, true, true, true, true, "2026-11-15T23:44+01:00", null, "",
-                        kit.resolve(".kit-jobs/cdb-serve.log").toString()));
-        return new JobsEditor(entries, kit, new JobsEditor.Actions() {
-            @Override
-            public Optional<Path> program(final Component owner, final Path tools) {
-                return Optional.empty();
-            }
-
-            @Override
-            public void run(final String name) {
-                did.add("run " + name);
-            }
-
-            @Override
-            public void open(final Path file) {
-                did.add("open " + file);
-            }
-        });
     }
 
     /// The program's and the log's open buttons open the files their fields name, resolved in the kit, and are off
@@ -373,6 +298,16 @@ class JobsEditorTest {
         assertThat(names).contains("about:enabled", "context", "context-actions");
     }
 
+    private static KitJobs.Entry entry(final KitJob j, final boolean running) {
+        return new KitJobs.Entry(j, true, true, true, running, "2026-10-26T07:30+01:00", 0,
+                j.enabled() ? "2026-11-02T07:30+01:00" : "",
+                "/k/.kit-jobs/" + j.name() + ".log");
+    }
+
+    private static void type(final JobsEditor e, final String key, final String text) {
+        ((JTextComponent) e.field(key)).setText(text);
+    }
+
     private static String rowTip(final JobsEditor e, final int i) {
         final JList<JobsEditor.Row> list = e.list();
         final Component c = list.getCellRenderer().getListCellRendererComponent(list,
@@ -389,5 +324,66 @@ class JobsEditorTest {
                 collect(child, names);
             }
         }
+    }
+
+    private JobsEditor editor() {
+        return editor(List.of(entry(DRIFT, false), entry(BRIEF, false)));
+    }
+
+    private JobsEditor editor(final List<KitJobs.Entry> entries) {
+        return new JobsEditor(entries, Path.of("/k"), new JobsEditor.Actions() {
+            @Override
+            public Optional<Path> program(final Component owner, final Path bin) {
+                return Optional.of(bin.resolve("curator"));
+            }
+
+            @Override
+            public void run(final String name) {
+                did.add("run " + name);
+            }
+
+            @Override
+            public void open(final Path file) {
+                did.add("open " + file);
+            }
+        });
+    }
+
+    /// An editor on a real kit folder: `kb-drift`'s program and log exist there, `curator` failed its last run and
+    /// `cdb-serve` is a service.
+    private JobsEditor onKit() throws IOException {
+        Files.createDirectories(kit.resolve("tools/kb-drift"));
+        Files.writeString(kit.resolve("tools/kb-drift/kb-drift"), "#!/bin/sh\n");
+        Files.createDirectories(kit.resolve(".kit-jobs"));
+        Files.writeString(kit.resolve(".kit-jobs/kb-drift.log"), "ran\n");
+        final KitJob drift = new KitJob("kb-drift", "", List.of("MON"), "07:30", List.of("tools/kb-drift/kb-drift"),
+                Map.of(), "", true);
+        final KitJob curator = new KitJob("curator", "", List.of("MON"), "07:45", List.of("tools/curator/curator"),
+                Map.of(), "", true);
+        final KitJob serve = new KitJob("cdb-serve", "", List.of(), "", List.of("tools/cdb-serve/cdb-serve"), Map.of(),
+                "", true, true);
+        final List<KitJobs.Entry> entries = List.of(
+                new KitJobs.Entry(drift, true, true, true, false, "2026-11-16T07:30+01:00", 0, "2026-11-23T07:30+01:00",
+                        kit.resolve(".kit-jobs/kb-drift.log").toString()),
+                new KitJobs.Entry(curator, true, true, true, false, "2026-11-16T07:45+01:00", 1,
+                        "2026-11-23T07:45+01:00", kit.resolve(".kit-jobs/curator.log").toString()),
+                new KitJobs.Entry(serve, true, true, true, true, "2026-11-15T23:44+01:00", null, "",
+                        kit.resolve(".kit-jobs/cdb-serve.log").toString()));
+        return new JobsEditor(entries, kit, new JobsEditor.Actions() {
+            @Override
+            public Optional<Path> program(final Component owner, final Path tools) {
+                return Optional.empty();
+            }
+
+            @Override
+            public void run(final String name) {
+                did.add("run " + name);
+            }
+
+            @Override
+            public void open(final Path file) {
+                did.add("open " + file);
+            }
+        });
     }
 }

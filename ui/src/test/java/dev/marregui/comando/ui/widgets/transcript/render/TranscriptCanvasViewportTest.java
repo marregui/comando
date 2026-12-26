@@ -12,7 +12,6 @@ import java.util.List;
 import javax.swing.JPanel;
 import javax.swing.JViewport;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -37,89 +36,11 @@ class TranscriptCanvasViewportTest {
     private static final int W = 1000;
     private static final int H = 700;
 
-    private final TranscriptCanvas canvas = new TranscriptCanvas(href -> { });
+    private final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
     private final JViewport viewport = new JViewport();
+
     /** The transcript index of the next block appended. */
     private int next;
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    /**
-     * {@code copies} sessions one after another, with distinct tool ids: about 73 items per copy, their turns folded.
-     */
-    private static List<Block> session(final int copies) {
-        final Transcript t = SyntheticSession.transcript();
-        final List<Block> out = new ArrayList<>();
-        for (int k = 0; k < copies; k++) {
-            final String p = "c" + k + "_";
-            for (int i = 0; i < t.size(); i++) {
-                final Block b = t.get(i);
-                out.add(switch (b) {
-                    case Block.ToolCall c -> new Block.ToolCall(p + c.toolUseId(), c.name(), c.inputJson(), c.resultText(), c.status(),
-                            c.parent().isEmpty() ? "" : p + c.parent());
-                    case Block.UserPrompt u -> new Block.UserPrompt(u.text(), u.origin(), u.parent().isEmpty() ? "" : p + u.parent());
-                    case Block.AssistantText a -> new Block.AssistantText(a.messageId(), a.index(), a.text(), a.streaming(),
-                            a.parent().isEmpty() ? "" : p + a.parent());
-                    default -> b;
-                });
-            }
-        }
-        return out;
-    }
-
-    /**
-     * As the widget does on a session switch: clear, append the history, lay out through the viewport, scroll to the
-     * end.
-     */
-    private void rebuildAtEnd(final List<Block> blocks) {
-        viewport.setView(canvas);
-        viewport.setSize(W, H);
-        canvas.clear();
-        for (int i = 0; i < blocks.size(); i++) {
-            canvas.append(i, blocks.get(i));
-        }
-        next = blocks.size();
-        viewport.doLayout(); // ViewportLayout: the canvas's preferred size lays it out, then the view is sized
-        viewport.setViewPosition(new Point(0, Math.max(0, canvas.contentHeight() - H)));
-    }
-
-    /** Paints what the viewport shows, as the repaint manager would. */
-    private BufferedImage paintView() {
-        final Rectangle r = viewport.getViewRect();
-        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        g.translate(0, -r.y);
-        g.setClip(0, r.y, W, H);
-        canvas.paint(g);
-        g.dispose();
-        return img;
-    }
-
-    private boolean atEnd() {
-        // the widget's rule: the bar is at the end when value + extent >= maximum - 40
-        return viewport.getViewPosition().y + H >= canvas.contentHeight() - 40;
-    }
-
-    private void move(final int x, final int yInView) {
-        final int y = viewport.getViewPosition().y + yInView;
-        final MouseEvent e = new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, x, y, x, y, 0, false, MouseEvent.NOBUTTON);
-        canvas.getMouseMotionListeners()[0].mouseMoved(e);
-    }
-
-    private static double differing(final BufferedImage a, final BufferedImage b) {
-        long diff = 0;
-        for (int y = 0; y < a.getHeight(); y++) {
-            for (int x = 0; x < a.getWidth(); x++) {
-                if (a.getRGB(x, y) != b.getRGB(x, y)) {
-                    diff++;
-                }
-            }
-        }
-        return diff / (double) (a.getWidth() * a.getHeight());
-    }
 
     /// A pointer move over a rebuilt session of about 2 000 items, before the idle pass ends, lays out fewer than half
     /// of them.
@@ -131,7 +52,8 @@ class TranscriptCanvasViewportTest {
         assertThat(canvas.isEstimated()).as("the idle pass has work").isTrue();
         move(500, H / 2);
         final long after = items.stream().filter(Item::laidOut).count();
-        assertThat(after).as("a pointer move over the transcript lays out only what is near the view").isLessThan(items.size() / 2);
+        assertThat(after).as("a pointer move over the transcript lays out only what is near the view")
+                .isLessThan(items.size() / 2);
     }
 
     /// A hover while the view follows the end changes under 2% of the painted pixels and the view still shows the end.
@@ -166,7 +88,8 @@ class TranscriptCanvasViewportTest {
         rebuildAtEnd(blocks);
         final int guessed = canvas.contentHeight();
         paintView();
-        assertThat(canvas.contentHeight() - guessed).as("the visible pass grew the content past the end").isGreaterThan(40);
+        assertThat(canvas.contentHeight() - guessed).as("the visible pass grew the content past the end")
+                .isGreaterThan(40);
         viewport.doLayout();
         canvas.refineAll();
         viewport.doLayout();
@@ -200,7 +123,8 @@ class TranscriptCanvasViewportTest {
         final long laid = canvas.topLevel().stream().filter(Item::laidOut).count();
         canvas.selectAll();
         final String copied = canvas.selectionText();
-        assertThat(canvas.topLevel().stream().filter(Item::laidOut).count()).as("select-all and copy lay out nothing").isEqualTo(laid);
+        assertThat(canvas.topLevel().stream().filter(Item::laidOut).count()).as("select-all and copy lay out nothing")
+                .isEqualTo(laid);
         assertThat(atEnd()).as("the view that showed the end still shows it").isTrue();
 
         canvas.layoutFully(W);
@@ -229,7 +153,8 @@ class TranscriptCanvasViewportTest {
         paintView();
         final List<Item> items = canvas.topLevel();
         final long laid = items.stream().filter(Item::laidOut).count();
-        assertThat(laid).as("the first paint after a switch lays out only what is near the view").isLessThan(items.size() / 2);
+        assertThat(laid).as("the first paint after a switch lays out only what is near the view")
+                .isLessThan(items.size() / 2);
     }
 
     /// After a hover and the end of the idle pass, the scroll range covers the whole content, or a revalidation is
@@ -289,7 +214,8 @@ class TranscriptCanvasViewportTest {
         viewport.doLayout();
         assertThat(canvas.isEstimated()).isTrue();
         canvas.append(next++, new Block.AssistantText("live", 0, "A new answer arrives.", true, ""));
-        assertThatCode(canvas::refineAll).as("a slice of the idle pass with a block not yet positioned").doesNotThrowAnyException();
+        assertThatCode(canvas::refineAll).as("a slice of the idle pass with a block not yet positioned")
+                .doesNotThrowAnyException();
         viewport.doLayout();
         paintView();
         canvas.refineAll();
@@ -354,14 +280,16 @@ class TranscriptCanvasViewportTest {
         int y = -1;
         for (int dy = 20; dy < H - 20 && y < 0; dy += 7) { // a point over text, not a card header
             final int at = viewport.getViewPosition().y + dy;
-            canvas.getMouseMotionListeners()[0].mouseMoved(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, 300, at, 300, at, 0, false,
+            canvas.getMouseMotionListeners()[0].mouseMoved(
+                    new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, 300, at, 300, at, 0, false,
                     MouseEvent.NOBUTTON));
             if (canvas.getCursor().getType() == Cursor.TEXT_CURSOR) {
                 y = at;
             }
         }
         assertThat(y).isPositive();
-        final MouseEvent press = new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, 300, y, 300, y, 2, false,
+        final MouseEvent press = new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, 300,
+                y, 300, y, 2, false,
                 MouseEvent.BUTTON1);
         canvas.getMouseListeners()[0].mousePressed(press); // a double click selects a word
         final BufferedImage shown = paintView();
@@ -402,5 +330,83 @@ class TranscriptCanvasViewportTest {
         final BufferedImage after = paintView();
         final double changed = differing(shown, after);
         assertThat(changed).isLessThan(0.05);
+    }
+
+    /**
+     * {@code copies} sessions one after another, with distinct tool ids: about 73 items per copy, their turns folded.
+     */
+    private static List<Block> session(final int copies) {
+        final Transcript t = SyntheticSession.transcript();
+        final List<Block> out = new ArrayList<>();
+        for (int k = 0; k < copies; k++) {
+            final String p = "c" + k + "_";
+            for (int i = 0; i < t.size(); i++) {
+                final Block b = t.get(i);
+                out.add(switch (b) {
+                    case Block.ToolCall c ->
+                            new Block.ToolCall(p + c.toolUseId(), c.name(), c.inputJson(), c.resultText(), c.status(),
+                            c.parent().isEmpty() ? "" : p + c.parent());
+                    case Block.UserPrompt u ->
+                            new Block.UserPrompt(u.text(), u.origin(), u.parent().isEmpty() ? "" : p + u.parent());
+                    case Block.AssistantText a ->
+                            new Block.AssistantText(a.messageId(), a.index(), a.text(), a.streaming(),
+                            a.parent().isEmpty() ? "" : p + a.parent());
+                    default -> b;
+                });
+            }
+        }
+        return out;
+    }
+
+    private static double differing(final BufferedImage a, final BufferedImage b) {
+        long diff = 0;
+        for (int y = 0; y < a.getHeight(); y++) {
+            for (int x = 0; x < a.getWidth(); x++) {
+                if (a.getRGB(x, y) != b.getRGB(x, y)) {
+                    diff++;
+                }
+            }
+        }
+        return diff / (double) (a.getWidth() * a.getHeight());
+    }
+
+    /**
+     * As the widget does on a session switch: clear, append the history, lay out through the viewport, scroll to the
+     * end.
+     */
+    private void rebuildAtEnd(final List<Block> blocks) {
+        viewport.setView(canvas);
+        viewport.setSize(W, H);
+        canvas.clear();
+        for (int i = 0; i < blocks.size(); i++) {
+            canvas.append(i, blocks.get(i));
+        }
+        next = blocks.size();
+        viewport.doLayout(); // ViewportLayout: the canvas's preferred size lays it out, then the view is sized
+        viewport.setViewPosition(new Point(0, Math.max(0, canvas.contentHeight() - H)));
+    }
+
+    /** Paints what the viewport shows, as the repaint manager would. */
+    private BufferedImage paintView() {
+        final Rectangle r = viewport.getViewRect();
+        final BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        g.translate(0, -r.y);
+        g.setClip(0, r.y, W, H);
+        canvas.paint(g);
+        g.dispose();
+        return img;
+    }
+
+    private boolean atEnd() {
+        // the widget's rule: the bar is at the end when value + extent >= maximum - 40
+        return viewport.getViewPosition().y + H >= canvas.contentHeight() - 40;
+    }
+
+    private void move(final int x, final int yInView) {
+        final int y = viewport.getViewPosition().y + yInView;
+        final MouseEvent e = new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, x, y, x, y, 0, false,
+                MouseEvent.NOBUTTON);
+        canvas.getMouseMotionListeners()[0].mouseMoved(e);
     }
 }

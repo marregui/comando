@@ -43,8 +43,6 @@ import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
-
-
 /**
  * The foot of the Sessions tab: comando's own panels that belong to no session, open and closed, by title (record 91).
  * A session's own panel is its session's row, and a document is a folder tab's, so neither is here; the section shows
@@ -52,10 +50,6 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  * a double-click opens a closed panel or brings an open one forward.
  */
 final class PanelsWithoutSession {
-
-    /** A panel and whether it is open. */
-    record Row(PanelState panel, boolean open) {
-    }
 
     /** The most rows shown before the section scrolls: the sessions keep the tab. */
     private static final int MOST_ROWS = 4;
@@ -82,7 +76,8 @@ final class PanelsWithoutSession {
     private AppState state;
 
     /** {@code newSession} opens the session dialog on a new session with the name given, as a panel's chip does. */
-    PanelsWithoutSession(final IntentSink intents, final PanelTexts texts, final Consumer<String> newSession, final ResourceActions.Questions questions) {
+    PanelsWithoutSession(final IntentSink intents, final PanelTexts texts, final Consumer<String> newSession,
+            final ResourceActions.Questions questions) {
         this.intents = intents;
         this.texts = texts;
         this.newSession = newSession;
@@ -90,13 +85,16 @@ final class PanelsWithoutSession {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
-            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index, final boolean selected, final boolean focus) {
+            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index,
+                    final boolean selected, final boolean focus) {
                 final JLabel label = (JLabel) super.getListCellRendererComponent(l, "", index, selected, focus);
                 final Row r = (Row) value;
                 label.setText(html(r));
                 label.setIcon(Icons.get("file"));
-                label.setBorder(BorderFactory.createEmptyBorder(Theme.SPACE_XS, Theme.SPACE_S, Theme.SPACE_XS, Theme.SPACE_S));
-                label.setToolTipText(Plain.text(texts.file(r.panel().id()).map(Object::toString).orElse(r.panel().title())));
+                label.setBorder(BorderFactory.createEmptyBorder(Theme.SPACE_XS, Theme.SPACE_S, Theme.SPACE_XS,
+                        Theme.SPACE_S));
+                label.setToolTipText(Plain.text(texts.file(r.panel().id()).map(Object::toString)
+                        .orElse(r.panel().title())));
                 return label;
             }
         });
@@ -127,7 +125,8 @@ final class PanelsWithoutSession {
                 }
             }
         });
-        actions = new ResourceActions<>(list, new ResourceActions.Rows<>("panel", r -> r.panel().id().value(), r -> r.panel().title(),
+        actions = new ResourceActions<>(list,
+                new ResourceActions.Rows<>("panel", r -> r.panel().id().value(), r -> r.panel().title(),
                 Row::open, "Close", this::question), new ResourceActions.Editor() {
             @Override
             public void add() {
@@ -205,7 +204,8 @@ final class PanelsWithoutSession {
     String question(final Row r) {
         final PanelState p = r.panel();
         final String file = texts.file(p.id()).map(f -> f.getFileName().toString()).orElse(p.title() + ".md");
-        return "Remove panel " + p.title() + "? Its file " + file + " is deleted." + (r.open() ? " The panel closes first." : "");
+        return "Remove panel " + p.title() + "? Its file " + file + " is deleted."
+                + (r.open() ? " The panel closes first." : "");
     }
 
     /** A row's menu: open or bring forward, rename, make it a session's own, remove. */
@@ -214,7 +214,8 @@ final class PanelsWithoutSession {
         m.add(IconMenus.item(r.open() ? "Bring forward" : "Open", "file", () -> open(r)));
         m.addSeparator();
         m.add(IconMenus.item("Rename…", "edit", () -> PanelNames.rename(r.panel(), list, intents)));
-        final JMenuItem create = IconMenus.item(Plain.text("New session " + r.panel().title() + "…"), "add", () -> newSession.accept(r.panel().title()));
+        final JMenuItem create = IconMenus.item(Plain.text("New session " + r.panel().title() + "…"), "add",
+                () -> newSession.accept(r.panel().title()));
         create.setToolTipText("A session with this panel's name, this panel its own");
         m.add(create);
         m.addSeparator();
@@ -239,7 +240,8 @@ final class PanelsWithoutSession {
     /** Two lines: open or closed and the title; then the connection and the file. */
     private String html(final Row r) {
         final PanelState p = r.panel();
-        final String dot = "<span style='color:" + Theme.hex(r.open() ? Theme.tint().body : Theme.MUTED) + "'>" + (r.open() ? "●" : "○") + "</span>";
+        final String dot = "<span style='color:" + Theme.hex(r.open() ? Theme.tint().body : Theme.MUTED) + "'>"
+                + (r.open() ? "●" : "○") + "</span>";
         final boolean focused = state != null && r.open() && Objects.equals(state.focused(), p.id());
         final List<String> parts = new ArrayList<>();
         if (!p.connection().isEmpty()) {
@@ -247,9 +249,14 @@ final class PanelsWithoutSession {
         }
         texts.file(p.id()).ifPresent(f -> parts.add(f.getFileName().toString()));
         return "<html><nobr>" + dot + "&nbsp;<b>" + MarkdownHtml.escape(p.title()) + "</b>"
-                + (focused ? "&nbsp;<span style='color:" + Theme.hex(Theme.tint().body) + "'>· focused</span>" : r.open() ? "" :
-                "&nbsp;<span style='color:" + Theme.hex(Theme.MUTED) + "'>closed</span>")
+                + (focused ? "&nbsp;<span style='color:" + Theme.hex(Theme.tint().body) + "'>· focused</span>"
+                        : r.open() ? ""
+                        : "&nbsp;<span style='color:" + Theme.hex(Theme.MUTED) + "'>closed</span>")
                 + "</nobr><br><nobr><span style='color:" + Theme.hex(Theme.MUTED_STRONG) + "'>"
                 + MarkdownHtml.escape(String.join(" · ", parts)) + "</span></nobr></html>";
+    }
+
+    /** A panel and whether it is open. */
+    record Row(PanelState panel, boolean open) {
     }
 }

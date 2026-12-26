@@ -16,14 +16,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - Missing or nonnumeric series data explains the invalid field.
 class ViewSpecsPlotTest {
 
-    private static JsonNode json(final String text) throws Exception {
-        return Json.readTree(text);
-    }
-
     /// [ViewSpecs#plot] reads a `series` array with each series' name and y values.
     @Test
     void seriesAreReadAsBefore() throws Exception {
-        final ViewSpec.Plot p = ViewSpecs.plot(json("{\"title\": \"t\", \"series\": [{\"name\": \"a\", \"x\": [1, 2], \"y\": [3, 4]}]}"));
+        final ViewSpec.Plot p = ViewSpecs.plot(json("{\"title\": \"t\", "
+                + "\"series\": [{\"name\": \"a\", \"x\": [1, 2], \"y\": [3, 4]}]}"));
         assertThat(p.series()).singleElement().satisfies(s -> {
             assertThat(s.name()).isEqualTo("a");
             assertThat(s.y()).containsExactly(3, 4);
@@ -35,7 +32,8 @@ class ViewSpecsPlotTest {
     @Test
     void oneSeriesMayBeGivenAsXAndYBesideTheTitleEvenAsJsonText() throws Exception {
         // x and y may be supplied beside the title as JSON text arrays
-        final ViewSpec.Plot p = ViewSpecs.plot(json("{\"title\": \"price\", \"placement\": \"side\", \"x\": \"[1,2,3]\", \"y\": \"[101.5,102,99.25]\"}"));
+        final ViewSpec.Plot p = ViewSpecs.plot(json("{\"title\": \"price\", \"placement\": \"side\", "
+                + "\"x\": \"[1,2,3]\", \"y\": \"[101.5,102,99.25]\"}"));
         assertThat(p.series()).singleElement().satisfies(s -> {
             assertThat(s.name()).as("named after the title").isEqualTo("price");
             assertThat(s.x()).containsExactly(1, 2, 3);
@@ -54,5 +52,9 @@ class ViewSpecsPlotTest {
                 .hasMessage("x must be an array of numbers, not text: one two");
         assertThatThrownBy(() -> ViewSpecs.plot(json("{\"title\": \"p\", \"x\": \"[1, \\\"a\\\"]\", \"y\": [1, 2]}")))
                 .hasMessageStartingWith("x[1] is not a number");
+    }
+
+    private static JsonNode json(final String text) throws Exception {
+        return Json.readTree(text);
     }
 }

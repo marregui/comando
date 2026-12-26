@@ -24,20 +24,20 @@ public final class OpenedFiles {
 
     /** The paths kept; past it the oldest are dropped. */
     public static final int MAX = 20_000;
-    private static final System.Logger LOG = System.getLogger(OpenedFiles.class.getName());
-    private static final Executor WRITER = task -> UiErrands.start("opened-files", task);
     /** The file's format and version (record 133). */
     static final String FORMAT = "opened-files";
     static final int VERSION = 1;
+    private static final System.Logger LOG = System.getLogger(OpenedFiles.class.getName());
+    private static final Executor WRITER = task -> UiErrands.start("opened-files", task);
 
     /** Where the paths are kept; null keeps them in memory only. */
     private final Path file;
     private final LinkedHashSet<Path> paths = new LinkedHashSet<>();
+    private final List<Runnable> listeners = new ArrayList<>();
     /** Whether the file is of a later version: kept as it is, never written. */
     private boolean refused;
     /** Why the file is not read, in the words the user is told once (record 133); empty when it read. */
     private String refusal = "";
-    private final List<Runnable> listeners = new ArrayList<>();
     private CompletableFuture<Void> written = CompletableFuture.completedFuture(null);
 
     private OpenedFiles(final Path file) {
@@ -57,7 +57,7 @@ public final class OpenedFiles {
             for (final String line : read.lines()) {
                 o.keep(Path.of(line));
             }
-        } catch (final NoSuchFileException e) {
+        } catch (final NoSuchFileException _) {
             // nothing opened yet
         } catch (final IOException | RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot read the opened files [file=" + file + ']', e);
@@ -65,14 +65,14 @@ public final class OpenedFiles {
         return o;
     }
 
-    /** Why the file was not read, for the user, once (record 133); empty when it read. */
-    public String refusal() {
-        return refusal;
-    }
-
     /** Paths kept in memory only, for tests and windows without a home. */
     public static OpenedFiles inMemory() {
         return new OpenedFiles(null);
+    }
+
+    /** Why the file was not read, for the user, once (record 133); empty when it read. */
+    public String refusal() {
+        return refusal;
     }
 
     /** Whether the file at {@code path} was opened. */

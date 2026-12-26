@@ -42,7 +42,8 @@ class ActionParityTest {
                 twice.add(c.getSimpleName());
             }
         }
-        assertThat(unclassified).as("intents in no class: offer an action, or list them as an event, window or not yet").isEmpty();
+        assertThat(unclassified).as("intents in no class: offer an action, or list them as an event, window or not yet")
+                .isEmpty();
         assertThat(twice).as("intents in two classes").isEmpty();
     }
 
@@ -64,7 +65,8 @@ class ActionParityTest {
         for (final Class<?> c : kinds(Intent.class)) {
             @SuppressWarnings("unchecked")
             final Class<? extends Intent> kind = (Class<? extends Intent>) c;
-            if (sent.contains(c.getSimpleName()) && !Actions.offered(kind) && !Actions.WINDOW.containsKey(kind) && !Actions.NOT_YET.containsKey(kind)) {
+            if (sent.contains(c.getSimpleName()) && !Actions.offered(kind) && !Actions.WINDOW.containsKey(kind)
+                    && !Actions.NOT_YET.containsKey(kind)) {
                 missing.add(c.getSimpleName());
             }
         }

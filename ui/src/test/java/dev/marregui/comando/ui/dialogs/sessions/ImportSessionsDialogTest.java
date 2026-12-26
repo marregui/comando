@@ -25,7 +25,8 @@ class ImportSessionsDialogTest {
         final JRootPane root = new JRootPane();
         d.install(root);
         assertThat(root.getDefaultButton().getText()).isEqualTo("Import selected");
-        assertThat(root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))).isNotNull();
+        assertThat(root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .get(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))).isNotNull();
     }
 
     /// [ImportSessionsDialog#nameFor] uses the folder's last name; the root, an empty folder and a path with a NUL,
@@ -34,9 +35,12 @@ class ImportSessionsDialogTest {
     void anUntitledConversationIsNamedAfterItsFolderOrSession() {
         assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/app", "", "", "", 0L, 0L)))
                 .isEqualTo("app 1a2b3c4d");
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
-        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/a\0b", "", "", "", 0L, 0L))).isEqualTo("session 1a2b3c4d");
+        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/", "", "", "", 0L, 0L)))
+                .isEqualTo("session 1a2b3c4d");
+        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "", "", "", "", 0L, 0L)))
+                .isEqualTo("session 1a2b3c4d");
+        assertThat(ImportSessionsDialog.nameFor(new StoredConversation("1a2b3c4d5e", "/w/a\0b", "", "", "", 0L, 0L)))
+                .isEqualTo("session 1a2b3c4d");
     }
 
     /// A titled conversation is named by its title, stripped, and a title over 48 characters is cut to 48.

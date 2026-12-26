@@ -15,10 +15,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Listeners hear only of a read that changed something, until stopped.
 class RepoChangesTest {
 
-    private static RepoStatus repo(final RepoStatus.FileChange... changes) {
-        return new RepoStatus("/r", "main", List.of(changes), false, "");
-    }
-
     /// [RepoChanges#of] gives a file's kind for its path with `..` or nothing for an unchanged file;
     /// [RepoChanges#holdsChanges] is true for each ancestor folder inside the repository and false for a clean folder
     /// or one above the repository.
@@ -88,5 +84,9 @@ class RepoChangesTest {
         c.set(List.of());
         assertThat(heard).hasValue(1);
         assertThat(c.repos()).isEmpty();
+    }
+
+    private static RepoStatus repo(final RepoStatus.FileChange... changes) {
+        return new RepoStatus("/r", "main", List.of(changes), false, "");
     }
 }

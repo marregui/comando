@@ -69,7 +69,7 @@ class DiffWindowThemeTest {
     }
 
     private static DiffWindow window() {
-        return new DiffWindow(null, () -> { }, intent -> { }, (file, text) -> CompletableFuture.completedFuture(null),
-                (parent, text, title, options) -> 1);
+        return new DiffWindow(null, () -> { }, _ -> { }, (_, _) -> CompletableFuture.completedFuture(null),
+                (_, _, _, _) -> 1);
     }
 }

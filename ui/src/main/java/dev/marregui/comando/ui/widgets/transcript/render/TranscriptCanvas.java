@@ -28,6 +28,8 @@ import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import javax.swing.ToolTipManager;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.transcript.Block;
@@ -199,7 +201,8 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             shown = group;
         }
         // thinking says only that something takes time: it shows until the next item in its list takes its place
-        while (!(shown instanceof Items.ThinkingItem) && !siblings.isEmpty() && siblings.getLast() instanceof Items.ThinkingItem thought) {
+        while (!(shown instanceof Items.ThinkingItem) && !siblings.isEmpty()
+                && siblings.getLast() instanceof Items.ThinkingItem thought) {
             if (parent != null) {
                 parent.removeLastChild();
             } else {
@@ -260,6 +263,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         return agents.runningAgents();
     }
 
+    @TestOnly
     public boolean isCardOpen(final String toolUseId) {
         final Items.ToolItem card = agents.card(toolUseId);
         return card != null && card.isOpen();
@@ -328,12 +332,14 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      * The status a card shows beside its title ({@code running · 12 s}, the wait for an approval); empty when done or
      * unknown.
      */
+    @TestOnly
     public String cardStatus(final String toolUseId) {
         final Items.ToolItem card = agents.card(toolUseId);
         return card == null ? "" : card.statusText(nowMillis());
     }
 
     /** Whether some card runs, so the elapsed-time repaint has work while the canvas is on screen. */
+    @TestOnly
     public boolean hasRunningCards() {
         return agents.hasRunning();
     }
@@ -503,6 +509,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         return sb.toString();
     }
 
+    @TestOnly
     public int contentHeight() {
         return layout.total();
     }
@@ -657,16 +664,19 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     }
 
     /** The item of the block at {@code index}; for tests. */
+    @TestOnly
     Item itemAt(final int index) {
         return itemOf(index);
     }
 
     /** The top-level items in order; for tests. */
+    @TestOnly
     List<Item> topLevel() {
         return Collections.unmodifiableList(items);
     }
 
     /** For tests: whether the elapsed-time repaint runs. */
+    @TestOnly
     boolean ticking() {
         return ticker.running();
     }
@@ -682,6 +692,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     }
 
     /** The find's matches as {@code [top-level item, box within it, offset]}, in reading order; for tests. */
+    @TestOnly
     List<int[]> findMatches() {
         return finder.matches();
     }
@@ -882,7 +893,9 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             return parentOf.get(item);
         }
 
-        /** Lays out the item alone if it is not, at the width the rest has; the window around the view stays as it is. */
+        /**
+         * Lays out the item alone if it is not, at the width the rest has; the window around the view stays as it is.
+         */
         @Override
         public List<Placed> place(final int index) {
             layout.ensureLaidOut();

@@ -45,6 +45,7 @@ The module is two packages. `dev.marregui.comando.claude` holds the Claude Code 
 | Group | Classes | Role |
 |---|---|---|
 | The session | `ClaudeAdapter`, `ClaudeCommand`, `ClaudeProcess`, `StreamMapper` | Start, feed and read one process per session. |
+| A child's pipes, for both engines | `ChildStdin`, `ChildLines`, `ChildStderr` | Input queued to 1,024 lines, one past them refused with a warning; output read line by line, a line over 64 Mi characters skipped with a warning; the end of the error output, 40 lines and 64 KB. |
 | What ran | `RunSettings`, `BaseEffort`, `ClaudeVersion` | The model and effort of each message; the tested version range. |
 | Metrics | `MetricsLog`, `MetricsLines`, `MetricsSink`, `MetricsEndpoint` | One line per turn, agent and usage reading, sent to cdb. |
 | Sub-agents | `SubagentFiles` | Find and read the conversations Claude Code stores for sub-agents. |
@@ -70,7 +71,7 @@ Each session has four parts, shown in the picture above.
    events and sub-agent text. A new conversation gets `--session-id`, a stored one `--resume`, a copy `--resume`
    with `--fork-session`.
 2. **The process.** `ClaudeProcess` owns the operating-system process. A platform thread reads its output. A
-   virtual thread writes its input from a queue. Error output goes to a file, read once at the exit.
+   virtual thread writes its input from a queue of 1,024 lines. Error output goes to a file, read once at the exit.
 3. **The strand.** Every output line, prompt, history load and exit runs on `claude-strand-<session>`, in
    order. The strand is the only writer of the session's transcript.
 4. **The mapper.** `StreamMapper` turns each event into blocks and intents.
@@ -140,6 +141,7 @@ Run them with `./gradlew :claude:test`. No test starts the real Claude Code.
 | `ClaudeAdapterTest` | Whole sessions against fake CLI scripts: a normal run, a crash, sub-agents. |
 | `SessionProcessesTest` | What a crash left is ended; a reused pid and a running comando's process are not. |
 | `ClaudeProcessTest`, `ClaudeCommandTest` | Output delivered whole before the exit; the command line of a new, resumed or forked session. |
+| `ChildLinesTest`, `ChildStderrTest` | A line past the limit is skipped and the next one read; the bounds of the error output kept. |
 | `StreamMapperTest` | Each event's blocks and intents. |
 | `MetricsLinesTest`, `MetricsSinkTest`, `MetricsSinkShadowTest` | The lines' format; batching and dropping. |
 | `SubagentFilesTest`, `SubagentFollowTest`, `SubagentTailEdgesTest`, `SubagentViewTest` | Finding, following and showing sub-agent conversations. |

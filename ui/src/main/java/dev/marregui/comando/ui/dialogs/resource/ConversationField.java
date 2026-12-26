@@ -15,6 +15,8 @@ import javax.swing.JComboBox;
 import javax.swing.JList;
 import javax.swing.JPanel;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.ui.dialogs.sessions.StoredConversation;
 import dev.marregui.comando.ui.kit.format.Labels;
@@ -31,16 +33,6 @@ final class ConversationField extends JPanel {
     static final String CONTINUE = "Continue it";
     static final String COPY = "A copy of it";
 
-    /** One row of the picker. */
-    record Entry(Kind kind, String id, String label, String cwd) {
-        enum Kind { NEW, OWN, STORED }
-
-        @Override
-        public String toString() {
-            return label;
-        }
-    }
-
     private final JComboBox<Entry> pick = new JComboBox<>();
     private final JComboBox<String> how = new JComboBox<>(new String[]{CONTINUE, COPY});
     private List<StoredConversation> stored = List.of();
@@ -51,7 +43,7 @@ final class ConversationField extends JPanel {
     private boolean existing;
     private boolean filling;
     private Runnable changed = () -> { };
-    private Consumer<String> picked = cwd -> { };
+    private Consumer<String> picked = _ -> { };
 
     ConversationField() {
         super(new BorderLayout(4, 0));
@@ -63,7 +55,8 @@ final class ConversationField extends JPanel {
         pick.setPrototypeDisplayValue(new Entry(Entry.Kind.NEW, "", NEW_ONE, ""));
         pick.setRenderer(new DefaultListCellRenderer() {
             @Override
-            public Component getListCellRendererComponent(final JList<?> list, final Object value, final int index, final boolean selected, final boolean focus) {
+            public Component getListCellRendererComponent(final JList<?> list, final Object value, final int index,
+                    final boolean selected, final boolean focus) {
                 final Component c = super.getListCellRendererComponent(list, value, index, selected, focus);
                 if (value instanceof Entry e) {
                     setToolTipText(e.kind() == Entry.Kind.NEW ? null : e.label() + " · id " + e.id());
@@ -71,7 +64,7 @@ final class ConversationField extends JPanel {
                 return c;
             }
         });
-        pick.addActionListener(e -> {
+        pick.addActionListener(_ -> {
             if (filling) {
                 return;
             }
@@ -87,7 +80,7 @@ final class ConversationField extends JPanel {
             showHow();
             changed.run();
         });
-        how.addActionListener(e -> {
+        how.addActionListener(_ -> {
             if (!filling) {
                 changed.run();
             }
@@ -159,15 +152,18 @@ final class ConversationField extends JPanel {
     List<Entry> entries() {
         final List<Entry> rows = new ArrayList<>();
         rows.add(new Entry(Entry.Kind.NEW, "", NEW_ONE, ""));
-        final long now = System.currentTimeMillis();
+        final long nowMillis = System.currentTimeMillis();
         if (!own.isEmpty()) {
-            final StoredConversation mine = stored.stream().filter(c -> c.sessionId().equals(own)).findFirst().orElse(null);
-            final String what = mine == null ? "stored conversation " + own.substring(0, Math.min(8, own.length())) : label(mine, now);
-            rows.add(new Entry(Entry.Kind.OWN, own, (existing ? "Its own · " : "") + what, mine == null ? "" : mine.cwd()));
+            final StoredConversation mine = stored.stream().filter(c -> c.sessionId().equals(own)).findFirst()
+                    .orElse(null);
+            final String what = mine == null ? "stored conversation " + own.substring(0, Math.min(8, own.length()))
+                    : label(mine, nowMillis);
+            rows.add(new Entry(Entry.Kind.OWN, own, (existing ? "Its own · " : "") + what,
+                    mine == null ? "" : mine.cwd()));
         }
         for (final StoredConversation c : stored) {
             if (!c.sessionId().equals(own) && !held.contains(c.sessionId())) {
-                rows.add(new Entry(Entry.Kind.STORED, c.sessionId(), label(c, now), c.cwd()));
+                rows.add(new Entry(Entry.Kind.STORED, c.sessionId(), label(c, nowMillis), c.cwd()));
             }
         }
         return rows;
@@ -176,8 +172,18 @@ final class ConversationField extends JPanel {
     /** "title · ~/folder · 2 h ago"; the last prompt, else the id's start, when it has no title. */
     static String label(final StoredConversation c, final long nowMillis) {
         final String title = !c.title().isBlank() ? c.title().strip()
-                : !c.lastPrompt().isBlank() ? c.lastPrompt().strip() : c.sessionId().substring(0, Math.min(8, c.sessionId().length()));
+                : !c.lastPrompt().isBlank() ? c.lastPrompt().strip()
+                        : c.sessionId().substring(0, Math.min(8, c.sessionId().length()));
         return title + " · " + Labels.shortPath(c.cwd()) + " · " + Labels.ago(c.modifiedMillis(), nowMillis);
+    }
+
+    JComboBox<Entry> picker() {
+        return pick;
+    }
+
+    @TestOnly
+    JComboBox<String> how() {
+        return how;
     }
 
     private void rebuild(final Entry keep) {
@@ -211,11 +217,13 @@ final class ConversationField extends JPanel {
         revalidate();
     }
 
-    JComboBox<Entry> picker() {
-        return pick;
-    }
+    /** One row of the picker. */
+    record Entry(Kind kind, String id, String label, String cwd) {
+        @Override
+        public String toString() {
+            return label;
+        }
 
-    JComboBox<String> how() {
-        return how;
+        enum Kind { NEW, OWN, STORED }
     }
 }

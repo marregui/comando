@@ -47,6 +47,11 @@ tasks.withType<Test>().configureEach {
     systemProperty("comando.metrics", "false")
 }
 
+// UiTestListTest reads the list of window tests from this file: a changed list runs the tests again
+tasks.test {
+    inputs.file("build.gradle.kts")
+}
+
 tasks.jar {
     manifest {
         attributes("Implementation-Version" to project.version, "Implementation-Title" to "comando")
@@ -59,6 +64,8 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED", "-Dfile.encoding=UTF-8", "-Dapple.awt.application.name=comando",
         // the live heap is about 50 MB: start small, and let G1 give back what an idle minute leaves unused
         "-Xms64m", "-Xmx4g", "-XX:G1PeriodicGCInterval=60000",
+        // out of memory, any thread may have died half way: leave a heap dump to read and end, never run on
+        "-XX:+HeapDumpOnOutOfMemoryError", "-XX:+ExitOnOutOfMemoryError",
         // AppKit reads the appearance when it starts, before any Java code of ours: comando's palette is dark only
         "-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua")
 }
@@ -271,6 +278,8 @@ fun jpackage(name: String, type: String, folder: String, summary: String) = task
         "--java-options", "-Xms64m",
         "--java-options", "-Xmx4g",
         "--java-options", "-XX:G1PeriodicGCInterval=60000",
+        "--java-options", "-XX:+HeapDumpOnOutOfMemoryError",
+        "--java-options", "-XX:+ExitOnOutOfMemoryError",
         "--java-options", "-Dfile.encoding=UTF-8",
         "--java-options", "-Dapple.awt.application.name=comando",
         "--java-options", "-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua",

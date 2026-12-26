@@ -18,7 +18,8 @@ public final class EffectRouter implements StateLoop.EffectHandler {
     private final PersistencePort persistence;
     private final ToolPort tools;
 
-    public EffectRouter(final DatabasePort db, final ClaudePort claude, final ApprovalPort approvals, final UiPort ui, final PersistencePort persistence, final ToolPort tools) {
+    public EffectRouter(final DatabasePort db, final ClaudePort claude, final ApprovalPort approvals, final UiPort ui,
+            final PersistencePort persistence, final ToolPort tools) {
         this.db = db;
         this.claude = claude;
         this.approvals = approvals;

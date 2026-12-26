@@ -16,12 +16,6 @@ final class Myers {
     private Myers() {
     }
 
-    /** {@link #diff(List, List, Runnable)} with nothing run between rounds. */
-    static List<SplitDiff.Chunk> diff(final List<?> a, final List<?> b) {
-        return diff(a, b, () -> {
-        });
-    }
-
     /**
      * The differences that turn {@code a} into {@code b}, in order, elements compared by {@code equals}.
      * {@code round} runs before each round of the search, D + 1 of them: it stops the search by throwing, which is how

@@ -37,15 +37,18 @@ class TooltipTintTest {
         final Graphics2D g = img.createGraphics();
         border.paintBorder(new JLabel(), g, 0, 0, 40, 20);
         g.dispose();
-        assertThat(img.getRGB(1, 0) & 0xFFFFFF).as("the bar's top").isEqualTo(Tint.CHAMPAGNE.highlight.getRGB() & 0xFFFFFF);
+        assertThat(img.getRGB(1, 0) & 0xFFFFFF).as("the bar's top")
+                .isEqualTo(Tint.CHAMPAGNE.highlight.getRGB() & 0xFFFFFF);
         final Color ground = UIManager.getColor("ToolTip.background");
         Theme.tint(Tint.ELECTRIC_BLUE);
-        assertThat(UIManager.getColor("ToolTip.background")).as("the ground is no tint's: a choice leaves it").isEqualTo(ground);
+        assertThat(UIManager.getColor("ToolTip.background")).as("the ground is no tint's: a choice leaves it")
+                .isEqualTo(ground);
         final BufferedImage blue = new BufferedImage(40, 20, BufferedImage.TYPE_INT_RGB);
         final Graphics2D b = blue.createGraphics();
         border.paintBorder(new JLabel(), b, 0, 0, 40, 20);
         b.dispose();
-        assertThat(blue.getRGB(1, 0) & 0xFFFFFF).as("a tint that is no gold").isEqualTo(Tint.ELECTRIC_BLUE.highlight.getRGB() & 0xFFFFFF);
+        assertThat(blue.getRGB(1, 0) & 0xFFFFFF).as("a tint that is no gold")
+                .isEqualTo(Tint.ELECTRIC_BLUE.highlight.getRGB() & 0xFFFFFF);
     }
 
     /// Choosing the same tint twice notifies once, and after the returned stop runs a further choice is not heard.
@@ -76,8 +79,8 @@ class TooltipTintTest {
             assertThat(Theme.ATTENTION).as("attention in " + t).isEqualTo(Tint.TREASURE.body);
         }
         assertThat(Tint.values()).extracting(t -> t.label).containsExactly(
-                "Treasure gold", "18k yellow gold", "Champagne gold", "Silver", "Tropical forest", "Electric blue", "Ochre",
-                "Champagne bronze", "Deep gold", "Navy", "Forest", "Slate ink");
+                "Treasure gold", "18k yellow gold", "Champagne gold", "Silver", "Tropical forest",
+                "Electric blue", "Ochre", "Champagne bronze", "Deep gold", "Navy", "Forest", "Slate ink");
     }
 
     /// On every ground the transcript's text and a card stand off it and every tint of its mode passes its contrast
@@ -86,8 +89,10 @@ class TooltipTintTest {
     @Test
     void everyTintReadsOnEveryGroundAndAGroundChosenWithoutTheLookIsOnlyKept() {
         for (final Ground g : Ground.values()) {
-            assertThat(contrast(Theme.fixed(Theme.TRANSCRIPT_TEXT, g.light), g.color)).as("the text on " + g).isGreaterThan(12);
-            assertThat(contrast(((OnGround) Theme.CARD).on(g), g.color)).as("a card stands off " + g).isGreaterThan(1.2);
+            assertThat(contrast(Theme.fixed(Theme.TRANSCRIPT_TEXT, g.light), g.color)).as("the text on " + g)
+                    .isGreaterThan(12);
+            assertThat(contrast(((OnGround) Theme.CARD).on(g), g.color)).as("a card stands off " + g)
+                    .isGreaterThan(1.2);
             for (final Tint t : Tint.values()) {
                 if (t.light != g.light) {
                     continue;

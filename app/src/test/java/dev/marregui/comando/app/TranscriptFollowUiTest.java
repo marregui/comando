@@ -1,13 +1,11 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Frame;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.JButton;
@@ -16,7 +14,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
-import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
 import org.awaitility.Awaitility;
@@ -38,6 +35,9 @@ import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptView;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
+
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 
 /// A session's transcript on screen follows the end after the user sends a prompt from a panel, even when the user had
 /// scrolled up to read: the prompt lands in view and the answer that streams under it stays in view, with no "Latest"
@@ -196,15 +196,6 @@ class TranscriptFollowUiTest {
                 .atMost(WAIT).until(() -> onEdt(() -> atEnd(bar) && !latest(widget).isVisible()));
     }
 
-    private void show(final Component content, final String title) {
-        final JFrame f = new JFrame(title);
-        f.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        f.add(content);
-        f.setSize(700, 500);
-        f.setVisible(true);
-        frame.set(f);
-    }
-
     /// Forty turns that never ended, so nothing folds: each a prompt, a long answer and a finished tool call with a
     /// long result, many screens high.
     private static Transcript longConversation() {
@@ -292,37 +283,12 @@ class TranscriptFollowUiTest {
         return null;
     }
 
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
+    private void show(final Component content, final String title) {
+        final JFrame f = new JFrame(title);
+        f.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        f.add(content);
+        f.setSize(700, 500);
+        f.setVisible(true);
+        frame.set(f);
     }
 }

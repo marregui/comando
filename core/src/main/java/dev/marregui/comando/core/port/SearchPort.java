@@ -13,6 +13,28 @@ import dev.marregui.comando.core.model.SearchQuery;
  */
 public interface SearchPort {
 
+    /** A searcher with nowhere to look: every search ends at once with no hits. */
+    SearchPort NONE = new SearchPort() {
+        @Override
+        public void search(final SearchQuery query, final Sink sink) {
+            sink.done(false, 0);
+        }
+
+        @Override
+        public void cancel() {
+            // nothing runs
+        }
+    };
+
+    /**
+     * Starts {@code query} and returns at once. A new search ends the one running: that one's sink hears nothing more,
+     * not even its end.
+     */
+    void search(SearchQuery query, Sink sink);
+
+    /** Ends the running search, if any; its sink hears nothing more. */
+    void cancel();
+
     /** Takes a search's answer, on the searcher's thread, in batches. */
     interface Sink {
 
@@ -36,26 +58,4 @@ public interface SearchPort {
          */
         int scan(SearchQuery query, Predicate<SearchHit> found, BooleanSupplier ended);
     }
-
-    /**
-     * Starts {@code query} and returns at once. A new search ends the one running: that one's sink hears nothing more,
-     * not even its end.
-     */
-    void search(SearchQuery query, Sink sink);
-
-    /** Ends the running search, if any; its sink hears nothing more. */
-    void cancel();
-
-    /** A searcher with nowhere to look: every search ends at once with no hits. */
-    SearchPort NONE = new SearchPort() {
-        @Override
-        public void search(final SearchQuery query, final Sink sink) {
-            sink.done(false, 0);
-        }
-
-        @Override
-        public void cancel() {
-            // nothing runs
-        }
-    };
 }

@@ -40,7 +40,8 @@ public final class GildedSplitIcon implements Icon {
             g.setPaint(tint.ramp(y + o, y + o + s, false));
             g.fill(rim);
             final float in = 2f;
-            final RoundRectangle2D face = new RoundRectangle2D.Float(x + o + in, y + o + in, s - 2 * in, s - 2 * in, 3.5f, 3.5f);
+            final RoundRectangle2D face = new RoundRectangle2D.Float(x + o + in, y + o + in, s - 2 * in, s - 2 * in,
+                    3.5f, 3.5f);
             g.clip(face);
             g.setColor(dark);
             g.fill(face);
@@ -58,11 +59,6 @@ public final class GildedSplitIcon implements Icon {
         }
     }
 
-    /** The theme of the other mode {@code t} pairs with, as the chooser pairs them. */
-    private static Optional<NamedTheme> twinOf(final NamedTheme t) {
-        return NamedTheme.twinOf(List.of(NamedTheme.values()), t);
-    }
-
     @Override
     public int getIconWidth() {
         return SIZE;
@@ -71,5 +67,10 @@ public final class GildedSplitIcon implements Icon {
     @Override
     public int getIconHeight() {
         return SIZE;
+    }
+
+    /** The theme of the other mode {@code t} pairs with, as the chooser pairs them. */
+    private static Optional<NamedTheme> twinOf(final NamedTheme t) {
+        return NamedTheme.twinOf(List.of(NamedTheme.values()), t);
     }
 }

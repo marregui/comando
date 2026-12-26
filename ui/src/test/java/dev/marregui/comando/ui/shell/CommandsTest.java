@@ -29,10 +29,14 @@ class CommandsTest {
         "' 10 '|",
         "100%|",
         "'55 %'|",
-        "9|Checkpoint threshold kept: 9 is outside 10 to 100; every session checkpoints, at 10% of its window at the earliest",
-        "0|Checkpoint threshold kept: 0 is outside 10 to 100; every session checkpoints, at 10% of its window at the earliest",
-        "101|Checkpoint threshold kept: 101 is outside 10 to 100; every session checkpoints, at 10% of its window at the earliest",
-        "99999999999|Checkpoint threshold kept: 99999999999 is outside 10 to 100; every session checkpoints, at 10% of its window at the earliest",
+        "9|Checkpoint threshold kept: 9 is outside 10 to 100; every session checkpoints, at 10% of its window at the "
+                + "earliest",
+        "0|Checkpoint threshold kept: 0 is outside 10 to 100; every session checkpoints, at 10% of its window at the "
+                + "earliest",
+        "101|Checkpoint threshold kept: 101 is outside 10 to 100; every session checkpoints, at 10% of its window at "
+                + "the earliest",
+        "99999999999|Checkpoint threshold kept: 99999999999 is outside 10 to 100; every session checkpoints, at 10% of "
+                + "its window at the earliest",
         "-1|Checkpoint threshold kept: -1 is not a whole percentage",
         "+50|Checkpoint threshold kept: +50 is not a whole percentage",
         "4%0|Checkpoint threshold kept: 4%0 is not a whole percentage",

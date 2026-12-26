@@ -34,14 +34,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - A row that keeps its detail fits the tree's width, border included, so the bars and the detail settle.
 class TreeViewTest {
 
-    private static ViewSpec.TreeNode leaf(final String label) {
-        return new ViewSpec.TreeNode(label, "", List.of());
-    }
-
-    private static ViewSpec.TreeNode dir(final String label, final ViewSpec.TreeNode... children) {
-        return new ViewSpec.TreeNode(label, "", List.of(children));
-    }
-
     /// After an update that inserts nodes above and around them, an expanded folder stays open, a closed one closed and
     /// the selected leaf stays selected at its new row; an update without it selects nothing.
     @Test
@@ -55,14 +47,38 @@ class TreeViewTest {
         });
         assertThat(view.selected().label()).isEqualTo("b2");
 
-        SwingUtilities.invokeAndWait(() -> view.update(dir("root", dir("a/", leaf("a1"), leaf("a2")), dir("b/", leaf("b0"), leaf("b1"), leaf("b2")),
-                dir("c/", leaf("c1")))));
+        SwingUtilities.invokeAndWait(
+                () -> view.update(dir("root", dir("a/", leaf("a1"), leaf("a2")),
+                        dir("b/", leaf("b0"), leaf("b1"), leaf("b2")),
+                        dir("c/", leaf("c1")))));
         assertThat(tree.isExpanded(path(tree, "root", "b/"))).as("b/ stays open").isTrue();
         assertThat(tree.isExpanded(path(tree, "root", "a/"))).as("a/ stays closed").isFalse();
         assertThat(view.selected().label()).as("the same node, at its new row").isEqualTo("b2");
 
         SwingUtilities.invokeAndWait(() -> view.update(dir("root", dir("a/", leaf("a1"), leaf("a2")))));
         assertThat(view.selected()).as("a node that is gone leaves nothing selected").isNull();
+    }
+
+    /// An update that changes one top-level folder makes that one again and leaves the tree's node of the other as it
+    /// was, with what is open and selected in both.
+    @Test
+    void anUpdateOfOneFolderLeavesTheOthersAsTheyWere() throws Exception {
+        final TreeView view = new TreeView();
+        final JTree tree = view.tree();
+        SwingUtilities.invokeAndWait(() -> {
+            view.setRoot(dir("root", dir("a/", leaf("a1")), dir("b/", leaf("b1"))), 1);
+            tree.expandRow(2); // b/
+            tree.expandRow(1); // a/
+            tree.setSelectionRow(2); // a1
+            final Object untouched = path(tree, "root", "b/").getLastPathComponent();
+
+            view.update(dir("root", dir("a/", leaf("a0"), leaf("a1")), dir("b/", leaf("b1"))));
+            assertThat(path(tree, "root", "b/").getLastPathComponent()).as("b/ is not made again").isSameAs(untouched);
+            assertThat(tree.isExpanded(path(tree, "root", "a/"))).as("a/ stays open").isTrue();
+            assertThat(tree.isExpanded(path(tree, "root", "b/"))).as("b/ stays open").isTrue();
+            assertThat(tree.getRowCount()).as("the new leaf shows").isEqualTo(6);
+            assertThat(view.selected().label()).as("the same leaf, at its new row").isEqualTo("a1");
+        });
     }
 
     /// A single click activates nothing, a double click on a leaf activates it, a double click on a folder does not,
@@ -94,37 +110,30 @@ class TreeViewTest {
     void aRowIsPlainLabelsNeverHtmlAndTheTreeNamesANodeByItsLabel() throws Exception {
         final TreeView view = new TreeView();
         final JTree tree = view.tree();
-        SwingUtilities.invokeAndWait(() -> view.setRoot(dir("root", new ViewSpec.TreeNode("notes.md", "3 kB", List.of()), leaf("✗ unreadable"), leaf("plain")), 1));
+        SwingUtilities.invokeAndWait(
+                () -> view.setRoot(dir("root", new ViewSpec.TreeNode("notes.md", "3 kB", List.of()),
+                        leaf("✗ unreadable"), leaf("plain")), 1));
         SwingUtilities.invokeAndWait(() -> {
-            final Component withDetail = tree.getCellRenderer().getTreeCellRendererComponent(tree, node(tree, 1), false, false, true, 1, false);
+            final Component withDetail = tree.getCellRenderer()
+                    .getTreeCellRendererComponent(tree, node(tree, 1), false, false, true, 1, false);
             final List<JLabel> labels = new ArrayList<>();
             for (final Component c : ((Container) withDetail).getComponents()) {
                 labels.add((JLabel) c);
             }
-            assertThat(labels).extracting(JLabel::getText).as("the name, then the detail in a label of its own").containsExactly("notes.md", "3 kB");
+            assertThat(labels).extracting(JLabel::getText).as("the name, then the detail in a label of its own")
+                    .containsExactly("notes.md", "3 kB");
             assertThat(labels.get(1).getForeground()).isEqualTo(Theme.MUTED);
-            final JLabel failed = (JLabel) tree.getCellRenderer().getTreeCellRendererComponent(tree, node(tree, 2), true, false, true, 2, false);
+            final JLabel failed = (JLabel) tree.getCellRenderer()
+                    .getTreeCellRendererComponent(tree, node(tree, 2), true, false, true, 2, false);
             assertThat(failed.getText()).isEqualTo("✗ unreadable");
             assertThat(failed.getForeground()).as("an error reads red, selected or not").isEqualTo(Theme.DANGER);
-            final JLabel plain = (JLabel) tree.getCellRenderer().getTreeCellRendererComponent(tree, node(tree, 3), false, false, true, 3, false);
+            final JLabel plain = (JLabel) tree.getCellRenderer()
+                    .getTreeCellRendererComponent(tree, node(tree, 3), false, false, true, 3, false);
             assertThat(List.of(labels.get(0).getText(), labels.get(1).getText(), failed.getText(), plain.getText()))
                     .as("no label parses HTML at every paint").noneMatch(text -> text.startsWith("<html>"));
             assertThat(tree.convertValueToText(node(tree, 0), false, true, false, 0, false))
                     .as("a node's name, not its record's text with the whole subtree").isEqualTo("root");
         });
-    }
-
-    private static DefaultMutableTreeNode node(final JTree tree, final int row) {
-        return (DefaultMutableTreeNode) tree.getPathForRow(row).getLastPathComponent();
-    }
-
-    /**
-     * A left click of {@code count} on row {@code row}; the press before it needs a display, which tests do without.
-     */
-    private static void click(final JTree tree, final int row, final int count) {
-        final Rectangle r = tree.getRowBounds(row);
-        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, r.x + r.width / 2,
-                r.y + r.height / 2, count, false, MouseEvent.BUTTON1));
     }
 
     /// In a narrow tree a row keeps its name and gives up its detail, which moves to the tooltip, so no sideways scroll
@@ -202,6 +211,28 @@ class TreeViewTest {
                 }
             }
         }
+    }
+
+    private static ViewSpec.TreeNode leaf(final String label) {
+        return new ViewSpec.TreeNode(label, "", List.of());
+    }
+
+    private static ViewSpec.TreeNode dir(final String label, final ViewSpec.TreeNode... children) {
+        return new ViewSpec.TreeNode(label, "", List.of(children));
+    }
+
+    private static DefaultMutableTreeNode node(final JTree tree, final int row) {
+        return (DefaultMutableTreeNode) tree.getPathForRow(row).getLastPathComponent();
+    }
+
+    /**
+     * A left click of {@code count} on row {@code row}; the press before it needs a display, which tests do without.
+     */
+    private static void click(final JTree tree, final int row, final int count) {
+        final Rectangle r = tree.getRowBounds(row);
+        tree.dispatchEvent(
+                new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, r.x + r.width / 2,
+                r.y + r.height / 2, count, false, MouseEvent.BUTTON1));
     }
 
     private static void resize(final JScrollPane scroll, final int width) throws Exception {

@@ -1,6 +1,5 @@
 package dev.marregui.comando.app;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -18,7 +17,10 @@ import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
+import dev.marregui.comando.testkit.FakeClaude;
 
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// comando's own platform threads stay within their budget. Opens the real window, so this runs in
@@ -40,13 +42,15 @@ class ThreadBudgetTest {
     private static final Duration STRAND_EXIT = Duration.ofMillis(500);
 
     /** Threads that are not comando's: the JVM's, the toolkit's, the libraries' and the test runner's. */
-    private static final List<String> NOT_COMANDO = List.of("Reference Handler", "Finalizer", "Signal Dispatcher", "Notification Thread",
-            "Attach Listener", "Common-Cleaner", "DestroyJavaVM", "AWT-", "AppKit", "Java2D", "TimerQueue", "Image ", "process reaper",
+    private static final List<String> NOT_COMANDO = List.of("Reference Handler", "Finalizer", "Signal Dispatcher",
+            "Notification Thread",
+            "Attach Listener", "Common-Cleaner", "DestroyJavaVM", "AWT-", "AppKit", "Java2D", "TimerQueue", "Image ",
+            "process reaper",
             "ForkJoinPool", "VirtualThread-unblocker", "idle-timeout-task", "JNA Cleaner", "Timer-",
             "Test worker", "/127.0.0.1", "surefire", "junit", "awaitility");
     /**
-     * The JDK HTTP server's dispatcher, the MCP server's: a platform thread while comando runs, outside the budget since
-     * the JDK makes it; the MCP server's close stops it, so after close it counts as comando's.
+     * The JDK HTTP server's dispatcher, the MCP server's: a platform thread while comando runs, outside the budget
+     * since the JDK makes it; the MCP server's close stops it, so after close it counts as comando's.
      */
     private static final String MCP_DISPATCHER = "HTTP-Dispatcher";
 
@@ -58,20 +62,9 @@ class ThreadBudgetTest {
     /// a strand of comando's nor one of its platform threads is left after the window closes.
     @Test
     void comandosOwnThreadsAreTheReducerTheWatchdogAndOneReaderPerRunningSession() throws Exception {
-        final Path claude = home.resolve("fake-claude.sh");
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p: init and a result for each prompt, until its input ends
-                while IFS= read -r line; do
-                  case "$line" in
-                    *'"type":"user"'*)
-                      printf '%s\\n' '{"type":"system","subtype":"init","session_id":"fake-1","model":"fake","cwd":"/tmp","claude_code_version":"0.0.1","permissionMode":"default","capabilities":[]}'
-                      printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":1}}'
-                      ;;
-                  esac
-                done
-                """);
-        claude.toFile().setExecutable(true);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh"))
+                .onAnyPrompt(init("fake-1"), result(""))
+                .write();
         final Set<Long> before = platformThreads().keySet();
         final Set<Thread> madeBefore = Set.copyOf(Threads.alive());
         try (final App app = new App(new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
@@ -85,7 +78,8 @@ class ThreadBudgetTest {
                 loop.dispatch(new Intent.StartSession("s" + i));
             }
             Awaitility.await("every session running").atMost(Duration.ofSeconds(30))
-                    .until(() -> loop.state().sessions().stream().filter(x -> x.status() == Status.OPEN).count() == SESSIONS);
+                    .until(() -> loop.state().sessions().stream().filter(x -> x.status() == Status.OPEN).count()
+                            == SESSIONS);
             // the start-up errands, the first ticks and the first reads run meanwhile
             Awaitility.await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(4)).until(() -> true);
 
@@ -93,7 +87,8 @@ class ThreadBudgetTest {
             running.remove(MCP_DISPATCHER);
             assertThat(running.keySet()).as("comando's platform threads with %d sessions: %s", SESSIONS, running)
                     .allMatch(name -> SINGLETONS.contains(name) || name.startsWith(SESSION_READER));
-            assertThat(running.values().stream().mapToInt(Integer::intValue).sum()).as("%s", running).isLessThanOrEqualTo(SINGLETONS.size() + SESSIONS);
+            assertThat(running.values().stream().mapToInt(Integer::intValue).sum()).as("%s", running)
+                    .isLessThanOrEqualTo(SINGLETONS.size() + SESSIONS);
             assertThat(carriers()).as("the virtual threads' carriers with %d sessions idle", SESSIONS)
                     .isLessThanOrEqualTo(Runtime.getRuntime().availableProcessors());
 
@@ -106,7 +101,8 @@ class ThreadBudgetTest {
         // each owner waits for its strands in close, so they are gone when it returns; the bound covers only a
         // strand's thread ending just after its executor says it has terminated
         Awaitility.await("no strand of comando's left after close").atMost(STRAND_EXIT)
-                .untilAsserted(() -> assertThat(made(madeBefore)).as("comando's strands, forks and errands alive after close").isEmpty());
+                .untilAsserted(() -> assertThat(made(madeBefore))
+                        .as("comando's strands, forks and errands alive after close").isEmpty());
         // the stacks, and the native view a thread without Java frames adds, are read once, after the wait has failed
         try {
             Awaitility.await("nothing of comando's left after close").atMost(Duration.ofSeconds(20))
@@ -153,7 +149,8 @@ class ThreadBudgetTest {
         Thread.getAllStackTraces().forEach((t, frames) -> {
             if (t.isAlive() && !t.isVirtual() && !before.contains(t.threadId())
                     && NOT_COMANDO.stream().noneMatch(t.getName()::startsWith)) {
-                out.append(t.getName()).append(" (").append(t.getClass().getName()).append(t.isDaemon() ? ", daemon, " : ", ")
+                out.append(t.getName()).append(" (").append(t.getClass().getName())
+                        .append(t.isDaemon() ? ", daemon, " : ", ")
                         .append(t.getState()).append(")\n");
                 for (int i = 0; i < Math.min(12, frames.length); i++) {
                     out.append("    at ").append(frames[i]).append('\n');

@@ -17,8 +17,8 @@ final class BuiltInThemes {
 
     /** The built-in themes' ids, in the order the swatch's menu lists them. */
     static final List<String> IDS = List.of("graphite_gold", "espresso_champagne", "aubergine_gold", "midnight_blue",
-            "evergreen_forest", "slate_silver", "paper_ochre", "cream_bronze", "lilac_gold", "ice_navy", "mint_forest", "fog_slate",
-            "console_amber", "console_cyan");
+            "evergreen_forest", "slate_silver", "paper_ochre", "cream_bronze", "lilac_gold", "ice_navy", "mint_forest",
+            "fog_slate", "console_amber", "console_cyan");
 
     private static final Map<String, ThemeSpec> SPECS = read();
 
@@ -29,7 +29,7 @@ final class BuiltInThemes {
     static ThemeSpec spec(final String id) {
         final ThemeSpec s = SPECS.get(id);
         if (s == null) {
-            throw new IllegalArgumentException("no built-in theme " + id);
+            throw new IllegalArgumentException("no built-in theme [id=" + id + "]");
         }
         return s;
     }
@@ -40,11 +40,12 @@ final class BuiltInThemes {
             final String resource = "/themes/" + id + ".json";
             try (final InputStream in = BuiltInThemes.class.getResourceAsStream(resource)) {
                 if (in == null) {
-                    throw new IllegalStateException("missing " + resource);
+                    throw new IllegalStateException("built-in theme missing [resource=" + resource + "]");
                 }
                 final ThemeSpec s = ThemeSpec.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 if (!s.id().equals(id)) {
-                    throw new IllegalStateException(resource + " names itself " + s.id());
+                    throw new IllegalStateException("built-in theme names another id [resource=" + resource + ", id="
+                            + s.id() + "]");
                 }
                 specs.put(id, s);
             } catch (final IOException e) {

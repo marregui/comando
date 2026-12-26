@@ -32,8 +32,6 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
-
-
 /**
  * The view tabs of one placement inside a tabbed pane, after {@code fixedTabs} tabs the owner keeps.
  * A tab carries a pin toggle and a close button, and no close button of the strip's own; its right-click menu moves the
@@ -41,16 +39,14 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class ViewTabs {
 
-    /** A placed view and the widget rendering it. */
-    record Tab(ViewState view, Widget<ViewSpec> widget, JComponent header) {
-    }
-
     private final JTabbedPane tabs;
     private final int fixedTabs;
     private final Placement placement;
     private final WidgetRegistry registry;
     private final WidgetContext context;
     private final Map<Long, Tab> open = new LinkedHashMap<>();
+    /** The views last synced, whichever their placement; null before the first sync. */
+    private List<ViewState> synced;
 
     public ViewTabs(
             final JTabbedPane tabs,
@@ -68,6 +64,9 @@ public final class ViewTabs {
 
     /** Syncs the tabs with the views of this placement; returns true when the set of tabs changed. */
     public boolean render(final List<ViewState> views) {
+        if (views == synced) {
+            return false;
+        }
         boolean changed = false;
         final List<Long> ids = new ArrayList<>();
         for (final ViewState v : views) {
@@ -77,7 +76,7 @@ public final class ViewTabs {
             ids.add(v.id());
             Tab t = open.get(v.id());
             if (t == null) {
-                final Widget<ViewSpec> w = registry.create(v.spec().type(), context);
+                final Widget<ViewSpec> w = registry.create(v.spec(), context);
                 w.render(v.spec());
                 final JComponent header = header(v);
                 t = new Tab(v, w, header);
@@ -89,10 +88,10 @@ public final class ViewTabs {
             } else if (t.view().version() != v.version() || t.view().pinned() != v.pinned()) {
                 final int at = tabs.indexOfComponent(t.widget().component());
                 Widget<ViewSpec> w = t.widget();
-                if (!t.view().spec().type().equals(v.spec().type())) {
+                if (t.view().spec().getClass() != v.spec().getClass()) {
                     // replaced in place by a view of another type: a new widget in the same tab, selection kept
                     w.unmount();
-                    w = registry.create(v.spec().type(), context);
+                    w = registry.create(v.spec(), context);
                     w.render(v.spec());
                     w.component().putClientProperty(TabLook.CLOSABLE, false);
                     if (at >= 0) {
@@ -116,6 +115,7 @@ public final class ViewTabs {
                 changed = true;
             }
         }
+        synced = views;
         return changed;
     }
 
@@ -152,6 +152,25 @@ public final class ViewTabs {
         final JPopupMenu m = new JPopupMenu();
         m.add(move);
         return m;
+    }
+
+    static String icon(final String type) {
+        return switch (type) {
+            case "table" -> "table";
+            case "plot" -> "chart";
+            case "diff" -> "diff";
+            case "markdown" -> "markdown";
+            case "tree" -> "tree";
+            case "agent" -> "agent";
+            default -> "file";
+        };
+    }
+
+    /** A {@link ToolButton} at the tab's 12px icon size, so the header keeps the tab's height. */
+    private static JButton small(final String icon, final String tip, final Runnable r) {
+        final JButton b = ToolButton.of(icon, tip, r);
+        b.setIcon(Icons.get(icon, 12));
+        return b;
     }
 
     private JComponent header(final ViewState v) {
@@ -209,22 +228,7 @@ public final class ViewTabs {
         context.intents().dispatch(intent);
     }
 
-    /** A {@link ToolButton} at the tab's 12px icon size, so the header keeps the tab's height. */
-    private static JButton small(final String icon, final String tip, final Runnable r) {
-        final JButton b = ToolButton.of(icon, tip, r);
-        b.setIcon(Icons.get(icon, 12));
-        return b;
-    }
-
-    static String icon(final String type) {
-        return switch (type) {
-            case "table" -> "table";
-            case "plot" -> "chart";
-            case "diff" -> "diff";
-            case "markdown" -> "markdown";
-            case "tree" -> "tree";
-            case "agent" -> "agent";
-            default -> "file";
-        };
+    /** A placed view and the widget rendering it. */
+    record Tab(ViewState view, Widget<ViewSpec> widget, JComponent header) {
     }
 }

@@ -30,7 +30,7 @@ public final class LocalLinks {
                 return Optional.empty();
             }
             path = uri.getPath();
-        } catch (final URISyntaxException e) {
+        } catch (final URISyntaxException _) {
             // a destination in angle brackets keeps its spaces, which a URI does not take
             if (raw.contains("://")) {
                 return Optional.empty();
@@ -44,7 +44,7 @@ public final class LocalLinks {
         Path target;
         try {
             target = Path.of(path);
-        } catch (final InvalidPathException e) {
+        } catch (final InvalidPathException _) {
             return Optional.empty();
         }
         if (!target.isAbsolute()) {

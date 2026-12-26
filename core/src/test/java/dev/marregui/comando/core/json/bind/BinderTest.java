@@ -37,88 +37,6 @@ class BinderTest {
             .allowPrefix(PREFIX)
             .build();
 
-    /// The modes a fixture holds.
-    enum Mode { NEW, RESUME }
-
-    /// A record of every component kind the binder handles.
-    record All(String text, int number, long big, double ratio, boolean flag, Integer box, Optional<String> maybe,
-               Path path, Mode mode, List<String> names, Map<String, Integer> counts, double[] values) {
-    }
-
-    /// A figure, whose implementations carry their class name.
-    interface Figure {
-    }
-
-    /// A figure inside the allowed prefix.
-    record InsideCircle(double radius) implements Figure {
-    }
-
-    /// Another figure inside the allowed prefix.
-    record InsideSquare(double side) implements Figure {
-    }
-
-    /// A figure whose class name is outside the allowed prefix.
-    record OutsideTriangle(double base) implements Figure {
-    }
-
-    /// A record holding figures where the declared type is the interface, a list of it, and a map of it.
-    record Drawing(Figure main, List<Figure> others, Map<String, Figure> named) {
-    }
-
-    /// A record holding a figure as one concrete implementation.
-    record Framed(InsideCircle circle) {
-    }
-
-    /// A record whose accessor masks the value its field holds.
-    record Masked(String secret) {
-        @Override
-        public String secret() {
-            return "***";
-        }
-    }
-
-    /// A record whose constructor refuses a value.
-    record Positive(int value) {
-        Positive {
-            if (value <= 0) {
-                throw new IllegalArgumentException("value must be positive");
-            }
-        }
-    }
-
-    /// A record with two components that can be null.
-    record Pair(String left, String right) {
-    }
-
-    private static Type listOf(final Type element) {
-        return new ParameterizedType() {
-            @Override
-            public Type[] getActualTypeArguments() {
-                return new Type[] {element};
-            }
-
-            @Override
-            public Type getRawType() {
-                return List.class;
-            }
-
-            @Override
-            public Type getOwnerType() {
-                return null;
-            }
-        };
-    }
-
-    private static JsonNode tree(final String json) {
-        return Json.readTree(json);
-    }
-
-    private static All all() {
-        return new All("tëxt \"q\"", 7, Long.MAX_VALUE, Double.NaN, true, null, Optional.of("m"),
-                Path.of("/tmp/a b/c.txt"), Mode.RESUME, List.of("x", "y"), new LinkedHashMap<>(Map.of("k", 1)),
-                new double[] {1.5, Double.NaN});
-    }
-
     /// A record writes its components in declaration order, null components as JSON null, an Optional as its value,
     /// a path as its file URI and an enum as its name.
     @Test
@@ -215,14 +133,6 @@ class BinderTest {
         assertThat(sorted.tags()).containsExactly("t");
     }
 
-    /// A record of a map.
-    record Counts(Map<String, Integer> of) {
-    }
-
-    /// A record of a sorted map and a set.
-    record Sorted(TreeMap<String, Integer> of, Set<String> tags) {
-    }
-
     /// A typed value writes its class name first, as the interface, in a list and in a map, and reads back equal.
     @Test
     void aTypedValueCarriesItsClassName() {
@@ -306,5 +216,95 @@ class BinderTest {
     void aValueThatIsNotARecordIsRefused() {
         assertThatThrownBy(() -> PLAIN.toTree(new Object())).isInstanceOf(JsonException.class);
         assertThatThrownBy(() -> PLAIN.toTree(Map.of(1, "one"))).isInstanceOf(JsonException.class);
+    }
+
+    private static Type listOf(final Type element) {
+        return new ParameterizedType() {
+            @Override
+            public Type[] getActualTypeArguments() {
+                return new Type[] {element};
+            }
+
+            @Override
+            public Type getRawType() {
+                return List.class;
+            }
+
+            @Override
+            public Type getOwnerType() {
+                return null;
+            }
+        };
+    }
+
+    private static JsonNode tree(final String json) {
+        return Json.readTree(json);
+    }
+
+    private static All all() {
+        return new All("tëxt \"q\"", 7, Long.MAX_VALUE, Double.NaN, true, null, Optional.of("m"),
+                Path.of("/tmp/a b/c.txt"), Mode.RESUME, List.of("x", "y"), new LinkedHashMap<>(Map.of("k", 1)),
+                new double[] {1.5, Double.NaN});
+    }
+
+    /// The modes a fixture holds.
+    enum Mode { NEW, RESUME }
+
+    /// A record of every component kind the binder handles.
+    record All(String text, int number, long big, double ratio, boolean flag, Integer box, Optional<String> maybe,
+               Path path, Mode mode, List<String> names, Map<String, Integer> counts, double[] values) {
+    }
+
+    /// A figure, whose implementations carry their class name.
+    interface Figure {
+    }
+
+    /// A figure inside the allowed prefix.
+    record InsideCircle(double radius) implements Figure {
+    }
+
+    /// Another figure inside the allowed prefix.
+    record InsideSquare(double side) implements Figure {
+    }
+
+    /// A figure whose class name is outside the allowed prefix.
+    record OutsideTriangle(double base) implements Figure {
+    }
+
+    /// A record holding figures where the declared type is the interface, a list of it, and a map of it.
+    record Drawing(Figure main, List<Figure> others, Map<String, Figure> named) {
+    }
+
+    /// A record holding a figure as one concrete implementation.
+    record Framed(InsideCircle circle) {
+    }
+
+    /// A record whose accessor masks the value its field holds.
+    record Masked(String secret) {
+        @Override
+        public String secret() {
+            return "***";
+        }
+    }
+
+    /// A record whose constructor refuses a value.
+    record Positive(int value) {
+        Positive {
+            if (value <= 0) {
+                throw new IllegalArgumentException("value must be positive");
+            }
+        }
+    }
+
+    /// A record with two components that can be null.
+    record Pair(String left, String right) {
+    }
+
+    /// A record of a map.
+    record Counts(Map<String, Integer> of) {
+    }
+
+    /// A record of a sorted map and a set.
+    record Sorted(TreeMap<String, Integer> of, Set<String> tags) {
     }
 }

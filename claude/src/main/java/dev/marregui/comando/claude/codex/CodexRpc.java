@@ -1,10 +1,6 @@
 package dev.marregui.comando.claude.codex;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -22,7 +18,9 @@ import java.util.stream.Stream;
 
 import org.jetbrains.annotations.TestOnly;
 
-import dev.marregui.comando.core.files.Mapped;
+import dev.marregui.comando.claude.ChildLines;
+import dev.marregui.comando.claude.ChildStderr;
+import dev.marregui.comando.claude.ChildStdin;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
@@ -44,8 +42,6 @@ public final class CodexRpc implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(CodexRpc.class.getName());
     /** How long the exit waits for the rest of stdout after the process exited, as the Claude process waits. */
     private static final long DRAIN_MILLIS = 2_000;
-    private static final int STDERR_TAIL_BYTES = 16 * 1024;
-    private static final int STDERR_LINES = 20;
 
     private final String name;
     private final Process process;
@@ -53,9 +49,8 @@ public final class CodexRpc implements AutoCloseable {
     private final Path stderrFile;
     private final Listener listener;
     private final Errands errands;
-    /** The server's stdin; written under {@link #writeLock}, so two messages never interleave. */
-    private final OutputStream stdin;
-    private final Object writeLock = new Object();
+    /** The server's stdin, written by an errand of its own: a server that stops reading holds no caller. */
+    private final ChildStdin stdin;
     private final AtomicLong ids = new AtomicLong();
     /** Requests sent and not answered yet, by id; any thread adds, the reader and the exit remove. */
     private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
@@ -75,12 +70,12 @@ public final class CodexRpc implements AutoCloseable {
         this.stderrFile = stderrFile;
         this.listener = listener;
         this.errands = new Errands("codex-rpc-" + name);
-        this.stdin = process.getOutputStream();
+        this.stdin = new ChildStdin("codex-stdin-" + name, process.getOutputStream());
     }
 
     /**
-     * Starts {@code argv} in {@code workDir}; its stdout reader and exit waiter run as errands of their own, closed by
-     * {@link #close}. Throws when the process cannot start.
+     * Starts {@code argv} in {@code workDir}; its stdin writer, stdout reader and exit waiter run as errands of their
+     * own, closed by {@link #close}. Throws when the process cannot start.
      */
     public static CodexRpc start(
             final String name,
@@ -96,7 +91,7 @@ public final class CodexRpc implements AutoCloseable {
         return request(method, params, null);
     }
 
-    /** Sends the notification {@code method}; {@code params} may be null. False when the server's input is closed. */
+    /** Sends the notification {@code method}; {@code params} may be null. False when the server's input has ended. */
     public boolean notify(final String method, final ObjectNode params) {
         final ObjectNode message = Json.object();
         message.put("method", method);
@@ -141,10 +136,16 @@ public final class CodexRpc implements AutoCloseable {
             throw e;
         }
         final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
+        final Thread writer = rpc.errands.start("codex-in-" + name, rpc::writeStdin);
         final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
-        if (reader == null || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
+        if (writer == null || reader == null
+                || rpc.errands.start("codex-exit-" + name, () -> rpc.awaitExit(reader)) == null) {
+            if (writer == null) {
+                rpc.stdin.abandon();
+            }
+            rpc.kill();
             rpc.close();
-            throw new IOException("cannot start the reader of 'codex app-server' [session=" + name + ']');
+            throw new IOException("cannot start the errands of 'codex app-server' [session=" + name + ']');
         }
         return rpc;
     }
@@ -161,33 +162,24 @@ public final class CodexRpc implements AutoCloseable {
         // before the input closes: once the server has exited its children are no longer its descendants
         final List<ProcessHandle> tree = new ArrayList<>();
         visitDescendants(tree::add);
-        try {
-            stdin.close();
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "closing codex stdin failed [session=" + name + ", cause="
-                    + e.getMessage() + ']', e);
-        }
+        // queued, not closed here: a close would wait for a write that a server not reading its input holds
+        stdin.end();
         boolean interrupted = false;
         try {
             process.waitFor(Math.max(0L, graceDeadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             interrupted = true;
         }
         for (final ProcessHandle h : tree) {
             terminate(h);
         }
         if (process.isAlive()) {
-            visitDescendants(this::terminate);
-            try {
-                process.destroyForcibly();
-            } catch (final RuntimeException e) {
-                LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
-            }
+            kill();
             // an interrupted close does not wait for the killed process: the caller asked to return at once
             if (!interrupted) {
                 try {
                     process.waitFor(CLOSE_WAIT_MILLIS, TimeUnit.MILLISECONDS);
-                } catch (final InterruptedException e) {
+                } catch (final InterruptedException _) {
                     interrupted = true;
                 }
             }
@@ -284,39 +276,48 @@ public final class CodexRpc implements AutoCloseable {
         }
     }
 
+    /** Queues {@code message}; the errand that writes it fails the requests pending when the pipe closes under it. */
     private boolean write(final ObjectNode message) {
-        final byte[] line = (message.toString() + '\n').getBytes(StandardCharsets.UTF_8);
-        synchronized (writeLock) {
-            try {
-                stdin.write(line);
-                stdin.flush();
-                return true;
-            } catch (final IOException e) {
-                LOG.log(System.Logger.Level.DEBUG, "cannot write to codex app-server [session=" + name + ", cause="
-                        + e.getMessage() + ']', e);
-                return false;
-            }
+        return stdin.send(message.toString());
+    }
+
+    private void writeStdin() {
+        if (!stdin.writeAll()) {
+            // from here on send refuses, so a request put before its refusal is failed here or by its caller
+            failPending("cannot write to codex app-server");
         }
     }
 
+    /** On anything thrown, an error included, the server ends: nobody would read it, and its exit tells the session. */
     private void readStdout() {
-        try (final BufferedReader in = new BufferedReader(new InputStreamReader(process.getInputStream(),
-                StandardCharsets.UTF_8), 1 << 16)) {
+        try (final ChildLines in = new ChildLines("codex-" + name, process.getInputStream())) {
             String line;
-            while ((line = in.readLine()) != null) {
-                if (!line.isBlank()) {
-                    accept(line);
-                }
+            while ((line = in.next()) != null) {
+                accept(line);
             }
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.DEBUG, "codex stdout closed [session=" + name + ", cause=" + e.getMessage()
                     + ']', e);
+            kill();
+        } catch (final Throwable e) {
+            LOG.log(System.Logger.Level.ERROR, "reading codex failed, ending it [session=" + name + ']', e);
+            kill();
+        }
+    }
+
+    private void kill() {
+        visitDescendants(this::terminate);
+        try {
+            process.destroyForcibly();
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
         }
     }
 
     private void accept(final String line) {
         if (!(Json.tryReadTree(line) instanceof ObjectNode message)) {
-            LOG.log(System.Logger.Level.DEBUG, "not a JSON-RPC message, skipped [session=" + name + ']');
+            LOG.log(System.Logger.Level.WARNING, "not a JSON-RPC message, skipped [session=" + name
+                    + ", chars=" + line.length() + ']');
             return;
         }
         final JsonNode id = message.path("id");
@@ -368,7 +369,7 @@ public final class CodexRpc implements AutoCloseable {
             // the lines written before the exit reach the listener before the exit does
             reader.join(Duration.ofMillis(DRAIN_MILLIS));
             reportExit(code);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             // close interrupted the wait: it reports the exit itself
             Thread.currentThread().interrupt();
         }
@@ -378,13 +379,8 @@ public final class CodexRpc implements AutoCloseable {
         if (!exitReported.compareAndSet(false, true)) {
             return;
         }
-        for (final Long id : List.copyOf(pending.keySet())) {
-            final Pending p = pending.remove(id);
-            if (p != null) {
-                p.future().completeExceptionally(new Failure(p.method(), -1, "codex app-server exited"));
-            }
-        }
-        final String error = stderrTail();
+        failPending("codex app-server exited");
+        final String error = ChildStderr.take(stderrFile);
         try {
             listener.exited(code, error);
         } catch (final RuntimeException e) {
@@ -392,27 +388,13 @@ public final class CodexRpc implements AutoCloseable {
         }
     }
 
-    /** The last lines of stderr, read from the end of its file, which is then deleted. */
-    private String stderrTail() {
-        String tail = "";
-        try {
-            tail = Mapped.read(stderrFile, f -> {
-                final long from = Math.max(0L, f.size() - STDERR_TAIL_BYTES);
-                List<String> lines = f.text(from, f.size()).lines().toList();
-                if (from > 0L && !lines.isEmpty()) {
-                    lines = lines.subList(1, lines.size()); // a tail cut mid-file starts with a partial line
-                }
-                return String.join("\n", lines.subList(Math.max(0, lines.size() - STDERR_LINES), lines.size()));
-            });
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "cannot read codex stderr [session=" + name + ']', e);
+    private void failPending(final String why) {
+        for (final Long id : List.copyOf(pending.keySet())) {
+            final Pending p = pending.remove(id);
+            if (p != null) {
+                p.future().completeExceptionally(new Failure(p.method(), -1, why));
+            }
         }
-        try {
-            Files.deleteIfExists(stderrFile);
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "cannot delete [file=" + stderrFile + ']', e);
-        }
-        return tail;
     }
 
     /** What the server sends that is not a response, and its exit. Called on the reader, one call at a time. */

@@ -60,7 +60,9 @@ final class SvgIcon implements Icon, FlatLaf.DisabledIconProvider {
      */
     private final ConcurrentHashMap<Scale, Picture> drawn = new ConcurrentHashMap<>();
 
-    /** {@code path}'s SVG at {@code width} by {@code height} points, each colour through {@code filter} at each paint. */
+    /**
+     * {@code path}'s SVG at {@code width} by {@code height} points, each colour through {@code filter} at each paint.
+     */
     SvgIcon(final String path, final int width, final int height, final UnaryOperator<Color> filter) {
         this(path, width, height, filter, false);
     }

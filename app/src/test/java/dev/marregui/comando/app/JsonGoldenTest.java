@@ -50,6 +50,7 @@ class JsonGoldenTest {
             "{\"name\":\"s\",\"workDir\":\"/w\",\"model\":\"m\",\"effort\":\"high\",\"claudeSessionId\":\"\","
                     + "\"startMode\":\"0\"}",
             "{\"level\":0}");
+    private static final Map<String, Type> TYPES = types();
 
     /// The four store files write as their goldens, and read back equal.
     @Test
@@ -149,7 +150,7 @@ class JsonGoldenTest {
             String outcome;
             try {
                 outcome = "ok " + binder.fromTree(Json.readTree(input), type);
-            } catch (final JsonException e) {
+            } catch (final JsonException _) {
                 outcome = "error";
             }
             if (ENUM_BY_INDEX.contains(input)) {
@@ -192,8 +193,6 @@ class JsonGoldenTest {
         });
         assertThat(read).isPositive();
     }
-
-    private static final Map<String, Type> TYPES = types();
 
     private static Map<String, Type> types() {
         final Map<String, Type> t = new LinkedHashMap<>();

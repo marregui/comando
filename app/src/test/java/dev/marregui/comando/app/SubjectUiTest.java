@@ -1,8 +1,5 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
@@ -11,8 +8,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -32,7 +27,15 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.FakeClaude;
 
+import static dev.marregui.comando.testkit.FakeClaude.COUNT;
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
+import static dev.marregui.comando.testkit.FakeClaude.say;
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A session shows what it works on in the real window, from a real turn's writes. Opens the window, so this runs in
@@ -98,30 +101,6 @@ class SubjectUiTest {
         Files.writeString(folder.resolve(".git/HEAD"), "ref: refs/heads/" + branch + "\n");
     }
 
-    /** A {@code claude} whose every turn writes {@code file}; the path is only named, the process changes nothing. */
-    private Path fakeClaude(final Path file) throws Exception {
-        final Path claude = home.resolve("claude-fake");
-        Files.writeString(claude, """
-                #!/bin/sh
-                n=0
-                while IFS= read -r line; do
-                  case "$line" in
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"type":"user"'*)
-                      n=$((n+1))
-                      printf '%%s\\n' '{"type":"system","subtype":"init","session_id":"fake-1","model":"fake","cwd":"/tmp","claude_code_version":"0.0.1","permissionMode":"default","capabilities":[]}'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'","content":[{"type":"tool_use","id":"t'$n'","name":"Write","input":{"file_path":"%s"}}],"usage":{"input_tokens":10}}}'
-                      printf '%%s\\n' '{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t'$n'","content":"ok"}]}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
-                      ;;
-                  esac
-                done
-                """.formatted(file));
-        assertThat(claude.toFile().setExecutable(true)).isTrue();
-        return claude;
-    }
-
     private static SessionState session(final StateLoop loop) {
         return loop.state().sessions().stream().filter(s -> "work".equals(s.name())).findFirst().orElseThrow();
     }
@@ -178,49 +157,17 @@ class SubjectUiTest {
         return onEdt(() -> first(JComponent.class, c -> "tab-card".equals(c.getName()) && c.isShowing()));
     }
 
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(
-            final Component c,
-            final Class<T> type,
-            final Predicate<T> which,
-            final List<T> out
-    ) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
+    /** A {@code claude} whose every turn writes {@code file}; the path is only named, the process changes nothing. */
+    private Path fakeClaude(final Path file) throws Exception {
+        return FakeClaude.at(home.resolve("claude-fake"))
+                .onAnyPrompt(init("fake-1"),
+                        say("{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"m" + COUNT
+                                + "\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t" + COUNT + "\",\"name\":\"Write\","
+                                + "\"input\":{\"file_path\":\"" + file + "\"}}],\"usage\":{\"input_tokens\":10}}}"),
+                        say("{\"type\":\"user\",\"parent_tool_use_id\":null,\"message\":{\"role\":\"user\","
+                                + "\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t" + COUNT
+                                + "\",\"content\":\"ok\"}]}}"),
+                        result(""))
+                .write();
     }
 }

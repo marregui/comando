@@ -50,35 +50,18 @@ import static org.awaitility.Awaitility.await;
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
 class UiReplayTest {
 
-    private static final class Texts implements PanelTexts {
-        private final Map<String, String> map = new ConcurrentHashMap<>();
-
-        @Override
-        public String load(final PanelId panel) {
-            return map.getOrDefault(panel.value(), "");
-        }
-
-        @Override
-        public void changed(final PanelId panel, final String text) {
-            map.put(panel.value(), text);
-        }
-
-        @Override
-        public void forget(final PanelId panel) {
-            map.remove(panel.value());
-        }
-    }
-
     /// After the replay the window title names the focused panel, the workspace tabs are the state's panels with the
     /// focused one selected, the lower tabs hold Session, Approvals, Terminal, Results and the lower views with the
     /// state's lower tab selected, and the side pane shows exactly the side views, wider than a fifth of the window.
     @Test
     void snapshotSessionRendersItsFinalState() throws Exception {
-        final IntentLog.Replay replay = IntentLog.read(Path.of(getClass().getResource("/replay/snapshot.jsonl").toURI()));
+        final IntentLog.Replay replay =
+                IntentLog.read(Path.of(getClass().getResource("/replay/snapshot.jsonl").toURI()));
         final RecordingPorts ports = new RecordingPorts();
         final Deferred effects = new Deferred();
         try (final StateLoop loop = replay.loop(Clock.SYSTEM, effects)) {
-            final ComandoUi ui = new ComandoUi(new ComandoUi.Dependencies(loop, loop::state, loop, new TranscriptRegistry(), new ResultRegistry(),
+            final ComandoUi ui = new ComandoUi(new ComandoUi.Dependencies(loop, loop::state, loop,
+                    new TranscriptRegistry(), new ResultRegistry(),
                     new ConsoleRegistry(), new SchemaRegistry(), new Texts(), List::of, null, Setup.NONE,
                     "replay", null, null, () -> { }));
             effects.target = new EffectRouter(ports, ports, ports, ui, ports, ports);
@@ -90,7 +73,8 @@ class UiReplayTest {
                 }
                 final AppState end = settle(loop);
                 // the window shows the settled state once the render it posted has run: wait for it, bounded
-                await().atMost(Duration.ofSeconds(10)).ignoreExceptions().untilAsserted(() -> SwingUtilities.invokeAndWait(() -> check(end)));
+                await().atMost(Duration.ofSeconds(10)).ignoreExceptions()
+                        .untilAsserted(() -> SwingUtilities.invokeAndWait(() -> check(end)));
                 shoot(Path.of("build/reports/replay/snapshot.png"));
             }
         }
@@ -123,8 +107,10 @@ class UiReplayTest {
         assertThat(workspace.getWidth()).as("editor width").isGreaterThan(frame.getWidth() / 5);
 
         final JTabbedPane lower = tabs(frame, "lower");
-        final List<String> lowerViews = s.views().stream().filter(v -> v.placement() == Placement.LOWER).map(ViewState::title).toList();
-        assertThat(titles(lower)).containsSubsequence("Session", "Approvals", "Terminal", "Results").containsAll(lowerViews);
+        final List<String> lowerViews = s.views().stream().filter(v -> v.placement() == Placement.LOWER)
+                .map(ViewState::title).toList();
+        assertThat(titles(lower)).containsSubsequence("Session", "Approvals", "Terminal", "Results")
+                .containsAll(lowerViews);
         final String approvals = s.approvals().isEmpty() ? "Approvals" : "Approvals (" + s.approvals().size() + ")";
         assertThat(titles(lower)).contains(approvals);
         final String selected = lower.getTitleAt(lower.getSelectedIndex());
@@ -135,7 +121,8 @@ class UiReplayTest {
             case TERMINAL -> assertThat(selected).isEqualTo("Terminal");
             case VIEW -> assertThat(selected).isEqualTo(s.view(s.lowerTab().viewId()).orElseThrow().title());
         }
-        final List<String> sideViews = s.views().stream().filter(v -> v.placement() == Placement.SIDE).map(ViewState::title).toList();
+        final List<String> sideViews = s.views().stream().filter(v -> v.placement() == Placement.SIDE)
+                .map(ViewState::title).toList();
         final JTabbedPane side = tabs(frame, "side");
         assertThat(titles(side)).containsExactlyInAnyOrderElementsOf(sideViews);
         assertThat(side.isShowing()).isEqualTo(!sideViews.isEmpty());
@@ -184,7 +171,8 @@ class UiReplayTest {
         Files.createDirectories(file.getParent());
         SwingUtilities.invokeAndWait(() -> {
             final JFrame f = frame();
-            final BufferedImage img = new BufferedImage(f.getRootPane().getWidth(), f.getRootPane().getHeight(), BufferedImage.TYPE_INT_RGB);
+            final BufferedImage img = new BufferedImage(f.getRootPane().getWidth(), f.getRootPane().getHeight(),
+                    BufferedImage.TYPE_INT_RGB);
             final Graphics2D g = img.createGraphics();
             f.getRootPane().paint(g);
             g.dispose();
@@ -196,8 +184,28 @@ class UiReplayTest {
         });
     }
 
+    private static final class Texts implements PanelTexts {
+        private final Map<String, String> map = new ConcurrentHashMap<>();
+
+        @Override
+        public String load(final PanelId panel) {
+            return map.getOrDefault(panel.value(), "");
+        }
+
+        @Override
+        public void changed(final PanelId panel, final String text) {
+            map.put(panel.value(), text);
+        }
+
+        @Override
+        public void forget(final PanelId panel) {
+            map.remove(panel.value());
+        }
+    }
+
     /** Effects go to the router once the shell exists, as in the app. */
     private static final class Deferred implements StateLoop.EffectHandler {
+        /** Written by the test's thread once the shell exists; read by the loop's thread. */
         volatile StateLoop.EffectHandler target;
 
         @Override

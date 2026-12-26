@@ -10,13 +10,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class Console {
 
+    /** A run's output shown as it comes, up to this; chosen, not measured. */
     public static final int MAX_CHARS = 4 * 1024 * 1024;
+    /** The end of a longer output that is still shown; chosen, not measured. */
     public static final int TAIL_CHARS = 64 * 1024;
 
     private final StringBuilder text = new StringBuilder();
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
-    private boolean truncated;
     private final StringBuilder tail = new StringBuilder();
+    private boolean truncated;
     private long dropped;
     /** After {@link #seal}: the run's last lines go in whatever the length. */
     private boolean sealed;
@@ -42,14 +44,6 @@ public final class Console {
         }
     }
 
-    private void keepTail(final CharSequence chunk) {
-        tail.append(chunk);
-        dropped += chunk.length();
-        if (tail.length() > 2 * TAIL_CHARS) {
-            tail.delete(0, tail.length() - TAIL_CHARS);
-        }
-    }
-
     /** The run ended: appends the end of any held-back output, so the last lines are always shown. */
     public void seal() {
         synchronized (text) {
@@ -58,7 +52,8 @@ public final class Console {
                 return;
             }
             final int keep = Math.min(tail.length(), TAIL_CHARS);
-            text.append("\n… ").append(dropped - keep).append(" characters not shown …\n").append(tail, tail.length() - keep, tail.length());
+            text.append("\n… ").append(dropped - keep).append(" characters not shown …\n")
+                    .append(tail, tail.length() - keep, tail.length());
             tail.setLength(0);
             truncated = false;
         }
@@ -86,5 +81,13 @@ public final class Console {
 
     public void removeListener(final Runnable listener) {
         listeners.remove(listener);
+    }
+
+    private void keepTail(final CharSequence chunk) {
+        tail.append(chunk);
+        dropped += chunk.length();
+        if (tail.length() > 2 * TAIL_CHARS) {
+            tail.delete(0, tail.length() - TAIL_CHARS);
+        }
     }
 }

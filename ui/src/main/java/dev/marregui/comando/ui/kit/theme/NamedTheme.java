@@ -19,7 +19,8 @@ public final class NamedTheme {
     public static final NamedTheme ESPRESSO_CHAMPAGNE = builtIn("espresso_champagne", Ground.ESPRESSO, Tint.CHAMPAGNE);
     public static final NamedTheme AUBERGINE_GOLD = builtIn("aubergine_gold", Ground.AUBERGINE, Tint.YELLOW);
     public static final NamedTheme MIDNIGHT_BLUE = builtIn("midnight_blue", Ground.MIDNIGHT, Tint.ELECTRIC_BLUE);
-    public static final NamedTheme EVERGREEN_FOREST = builtIn("evergreen_forest", Ground.EVERGREEN, Tint.TROPICAL_FOREST);
+    public static final NamedTheme EVERGREEN_FOREST = builtIn("evergreen_forest", Ground.EVERGREEN,
+            Tint.TROPICAL_FOREST);
     public static final NamedTheme SLATE_SILVER = builtIn("slate_silver", Ground.SLATE, Tint.SILVER);
     public static final NamedTheme PAPER_OCHRE = builtIn("paper_ochre", Ground.PAPER, Tint.OCHRE);
     public static final NamedTheme CREAM_BRONZE = builtIn("cream_bronze", Ground.CREAM, Tint.BRONZE);
@@ -29,8 +30,9 @@ public final class NamedTheme {
     public static final NamedTheme FOG_SLATE = builtIn("fog_slate", Ground.FOG, Tint.SLATE_INK);
     public static final NamedTheme CONSOLE_AMBER = builtInOwn("console_amber");
     public static final NamedTheme CONSOLE_CYAN = builtInOwn("console_cyan");
-    private static final List<NamedTheme> BUILT_IN = List.of(GRAPHITE_GOLD, ESPRESSO_CHAMPAGNE, AUBERGINE_GOLD, MIDNIGHT_BLUE,
-            EVERGREEN_FOREST, SLATE_SILVER, PAPER_OCHRE, CREAM_BRONZE, LILAC_GOLD, ICE_NAVY, MINT_FOREST, FOG_SLATE, CONSOLE_AMBER, CONSOLE_CYAN);
+    private static final List<NamedTheme> BUILT_IN = List.of(GRAPHITE_GOLD, ESPRESSO_CHAMPAGNE, AUBERGINE_GOLD,
+            MIDNIGHT_BLUE, EVERGREEN_FOREST, SLATE_SILVER, PAPER_OCHRE, CREAM_BRONZE, LILAC_GOLD, ICE_NAVY,
+            MINT_FOREST, FOG_SLATE, CONSOLE_AMBER, CONSOLE_CYAN);
     /** The themes offered: the built-in ones, then the user's files read at start. */
     private static volatile List<NamedTheme> offered = BUILT_IN;
 
@@ -66,40 +68,6 @@ public final class NamedTheme {
         this.file = file;
     }
 
-    private static NamedTheme builtIn(final String id, final Ground ground, final Tint tint) {
-        final ThemeSpec s = BuiltInThemes.spec(id);
-        return new NamedTheme(id, s.label(), s.description(), ground, tint, Optional.empty(), s.twin(), s.style());
-    }
-
-    /** The built-in theme {@code id} with a ground and a tint of its own, as a file's theme has. */
-    private static NamedTheme builtInOwn(final String id) {
-        return own(BuiltInThemes.spec(id), Optional.empty());
-    }
-
-    /** The theme {@code spec} describes, read from {@code file}, with a ground and a tint of its own. */
-    static NamedTheme fromFile(final ThemeSpec spec, final Path file) {
-        return own(spec, Optional.of(file));
-    }
-
-    /** The theme {@code spec} describes, with a ground and a tint named by its id. */
-    private static NamedTheme own(final ThemeSpec spec, final Optional<Path> file) {
-        final String name = spec.id().toUpperCase(Locale.ROOT);
-        return new NamedTheme(spec.id(), spec.label(), spec.description(),
-                new Ground(name, spec.groundLabel(), spec.ground(), spec.light()),
-                new Tint(name, spec.tintLabel(), spec.highlight(), spec.body(), spec.shade(), spec.light()), file,
-                spec.twin(), spec.style());
-    }
-
-    /** The command that chooses this theme: {@code theme.graphite_gold}. */
-    public String commandId() {
-        return "theme." + id;
-    }
-
-    @Override
-    public String toString() {
-        return id;
-    }
-
     /** The themes offered, the built-in ones first, in the swatch's order. */
     public static NamedTheme[] values() {
         return offered.toArray(NamedTheme[]::new);
@@ -113,7 +81,9 @@ public final class NamedTheme {
         return BUILT_IN;
     }
 
-    /** Offers {@code fromFiles} after the built-in themes, in place of any offered before. At start, before the window. */
+    /**
+     * Offers {@code fromFiles} after the built-in themes, in place of any offered before. At start, before the window.
+     */
     public static void offer(final List<NamedTheme> fromFiles) {
         final List<NamedTheme> all = new ArrayList<>(BUILT_IN);
         all.addAll(fromFiles);
@@ -157,5 +127,39 @@ public final class NamedTheme {
     /** The curated theme chosen now, if the ground and tint chosen make one. */
     public static Optional<NamedTheme> chosen() {
         return of(Theme.groundChosen(), Theme.tint());
+    }
+
+    /** The command that chooses this theme: {@code theme.graphite_gold}. */
+    public String commandId() {
+        return "theme." + id;
+    }
+
+    @Override
+    public String toString() {
+        return id;
+    }
+
+    /** The theme {@code spec} describes, read from {@code file}, with a ground and a tint of its own. */
+    static NamedTheme fromFile(final ThemeSpec spec, final Path file) {
+        return own(spec, Optional.of(file));
+    }
+
+    private static NamedTheme builtIn(final String id, final Ground ground, final Tint tint) {
+        final ThemeSpec s = BuiltInThemes.spec(id);
+        return new NamedTheme(id, s.label(), s.description(), ground, tint, Optional.empty(), s.twin(), s.style());
+    }
+
+    /** The built-in theme {@code id} with a ground and a tint of its own, as a file's theme has. */
+    private static NamedTheme builtInOwn(final String id) {
+        return own(BuiltInThemes.spec(id), Optional.empty());
+    }
+
+    /** The theme {@code spec} describes, with a ground and a tint named by its id. */
+    private static NamedTheme own(final ThemeSpec spec, final Optional<Path> file) {
+        final String name = spec.id().toUpperCase(Locale.ROOT);
+        return new NamedTheme(spec.id(), spec.label(), spec.description(),
+                new Ground(name, spec.groundLabel(), spec.ground(), spec.light()),
+                new Tint(name, spec.tintLabel(), spec.highlight(), spec.body(), spec.shade(), spec.light()), file,
+                spec.twin(), spec.style());
     }
 }

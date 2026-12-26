@@ -10,6 +10,7 @@ import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.time.Instant;
@@ -23,11 +24,15 @@ import javax.swing.JComponent;
 
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.theme.Theme;
+import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.widgets.RowSort;
 
 /**
  * Series over shared axes. Points are sorted by x once per data change; a paint finds the visible range
  * by binary search and reduces each pixel column to its minimum and maximum, so a series of millions of
- * points costs one linear pass and draws at most two vertices per pixel.
+ * points costs one linear pass and draws at most two vertices per pixel. That paint goes into an image, drawn again
+ * only for another size, scale, view, data, font or theme; the crosshair and the zoom box, which follow the mouse, are
+ * drawn over it.
  */
 final class PlotCanvas extends JComponent {
 
@@ -41,15 +46,23 @@ final class PlotCanvas extends JComponent {
      */
     private static final int FAR_PIXELS = 1 << 30;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter TIME_MILLIS = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter TIME_MILLIS = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+            .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+            .withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
-
-    /** A series with x ascending. */
-    record Sorted(String name, double[] x, double[] y, Color color) {
-    }
+    /** Steps a clock reads well: milliseconds, seconds, minutes, hours and days in 1-2-5 or clock divisions. */
+    private static final long[] TIME_STEPS = {
+            1, 2, 5, 10, 20, 50, 100, 200, 500,
+            1_000, 2_000, 5_000, 10_000, 15_000, 30_000,
+            60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000,
+            3_600_000, 7_200_000, 10_800_000, 21_600_000, 43_200_000,
+            86_400_000L, 172_800_000L, 604_800_000L, 2_592_000_000L, 31_536_000_000L};
 
     private final List<Sorted> series = new ArrayList<>();
+
+    /** The plot without crosshair and zoom box, as last drawn; null until painted. Package-visible for tests. */
+    BufferedImage layer;
     private String xLabel = "";
     private String yLabel = "";
     private boolean timeX;
@@ -58,6 +71,10 @@ final class PlotCanvas extends JComponent {
     private int dragStart = -1;
     private int dragNow = -1;
     private int hoverX = -1;
+    /** Counts the data set, so a layer drawn of earlier data is told from the current. */
+    private long dataRevision;
+    /** What {@link #layer} was drawn of. */
+    private LayerKey layerKey;
 
     PlotCanvas() {
         final MouseAdapter mouse = new MouseAdapter() {
@@ -111,11 +128,23 @@ final class PlotCanvas extends JComponent {
         setFocusable(true);
     }
 
-    /**
-     * What a plot shows, ready to paint: each series sorted by x, and the bounds of its finite points. Made by {@link
-     * #prepare}, which touches no Swing state, so a large plot is prepared off the event thread.
-     */
-    record Prepared(String xLabel, String yLabel, boolean timeX, List<Sorted> series, double x0, double x1, double y0, double y1) {
+    /** Lets go of the image while the plot is in no window. */
+    @Override
+    public void removeNotify() {
+        layer = null;
+        layerKey = null;
+        super.removeNotify();
+    }
+
+    @Override
+    protected void paintComponent(final Graphics g0) {
+        final Graphics2D g = (Graphics2D) g0.create();
+        try {
+            paintLayer(g);
+            paintOverlay(g);
+        } finally {
+            g.dispose();
+        }
     }
 
     /** Sorts each series by x (series sharing one x share one sort) and finds the bounds; any thread. */
@@ -174,41 +203,8 @@ final class PlotCanvas extends JComponent {
         dataX1 = p.x1();
         dataY0 = p.y0();
         dataY1 = p.y1();
+        dataRevision++;
         reset();
-    }
-
-    /** The indices of {@code x} in ascending order; null when it is ascending already. */
-    private static int[] order(final double[] x) {
-        boolean ascending = true;
-        for (int i = 1; i < x.length && ascending; i++) {
-            ascending = x[i - 1] <= x[i];
-        }
-        if (ascending) {
-            return null;
-        }
-        final Integer[] idx = new Integer[x.length];
-        for (int i = 0; i < idx.length; i++) {
-            idx[i] = i;
-        }
-        Arrays.sort(idx, (a, b) -> Double.compare(x[a], x[b]));
-        final int[] order = new int[idx.length];
-        for (int i = 0; i < idx.length; i++) {
-            order[i] = idx[i];
-        }
-        return order;
-    }
-
-    private static Sorted sorted(final ViewSpec.Series s, final int[] order, final Color color) {
-        if (order == null) {
-            return new Sorted(s.name(), s.x(), s.y(), color);
-        }
-        final double[] sx = new double[order.length];
-        final double[] sy = new double[order.length];
-        for (int i = 0; i < order.length; i++) {
-            sx[i] = s.x()[order[i]];
-            sy[i] = s.y()[order[i]];
-        }
-        return new Sorted(s.name(), sx, sy, color);
     }
 
     void reset() {
@@ -236,6 +232,153 @@ final class PlotCanvas extends JComponent {
         zoomTo(mid - half, mid + half);
     }
 
+    static int lowerBound(final double[] a, final double key) {
+        int lo = 0;
+        int hi = a.length;
+        while (lo < hi) {
+            final int mid = (lo + hi) >>> 1;
+            if (a[mid] < key) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    int px(final double x, final Rectangle a) { // package-visible for tests
+        return a.x + pixels((x - viewX0) / (viewX1 - viewX0), a.width);
+    }
+
+    int py(final double y, final Rectangle a) { // package-visible for tests
+        return a.y + a.height - pixels((y - viewY0) / (viewY1 - viewY0), a.height);
+    }
+
+    BufferedImage snapshot() {
+        final BufferedImage img = new BufferedImage(Math.max(getWidth(), 800), Math.max(getHeight(), 500),
+                BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        try {
+            g.setColor(getBackground() == null ? Theme.CARD : getBackground());
+            g.fillRect(0, 0, img.getWidth(), img.getHeight());
+            paintPlot(g, img.getWidth(), img.getHeight());
+        } finally {
+            g.dispose();
+        }
+        return img;
+    }
+
+    /** Round tick values: steps of 1, 2 or 5 times a power of ten. */
+    static double[] ticks(final double lo, final double hi, final int target) {
+        final double range = hi - lo;
+        if (!(range > 0) || !Double.isFinite(range)) {
+            return new double[0];
+        }
+        final double step = roundStep(range, target);
+        final double start = Math.ceil(lo / step) * step;
+        final int n = (int) Math.floor((hi - start) / step) + 1;
+        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = start + i * step;
+        }
+        return out;
+    }
+
+    static String number(final double v, final double range) {
+        if (Math.abs(v) < 1e-12 * Math.max(1, Math.abs(range))) {
+            return "0";
+        }
+        final double abs = Math.abs(v);
+        if (abs >= 1e7 || abs < 1e-4) {
+            return String.format(Locale.ROOT, "%.3g", v);
+        }
+        final int decimals = range >= 100 ? 0 : range >= 1 ? 2 : 4;
+        return String.format(Locale.ROOT, "%." + decimals + "f", v);
+    }
+
+    /** Time ticks on epoch milliseconds, aligned to whole steps in UTC, about {@code target} of them at most. */
+    static double[] timeTicks(final double lo, final double hi, final int target) {
+        final double range = hi - lo;
+        if (!(range > 0) || !Double.isFinite(range)) {
+            return new double[0];
+        }
+        // a range longer than the steps cover takes a round number of the last one, a year
+        final long year = TIME_STEPS[TIME_STEPS.length - 1];
+        double step = year * roundStep(range / year, target);
+        for (final long s : TIME_STEPS) {
+            if (range / s <= target) {
+                step = s;
+                break;
+            }
+        }
+        final double start = Math.ceil(lo / step) * step;
+        final int n = (int) Math.floor((hi - start) / step) + 1;
+        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = start + i * step;
+        }
+        return out;
+    }
+
+    static String time(final double millis, final double range) {
+        final Instant t = Instant.ofEpochMilli((long) millis);
+        if (range < 10_000L) {
+            return TIME_MILLIS.format(t);
+        }
+        if (range < 86_400_000L) {
+            return TIME.format(t);
+        }
+        if (range < 30L * 86_400_000L) {
+            return DATE_TIME.format(t);
+        }
+        return DATE.format(t);
+    }
+
+    /** The step of 1, 2 or 5 times a power of ten that cuts {@code range} into about {@code target} parts. */
+    private static double roundStep(final double range, final int target) {
+        final double raw = range / target;
+        final double mag = Math.pow(10, Math.floor(Math.log10(raw)));
+        final double norm = raw / mag;
+        return (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
+    }
+
+    /** The indices of {@code x} in ascending order; null when it is ascending already. */
+    private static int[] order(final double[] x) {
+        boolean ascending = true;
+        for (int i = 1; i < x.length && ascending; i++) {
+            ascending = x[i - 1] <= x[i];
+        }
+        if (ascending) {
+            return null;
+        }
+        return RowSort.stable(x.length, (a, b) -> Double.compare(x[a], x[b]), () -> false);
+    }
+
+    private static Sorted sorted(final ViewSpec.Series s, final int[] order, final Color color) {
+        if (order == null) {
+            return new Sorted(s.name(), s.x(), s.y(), color);
+        }
+        final double[] sx = new double[order.length];
+        final double[] sy = new double[order.length];
+        for (int i = 0; i < order.length; i++) {
+            sx[i] = s.x()[order[i]];
+            sy[i] = s.y()[order[i]];
+        }
+        return new Sorted(s.name(), sx, sy, color);
+    }
+
+    private static Rectangle area(final int width, final int height) {
+        return new Rectangle(LEFT, TOP, Math.max(1, width - LEFT - RIGHT), Math.max(1, height - TOP - BOTTOM));
+    }
+
+    /**
+     * {@code ratio} of {@code span} pixels, clamped to {@link #FAR_PIXELS} before it narrows to an int: a point many
+     * views away (the next point past a flat or very narrow view) keeps its side instead of wrapping to the other.
+     */
+    private static int pixels(final double ratio, final int span) {
+        return Math.clamp(Math.round(ratio * span), -FAR_PIXELS, FAR_PIXELS);
+    }
+
     /** Fits y to the points inside the visible x range. */
     private void fitY() {
         double lo = Double.POSITIVE_INFINITY;
@@ -257,83 +400,56 @@ final class PlotCanvas extends JComponent {
         }
     }
 
-    static int lowerBound(final double[] a, final double key) {
-        int lo = 0;
-        int hi = a.length;
-        while (lo < hi) {
-            final int mid = (lo + hi) >>> 1;
-            if (a[mid] < key) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        return lo;
-    }
-
-    private static Rectangle area(final int width, final int height) {
-        return new Rectangle(LEFT, TOP, Math.max(1, width - LEFT - RIGHT), Math.max(1, height - TOP - BOTTOM));
-    }
-
     private double toX(final int px) {
         final Rectangle a = area(getWidth(), getHeight());
         return viewX0 + (px - a.x) * (viewX1 - viewX0) / a.width;
     }
 
-    int px(final double x, final Rectangle a) { // package-visible for tests
-        return a.x + pixels((x - viewX0) / (viewX1 - viewX0), a.width);
-    }
-
-    int py(final double y, final Rectangle a) { // package-visible for tests
-        return a.y + a.height - pixels((y - viewY0) / (viewY1 - viewY0), a.height);
-    }
-
-    /**
-     * {@code ratio} of {@code span} pixels, clamped to {@link #FAR_PIXELS} before it narrows to an int: a point many
-     * views away (the next point past a flat or very narrow view) keeps its side instead of wrapping to the other.
-     */
-    private static int pixels(final double ratio, final int span) {
-        return Math.clamp(Math.round(ratio * span), -FAR_PIXELS, FAR_PIXELS);
-    }
-
-    @Override
-    protected void paintComponent(final Graphics g0) {
-        final Graphics2D g = (Graphics2D) g0.create();
-        try {
-            paintPlot(g, getWidth(), getHeight());
-        } finally {
-            g.dispose();
+    /** Draws the plot from its image, at the screen's own pixels, drawing the image first when it is out of date. */
+    private void paintLayer(final Graphics2D g) {
+        final AffineTransform screen = g.getTransform();
+        final LayerKey now = new LayerKey(getWidth(), getHeight(), screen.getScaleX(), screen.getScaleY(), viewX0,
+                viewX1, viewY0, viewY1, dataRevision, font(), Theme.tint(), Theme.CARD_BORDER.getRGB(),
+                Theme.MUTED.getRGB());
+        if (layer == null || !now.equals(layerKey)) {
+            final BufferedImage img = new BufferedImage(
+                    Math.max(1, (int) Math.ceil(now.width() * now.scaleX())),
+                    Math.max(1, (int) Math.ceil(now.height() * now.scaleY())), BufferedImage.TYPE_INT_ARGB);
+            final Graphics2D onImage = img.createGraphics();
+            try {
+                onImage.scale(now.scaleX(), now.scaleY());
+                paintPlot(onImage, now.width(), now.height());
+            } finally {
+                onImage.dispose();
+            }
+            layer = img;
+            layerKey = now;
         }
+        g.drawImage(layer, AffineTransform.getScaleInstance(1 / now.scaleX(), 1 / now.scaleY()), null);
     }
 
-    BufferedImage snapshot() {
-        final BufferedImage img = new BufferedImage(Math.max(getWidth(), 800), Math.max(getHeight(), 500), BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        try {
-            g.setColor(getBackground() == null ? Theme.CARD : getBackground());
-            g.fillRect(0, 0, img.getWidth(), img.getHeight());
-            final int saved = hoverX;
-            hoverX = -1;
-            paintPlot(g, img.getWidth(), img.getHeight());
-            hoverX = saved;
-        } finally {
-            g.dispose();
-        }
-        return img;
+    private Font font() {
+        return getFont() == null ? new Font(Font.SANS_SERIF, Font.PLAIN, 12) : getFont();
     }
 
-    private void paintPlot(final Graphics2D g, final int width, final int height) {
+    /** Sets the smoothing and the font the plot is drawn with; returns the font's metrics. */
+    private FontMetrics pen(final Graphics2D g) {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        final Font font = getFont() == null ? new Font(Font.SANS_SERIF, Font.PLAIN, 12) : getFont();
-        g.setFont(font);
-        final FontMetrics fm = g.getFontMetrics();
+        g.setFont(font());
+        return g.getFontMetrics();
+    }
+
+    /** Draws all but what follows the mouse: axes, series and legend. */
+    private void paintPlot(final Graphics2D g, final int width, final int height) {
+        final FontMetrics fm = pen(g);
         final Rectangle a = area(width, height);
         g.setColor(Theme.CARD_BORDER);
         g.draw(a);
         // grid and ticks
         final double[] yTicks = ticks(viewY0, viewY1, Math.max(2, a.height / 50));
-        final double[] xTicks = timeX ? timeTicks(viewX0, viewX1, Math.max(2, a.width / 110)) : ticks(viewX0, viewX1, Math.max(2, a.width / 110));
+        final double[] xTicks = timeX ? timeTicks(viewX0, viewX1, Math.max(2, a.width / 110))
+                : ticks(viewX0, viewX1, Math.max(2, a.width / 110));
         g.setStroke(new BasicStroke(1f));
         for (final double t : yTicks) {
             final int y = py(t, a);
@@ -377,7 +493,13 @@ final class PlotCanvas extends JComponent {
             g.drawString(s.name, lx + 14, 8 + fm.getAscent() - 2);
             lx += fm.stringWidth(s.name) + 30;
         }
-        // zoom box and crosshair
+    }
+
+    /** Draws what follows the mouse: the zoom box while dragging, else the crosshair. */
+    private void paintOverlay(final Graphics2D g) {
+        final FontMetrics fm = pen(g);
+        final Rectangle a = area(getWidth(), getHeight());
+        g.setStroke(new BasicStroke(1f));
         if (dragStart >= 0 && dragNow >= 0) {
             g.setColor(Theme.withAlpha(Theme.tint().body, 50));
             g.fillRect(Math.min(dragStart, dragNow), a.y, Math.abs(dragNow - dragStart), a.height);
@@ -435,7 +557,16 @@ final class PlotCanvas extends JComponent {
         return p;
     }
 
-    private boolean emit(final Path2D.Double p, final int column, final double first, final double lo, final double hi, final double last, final Rectangle a, final boolean started) {
+    private boolean emit(
+            final Path2D.Double p,
+            final int column,
+            final double first,
+            final double lo,
+            final double hi,
+            final double last,
+            final Rectangle a,
+            final boolean started
+    ) {
         if (!started) {
             p.moveTo(column, py(first, a));
         } else {
@@ -489,78 +620,28 @@ final class PlotCanvas extends JComponent {
         }
     }
 
-    /** Round tick values: steps of 1, 2 or 5 times a power of ten. */
-    static double[] ticks(final double lo, final double hi, final int target) {
-        final double range = hi - lo;
-        if (!(range > 0) || !Double.isFinite(range)) {
-            return new double[0];
-        }
-        final double raw = range / target;
-        final double mag = Math.pow(10, Math.floor(Math.log10(raw)));
-        final double norm = raw / mag;
-        final double step = (norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10) * mag;
-        final double start = Math.ceil(lo / step) * step;
-        final int n = (int) Math.floor((hi - start) / step) + 1;
-        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = start + i * step;
-        }
-        return out;
+    /** A series with x ascending. */
+    record Sorted(String name, double[] x, double[] y, Color color) {
     }
 
-    static String number(final double v, final double range) {
-        if (Math.abs(v) < 1e-12 * Math.max(1, Math.abs(range))) {
-            return "0";
-        }
-        final double abs = Math.abs(v);
-        if (abs >= 1e7 || abs < 1e-4) {
-            return String.format(Locale.ROOT, "%.3g", v);
-        }
-        final int decimals = range >= 100 ? 0 : range >= 1 ? 2 : 4;
-        return String.format(Locale.ROOT, "%." + decimals + "f", v);
+    /**
+     * What a plot shows, ready to paint: each series sorted by x, and the bounds of its finite points. Made by {@link
+     * #prepare}, which touches no Swing state, so a large plot is prepared off the event thread.
+     */
+    record Prepared(
+            String xLabel,
+            String yLabel,
+            boolean timeX,
+            List<Sorted> series,
+            double x0,
+            double x1,
+            double y0,
+            double y1
+    ) {
     }
 
-    /** Steps a clock reads well: milliseconds, seconds, minutes, hours and days in 1-2-5 or clock divisions. */
-    private static final long[] TIME_STEPS = {
-            1, 2, 5, 10, 20, 50, 100, 200, 500,
-            1_000, 2_000, 5_000, 10_000, 15_000, 30_000,
-            60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000,
-            3_600_000, 7_200_000, 10_800_000, 21_600_000, 43_200_000,
-            86_400_000L, 172_800_000L, 604_800_000L, 2_592_000_000L, 31_536_000_000L};
-
-    /** Time ticks on epoch milliseconds, aligned to whole steps in UTC, at most about {@code target} of them. */
-    static double[] timeTicks(final double lo, final double hi, final int target) {
-        final double range = hi - lo;
-        if (!(range > 0) || !Double.isFinite(range)) {
-            return new double[0];
-        }
-        long step = TIME_STEPS[TIME_STEPS.length - 1];
-        for (final long s : TIME_STEPS) {
-            if (range / s <= target) {
-                step = s;
-                break;
-            }
-        }
-        final double start = Math.ceil(lo / step) * step;
-        final int n = (int) Math.floor((hi - start) / step) + 1;
-        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = start + (double) i * step;
-        }
-        return out;
-    }
-
-    static String time(final double millis, final double range) {
-        final Instant t = Instant.ofEpochMilli((long) millis);
-        if (range < 10_000L) {
-            return TIME_MILLIS.format(t);
-        }
-        if (range < 86_400_000L) {
-            return TIME.format(t);
-        }
-        if (range < 30L * 86_400_000L) {
-            return DATE_TIME.format(t);
-        }
-        return DATE.format(t);
+    /** All that a layer's pixels depend on. The colours by value: the theme may change one in place. */
+    private record LayerKey(int width, int height, double scaleX, double scaleY, double x0, double x1, double y0,
+                            double y1, long data, Font font, Tint tint, int border, int muted) {
     }
 }

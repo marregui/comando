@@ -59,4 +59,12 @@ class SqlPolicyTest {
         assertThat(SqlPolicy.isReadOnly("SELECT 1 -- note\rFROM t")).isTrue();
         assertThat(SqlPolicy.isReadOnly("SELECT 1 -- note\r\nFROM t")).isTrue();
     }
+
+    /// A block comment inside a block comment is part of it, as the server reads it: what follows the inner end is
+    /// still comment, and the first word after the outer end decides.
+    @Test
+    void aBlockCommentNests() {
+        assertThat(SqlPolicy.isReadOnly("/* a /* b */ c */ SELECT 1")).isTrue();
+        assertThat(SqlPolicy.isReadOnly("/* a /* b */ SELECT 1 */ DELETE FROM t")).isFalse();
+    }
 }

@@ -68,7 +68,7 @@ class JsonGoldenTest {
     }
 
     private static String[] records(final String name) throws IOException {
-        try (InputStream in = JsonGoldenTest.class.getResourceAsStream(GOLDEN + name)) {
+        try (final InputStream in = JsonGoldenTest.class.getResourceAsStream(GOLDEN + name)) {
             if (in == null) {
                 throw new UncheckedIOException(new IOException("golden resource not found [name=" + name + "]"));
             }

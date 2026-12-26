@@ -79,6 +79,20 @@ final class ThemeFade {
         settle(fade, SETTLE_TURNS, millis);
     }
 
+    /** Ends a fade running or settling, taking its pictures away. */
+    static void stop() {
+        runHalf();
+        generation++;
+        if (timer != null) {
+            timer.stop();
+            timer = null;
+        }
+        for (final Picture p : running) {
+            p.remove();
+        }
+        running = List.of();
+    }
+
     /** After {@code turns} more turns of the event queue, takes the second pictures and starts the fade. */
     private static void settle(final long fade, final int turns, final int millis) {
         Edt.later(() -> {
@@ -92,9 +106,9 @@ final class ThemeFade {
             for (final Picture p : running) {
                 p.takeNew();
             }
-            final long start = System.nanoTime();
-            timer = new Timer(STEP_MILLIS, e -> {
-                final float left = 1f - (System.nanoTime() - start) / 1_000_000f / millis;
+            final long startNanos = System.nanoTime();
+            timer = new Timer(STEP_MILLIS, _ -> {
+                final float left = 1f - (System.nanoTime() - startNanos) / 1_000_000f / millis;
                 if (left <= 0.5f) {
                     runHalf();
                 }
@@ -109,20 +123,6 @@ final class ThemeFade {
             });
             timer.start();
         });
-    }
-
-    /** Ends a fade running or settling, taking its pictures away. */
-    static void stop() {
-        runHalf();
-        generation++;
-        if (timer != null) {
-            timer.stop();
-            timer = null;
-        }
-        for (final Picture p : running) {
-            p.remove();
-        }
-        running = List.of();
     }
 
     /** Runs what the fade has to do halfway, once. */
@@ -150,6 +150,27 @@ final class ThemeFade {
             setBounds(0, 0, pane.getWidth(), pane.getHeight());
         }
 
+        @Override
+        public boolean contains(final int x, final int y) {
+            return false;
+        }
+
+        @Override
+        protected void paintComponent(final Graphics g0) {
+            final Graphics2D g = (Graphics2D) g0.create();
+            try {
+                final int w = getWidth();
+                final int h = getHeight();
+                if (now != null) {
+                    g.drawImage(now, 0, 0, w, h, null);
+                    g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+                }
+                g.drawImage(old, 0, 0, w, h, null);
+            } finally {
+                g.dispose();
+            }
+        }
+
         /** The picture of {@code pane} as it paints now, laid over it; null when it has no size. */
         static Picture over(final JLayeredPane pane) {
             if (pane.getWidth() <= 0 || pane.getHeight() <= 0) {
@@ -172,6 +193,11 @@ final class ThemeFade {
             }
         }
 
+        void remove() {
+            pane.remove(this);
+            pane.repaint(getBounds());
+        }
+
         /**
          * {@code pane} painted into an image at the screen's scale, so that a picture on a Retina screen is as sharp as
          * the window: an image in memory, which the screen cannot take back as it can a volatile one.
@@ -190,32 +216,6 @@ final class ThemeFade {
                 g.dispose();
             }
             return img;
-        }
-
-        @Override
-        public boolean contains(final int x, final int y) {
-            return false;
-        }
-
-        @Override
-        protected void paintComponent(final Graphics g0) {
-            final Graphics2D g = (Graphics2D) g0.create();
-            try {
-                final int w = getWidth();
-                final int h = getHeight();
-                if (now != null) {
-                    g.drawImage(now, 0, 0, w, h, null);
-                    g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                }
-                g.drawImage(old, 0, 0, w, h, null);
-            } finally {
-                g.dispose();
-            }
-        }
-
-        void remove() {
-            pane.remove(this);
-            pane.repaint(getBounds());
         }
     }
 }

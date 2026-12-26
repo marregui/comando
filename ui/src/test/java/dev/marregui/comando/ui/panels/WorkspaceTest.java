@@ -58,6 +58,8 @@ import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.testkit.Await;
+import dev.marregui.comando.testkit.Swing;
 import dev.marregui.comando.ui.PanelTexts;
 import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.icon.Icons;
@@ -91,37 +93,6 @@ class WorkspaceTest {
 
     private static final PanelId P = new PanelId("p");
 
-    /** Panel text in memory that hands its outside-change listener to the test. */
-    private static final class Texts implements PanelTexts {
-        final AtomicInteger changes = new AtomicInteger();
-        Consumer<Outside> listener;
-        Consumer<Deleted> deletions;
-
-        @Override
-        public void onDeleted(final Consumer<Deleted> listener) {
-            this.deletions = listener;
-        }
-
-        @Override
-        public String load(final PanelId panel) {
-            return "SELECT 1;";
-        }
-
-        @Override
-        public void changed(final PanelId panel, final String text) {
-            changes.incrementAndGet();
-        }
-
-        @Override
-        public void forget(final PanelId panel) {
-        }
-
-        @Override
-        public void onOutsideChange(final Consumer<Outside> listener) {
-            this.listener = listener;
-        }
-    }
-
     /// A log panel reloaded from outside takes the new text without posting a notice.
     @Test
     void aLogFollowingItsGrowthPostsNoNotice() throws Exception {
@@ -133,7 +104,8 @@ class WorkspaceTest {
             w[0].render(AppState.initial(List.of(new PanelState(P, "comando-0", "", "", true)), List.of(), List.of()));
             w[0].focused().file(Path.of("/home/.comando/logs/comando-0.log"), true);
         });
-        SwingUtilities.invokeAndWait(() -> w[0].takeOutside(new PanelTexts.Outside(P, "comando-0.log", "one\ntwo\n", () -> true)));
+        SwingUtilities.invokeAndWait(() ->
+                w[0].takeOutside(new PanelTexts.Outside(P, "comando-0.log", "one\ntwo\n", () -> true)));
         assertThat(w[0].focused().editor().text()).isEqualTo("one\ntwo\n");
         assertThat(intents).noneMatch(Intent.Notify.class::isInstance);
     }
@@ -151,10 +123,13 @@ class WorkspaceTest {
         });
         assertThat(texts.listener).as("the workspace listens for outside changes").isNotNull();
 
-        SwingUtilities.invokeAndWait(() -> w[0].takeOutside(new PanelTexts.Outside(P, "spec.md", "SELECT 2;", () -> false)));
-        assertThat(w[0].focused().editor().text()).as("unsaved edits win; their save keeps the outside text aside").isEqualTo("SELECT 1;");
+        SwingUtilities.invokeAndWait(() ->
+                w[0].takeOutside(new PanelTexts.Outside(P, "spec.md", "SELECT 2;", () -> false)));
+        assertThat(w[0].focused().editor().text()).as("unsaved edits win; their save keeps the outside text aside")
+                .isEqualTo("SELECT 1;");
 
-        SwingUtilities.invokeAndWait(() -> w[0].takeOutside(new PanelTexts.Outside(P, "spec.md", "SELECT 2;", () -> true)));
+        SwingUtilities.invokeAndWait(() ->
+                w[0].takeOutside(new PanelTexts.Outside(P, "spec.md", "SELECT 2;", () -> true)));
         assertThat(w[0].focused().editor().text()).isEqualTo("SELECT 2;");
         assertThat(texts.changes).as("a reload is not an edit to save").hasValue(0);
         assertThat(intents).filteredOn(Intent.Notify.class::isInstance).extracting(i -> ((Intent.Notify) i).text())
@@ -184,13 +159,15 @@ class WorkspaceTest {
                 .containsExactly("Removed ALPHA: ALPHA.md was deleted outside comando");
 
         SwingUtilities.invokeAndWait(() -> w[0].closeDeleted(new PanelTexts.Deleted(doc, "ALPHA.md", () -> true)));
-        assertThat(intents).as("a panel already gone is not removed twice").filteredOn(Intent.RemovePanel.class::isInstance).hasSize(1);
+        assertThat(intents).as("a panel already gone is not removed twice")
+                .filteredOn(Intent.RemovePanel.class::isInstance).hasSize(1);
 
         final PanelId shut = new PanelId("c");
         SwingUtilities.invokeAndWait(() -> w[0].render(AppState.initial(List.of(spec), List.of(), List.of())
                 .withClosed(List.of(new PanelState(shut, "old", "", "")))));
         SwingUtilities.invokeAndWait(() -> w[0].closeDeleted(new PanelTexts.Deleted(shut, "old.md", () -> true)));
-        assertThat(intents).as("a closed panel's file deleted outside removes it too").contains(new Intent.RemovePanel(shut));
+        assertThat(intents).as("a closed panel's file deleted outside removes it too")
+                .contains(new Intent.RemovePanel(shut));
     }
 
     /// A session's own panel whose file is deleted is not removed, since that would stop the session; its text is
@@ -209,10 +186,12 @@ class WorkspaceTest {
         });
         final int before = texts.changes.get();
         SwingUtilities.invokeAndWait(() -> w[0].closeDeleted(new PanelTexts.Deleted(P, "work.md", () -> true)));
-        assertThat(intents).as("removing it would remove and stop the session").doesNotHaveAnyElementsOfTypes(Intent.RemovePanel.class);
+        assertThat(intents).as("removing it would remove and stop the session")
+                .doesNotHaveAnyElementsOfTypes(Intent.RemovePanel.class);
         assertThat(texts.changes.get()).as("its text is written again").isGreaterThan(before);
         assertThat(intents).filteredOn(Intent.Notify.class::isInstance).extracting(i -> ((Intent.Notify) i).text())
-                .containsExactly("work.md was deleted outside comando; it is session work's own panel, so its text is written again");
+                .containsExactly("work.md was deleted outside comando; it is session work's own panel, so its text is "
+                        + "written again");
     }
 
     /// A deletion reported after the user typed in the panel keeps the panel, and the notice says the unsaved edits
@@ -233,11 +212,6 @@ class WorkspaceTest {
         assertThat(intents).doesNotHaveAnyElementsOfTypes(Intent.RemovePanel.class);
         assertThat(intents).filteredOn(Intent.Notify.class::isInstance).extracting(i -> ((Intent.Notify) i).text())
                 .containsExactly("spec.md was deleted outside comando; the panel's unsaved edits write it again");
-    }
-
-    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
-    private static SessionState unread(final SessionState x) {
-        return x.withSpec(x.spec().withUnread(1L));
     }
 
     /// A background tab shows the spinner icon and wants it turned while its turn runs, its timer waiting until the
@@ -299,7 +273,8 @@ class WorkspaceTest {
         assertThat(tabs.getTitleAt(0)).isEqualTo("work");
 
         // a failed turn while away: an error, with attention; a new turn starting supersedes it
-        SwingUtilities.invokeAndWait(() -> w[0].render(s[0] = s[0].withFocused(other).withSession(session.withTurns(1, 3L))));
+        SwingUtilities.invokeAndWait(() ->
+                w[0].render(s[0] = s[0].withFocused(other).withSession(session.withTurns(1, 3L))));
         SwingUtilities.invokeAndWait(() -> w[0].render(s[0] = s[0].withSession(unread(session.withTurns(1,
                 3L).withTurns(0, 4L)
                 .withLastTurnError("rate limited")))));
@@ -324,9 +299,10 @@ class WorkspaceTest {
         final Workspace[] w = new Workspace[1];
         final AppState[] s = new AppState[1];
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> now[0]);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry(), () -> now[0]);
             w[0].onAttention(() -> { });
-            s[0] = AppState.initial(List.of(new PanelState(P, "work", "", "s"), new PanelState(other, "notes", "", "")), List.of(), List.of(waiting))
+            s[0] = AppState.initial(List.of(new PanelState(P, "work", "", "s"), new PanelState(other, "notes", "", "")),
+                    List.of(), List.of(waiting))
                     .withFocused(other);
             w[0].render(s[0]);
         });
@@ -336,7 +312,8 @@ class WorkspaceTest {
         now[0] = 61_000L;
         SwingUtilities.invokeAndWait(() -> w[0].render(s[0] = s[0].withSession(unread(waiting.withTasks(List.of(),
                 60_000L)))));
-        assertThat(w[0].statuses()).as("not finished before the turn that reads it").doesNotContainEntry(P, TabStatus.DONE);
+        assertThat(w[0].statuses()).as("not finished before the turn that reads it")
+                .doesNotContainEntry(P, TabStatus.DONE);
 
         // no reading turn within the grace: the tick marks it finished, with no state change to wait for
         now[0] = 60_000L + Attention.REPORT_GRACE_MILLIS;
@@ -353,12 +330,14 @@ class WorkspaceTest {
         final Workspace[] w = new Workspace[1];
         final AppState[] s = new AppState[1];
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry());
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
             w[0].onAttention(() -> { });
-            s[0] = AppState.initial(List.of(new PanelState(P, "work", "", "s"), new PanelState(other, "notes", "", "")), List.of(),
+            s[0] = AppState.initial(List.of(new PanelState(P, "work", "", "s"), new PanelState(other, "notes", "", "")),
+                    List.of(),
                     List.of(open.withTurns(1, 1_000L))).withFocused(other);
             w[0].render(s[0]);
-            final SessionState failed = open.withTurns(1, 1_000L).withTasks(List.of(agent), 1_500L).withTurns(0, 2_000L).withLastTurnError("rate limited");
+            final SessionState failed = open.withTurns(1, 1_000L).withTasks(List.of(agent), 1_500L).withTurns(0, 2_000L)
+                    .withLastTurnError("rate limited");
             w[0].render(s[0] = s[0].withSession(unread(failed)));
         });
         assertThat(w[0].statuses()).containsEntry(P, TabStatus.ERROR);
@@ -377,8 +356,10 @@ class WorkspaceTest {
         final SessionState session = SessionState.closed(SessionSpec.fresh("s", "/tmp")).withStatus(Status.OPEN, "");
         // a and b are plain; c's session waits for an approval; d's shell runs a program; e's session is mid-turn
         final AppState s = AppState.initial(List.of(new PanelState(a, "a", "", ""), new PanelState(b, "b", "", ""),
-                        new PanelState(c, "c", "", "s"), new PanelState(d, "d", "", ""), new PanelState(e, "e", "", "busy")), List.of(),
-                List.of(session, SessionState.closed(SessionSpec.fresh("busy", "/tmp")).withStatus(Status.OPEN, "").withTurns(1, 1L)))
+                        new PanelState(c, "c", "", "s"), new PanelState(d, "d", "", ""),
+                        new PanelState(e, "e", "", "busy")), List.of(),
+                List.of(session, SessionState.closed(SessionSpec.fresh("busy", "/tmp")).withStatus(Status.OPEN, "")
+                        .withTurns(1, 1L)))
                 .withApprovals(List.of(new Approval(1L, "s", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L)));
         final List<Intent> intents = new CopyOnWriteArrayList<>();
         final List<PanelId> closedOne = new CopyOnWriteArrayList<>();
@@ -409,37 +390,68 @@ class WorkspaceTest {
                 .as("b in front, then the others but the one waiting and the one running a program")
                 .containsExactly(new Intent.FocusPanel(b), new Intent.ClosePanel(a), new Intent.ClosePanel(e));
         assertThat(intents).as("no notice until the tabs are gone").noneMatch(Intent.Notify.class::isInstance);
-        final AppState after = s.withPanels(s.panels().stream().filter(p -> !p.id().equals(a) && !p.id().equals(e)).toList(), b);
+        final AppState after = s.withPanels(s.panels().stream().filter(p -> !p.id().equals(a) && !p.id().equals(e))
+                .toList(), b);
         SwingUtilities.invokeAndWait(() -> w[0].render(after));
         assertThat(intents).filteredOn(Intent.Notify.class::isInstance).extracting(i -> ((Intent.Notify) i).text())
                 .as("one notice for the close, none per tab")
-                .containsExactly(KeyText.of("Closed 2 tabs; ⌘⇧T or the Sessions tab reopens them; kept 2 tabs open: 1 waiting for you, 1 running a program in the shell"));
+                .containsExactly(KeyText.of(
+                        "Closed 2 tabs; ⌘⇧T or the Sessions tab reopens them; kept 2 tabs open: 1 waiting for you, 1 "
+                                + "running a program in the shell"));
 
         // b c d now; a menu opened on d, then b closes elsewhere: the menu still closes only what was left of d
         intents.clear();
         final JPopupMenu[] menu = new JPopupMenu[1];
         SwingUtilities.invokeAndWait(() -> menu[0] = w[0].tabMenu(2));
-        SwingUtilities.invokeAndWait(() -> w[0].render(after.withPanels(after.panels().stream().filter(p -> !p.id().equals(b)).toList(), c)));
+        SwingUtilities.invokeAndWait(() ->
+                w[0].render(after.withPanels(after.panels().stream().filter(p -> !p.id().equals(b)).toList(), c)));
         SwingUtilities.invokeAndWait(() -> menuItem(menu[0], "Close to the left").doClick());
-        assertThat(intents).filteredOn(Intent.ClosePanel.class::isInstance).as("b is gone, c waits for the user: nothing closes").isEmpty();
+        assertThat(intents).filteredOn(Intent.ClosePanel.class::isInstance)
+                .as("b is gone, c waits for the user: nothing closes").isEmpty();
         assertThat(intents).filteredOn(Intent.Notify.class::isInstance).extracting(i -> ((Intent.Notify) i).text())
                 .containsExactly("Kept 1 tab open: 1 waiting for you");
 
         SwingUtilities.invokeAndWait(() -> menuItem(w[0].tabMenu(1), "Close").doClick());
-        assertThat(closedOne).as("Close is the tab's own close, which asks when its shell runs a program").containsExactly(d);
+        assertThat(closedOne).as("Close is the tab's own close, which asks when its shell runs a program")
+                .containsExactly(d);
     }
 
-    /** A topic reader that keeps every ask for the test to answer. */
-    private static final class Asks implements TopicPort {
-        record Ask(String key, String source, boolean urgent, Consumer<Topic> done) {
-        }
+    /// A summary asked about one conversation, answered once the session is in another, is not shown as the new one's.
+    @Test
+    void aSummaryOfTheConversationBeforeIsNotShown() throws Exception {
+        final TranscriptRegistry transcripts = new TranscriptRegistry();
+        transcripts.of("idle").append(new Block.UserPrompt("tidy the imports", "x", ""));
+        final Asks asks = new Asks();
+        final SessionSpec spec = SessionSpec.fresh("idle", "/w/idle");
+        final List<PanelState> panels = List.of(new PanelState(P, "work", "", ""));
+        final AppState before = AppState.initial(panels, List.of(),
+                List.of(SessionState.closed(spec.resumable("conv-1"))));
+        final AppState after = AppState.initial(panels, List.of(),
+                List.of(SessionState.closed(spec.resumable("conv-2"))));
+        final Workspace[] w = new Workspace[1];
+        final JRootPane root = new JRootPane();
+        final JList<String> rows = new JList<>(new String[]{"idle"});
+        SwingUtilities.invokeAndWait(() -> {
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
+            w[0].topics(asks, transcripts::of);
+            w[0].render(before);
+            root.getContentPane().setLayout(new BorderLayout());
+            root.getContentPane().add(rows, BorderLayout.WEST);
+            root.getContentPane().add(w[0].component(), BorderLayout.CENTER);
+            layOut(root, 900, 600);
+            w[0].rowCards().show("idle", rows, rows.getCellBounds(0, 0), 200);
+        });
+        assertThat(asks.asks).as("asked about the first conversation").hasSize(1);
 
-        final List<Ask> asks = new CopyOnWriteArrayList<>();
+        SwingUtilities.invokeAndWait(() -> w[0].render(after));
+        asks.asks.getFirst().done().accept(new Topic("Tidying the imports", 1L, ""));
+        SwingUtilities.invokeAndWait(() -> w[0].rowCards().show("idle", rows, rows.getCellBounds(0, 0), 200));
 
-        @Override
-        public void read(final String key, final String source, final boolean urgent, final Consumer<Topic> done) {
-            asks.add(new Ask(key, source, urgent, done));
-        }
+        assertThat(w[0].card().topicText()).isNotEqualTo("Tidying the imports");
+        assertThat(asks.asks).as("asked again, about the second").hasSize(2);
+        asks.asks.getLast().done().accept(new Topic("Naming the tabs", 2L, ""));
+        SwingUtilities.invokeAndWait(() -> { });
+        assertThat(w[0].card().topicText()).isEqualTo("Naming the tabs");
     }
 
     /// A row's card lists the session's top-level sub-tasks with their state and tool count at any depth, including one
@@ -449,12 +461,15 @@ class WorkspaceTest {
         final TranscriptRegistry transcripts = new TranscriptRegistry();
         final Transcript t = transcripts.of("idle");
         t.append(new Block.UserPrompt("review it", "x", ""));
-        t.append(new Block.ToolCall("a1", "Agent", "{\"description\":\"Review the diff\",\"prompt\":\"…\"}", "found 2", Block.ToolStatus.DONE, ""));
+        t.append(new Block.ToolCall("a1", "Agent", "{\"description\":\"Review the diff\",\"prompt\":\"…\"}", "found 2",
+                Block.ToolStatus.DONE, ""));
         t.append(new Block.ToolCall("r1", "Read", "{\"file_path\":\"/w/a\"}", "ok", Block.ToolStatus.DONE, "a1"));
         t.append(new Block.ToolCall("n1", "Agent", "{\"description\":\"nested\"}", "ok", Block.ToolStatus.DONE, "a1"));
         t.append(new Block.ToolCall("g1", "Grep", "{\"pattern\":\"x\"}", "ok", Block.ToolStatus.DONE, "n1"));
-        t.append(new Block.ToolCall("a2", "Agent", "{\"description\":\"Run the tests\"}", "", Block.ToolStatus.RUNNING, ""));
-        t.append(new Block.ToolCall("a3", "Agent", "{\"description\":\"Watch CI\"}", "Async agent launched successfully. agentId: bg7", Block.ToolStatus.DONE, ""));
+        t.append(new Block.ToolCall("a2", "Agent", "{\"description\":\"Run the tests\"}", "",
+                Block.ToolStatus.RUNNING, ""));
+        t.append(new Block.ToolCall("a3", "Agent", "{\"description\":\"Watch CI\"}",
+                "Async agent launched successfully. agentId: bg7", Block.ToolStatus.DONE, ""));
         t.append(new Block.ToolCall("a4", "Agent", "{\"description\":\"Broken\"}", "boom", Block.ToolStatus.ERROR, ""));
         final SessionState idle = SessionState.closed(SessionSpec.fresh("idle", "/w/idle")).withStatus(Status.OPEN, "")
                 .withTasks(List.of(new BackgroundTask("bg7", "local_agent", "Watch CI", 0L)), 0L);
@@ -475,16 +490,19 @@ class WorkspaceTest {
         });
         final TabCard card = w[0].card();
         final List<JLabel> links = card.agentLinks();
-        assertThat(links).extracting(JLabel::getText).as("each own sub-agent, its state and the tool calls inside it at any depth")
+        assertThat(links).extracting(JLabel::getText)
+                .as("each own sub-agent, its state and the tool calls inside it at any depth")
                 .containsExactly("✓ Review the diff · done · 3 tools", "▸ Run the tests · running",
                         "▸ Watch CI · running in background", "✗ Broken · failed");
         final JLabel first = links.getFirst();
         SwingUtilities.invokeAndWait(() -> {
-            first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1));
+            first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false,
+                    MouseEvent.BUTTON1));
         });
         assertThat(intents).as("a single click opens nothing").noneMatch(i -> i instanceof Intent.OpenSubagent);
         SwingUtilities.invokeAndWait(() -> {
-            first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, false, MouseEvent.BUTTON1));
+            first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, false,
+                    MouseEvent.BUTTON1));
         });
         assertThat(intents).contains(new Intent.OpenSubagent("idle", "a1"));
 
@@ -506,13 +524,14 @@ class WorkspaceTest {
         final JRootPane root = new JRootPane();
         final JList<String> rows = new JList<>(new String[]{"Comando Expert"});
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry());
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
             w[0].render(s);
             root.getContentPane().setLayout(new BorderLayout());
             root.getContentPane().add(rows, BorderLayout.WEST);
             root.getContentPane().add(w[0].component(), BorderLayout.CENTER);
             layOut(root, 900, 600);
-            w[0].rowCards().showFacts("instance:comando-expert", "Comando Expert", List.of(Map.entry("State", "idle")), "", "", rows,
+            w[0].rowCards().showFacts("instance:comando-expert", "Comando Expert", List.of(Map.entry("State", "idle")),
+                    "", "", rows,
                     rows.getCellBounds(0, 0), 200);
             w[0].render(s.withSessions(List.of(SessionState.closed(SessionSpec.fresh("other", "/w")))));
             w[0].render(AppState.initial(List.of(new PanelState(P, "work", "", "")), List.of(), List.of()));
@@ -522,12 +541,15 @@ class WorkspaceTest {
         assertThat(cards.showing("instance:comando-expert")).as("a render keeps it").isTrue();
         assertThat(List.of(card.statusText(), card.detailsText())).containsExactly("Comando Expert", "State: idle");
 
-        SwingUtilities.invokeAndWait(() -> cards.updateFacts("instance:comando-expert/work", "work", List.of(Map.entry("State", "busy")), "Last exchange",
+        SwingUtilities.invokeAndWait(() -> cards.updateFacts("instance:comando-expert/work", "work",
+                List.of(Map.entry("State", "busy")), "Last exchange",
                 "Asked: x"));
         assertThat(card.detailsText()).as("another row's update is not this card's").isEqualTo("State: idle");
-        SwingUtilities.invokeAndWait(() -> cards.updateFacts("instance:comando-expert", "Comando Expert", List.of(Map.entry("State", "busy: 1 of 1")),
+        SwingUtilities.invokeAndWait(() -> cards.updateFacts("instance:comando-expert", "Comando Expert",
+                List.of(Map.entry("State", "busy: 1 of 1")),
                 "Last exchange", "Asked: x"));
-        assertThat(List.of(card.detailsText(), card.topicText(), card.headingLabel().isVisible())).containsExactly("State: busy: 1 of 1", "Asked: x", true);
+        assertThat(List.of(card.detailsText(), card.topicText(), card.headingLabel().isVisible()))
+                .containsExactly("State: busy: 1 of 1", "Asked: x", true);
     }
 
     /// A session's row shows its panel's card, with each session fact once and no new read, placed beside the rows when
@@ -539,15 +561,17 @@ class WorkspaceTest {
         transcripts.of("idle").append(new Block.UserPrompt("tidy the imports", "x", ""));
         transcripts.of("idle").append(new Block.AssistantText("m1", 0, "Imports tidied.", false, ""));
         final Asks asks = new Asks();
-        final SessionState work = SessionState.closed(SessionSpec.fresh("s", "/w/s").resumable("conv-1")).withStatus(Status.OPEN, "").withBranch("main");
+        final SessionState work = SessionState.closed(SessionSpec.fresh("s", "/w/s").resumable("conv-1"))
+                .withStatus(Status.OPEN, "").withBranch("main");
         final SessionState idle = SessionState.closed(SessionSpec.fresh("idle", "/w/idle"));
         final PanelState sql = new PanelState(new PanelId("q"), "query", "", "");
-        final AppState s = AppState.initial(List.of(new PanelState(P, "work", "", "s"), sql), List.of(), List.of(work, idle));
+        final AppState s = AppState.initial(List.of(new PanelState(P, "work", "", "s"), sql), List.of(),
+                List.of(work, idle));
         final Workspace[] w = new Workspace[1];
         final JRootPane root = new JRootPane();
         final JList<String> rows = new JList<>(new String[]{"s", "idle"});
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> 100_000L);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry(), () -> 100_000L);
             w[0].topics(asks, transcripts::of);
             w[0].render(s);
             root.getContentPane().setLayout(new BorderLayout());
@@ -560,7 +584,8 @@ class WorkspaceTest {
         final String details = card.detailsText();
         assertThat(card.statusText()).as("the panel's title").isEqualTo("work");
         assertThat(details).as("a session panel's card has the session's facts, each once")
-                .startsWith("State: running\nModel: default · effort default\nFolder: /w/s · main\nConversation: conv-1\nSession: s")
+                .startsWith("State: running\nModel: default · effort default\nFolder: /w/s · main\nConversation: "
+                        + "conv-1\nSession: s")
                 .doesNotContain("Status:", "Path:", "unknown");
         asks.asks.getFirst().done().accept(new Topic("Working on the tab card", 1L, ""));
         SwingUtilities.invokeAndWait(() -> { });
@@ -568,7 +593,8 @@ class WorkspaceTest {
 
         // the sidebar hears a row's card close, and where the pointer left it for; a tab's card is not a row's
         final List<String> closed = new CopyOnWriteArrayList<>();
-        SwingUtilities.invokeAndWait(() -> w[0].rowCards().onClose(at -> closed.add(at == null ? "closed" : "left for a point")));
+        SwingUtilities.invokeAndWait(() -> w[0].rowCards()
+                .onClose(at -> closed.add(at == null ? "closed" : "left for a point")));
         SwingUtilities.invokeAndWait(() -> card.closeButton().doClick());
         assertThat(closed).as("a tab's card").isEmpty();
 
@@ -576,19 +602,24 @@ class WorkspaceTest {
         SwingUtilities.invokeAndWait(() -> w[0].rowCards().show("s", rows, rows.getCellBounds(0, 0)));
         assertThat(w[0].cardShown()).isEqualTo(P);
         assertThat(card.component().getParent()).isSameAs(root.getLayeredPane());
-        assertThat(List.of(card.statusText(), card.detailsText(), card.topicText())).containsExactly(status, details, "Working on the tab card");
+        assertThat(List.of(card.statusText(), card.detailsText(), card.topicText()))
+                .containsExactly(status, details, "Working on the tab card");
         assertThat(asks.asks).hasSize(1);
-        final int below = SwingUtilities.convertRectangle(rows, rows.getCellBounds(0, 0), root.getLayeredPane()).y + rows.getCellBounds(0, 0).height;
+        final int below = SwingUtilities.convertRectangle(rows, rows.getCellBounds(0, 0), root.getLayeredPane()).y
+                + rows.getCellBounds(0, 0).height;
         assertThat(card.component().getY()).as("under the row").isGreaterThanOrEqualTo(below);
         SwingUtilities.invokeAndWait(() -> w[0].tick());
-        assertThat(card.component().getY()).as("a tick leaves it under its row, not its tab").isGreaterThanOrEqualTo(below);
+        assertThat(card.component().getY()).as("a tick leaves it under its row, not its tab")
+                .isGreaterThanOrEqualTo(below);
 
         // beside the rows when the window has room: its left edge where the sidebar says, its top at the row's
         final int beside = rows.getWidth() - 4;
         SwingUtilities.invokeAndWait(() -> w[0].rowCards().show("s", rows, rows.getCellBounds(0, 0), beside));
-        final Point besideAt = SwingUtilities.convertPoint(rows, new Point(beside, rows.getCellBounds(0, 0).y), root.getLayeredPane());
+        final Point besideAt = SwingUtilities.convertPoint(rows, new Point(beside, rows.getCellBounds(0, 0).y),
+                root.getLayeredPane());
         assertThat(card.component().getX()).as("beside the rows, over their last pixels").isEqualTo(besideAt.x);
-        assertThat(card.component().getY()).as("its top at the row's, within the window's margin").isEqualTo(Math.max(8, besideAt.y));
+        assertThat(card.component().getY()).as("its top at the row's, within the window's margin")
+                .isEqualTo(Math.max(8, besideAt.y));
         // no room beside them: under the row, as before
         SwingUtilities.invokeAndWait(() -> w[0].rowCards().show("s", rows, rows.getCellBounds(0, 0), 880));
         assertThat(card.component().getY()).as("under the row").isGreaterThanOrEqualTo(below);
@@ -598,12 +629,14 @@ class WorkspaceTest {
         SwingUtilities.invokeAndWait(() -> w[0].rowCards().show("idle", rows, rows.getCellBounds(1, 1)));
         assertThat(w[0].cardShown()).as("no panel's").isNull();
         assertThat(card.statusText()).isEqualTo("idle");
-        assertThat(card.detailsText()).startsWith("State: stopped · no panel\n").contains("Folder: /w/idle").doesNotContain("Session:");
+        assertThat(card.detailsText()).startsWith("State: stopped · no panel\n").contains("Folder: /w/idle")
+                .doesNotContain("Session:");
         assertThat(card.topicText()).isEqualTo("Reading the summary…");
         assertThat(asks.asks).hasSize(2);
         assertThat(asks.asks.get(1).key()).isEqualTo(Workspace.SESSION_KEY + "idle");
         assertThat(asks.asks.get(1).urgent()).isTrue();
-        assertThat(asks.asks.get(1).source()).startsWith("A coding session named \"idle\", working in /w/idle.").contains("Assistant: Imports tidied.");
+        assertThat(asks.asks.get(1).source()).startsWith("A coding session named \"idle\", working in /w/idle.")
+                .contains("Assistant: Imports tidied.");
         asks.asks.get(1).done().accept(new Topic("Tidying the imports", 1L, ""));
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(card.topicText()).isEqualTo("Tidying the imports");
@@ -645,12 +678,13 @@ class WorkspaceTest {
     void aNewConversationDropsTheTopicOfItsSessionsPanelsAndTheNextShowReadsItAgain() throws Exception {
         final TranscriptRegistry transcripts = new TranscriptRegistry();
         final Asks asks = new Asks();
-        final SessionState open = SessionState.closed(SessionSpec.fresh("s", "/tmp").resumable("conv-1")).withStatus(Status.OPEN, "");
+        final SessionState open = SessionState.closed(SessionSpec.fresh("s", "/tmp").resumable("conv-1"))
+                .withStatus(Status.OPEN, "");
         final AppState s = AppState.initial(List.of(new PanelState(P, "work", "", "s")), List.of(), List.of(open));
         final Workspace[] w = new Workspace[1];
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> 100_000L);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry(), () -> 100_000L);
             w[0].topics(asks, transcripts::of);
             w[0].render(s);
             root.getContentPane().add(w[0].component());
@@ -667,7 +701,8 @@ class WorkspaceTest {
 
         // a checkpoint's /clear: the session reports a new conversation
         SwingUtilities.invokeAndWait(() -> w[0].render(s.withSession(open.withSpec(open.spec().resumable("conv-2")))));
-        assertThat(card.topicText()).as("the old topic is gone with its conversation").isEqualTo("Nothing to summarise yet");
+        assertThat(card.topicText()).as("the old topic is gone with its conversation")
+                .isEqualTo("Nothing to summarise yet");
         SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
         assertThat(asks.asks).as("read again at the next show, from the same text").hasSize(2);
     }
@@ -677,7 +712,8 @@ class WorkspaceTest {
     /// read says why, a long summary grows the card up to [TabCard#MAX_WIDTH], and the card closes when left, after the
     /// grace, on a press or on ✕.
     @Test
-    void aTabShowsACardWithItsTopicReadOnceAndAgainOnlyOnAskOrWhenThePanelsTextChangedAndItClosesWhenLeft() throws Exception {
+    void aTabShowsACardWithItsTopicReadOnceAndAgainOnlyOnAskOrWhenThePanelsTextChangedAndItClosesWhenLeft()
+            throws Exception {
         final TranscriptRegistry transcripts = new TranscriptRegistry();
         final Transcript t = transcripts.of("s");
         t.append(new Block.UserPrompt("make the tab card sticky", "p", ""));
@@ -688,7 +724,7 @@ class WorkspaceTest {
         final Workspace[] w = new Workspace[1];
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> now[0]);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry(), () -> now[0]);
             w[0].topics(asks, transcripts::of);
             w[0].render(s);
             root.getContentPane().add(w[0].component());
@@ -707,20 +743,24 @@ class WorkspaceTest {
         assertThat(asks.asks).singleElement().satisfies(a -> {
             assertThat(a.key()).isEqualTo("p");
             assertThat(a.urgent()).as("the card shown is read first").isTrue();
-            assertThat(a.source()).as("the panel's own text, not the conversation").contains("which the summary is about:\nSELECT 1;")
+            assertThat(a.source()).as("the panel's own text, not the conversation")
+                    .contains("which the summary is about:\nSELECT 1;")
                     .doesNotContain("make the tab card sticky");
         });
 
         asks.asks.getFirst().done().accept(new Topic("Making the tab card sticky", 1L, ""));
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(card.topicText()).isEqualTo("Making the tab card sticky");
-        assertThat(card.topicArea().getForeground()).as("the summary reads as a report's text").isEqualTo(Theme.TRANSCRIPT_TEXT);
+        assertThat(card.topicArea().getForeground()).as("the summary reads as a report's text")
+                .isEqualTo(Theme.TRANSCRIPT_TEXT);
         assertThat(card.headingLabel().getText()).isEqualTo("Summary");
         assertThat(card.headingLabel().getForeground()).as("its heading is in the tint").isEqualTo(Theme.tint().body);
-        assertThat(card.headingLabel().getFont().getFamily()).as("in the headings' serif").isEqualTo(Theme.serif().getFamily());
+        assertThat(card.headingLabel().getFont().getFamily()).as("in the headings' serif")
+                .isEqualTo(Theme.serif().getFamily());
         try {
             SwingUtilities.invokeAndWait(() -> Theme.tint(Tint.CHAMPAGNE));
-            assertThat(card.headingLabel().getForeground()).as("another tint chosen, the card shown takes it").isEqualTo(Tint.CHAMPAGNE.body);
+            assertThat(card.headingLabel().getForeground()).as("another tint chosen, the card shown takes it")
+                    .isEqualTo(Tint.CHAMPAGNE.body);
         } finally {
             SwingUtilities.invokeAndWait(() -> Theme.tint(Tint.TREASURE));
         }
@@ -729,12 +769,16 @@ class WorkspaceTest {
         // hand
         SwingUtilities.invokeAndWait(() -> layOut(card.component()));
         final Rectangle cardBounds = card.component().getBounds();
-        final Point refreshAt = SwingUtilities.convertPoint(card.refreshButton().getParent(), card.refreshButton().getLocation(), card.component());
-        final Point closeAt = SwingUtilities.convertPoint(card.closeButton().getParent(), card.closeButton().getLocation(), card.component());
-        final Point summaryAt = SwingUtilities.convertPoint(card.topicArea().getParent(), card.topicArea().getLocation(), card.component());
+        final Point refreshAt = SwingUtilities.convertPoint(card.refreshButton().getParent(),
+                card.refreshButton().getLocation(), card.component());
+        final Point closeAt = SwingUtilities.convertPoint(card.closeButton().getParent(),
+                card.closeButton().getLocation(), card.component());
+        final Point summaryAt = SwingUtilities.convertPoint(card.topicArea().getParent(),
+                card.topicArea().getLocation(), card.component());
         assertThat(refreshAt.y).as("below the summary").isGreaterThan(summaryAt.y);
         assertThat(refreshAt.x).as("at the left").isLessThan(cardBounds.width / 4);
-        assertThat(closeAt.x).as("next to the refresh").isGreaterThan(refreshAt.x).isLessThan(refreshAt.x + 3 * card.refreshButton().getWidth());
+        assertThat(closeAt.x).as("next to the refresh").isGreaterThan(refreshAt.x)
+                .isLessThan(refreshAt.x + 3 * card.refreshButton().getWidth());
         assertThat(closeAt.y).isEqualTo(refreshAt.y);
 
         // no timer reads it again, however long it shows and whatever the session does
@@ -745,15 +789,19 @@ class WorkspaceTest {
         // shown again after the session answered: read again, the answer with the panel's last paragraph
         SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
         assertThat(asks.asks).hasSize(2);
-        assertThat(asks.asks.get(1).source()).contains("which the summary is about:\nSELECT 1;\n\nThe session's last response, to read with that command:\n"
+        assertThat(asks.asks.get(1).source())
+                .contains("which the summary is about:\nSELECT 1;\n\nThe session's last response, to read with that "
+                        + "command:\n"
                 + "The card sits in the popup layer.");
-        assertThat(card.topicText()).as("the last summary stays while it is read again").isEqualTo("Making the tab card sticky");
+        assertThat(card.topicText()).as("the last summary stays while it is read again")
+                .isEqualTo("Making the tab card sticky");
         asks.asks.get(1).done().accept(new Topic("Making the tab card sticky", 1L, ""));
         // shown again with the panel's text and the answer as they were: nothing is asked
         SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
         assertThat(asks.asks).as("its summary stands").hasSize(2);
         // the panel's text changed: shown again, it is read from the text, about its last paragraph
-        SwingUtilities.invokeAndWait(() -> w[0].panel(P).editor().area().setText("old notes on the card\n\nnow make the card close when left"));
+        SwingUtilities.invokeAndWait(() -> w[0].panel(P).editor().area()
+                .setText("old notes on the card\n\nnow make the card close when left"));
         SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
         assertThat(asks.asks).hasSize(3);
         assertThat(asks.asks.get(2).source()).contains("which the summary is about:\nnow make the card close when left")
@@ -773,7 +821,8 @@ class WorkspaceTest {
 
         // a long summary wraps to a few lines, and the card grows to hold them
         final int oneLine = card.component().getHeight();
-        asks.asks.get(3).done().accept(new Topic("In comando, the tab card: " + "a summary of several clauses, ".repeat(8), 4L, ""));
+        asks.asks.get(3).done()
+                .accept(new Topic("In comando, the tab card: " + "a summary of several clauses, ".repeat(8), 4L, ""));
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(card.component().getHeight()).as("taller for the wrapped summary").isGreaterThan(oneLine);
         assertThat(card.component().getWidth()).isLessThanOrEqualTo(TabCard.MAX_WIDTH);
@@ -787,9 +836,11 @@ class WorkspaceTest {
             card.closeIfLeft();
         });
         assertThat(w[0].cardShown()).as("the pointer reached it").isEqualTo(P);
-        SwingUtilities.invokeAndWait(() -> card.topicArea().dispatchEvent(mouse(card.topicArea(), MouseEvent.MOUSE_EXITED, 3, 3)));
+        SwingUtilities.invokeAndWait(() -> card.topicArea()
+                .dispatchEvent(mouse(card.topicArea(), MouseEvent.MOUSE_EXITED, 3, 3)));
         assertThat(w[0].cardShown()).as("from a part onto the card's own ground is still on the card").isEqualTo(P);
-        SwingUtilities.invokeAndWait(() -> card.component().dispatchEvent(mouse(card.component(), MouseEvent.MOUSE_EXITED, -4, 5)));
+        SwingUtilities.invokeAndWait(() -> card.component()
+                .dispatchEvent(mouse(card.component(), MouseEvent.MOUSE_EXITED, -4, 5)));
         assertThat(w[0].cardShown()).as("off the card, it closes").isNull();
         // leaving the tab without reaching the card closes it once the grace is over
         SwingUtilities.invokeAndWait(() -> {
@@ -803,7 +854,8 @@ class WorkspaceTest {
 
         // a click on it closes it
         SwingUtilities.invokeAndWait(() -> w[0].showCard(0));
-        SwingUtilities.invokeAndWait(() -> card.component().dispatchEvent(mouse(card.component(), MouseEvent.MOUSE_PRESSED, 5, 5)));
+        SwingUtilities.invokeAndWait(() -> card.component()
+                .dispatchEvent(mouse(card.component(), MouseEvent.MOUSE_PRESSED, 5, 5)));
         assertThat(w[0].cardShown()).isNull();
         assertThat(card.component().getParent()).isNull();
 
@@ -821,7 +873,8 @@ class WorkspaceTest {
     @Test
     void aCardLinksTheLinearTicketsThePanelNamesNewestFirstLearningTheirAddressFromLinearsLinks() throws Exception {
         final TranscriptRegistry transcripts = new TranscriptRegistry();
-        transcripts.of("s").append(new Block.AssistantText("m", 0, "Opened https://linear.app/acme/issue/OPS-3/x for it.", false, ""));
+        transcripts.of("s").append(new Block.AssistantText("m", 0,
+                "Opened https://linear.app/acme/issue/OPS-3/x for it.", false, ""));
         final SessionState open = SessionState.closed(SessionSpec.fresh("s", "/tmp")).withStatus(Status.OPEN, "");
         final AppState s = AppState.initial(List.of(new PanelState(P, "work", "", "s")), List.of(), List.of(open));
         final Workspace[] w = new Workspace[1];
@@ -829,7 +882,7 @@ class WorkspaceTest {
         final List<String> opened = new CopyOnWriteArrayList<>();
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry(), () -> 0L);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry(), () -> 0L);
             w[0].topics(new Asks(), transcripts::of);
             w[0].linear(new LinearTickets.Site("acme", Set.of("ENG")), kept::add);
             w[0].card().browseWith(opened::add);
@@ -848,9 +901,13 @@ class WorkspaceTest {
         assertThat(rowSite[0]).as("the site learnt, for the sidebar's rows")
                 .isEqualTo(new LinearTickets.Site("acme", Set.of("ENG", "OPS")));
         final JLabel first = card.ticketLinks().getFirst();
-        SwingUtilities.invokeAndWait(() -> first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false, MouseEvent.BUTTON1)));
+        SwingUtilities.invokeAndWait(() ->
+                first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 1, false,
+                        MouseEvent.BUTTON1)));
         assertThat(opened).as("one click opens nothing").isEmpty();
-        SwingUtilities.invokeAndWait(() -> first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, false, MouseEvent.BUTTON1)));
+        SwingUtilities.invokeAndWait(() ->
+                first.dispatchEvent(new MouseEvent(first, MouseEvent.MOUSE_CLICKED, 0, 0, 2, 2, 2, false,
+                        MouseEvent.BUTTON1)));
         assertThat(opened).containsExactly("https://linear.app/acme/issue/ENG-1125");
         assertThat(w[0].cardShown()).as("the card stays for the next link").isEqualTo(P);
 
@@ -872,9 +929,10 @@ class WorkspaceTest {
         final Workspace[] w = new Workspace[1];
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry());
-            w[0].topics(asks, name -> null);
-            w[0].render(AppState.initial(List.of(new PanelState(a, "first panel", "", ""), new PanelState(b, "second", "", "")), List.of(), List.of()));
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
+            w[0].topics(asks, _ -> null);
+            w[0].render(AppState.initial(List.of(new PanelState(a, "first panel", "", ""),
+                    new PanelState(b, "second", "", "")), List.of(), List.of()));
             root.getContentPane().add(w[0].component());
             layOut(root, 900, 600);
         });
@@ -955,8 +1013,8 @@ class WorkspaceTest {
         final List<String> opened = new CopyOnWriteArrayList<>();
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry());
-            w[0].topics(asks, name -> null);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
+            w[0].topics(asks, _ -> null);
             w[0].card().browseWith(opened::add);
             w[0].render(AppState.initial(List.of(new PanelState(a, "first panel", "", "")), List.of(), List.of()));
             root.getContentPane().add(w[0].component());
@@ -980,22 +1038,20 @@ class WorkspaceTest {
         });
         SwingUtilities.invokeAndWait(() -> {
             for (int clicks = 1; clicks <= 2; clicks++) {
-                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_PRESSED, 0, 0, p[0].x, p[0].y, clicks, false, MouseEvent.BUTTON1));
-                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_RELEASED, 0, 0, p[0].x, p[0].y, clicks, false, MouseEvent.BUTTON1));
-                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_CLICKED, 0, 0, p[0].x, p[0].y, clicks, false, MouseEvent.BUTTON1));
+                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_PRESSED, 0, 0, p[0].x, p[0].y, clicks, false,
+                        MouseEvent.BUTTON1));
+                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_RELEASED, 0, 0, p[0].x, p[0].y, clicks,
+                        false, MouseEvent.BUTTON1));
+                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_CLICKED, 0, 0, p[0].x, p[0].y, clicks, false,
+                        MouseEvent.BUTTON1));
             }
         });
         assertThat(opened).containsExactly("https://example.org/pr/7");
         assertThat(w[0].cardShown()).as("a press on a link keeps the card").isEqualTo(a);
-        SwingUtilities.invokeAndWait(() -> topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_PRESSED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1)));
+        SwingUtilities.invokeAndWait(() ->
+                topic.dispatchEvent(new MouseEvent(topic, MouseEvent.MOUSE_PRESSED, 0, 0, 1, 1, 1, false,
+                        MouseEvent.BUTTON1)));
         assertThat(w[0].cardShown()).as("a press elsewhere on the summary closes it").isNull();
-    }
-
-    private static void mouseMoved(final Component c, final int x, final int y) {
-        final MouseEvent e = mouse(c, MouseEvent.MOUSE_MOVED, x, y);
-        for (final MouseMotionListener l : c.getMouseMotionListeners()) {
-            l.mouseMoved(e);
-        }
     }
 
     /// A tab without a session asks for a topic from the start of its text; showing another tab's card replaces the
@@ -1004,12 +1060,13 @@ class WorkspaceTest {
     void aTabWithoutASessionTakesItsTopicFromItsTextAndAClosedTabTakesItsCardWithIt() throws Exception {
         final PanelId other = new PanelId("o");
         final Asks asks = new Asks();
-        final AppState s = AppState.initial(List.of(new PanelState(P, "query", "lab", ""), new PanelState(other, "notes", "", "")), List.of(), List.of());
+        final AppState s = AppState.initial(List.of(new PanelState(P, "query", "lab", ""),
+                new PanelState(other, "notes", "", "")), List.of(), List.of());
         final Workspace[] w = new Workspace[1];
         final JRootPane root = new JRootPane();
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, new Texts(), new SchemaRegistry());
-            w[0].topics(asks, name -> null);
+            w[0] = new Workspace(_ -> { }, new Texts(), new SchemaRegistry());
+            w[0].topics(asks, _ -> null);
             w[0].render(s);
             root.getContentPane().add(w[0].component());
             layOut(root, 900, 600);
@@ -1022,20 +1079,12 @@ class WorkspaceTest {
         SwingUtilities.invokeAndWait(() -> w[0].showCard(1));
         assertThat(w[0].cardShown()).isEqualTo(other);
         assertThat(asks.asks).hasSize(2);
-        SwingUtilities.invokeAndWait(() -> w[0].render(AppState.initial(List.of(new PanelState(P, "query", "lab", "")), List.of(), List.of())));
+        SwingUtilities.invokeAndWait(() ->
+                w[0].render(AppState.initial(List.of(new PanelState(P, "query", "lab", "")), List.of(), List.of())));
         assertThat(w[0].cardShown()).as("closing the tab closes its card").isNull();
         asks.asks.get(1).done().accept(new Topic("late", 1L, ""));
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(w[0].cardShown()).isNull();
-    }
-
-    private static JMenuItem menuItem(final JPopupMenu menu, final String text) {
-        for (final Component item : menu.getComponents()) {
-            if (item instanceof JMenuItem m && m.getText().equals(text)) {
-                return m;
-            }
-        }
-        throw new AssertionError("no item " + text);
     }
 
     /// Dragging the first tab past the last sends `MovePanel` to index 2; the tabs then follow the state's order and
@@ -1060,7 +1109,7 @@ class WorkspaceTest {
             final int y = from.y + from.height / 2;
             try {
                 tabs.dispatchEvent(mouse(tabs, MouseEvent.MOUSE_PRESSED, from.x + from.width / 2, y));
-            } catch (final HeadlessException e) {
+            } catch (final HeadlessException _) {
                 // the look's own press handler may ask the toolkit for more than headless has; the drag saw the press
                 // first
             }
@@ -1069,45 +1118,13 @@ class WorkspaceTest {
         });
         assertThat(intents).filteredOn(Intent.MovePanel.class::isInstance).containsExactly(new Intent.MovePanel(P, 2));
 
-        SwingUtilities.invokeAndWait(() -> w[0].render(s[0].withPanels(List.of(s[0].panels().get(1), s[0].panels().get(2),
+        SwingUtilities.invokeAndWait(() ->
+                w[0].render(s[0].withPanels(List.of(s[0].panels().get(1), s[0].panels().get(2),
                 s[0].panels().get(0)), s[0].focused())));
         final JTabbedPane tabs = (JTabbedPane) w[0].component();
-        assertThat(List.of(tabs.getTitleAt(0), tabs.getTitleAt(1), tabs.getTitleAt(2))).containsExactly("two", "three", "one");
+        assertThat(List.of(tabs.getTitleAt(0), tabs.getTitleAt(1), tabs.getTitleAt(2)))
+                .containsExactly("two", "three", "one");
         assertThat(w[0].focused().panel().id()).as("the moved panel stays in front").isEqualTo(P);
-    }
-
-    /** Two documents, each a file of its own. */
-    private static final class Documents implements PanelTexts {
-        private final Map<PanelId, Path> files;
-        private final Map<PanelId, String> texts;
-
-        Documents(final Map<PanelId, Path> files, final Map<PanelId, String> texts) {
-            this.files = files;
-            this.texts = texts;
-        }
-
-        @Override
-        public String load(final PanelId panel) {
-            return texts.getOrDefault(panel, "");
-        }
-
-        @Override
-        public Optional<Path> file(final PanelId panel) {
-            return Optional.ofNullable(files.get(panel));
-        }
-
-        @Override
-        public boolean document(final PanelId panel) {
-            return files.containsKey(panel);
-        }
-
-        @Override
-        public void changed(final PanelId panel, final String text) {
-        }
-
-        @Override
-        public void forget(final PanelId panel) {
-        }
     }
 
     /// A link to a heading in another document opens that file and, once its panel arrives, scrolls the preview to the
@@ -1129,7 +1146,7 @@ class WorkspaceTest {
         final Workspace[] w = new Workspace[1];
         final AppState[] s = new AppState[1];
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(intent -> {
+            w[0] = new Workspace(_ -> {
             }, texts, new SchemaRegistry());
             w[0].onOpenFile(opened::add);
             s[0] = AppState.initial(List.of(new PanelState(P, "guide", "", "")), List.of(), List.of()).withFocused(P);
@@ -1146,6 +1163,9 @@ class WorkspaceTest {
         });
         final EditorPanel setupPanel = w[0].focused();
         assertThat(setupPanel.previewing()).isTrue();
+        Await.until("the setup page", () -> Swing.onEdt(() -> setupPanel.rendered().getText().contains("2. Install")));
+        SwingUtilities.invokeAndWait(() -> layOut(w[0].component(), 900, 500));
+        SwingUtilities.invokeAndWait(() -> { });
         final int install = headingY(setupPanel, "2. Install");
         assertThat(install).as("well below the first screen").isGreaterThan(1000);
         assertThat(top(setupPanel)).as("opened at the heading").isEqualTo(install);
@@ -1178,10 +1198,11 @@ class WorkspaceTest {
         final Documents texts = new Documents(Map.of(P, file), Map.of(P, log.toString()));
         final Workspace[] w = new Workspace[1];
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(intent -> {
+            w[0] = new Workspace(_ -> {
             }, texts, new SchemaRegistry());
             w[0].entryWhenOpen(file, hang);
-            w[0].render(AppState.initial(List.of(new PanelState(P, "comando-0.log", "", "", true)), List.of(), List.of()));
+            w[0].render(AppState.initial(List.of(new PanelState(P, "comando-0.log", "", "", true)), List.of(),
+                    List.of()));
             layOut(w[0].component(), 900, 500);
         });
         final EditorPanel panel = w[0].focused();
@@ -1196,11 +1217,74 @@ class WorkspaceTest {
             w[0].entryWhenOpen(file, later);
         });
         assertThat(caret(panel)).as("still at the end").isEqualTo(log.length());
-        final String grown = log.toString() + Instant.ofEpochMilli(later + 2) + " WARNING ComandoUi the EDT has not answered\n"
+        final String grown = log.toString() + Instant.ofEpochMilli(later + 2)
+                + " WARNING ComandoUi the EDT has not answered\n"
                 + Instant.ofEpochMilli(later + 900) + " INFO StateLoop after\n";
         SwingUtilities.invokeAndWait(() -> panel.reload(grown));
         assertThat(caret(panel)).as("at the new entry, which starts where the old text ended; not following to the end")
                 .isEqualTo(log.length()).isLessThan(grown.length());
+    }
+
+    /// Under a plain theme the editors's frame, kept through a look and feel update, leaves every part of the
+    /// strip at the bounds it has with the strip's own border; under a console theme the tab shown lays out
+    /// inside the frame, 3 px in at the sides and the bottom.
+    @Test
+    void theEditorsFrameTakesRoomOnlyUnderAConsoleTheme() throws Exception {
+        final List<List<Rectangle>> bounds = new ArrayList<>();
+        final Rectangle[] shown = new Rectangle[2];
+        final Border[] kept = new Border[1];
+        final Style[] style = new Style[1];
+        SwingUtilities.invokeAndWait(() -> {
+            final JTabbedPane tabs = (JTabbedPane) new Workspace(_ -> { }, new Texts(), new SchemaRegistry())
+                    .component();
+            tabs.addTab("Body", new JLabel("body"));
+            tabs.setSelectedIndex(tabs.getTabCount() - 1);
+            SwingUtilities.updateComponentTreeUI(tabs);
+            kept[0] = tabs.getBorder();
+            style[0] = Theme.style();
+            bounds.add(ConsoleChecks.laidOut(tabs));
+            shown[0] = tabs.getSelectedComponent().getBounds();
+            tabs.setBorder(new JTabbedPane().getBorder());
+            bounds.add(ConsoleChecks.laidOut(tabs));
+            tabs.setBorder(kept[0]);
+            final Ground ground = Theme.groundChosen();
+            final Tint tint = Theme.tint();
+            Theme.choose(NamedTheme.CONSOLE_AMBER.ground, NamedTheme.CONSOLE_AMBER.tint);
+            try {
+                ConsoleChecks.laidOut(tabs);
+                shown[1] = tabs.getSelectedComponent().getBounds();
+            } finally {
+                Theme.choose(ground, tint);
+            }
+        });
+        assertThat(style[0]).isEqualTo(Style.PLAIN);
+        assertThat(kept[0]).isInstanceOf(BracketBorder.class);
+        assertThat(bounds.get(0)).as("plain: as with no frame").isEqualTo(bounds.get(1));
+        assertThat(shown[1].x).as("console: left").isEqualTo(shown[0].x + BracketBorder.INSET);
+        assertThat(shown[1].width).as("console: width").isEqualTo(shown[0].width - 2 * BracketBorder.INSET);
+        assertThat(shown[1].y + shown[1].height).as("console: bottom")
+                .isEqualTo(shown[0].y + shown[0].height - BracketBorder.INSET);
+    }
+
+    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
+    private static SessionState unread(final SessionState x) {
+        return x.withSpec(x.spec().withUnread(1L));
+    }
+
+    private static void mouseMoved(final Component c, final int x, final int y) {
+        final MouseEvent e = mouse(c, MouseEvent.MOUSE_MOVED, x, y);
+        for (final MouseMotionListener l : c.getMouseMotionListeners()) {
+            l.mouseMoved(e);
+        }
+    }
+
+    private static JMenuItem menuItem(final JPopupMenu menu, final String text) {
+        for (final Component item : menu.getComponents()) {
+            if (item instanceof JMenuItem m && m.getText().equals(text)) {
+                return m;
+            }
+        }
+        throw new AssertionError("no item [text=" + text + ']');
     }
 
     private static int caret(final EditorPanel p) throws Exception {
@@ -1224,7 +1308,8 @@ class WorkspaceTest {
     }
 
     private static HyperlinkEvent link(final EditorPanel p, final String href) {
-        final MouseEvent click = new MouseEvent(p.rendered(), MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 10, 10, 2, false,
+        final MouseEvent click = new MouseEvent(p.rendered(), MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0,
+                10, 10, 2, false,
                 MouseEvent.BUTTON1);
         return new HyperlinkEvent(p.rendered(), HyperlinkEvent.EventType.ACTIVATED, null, href, null, click);
     }
@@ -1270,48 +1355,86 @@ class WorkspaceTest {
 
     private static MouseEvent mouse(final Component c, final int id, final int x, final int y) {
         final boolean button = id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED;
-        return new MouseEvent(c, id, System.currentTimeMillis(), MouseEvent.BUTTON1_DOWN_MASK, x, y, button ? 1 : 0, false,
+        return new MouseEvent(c, id, System.currentTimeMillis(), MouseEvent.BUTTON1_DOWN_MASK, x, y, button ? 1 : 0,
+                false,
                 button ? MouseEvent.BUTTON1 : MouseEvent.NOBUTTON);
     }
 
-    /// Under a plain theme the editors's frame, kept through a look and feel update, leaves every part of the
-    /// strip at the bounds it has with the strip's own border; under a console theme the tab shown lays out
-    /// inside the frame, 3 px in at the sides and the bottom.
-    @Test
-    void theEditorsFrameTakesRoomOnlyUnderAConsoleTheme() throws Exception {
-        final List<List<Rectangle>> bounds = new ArrayList<>();
-        final Rectangle[] shown = new Rectangle[2];
-        final Border[] kept = new Border[1];
-        final Style[] style = new Style[1];
-        SwingUtilities.invokeAndWait(() -> {
-            final JTabbedPane tabs = (JTabbedPane) new Workspace(_ -> { }, new Texts(), new SchemaRegistry())
-                    .component();
-            tabs.addTab("Body", new JLabel("body"));
-            tabs.setSelectedIndex(tabs.getTabCount() - 1);
-            SwingUtilities.updateComponentTreeUI(tabs);
-            kept[0] = tabs.getBorder();
-            style[0] = Theme.style();
-            bounds.add(ConsoleChecks.laidOut(tabs));
-            shown[0] = tabs.getSelectedComponent().getBounds();
-            tabs.setBorder(new JTabbedPane().getBorder());
-            bounds.add(ConsoleChecks.laidOut(tabs));
-            tabs.setBorder(kept[0]);
-            final Ground ground = Theme.groundChosen();
-            final Tint tint = Theme.tint();
-            Theme.choose(NamedTheme.CONSOLE_AMBER.ground, NamedTheme.CONSOLE_AMBER.tint);
-            try {
-                ConsoleChecks.laidOut(tabs);
-                shown[1] = tabs.getSelectedComponent().getBounds();
-            } finally {
-                Theme.choose(ground, tint);
-            }
-        });
-        assertThat(style[0]).isEqualTo(Style.PLAIN);
-        assertThat(kept[0]).isInstanceOf(BracketBorder.class);
-        assertThat(bounds.get(0)).as("plain: as with no frame").isEqualTo(bounds.get(1));
-        assertThat(shown[1].x).as("console: left").isEqualTo(shown[0].x + BracketBorder.INSET);
-        assertThat(shown[1].width).as("console: width").isEqualTo(shown[0].width - 2 * BracketBorder.INSET);
-        assertThat(shown[1].y + shown[1].height).as("console: bottom")
-                .isEqualTo(shown[0].y + shown[0].height - BracketBorder.INSET);
+    /** Panel text in memory that hands its outside-change listener to the test. */
+    private static final class Texts implements PanelTexts {
+        final AtomicInteger changes = new AtomicInteger();
+        Consumer<Outside> listener;
+        Consumer<Deleted> deletions;
+
+        @Override
+        public void onDeleted(final Consumer<Deleted> listener) {
+            this.deletions = listener;
+        }
+
+        @Override
+        public String load(final PanelId panel) {
+            return "SELECT 1;";
+        }
+
+        @Override
+        public void changed(final PanelId panel, final String text) {
+            changes.incrementAndGet();
+        }
+
+        @Override
+        public void forget(final PanelId panel) {
+        }
+
+        @Override
+        public void onOutsideChange(final Consumer<Outside> listener) {
+            this.listener = listener;
+        }
+    }
+
+    /** A topic reader that keeps every ask for the test to answer. */
+    private static final class Asks implements TopicPort {
+        final List<Ask> asks = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void read(final String key, final String source, final boolean urgent, final Consumer<Topic> done) {
+            asks.add(new Ask(key, source, urgent, done));
+        }
+
+        record Ask(String key, String source, boolean urgent, Consumer<Topic> done) {
+        }
+    }
+
+    /** Two documents, each a file of its own. */
+    private static final class Documents implements PanelTexts {
+        private final Map<PanelId, Path> files;
+        private final Map<PanelId, String> texts;
+
+        Documents(final Map<PanelId, Path> files, final Map<PanelId, String> texts) {
+            this.files = files;
+            this.texts = texts;
+        }
+
+        @Override
+        public String load(final PanelId panel) {
+            return texts.getOrDefault(panel, "");
+        }
+
+        @Override
+        public Optional<Path> file(final PanelId panel) {
+            return Optional.ofNullable(files.get(panel));
+        }
+
+        @Override
+        public boolean document(final PanelId panel) {
+            return files.containsKey(panel);
+        }
+
+        @Override
+        public void changed(final PanelId panel, final String text) {
+        }
+
+        @Override
+        public void forget(final PanelId panel) {
+        }
     }
 }

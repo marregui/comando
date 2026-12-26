@@ -32,15 +32,10 @@ class RootLaunchTest {
     /** The errands a started process runs its stdin writer and exit waiter on. */
     private static final Errands HELPERS = new Errands("root-launch-test");
 
-    private static final KitRoot.Manifest KIT = new KitRoot.Manifest("marregui", "BRAIN", List.of(), List.of(), List.of(), List.of());
+    private static final KitRoot.Manifest KIT = new KitRoot.Manifest("marregui", "BRAIN", List.of(), List.of(),
+            List.of(), List.of());
     /** The instance's data root every launch here names. */
     private static final Path DATA = Path.of("/data/root");
-
-    private static Map<String, String> env(final RootLaunch launch, final Map<String, String> before) {
-        final Map<String, String> env = new HashMap<>(before);
-        launch.environment(env);
-        return env;
-    }
 
     /// A non-default root adds its configuration directory and memory directory before remaining command arguments.
     /// The input carries a root distinct from the user's ordinary configuration directory.
@@ -50,11 +45,13 @@ class RootLaunchTest {
         final Path root = user.resolve("kit");
         final RootLaunch launch = RootLaunch.on(new KitRoot(root, Optional.of(KIT), user), DATA);
 
-        assertThat(env(launch, Map.of("PATH", "/bin"))).containsEntry("CLAUDE_CONFIG_DIR", root.toString()).containsEntry("PATH", "/bin");
+        assertThat(env(launch, Map.of("PATH", "/bin"))).containsEntry("CLAUDE_CONFIG_DIR", root.toString())
+                .containsEntry("PATH", "/bin");
         final List<String> argv = launch.argv(List.of("claude", "-p", "--verbose"));
         assertThat(argv).as("after the executable").containsExactly("claude", "--settings",
                 "{\"autoMemoryDirectory\":\"" + root.resolve("BRAIN/MEMORY") + "\"}", "-p", "--verbose");
-        assertThat(launch.toString()).isEqualTo("CLAUDE_CONFIG_DIR=" + root + " COMANDO_HOME=/data/root COMANDO_BRAIN=" + root.resolve("BRAIN"));
+        assertThat(launch.toString()).isEqualTo("CLAUDE_CONFIG_DIR=" + root + " COMANDO_HOME=/data/root COMANDO_BRAIN="
+                + root.resolve("BRAIN"));
     }
 
     /// The ordinary user folder leaves configuration inherited, while a root without a kit adds no settings.
@@ -68,7 +65,8 @@ class RootLaunchTest {
 
         final RootLaunch none = RootLaunch.on(new KitRoot(user, Optional.empty(), user), DATA);
         assertThat(none.argv(List.of("claude", "-p"))).containsExactly("claude", "-p");
-        assertThat(env(none, Map.of("CLAUDE_CONFIG_DIR", user.toString()))).as("comando's own, inherited").containsEntry("CLAUDE_CONFIG_DIR", user.toString());
+        assertThat(env(none, Map.of("CLAUDE_CONFIG_DIR", user.toString()))).as("comando's own, inherited")
+                .containsEntry("CLAUDE_CONFIG_DIR", user.toString());
         assertThat(RootLaunch.INHERIT.argv(List.of("claude"))).containsExactly("claude");
         assertThat(env(RootLaunch.INHERIT, Map.of("A", "b"))).isEqualTo(Map.of("A", "b"));
     }
@@ -80,7 +78,8 @@ class RootLaunchTest {
         final Path user = tmp.resolve(".claude");
         final RootLaunch launch = RootLaunch.on(new KitRoot(user.resolve("kit"), Optional.of(KIT), user), DATA);
 
-        final List<String> argv = launch.argv(List.of("claude", "-p", "--settings", "{\"model\":\"haiku\",\"autoMemoryDirectory\":\"/old\"}"));
+        final List<String> argv = launch.argv(
+                List.of("claude", "-p", "--settings", "{\"model\":\"haiku\",\"autoMemoryDirectory\":\"/old\"}"));
         assertThat(argv).hasSize(4).startsWith("claude", "-p", "--settings");
         assertThat(Json.readTree(argv.get(3))).isEqualTo(Json.readTree(
                 "{\"model\":\"haiku\",\"autoMemoryDirectory\":\"" + user.resolve("kit/BRAIN/MEMORY") + "\"}"));
@@ -95,13 +94,18 @@ class RootLaunchTest {
         final RootLaunch launch = RootLaunch.on(new KitRoot(root, Optional.of(KIT), user), DATA);
 
         final RootLaunch upgrade = launch.forSession(KitRoot.UPGRADE_SESSION, root + "/");
-        assertThat(env(upgrade, Map.of("CLAUDE_CONFIG_DIR", "/set/by/the/user"))).as("taken out: the user's ~/.claude, which holds the kit").doesNotContainKey("CLAUDE_CONFIG_DIR");
+        assertThat(env(upgrade, Map.of("CLAUDE_CONFIG_DIR", "/set/by/the/user")))
+                .as("taken out: the user's ~/.claude, which holds the kit").doesNotContainKey("CLAUDE_CONFIG_DIR");
         assertThat(upgrade.argv(List.of("claude", "-p"))).as("nor the kit's memory").containsExactly("claude", "-p");
-        assertThat(upgrade.toString()).isEqualTo("-CLAUDE_CONFIG_DIR COMANDO_HOME=/data/root COMANDO_BRAIN=" + root.resolve("BRAIN"));
-        assertThat(launch.forSession(KitRoot.UPGRADE_SESSION, tmp.toString())).as("elsewhere: a session like any").isSameAs(launch);
+        assertThat(upgrade.toString())
+                .isEqualTo("-CLAUDE_CONFIG_DIR COMANDO_HOME=/data/root COMANDO_BRAIN=" + root.resolve("BRAIN"));
+        assertThat(launch.forSession(KitRoot.UPGRADE_SESSION, tmp.toString())).as("elsewhere: a session like any")
+                .isSameAs(launch);
         assertThat(launch.forSession("work", root.toString())).isSameAs(launch);
-        assertThat(RootLaunch.on(new KitRoot(user, Optional.of(KIT), user), DATA).forSession(KitRoot.UPGRADE_SESSION, user.toString()))
-                .as("the kit is ~/.claude itself").hasToString("-CLAUDE_CONFIG_DIR COMANDO_HOME=/data/root COMANDO_BRAIN=" + user.resolve("BRAIN"));
+        assertThat(RootLaunch.on(new KitRoot(user, Optional.of(KIT), user), DATA)
+                .forSession(KitRoot.UPGRADE_SESSION, user.toString()))
+                .as("the kit is ~/.claude itself")
+                .hasToString("-CLAUDE_CONFIG_DIR COMANDO_HOME=/data/root COMANDO_BRAIN=" + user.resolve("BRAIN"));
     }
 
     /// The upgrade session of a root beside the user's folder keeps that root's configuration and memory settings.
@@ -116,9 +120,11 @@ class RootLaunchTest {
         assertThat(upgrade).isSameAs(launch);
         assertThat(env(upgrade, Map.of("CLAUDE_CONFIG_DIR", "/set/by/the/user"))).as("kept: never ~/.claude")
                 .containsEntry("CLAUDE_CONFIG_DIR", root.toString());
-        assertThat(upgrade.argv(List.of("claude", "-p"))).as("with the instance's memory").containsExactly("claude", "--settings",
+        assertThat(upgrade.argv(List.of("claude", "-p"))).as("with the instance's memory")
+                .containsExactly("claude", "--settings",
                 "{\"autoMemoryDirectory\":\"" + root.resolve("BRAIN/MEMORY") + "\"}", "-p");
-        assertThat(upgrade.toString()).isEqualTo("CLAUDE_CONFIG_DIR=" + root + " COMANDO_HOME=/data/root COMANDO_BRAIN=" + root.resolve("BRAIN"));
+        assertThat(upgrade.toString()).isEqualTo("CLAUDE_CONFIG_DIR=" + root + " COMANDO_HOME=/data/root COMANDO_BRAIN="
+                + root.resolve("BRAIN"));
     }
 
     /// A session an agent made carries its maker in `COMANDO_CREATED_BY`, for the kit's hooks; a person's session and
@@ -129,10 +135,16 @@ class RootLaunchTest {
         final RootLaunch launch = RootLaunch.on(new KitRoot(Path.of("/kits/b"), Optional.of(KIT), user), DATA);
         final RootLaunch made = launch.madeBy("consult-main");
 
-        assertThat(env(made, Map.of())).containsEntry("COMANDO_CREATED_BY", "consult-main").containsEntry("CLAUDE_CONFIG_DIR", "/kits/b");
-        assertThat(made.toString()).isEqualTo("CLAUDE_CONFIG_DIR=/kits/b COMANDO_HOME=/data/root COMANDO_BRAIN=/kits/b/BRAIN COMANDO_CREATED_BY=consult-main");
-        assertThat(env(launch, Map.of("COMANDO_CREATED_BY", "inherited"))).as("a person's session").doesNotContainKey("COMANDO_CREATED_BY");
-        assertThat(env(RootLaunch.INHERIT, Map.of("COMANDO_CREATED_BY", "inherited"))).as("any other process").doesNotContainKey("COMANDO_CREATED_BY");
+        assertThat(env(made, Map.of())).containsEntry("COMANDO_CREATED_BY", "consult-main")
+                .containsEntry("CLAUDE_CONFIG_DIR", "/kits/b");
+        assertThat(made.toString())
+                .isEqualTo(
+                "CLAUDE_CONFIG_DIR=/kits/b COMANDO_HOME=/data/root COMANDO_BRAIN=/kits/b/BRAIN "
+                + "COMANDO_CREATED_BY=consult-main");
+        assertThat(env(launch, Map.of("COMANDO_CREATED_BY", "inherited"))).as("a person's session")
+                .doesNotContainKey("COMANDO_CREATED_BY");
+        assertThat(env(RootLaunch.INHERIT, Map.of("COMANDO_CREATED_BY", "inherited"))).as("any other process")
+                .doesNotContainKey("COMANDO_CREATED_BY");
         assertThat(launch.madeBy("")).as("no maker: the same launch").isSameAs(launch);
         assertThat(made.madeBy(" consult-main ")).isSameAs(made);
     }
@@ -150,8 +162,9 @@ class RootLaunchTest {
         final List<String> lines = new CopyOnWriteArrayList<>();
         final CountDownLatch exited = new CountDownLatch(1);
 
-        ClaudeProcess.start("env", List.of("sh", "-c", "echo \"$CLAUDE_CONFIG_DIR\"; echo \"$COMANDO_HOME\"; echo \"$COMANDO_BRAIN\""), tmp, launch, HELPERS,
-                lines::add, c -> exited.countDown());
+        ClaudeProcess.start("env", List.of("sh", "-c",
+                "echo \"$CLAUDE_CONFIG_DIR\"; echo \"$COMANDO_HOME\"; echo \"$COMANDO_BRAIN\""), tmp, launch, HELPERS,
+                lines::add, _ -> exited.countDown());
 
         assertThat(exited.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(lines).containsExactly(root.toString(), data.toString(), brain.toString());
@@ -165,7 +178,8 @@ class RootLaunchTest {
     void aRootWithoutABrainTakesTheVariableOut(@TempDir final Path tmp) {
         final Path user = tmp.resolve(".claude");
         final Map<String, String> shell = Map.of("COMANDO_BRAIN", "/another/brain");
-        assertThat(env(RootLaunch.on(new KitRoot(user, Optional.empty(), user), DATA), shell)).doesNotContainKey("COMANDO_BRAIN");
+        assertThat(env(RootLaunch.on(new KitRoot(user, Optional.empty(), user), DATA), shell))
+                .doesNotContainKey("COMANDO_BRAIN");
         assertThat(env(RootLaunch.INHERIT, shell)).containsEntry("COMANDO_BRAIN", "/another/brain");
     }
 
@@ -175,10 +189,13 @@ class RootLaunchTest {
     void withoutAKitNoBrainVariableNorMemorySettingEvenWithComandoBrain(@TempDir final Path tmp) {
         final Path user = tmp.resolve(".claude");
         final String brain = tmp.resolve("brain").toString();
-        final RootLaunch launch = RootLaunch.on(new KitRoot(user, Optional.empty(), user, "", brain), tmp.resolve("data"));
+        final RootLaunch launch = RootLaunch.on(new KitRoot(user, Optional.empty(), user, "", brain),
+                tmp.resolve("data"));
 
-        assertThat(env(launch, Map.of(KitRoot.BRAIN_ENV, brain))).as("taken out without a kit").doesNotContainKey(KitRoot.BRAIN_ENV);
-        assertThat(launch.argv(List.of("claude", "-p"))).as("no autoMemoryDirectory without a kit").containsExactly("claude", "-p");
+        assertThat(env(launch, Map.of(KitRoot.BRAIN_ENV, brain))).as("taken out without a kit")
+                .doesNotContainKey(KitRoot.BRAIN_ENV);
+        assertThat(launch.argv(List.of("claude", "-p"))).as("no autoMemoryDirectory without a kit")
+                .containsExactly("claude", "-p");
     }
 
     /// Every process an instance starts names that instance's data root in `COMANDO_HOME`, over one inherited from the
@@ -191,8 +208,16 @@ class RootLaunchTest {
         final Map<String, String> shell = Map.of("COMANDO_HOME", "/another/instance");
 
         assertThat(env(launch, shell)).containsEntry("COMANDO_HOME", "/data/root");
-        assertThat(env(launch.forSession(KitRoot.UPGRADE_SESSION, user.toString()), shell)).as("the upgrade session").containsEntry("COMANDO_HOME", "/data/root");
-        assertThat(env(launch.madeBy("foreman").checkpointBy(true), shell)).as("an agent's session").containsEntry("COMANDO_HOME", "/data/root");
+        assertThat(env(launch.forSession(KitRoot.UPGRADE_SESSION, user.toString()), shell)).as("the upgrade session")
+                .containsEntry("COMANDO_HOME", "/data/root");
+        assertThat(env(launch.madeBy("foreman").checkpointBy(true), shell)).as("an agent's session")
+                .containsEntry("COMANDO_HOME", "/data/root");
         assertThat(env(RootLaunch.INHERIT, shell)).as("no instance").containsEntry("COMANDO_HOME", "/another/instance");
+    }
+
+    private static Map<String, String> env(final RootLaunch launch, final Map<String, String> before) {
+        final Map<String, String> env = new HashMap<>(before);
+        launch.environment(env);
+        return env;
     }
 }

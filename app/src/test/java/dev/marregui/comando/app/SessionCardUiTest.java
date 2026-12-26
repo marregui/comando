@@ -15,7 +15,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.imageio.ImageIO;
 import javax.swing.Icon;
@@ -47,6 +46,9 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.icon.Icons;
 
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A click on a row's ⓘ in the sidebar shows a card in the real window. Opens the window, so this runs in
@@ -99,30 +101,36 @@ class SessionCardUiTest {
             app.start();
             final StateLoop loop = app.loop();
             // the tab in front is kept across starts: whatever an earlier window left, Sessions comes to the front
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(() -> loop.state().focused() != null && front("Sessions"));
+            Awaitility.await("the window").atMost(Duration.ofSeconds(20))
+                    .until(() -> loop.state().focused() != null && front("Sessions"));
             Awaitility.await("the sessions").atMost(Duration.ofSeconds(5)).until(() -> sessions() != null);
             // a new session comes with its own panel (record 88)
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("work", home.toString())));
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("other", home.toString())));
             final JList<?> list = sessions();
-            Awaitility.await("the rows").atMost(Duration.ofSeconds(10)).until(() -> onEdt(() -> list.getModel().getSize()) == 2);
+            Awaitility.await("the rows").atMost(Duration.ofSeconds(10))
+                    .until(() -> onEdt(() -> list.getModel().getSize()) == 2);
             // by name: other above work
             final Point workName = onEdt(() -> name(list, rowOf(list, "work")));
             final Point otherName = onEdt(() -> name(list, rowOf(list, "other")));
 
             mouse(list, MouseEvent.MOUSE_MOVED, workName, 0);
-            Awaitility.await("no card on resting").during(Duration.ofMillis(1200)).atMost(Duration.ofSeconds(3)).until(() -> card() == null);
+            Awaitility.await("no card on resting").during(Duration.ofMillis(1200)).atMost(Duration.ofSeconds(3))
+                    .until(() -> card() == null);
             clickInfo(list, onEdt(() -> rowOf(list, "work")));
             Awaitility.await("the card").atMost(Duration.ofSeconds(5)).until(() -> card() != null);
             final JComponent card = card();
             // beside the rows, its top at the row's, reaching back over the rows' last pixels: no name under it
-            final Rectangle placed = onEdt(() -> SwingUtilities.convertRectangle(card.getParent(), card.getBounds(), list));
+            final Rectangle placed =
+                    onEdt(() -> SwingUtilities.convertRectangle(card.getParent(), card.getBounds(), list));
             final Rectangle workRow = onEdt(() -> list.getCellBounds(rowOf(list, "work"), rowOf(list, "work")));
             assertThat(placed.y).as("its top at the row's").isBetween(workRow.y - 8, workRow.y);
-            assertThat(placed.x).as("over the list's last pixels, no gap").isLessThan(onEdt(() -> list.getVisibleRect().width));
+            assertThat(placed.x).as("over the list's last pixels, no gap")
+                    .isLessThan(onEdt(() -> list.getVisibleRect().width));
             assertThat(placed.contains(workName) || placed.contains(otherName)).as("no name under it").isFalse();
             // its title, the session's name, and its facts, each once (record 90)
-            assertThat(onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName())).getText())).isEqualTo("work");
+            assertThat(onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName())).getText()))
+                    .isEqualTo("work");
             final List<String> facts = onEdt(() -> {
                 final List<JLabel> out = new ArrayList<>();
                 collect(card, JLabel.class, l -> "tab-card-fact".equals(l.getName()), out);
@@ -130,7 +138,8 @@ class SessionCardUiTest {
             });
             assertThat(facts).first().isEqualTo("stopped");
             assertThat(facts).anyMatch(f -> f.startsWith("default · effort")).noneMatch(f -> f.equals("work"));
-            assertThat(onEdt(() -> text(card, "tab-card-topic"))).as("the panel's card, whose summary is read").isNotNull();
+            assertThat(onEdt(() -> text(card, "tab-card-topic"))).as("the panel's card, whose summary is read")
+                    .isNotNull();
             assertThat(onEdt(() -> list.getToolTipText(new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0,
                     list.getCellBounds(1, 1).x + 60, list.getCellBounds(1, 1).y + 6, 0,
                             false)))).as("no tooltip over the text").isNull();
@@ -138,13 +147,15 @@ class SessionCardUiTest {
             final Path out = Path.of("build/snapshots/session-card.png");
             Files.createDirectories(out.getParent());
             final BufferedImage image = onEdt(() -> {
-                final BufferedImage b = new BufferedImage(Math.max(1, card.getWidth()), Math.max(1, card.getHeight()), BufferedImage.TYPE_INT_ARGB);
+                final BufferedImage b = new BufferedImage(Math.max(1, card.getWidth()), Math.max(1, card.getHeight()),
+                        BufferedImage.TYPE_INT_ARGB);
                 card.paint(b.getGraphics());
                 return b;
             });
             ImageIO.write(image, "png", out.toFile());
             final BufferedImage rows = onEdt(() -> {
-                final BufferedImage b = new BufferedImage(Math.max(1, list.getWidth()), Math.max(1, list.getCellBounds(0, 0).height + 8),
+                final BufferedImage b = new BufferedImage(Math.max(1, list.getWidth()),
+                        Math.max(1, list.getCellBounds(0, 0).height + 8),
                         BufferedImage.TYPE_INT_ARGB);
                 list.paint(b.getGraphics());
                 return b;
@@ -169,7 +180,8 @@ class SessionCardUiTest {
             leaveCard(workCard, list, otherName);
             assertThat(card()).as("left, it closes").isNull();
             mouse(list, MouseEvent.MOUSE_MOVED, otherName, 0);
-            Awaitility.await("and follows onto the name").atMost(Duration.ofSeconds(3)).until(() -> "other".equals(cardTitle()));
+            Awaitility.await("and follows onto the name").atMost(Duration.ofSeconds(3))
+                    .until(() -> "other".equals(cardTitle()));
 
             // out of its left edge, toward the scrollbar's side of the list: onto a row, so it follows
             final JComponent otherCard = card();
@@ -186,26 +198,32 @@ class SessionCardUiTest {
             final JComponent shownCard = card();
             SwingUtilities.invokeAndWait(() -> {
                 shownCard.dispatchEvent(new MouseEvent(shownCard, MouseEvent.MOUSE_ENTERED, 0, 0, 5, 5, 0, false));
-                shownCard.dispatchEvent(new MouseEvent(shownCard, MouseEvent.MOUSE_EXITED, 0, 0, shownCard.getWidth() + 40, 5, 0, false));
+                shownCard.dispatchEvent(new MouseEvent(shownCard, MouseEvent.MOUSE_EXITED, 0, 0,
+                        shownCard.getWidth() + 40, 5, 0, false));
             });
             assertThat(card()).isNull();
             mouse(list, MouseEvent.MOUSE_MOVED, workName, 0);
-            Awaitility.await("no card without a click").during(Duration.ofMillis(600)).atMost(Duration.ofSeconds(2)).until(() -> card() == null);
+            Awaitility.await("no card without a click").during(Duration.ofMillis(600)).atMost(Duration.ofSeconds(2))
+                    .until(() -> card() == null);
 
             // its ✕ closes it, and it follows no more
             clickInfo(list, onEdt(() -> rowOf(list, "work")));
             Awaitility.await("work's card").atMost(Duration.ofSeconds(3)).until(() -> "work".equals(cardTitle()));
-            SwingUtilities.invokeAndWait(() -> first(JButton.class, b -> "tab-card-close".equals(b.getName()) && b.isShowing()).doClick());
+            SwingUtilities.invokeAndWait(() ->
+                    first(JButton.class, b -> "tab-card-close".equals(b.getName()) && b.isShowing()).doClick());
             assertThat(card()).isNull();
             mouse(list, MouseEvent.MOUSE_MOVED, otherName, 0);
-            Awaitility.await("no card without a click").during(Duration.ofMillis(600)).atMost(Duration.ofSeconds(2)).until(() -> card() == null);
+            Awaitility.await("no card without a click").during(Duration.ofMillis(600)).atMost(Duration.ofSeconds(2))
+                    .until(() -> card() == null);
 
             // a sub-agent's tab (record 109): in the lower panel, its own icon, its transcript and its state
-            loop.dispatch(new Intent.ShowView("", "agent · review", new ViewSpec.Agent("work", "toolu_1", "review", "Updating while the sub-agent runs."),
+            loop.dispatch(new Intent.ShowView("", "agent · review",
+                    new ViewSpec.Agent("work", "toolu_1", "review", "Updating while the sub-agent runs."),
                     Placement.LOWER));
             Awaitility.await("the tab").atMost(Duration.ofSeconds(5)).until(() -> onEdt(() -> first(JLabel.class,
                     l -> "agent-state".equals(l.getName()) && l.isShowing())) != null);
-            assertThat(onEdt(() -> first(JLabel.class, l -> "agent-state".equals(l.getName()) && l.isShowing()).getText()))
+            assertThat(onEdt(() -> first(JLabel.class, l -> "agent-state".equals(l.getName()) && l.isShowing())
+                    .getText()))
                     .isEqualTo("Updating while the sub-agent runs.");
         }
     }
@@ -217,7 +235,8 @@ class SessionCardUiTest {
         final Path folder = Files.createDirectories(home.resolve("eden"));
         final Path project = Files.createDirectories(home.resolve("projects").resolve("-eden"));
         Files.writeString(project.resolve(ID + ".jsonl"), """
-                {"type":"user","cwd":"%s","gitBranch":"main","message":{"role":"user","content":"draft the release notes"}}
+                {"type":"user","cwd":"%s","gitBranch":"main","message":{"role":"user","content":"draft the release \
+                notes"}}
                 {"type":"ai-title","aiTitle":"Broker release notes"}
                 """.formatted(folder.toString().replace("\\", "\\\\")));
         try (final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
@@ -229,17 +248,23 @@ class SessionCardUiTest {
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
                     -> loop.state().focused() != null && onEdt(() -> comandoFrame() != null));
             onEdt(() -> {
-                final Component target = comandoFrame().getMostRecentFocusOwner() != null ? comandoFrame().getMostRecentFocusOwner() : comandoFrame().getRootPane();
+                final Component target = comandoFrame().getMostRecentFocusOwner() != null
+                        ? comandoFrame().getMostRecentFocusOwner() : comandoFrame().getRootPane();
                 final long now = System.currentTimeMillis();
                 final int mods = Platform.menuShortcutMask() | InputEvent.SHIFT_DOWN_MASK;
-                target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_PRESSED, now, mods, KeyEvent.VK_K, KeyEvent.CHAR_UNDEFINED));
-                target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_RELEASED, now, mods, KeyEvent.VK_K, KeyEvent.CHAR_UNDEFINED));
+                target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_PRESSED, now, mods, KeyEvent.VK_K,
+                        KeyEvent.CHAR_UNDEFINED));
+                target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_RELEASED, now, mods, KeyEvent.VK_K,
+                        KeyEvent.CHAR_UNDEFINED));
                 return null;
             });
-            Awaitility.await("New session").atMost(WAIT).until(() -> onEdt(SessionCardUiTest::newSessionDialog) != null);
+            Awaitility.await("New session").atMost(WAIT)
+                    .until(() -> onEdt(SessionCardUiTest::newSessionDialog) != null);
             final JDialog d = onEdt(SessionCardUiTest::newSessionDialog);
-            final JComboBox<?> picker = onEdt(() -> inDialog(d, JComboBox.class, c -> "claudeSessionId".equals(c.getName())));
-            Awaitility.await("the stored conversation offered").atMost(WAIT).until(() -> onEdt(picker::getItemCount) == 2);
+            final JComboBox<?> picker =
+                    onEdt(() -> inDialog(d, JComboBox.class, c -> "claudeSessionId".equals(c.getName())));
+            Awaitility.await("the stored conversation offered").atMost(WAIT)
+                    .until(() -> onEdt(picker::getItemCount) == 2);
             assertThat(onEdt(() -> String.valueOf(picker.getItemAt(0)))).isEqualTo("A new conversation");
             assertThat(onEdt(() -> String.valueOf(picker.getItemAt(1)))).startsWith("Broker release notes · ");
 
@@ -248,8 +273,10 @@ class SessionCardUiTest {
                 picker.setSelectedIndex(1);
                 return null;
             });
-            assertThat(onEdt(() -> inDialog(d, JComboBox.class, c -> "startMode".equals(c.getName())).getSelectedItem())).isEqualTo("A copy of it");
-            assertThat(onEdt(() -> inDialog(d, JTextField.class, t -> "workDir".equals(t.getName())).getText())).isEqualTo(folder.toString());
+            assertThat(onEdt(() -> inDialog(d, JComboBox.class, c -> "startMode".equals(c.getName()))
+                    .getSelectedItem())).isEqualTo("A copy of it");
+            assertThat(onEdt(() -> inDialog(d, JTextField.class, t -> "workDir".equals(t.getName())).getText()))
+                    .isEqualTo(folder.toString());
             onEdt(() -> {
                 inDialog(d, JButton.class, b -> "Save".equals(b.getText())).doClick(0);
                 return null;
@@ -290,7 +317,8 @@ class SessionCardUiTest {
     /** Clicks the sidebar's tab header named {@code tab}, as a user would; false while the window has none. */
     private static boolean front(final String tab) throws Exception {
         return onEdt(() -> {
-            final JToggleButton header = first(JToggleButton.class, b -> tab.equals(b.getAccessibleContext().getAccessibleName()) && b.isShowing());
+            final JToggleButton header = first(JToggleButton.class,
+                    b -> tab.equals(b.getAccessibleContext().getAccessibleName()) && b.isShowing());
             if (header != null) {
                 header.doClick();
             }
@@ -330,7 +358,8 @@ class SessionCardUiTest {
 
     /** A mouse event at {@code p} on {@code list}: a move, or a click of the first button. */
     private static void mouse(final JList<?> list, final int id, final Point p, final int clicks) throws Exception {
-        SwingUtilities.invokeAndWait(() -> list.dispatchEvent(new MouseEvent(list, id, System.currentTimeMillis(), 0, p.x, p.y, clicks, false,
+        SwingUtilities.invokeAndWait(() ->
+                list.dispatchEvent(new MouseEvent(list, id, System.currentTimeMillis(), 0, p.x, p.y, clicks, false,
                 clicks == 0 ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1)));
     }
 
@@ -345,12 +374,15 @@ class SessionCardUiTest {
 
     /** The title of the card shown, or null. */
     private static String cardTitle() throws Exception {
-        return card() == null ? null : onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName()) && l.isShowing()).getText());
+        return card() == null ? null
+                : onEdt(() -> first(JLabel.class, l -> "tab-card-title".equals(l.getName()) && l.isShowing())
+                        .getText());
     }
 
     /** The sidebar's sessions list, once the window shows it. */
     private static JList<?> sessions() throws Exception {
-        return onEdt(() -> first(JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()) && l.isShowing()));
+        return onEdt(() -> first(JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()) && l.isShowing()));
     }
 
     private static void awaitSessionIcon(final String name, final String iconName) {
@@ -385,46 +417,5 @@ class SessionCardUiTest {
         final List<JTextArea> out = new ArrayList<>();
         collect(root, JTextArea.class, a -> name.equals(a.getName()) && a.isVisible(), out);
         return out.isEmpty() ? null : out.getFirst().getText();
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which, final List<T> out) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
     }
 }

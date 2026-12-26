@@ -46,7 +46,8 @@ public final class FileChoosers {
         final JFileChooser c = new JFileChooser(dir.toFile());
         c.setDialogTitle(title);
         c.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        return c.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath()) : Optional.empty();
+        return c.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath())
+                : Optional.empty();
     }
 
     /** A file to open, starting at {@code start}. */
@@ -66,7 +67,8 @@ public final class FileChoosers {
         if (start != null && Files.isRegularFile(start)) {
             c.setSelectedFile(start.toFile());
         }
-        return c.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath()) : Optional.empty();
+        return c.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath())
+                : Optional.empty();
     }
 
     /** A file to write, starting at {@code start} with {@code name} proposed. */
@@ -82,7 +84,8 @@ public final class FileChoosers {
         final JFileChooser c = new JFileChooser(dir.toFile());
         c.setDialogTitle(title);
         c.setSelectedFile(new File(dir.toFile(), name));
-        return c.showSaveDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath()) : Optional.empty();
+        return c.showSaveDialog(owner) == JFileChooser.APPROVE_OPTION ? Optional.of(c.getSelectedFile().toPath())
+                : Optional.empty();
     }
 
     /** The folder a chooser opens in: {@code start} when it is one, else its nearest existing parent, else home. */
@@ -100,7 +103,8 @@ public final class FileChoosers {
     }
 
     private static FileDialog dialog(final Component owner, final String title, final int mode) {
-        final Window w = owner == null ? null : owner instanceof Window ow ? ow : SwingUtilities.getWindowAncestor(owner);
+        final Window w = owner == null ? null : owner instanceof Window ow ? ow
+                : SwingUtilities.getWindowAncestor(owner);
         return switch (w) {
             case Dialog d -> new FileDialog(d, title, mode);
             case Frame f -> new FileDialog(f, title, mode);

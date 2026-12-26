@@ -9,6 +9,7 @@ import dev.marregui.comando.core.loop.Errands;
  */
 public final class UiErrands {
 
+    /** Written by the thread that closes the window; read by any thread that starts an errand. */
     private static volatile Errands current = new Errands("window");
 
     private UiErrands() {

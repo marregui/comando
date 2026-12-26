@@ -57,6 +57,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.JsonNode;
@@ -69,6 +70,7 @@ import dev.marregui.comando.ui.contract.Widget;
 import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
+import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.Json;
 import dev.marregui.comando.ui.kit.format.Labels;
@@ -79,6 +81,7 @@ import dev.marregui.comando.ui.kit.text.Diffs;
 import dev.marregui.comando.ui.kit.text.Editors;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
+import dev.marregui.comando.ui.kit.text.MarkdownPage;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
@@ -108,48 +111,17 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
 
-    /**
-     * What the inbox shows.
-     *
-     * @param approvals every session's waiting requests, oldest first
-     * @param session   the focused panel's session, whose cards come first; empty when the panel has none
-     */
-    public record Queue(List<Approval> approvals, String session) {
-        public Queue {
-            approvals = List.copyOf(approvals);
-            session = session == null ? "" : session;
-        }
-    }
-
-    /** How long a first L waits for the second. */
+    /** How long a first L waits for the second. Chosen, not measured: time to read the rule the card then shows. */
     static final long CONFIRM_MILLIS = 3_000;
+    /** The Other answer's size: a paragraph of five lines, 120 characters wide. */
+    static final int OTHER_ROWS = 5;
+    static final int OTHER_COLUMNS = 120;
+    /** How often the ages are read again. Chosen, not measured: they are shown in minutes, so half of one is off. */
     private static final int AGE_TICK_MILLIS = 30_000;
     /** The length of a command's description in a card's head, as long as the summary that stands in for it. */
     private static final int TITLE_CHARS = 160;
     private static final int MENU = Platform.menuShortcutMask();
     private static final String EMPTY = "No approvals waiting. Permission requests from every session arrive here.";
-    /** The Other answer's size: a paragraph of five lines, 120 characters wide. */
-    static final int OTHER_ROWS = 5;
-    static final int OTHER_COLUMNS = 120;
-
-    /** Where the keyboard focus is and how to move it: the window's focus manager, or a fake in tests. */
-    interface Focus {
-        Component owner();
-
-        void request(Component c);
-
-        Focus WINDOW = new Focus() {
-            @Override
-            public Component owner() {
-                return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-            }
-
-            @Override
-            public void request(final Component c) {
-                c.requestFocusInWindow();
-            }
-        };
-    }
 
     private final WidgetContext context;
     private final LongSupplier clock;
@@ -206,7 +178,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         final Set<Long> ids = new HashSet<>();
         for (final Approval a : queue.approvals()) {
             ids.add(a.id());
-            cards.computeIfAbsent(a.id(), k -> new Card(a));
+            cards.computeIfAbsent(a.id(), _ -> new Card(a));
         }
         cards.values().removeIf(c -> !ids.contains(c.approval.id()));
         answered.retainAll(ids);
@@ -232,6 +204,283 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         }
     }
 
+    @Override
+    public void unmount() {
+        ages.stop();
+    }
+
+    /**
+     * The inbox came forward: it shows its top, so the first request is the first thing read; again once the cards are
+     * laid out, as a card's text, set as it is built, can scroll its viewport. Nothing moves while the keyboard is in a
+     * card: the user is answering it.
+     */
+    public void shown() {
+        if (holdsFocus()) {
+            return;
+        }
+        toTop();
+        Edt.later(() -> {
+            if (!holdsFocus()) {
+                toTop();
+            }
+        });
+    }
+
+    /**
+     * Moves the keyboard focus to the first card: this session's oldest, else the oldest of the session next in line.
+     */
+    public void focusFirst() {
+        if (!order.isEmpty()) {
+            focus.request(order.getFirst());
+        }
+    }
+
+    /** Whether the keyboard focus is inside a card, where the card's keys take precedence over window-wide ones. */
+    public boolean holdsFocus() {
+        return cardOf(focus.owner()) != null;
+    }
+
+    /** The scroll position, for tests. */
+    @TestOnly
+    int scrollTop() {
+        return scroll.getViewport().getViewPosition().y;
+    }
+
+    /** Refreshes each card's age. */
+    void tick() {
+        final long nowMillis = clock.getAsLong();
+        for (final Card c : cards.values()) {
+            c.age.setText(age(c.approval.createdMillis(), nowMillis));
+        }
+    }
+
+    @TestOnly
+    boolean ticking() {
+        return ages.running();
+    }
+
+    /** For tests: whether waiting cards want their ages ticked, shown or not. */
+    @TestOnly
+    boolean ageWanted() {
+        return ages.wanted();
+    }
+
+    /**
+     * When the request was asked and how long ago: "asked 13:25 · now", "asked 13:25 · 2 min ago"; empty when unknown.
+     */
+    static String age(final long createdMillis, final long nowMillis) {
+        final String ago = Labels.ago(createdMillis, nowMillis);
+        if (ago.isEmpty()) {
+            return ago;
+        }
+        return "asked " + Labels.startedAt(createdMillis, nowMillis, ZoneId.systemDefault()) + " · "
+                + (ago.equals("now") ? ago : ago + " ago");
+    }
+
+    static String title(final Approval a) {
+        return switch (a.kind()) {
+            case QUESTION -> "asks";
+            case PLAN -> "presents a plan";
+            case SQL_WRITE -> {
+                // the connection the statement would change is part of the question, not only of the status bar
+                final String connection = Json.parse(a.inputJson()).path("connection").asString("");
+                yield connection.isEmpty() ? "wants to run a statement" : "wants to run a statement on " + connection;
+            }
+            case CONNECTION -> "wants to change connection " + a.summary();
+            case TERMINAL -> "wants to type into the Terminal of " + a.summary();
+            case TOOL -> toolTitle(a, Json.parse(a.inputJson()));
+        };
+    }
+
+    /** {@code items} by session, each oldest first as given, the session with the oldest item first. */
+    private static <T> Map<String, List<T>> bySession(
+            final List<T> items,
+            final Function<T, String> session,
+            final ToLongFunction<T> created
+    ) {
+        final Map<String, List<T>> groups = new LinkedHashMap<>();
+        for (final T t : items) {
+            groups.computeIfAbsent(session.apply(t), _ -> new ArrayList<>()).add(t);
+        }
+        final List<Map.Entry<String, List<T>>> sorted = new ArrayList<>(groups.entrySet());
+        sorted.sort(
+                Comparator.comparingLong(e -> e.getValue().stream().mapToLong(created).min().orElse(Long.MAX_VALUE)));
+        final Map<String, List<T>> out = new LinkedHashMap<>();
+        for (final Map.Entry<String, List<T>> e : sorted) {
+            out.put(e.getKey(), e.getValue());
+        }
+        return out;
+    }
+
+    /** A group's header, as the sidebar's and the folder tabs'. */
+    private static JLabel section(final String text) {
+        final JLabel l = SidebarLook.header(text);
+        l.setName("section");
+        l.setBorder(BorderFactory.createEmptyBorder(Theme.SPACE_M, 0, Theme.SPACE_XS, 0));
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    private static void collect(final Component c, final List<Component> out) {
+        out.add(c);
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                collect(child, out);
+            }
+        }
+    }
+
+    private static AbstractAction keyAction(final Runnable r) {
+        return new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                r.run();
+            }
+        };
+    }
+
+    private static Border border(final Color line) {
+        return BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(line, 1, true),
+                BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD));
+    }
+
+    /** Wrapped, read-only text in the theme's text colour, for the Always confirmation. */
+    private static JTextArea wrapped() {
+        final JTextArea t = muted("");
+        t.setForeground(null); // the look and feel's, which follows a theme change
+        return t;
+    }
+
+    /** Muted, wrapped, read-only text; a text area never renders HTML, so text from Claude stays text. */
+    private static JTextArea muted(final String text) {
+        final JTextArea t = new JTextArea(text);
+        t.setEditable(false);
+        t.setFocusable(false);
+        t.setOpaque(false);
+        t.setLineWrap(true);
+        t.setWrapStyleWord(true);
+        t.setForeground(Theme.MUTED);
+        t.setFont(new JLabel().getFont());
+        t.setBorder(BorderFactory.createEmptyBorder());
+        t.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return t;
+    }
+
+    /** What the tool call {@code a} wants, each thing said once: a file by its path, a command by itself. */
+    private static String toolTitle(final Approval a, final JsonNode in) {
+        final String tool = a.toolName();
+        final String path = switch (tool) {
+            case "Write", "Edit", "MultiEdit" -> in.path("file_path").asString("").strip();
+            case "NotebookEdit" -> in.path("notebook_path").asString("").strip();
+            default -> "";
+        };
+        if (!path.isEmpty()) {
+            return (tool.equals("Write") ? "wants to write " : "wants to edit ") + Labels.shortPath(path);
+        }
+        if (tool.equals("Bash")) {
+            // the command, never the description: it is what runs, and the agent's own words about it could be wrong
+            return "wants to run: " + Clip.keepStart(a.summary(), TITLE_CHARS);
+        }
+        final String rest = withoutToolWord(tool, a.summary());
+        return "wants to use " + tool + (rest.isEmpty() ? "" : ": " + Labels.shortPath(rest));
+    }
+
+    /** {@code summary} without its first word when the tool's name ends in it: "Read /a", "Fetch https://a.org". */
+    private static String withoutToolWord(final String tool, final String summary) {
+        final int space = summary.indexOf(' ');
+        final String first = space < 0 ? summary : summary.substring(0, space);
+        if (first.isEmpty() || !tool.endsWith(first)) {
+            return summary;
+        }
+        return space < 0 ? "" : summary.substring(space + 1);
+    }
+
+    /** What {@code rules} allow in plain words, joined as {@link PermissionRules.Rules#text} joins them. */
+    private static String inWords(final PermissionRules.Rules rules) {
+        return String.join(", ", rules.rules().stream().map(ApprovalInbox::inWords).toList());
+    }
+
+    /** What {@code rule} allows in plain words; a shape with no words prints as the rule. */
+    private static String inWords(final PermissionRules.Rule rule) {
+        final String content = rule.ruleContent();
+        return switch (rule.toolName()) {
+            case "Edit" -> filesInWords("any edit", rule);
+            case "Read" -> filesInWords("any read", rule);
+            case "Bash" -> {
+                if (content.isEmpty()) {
+                    yield "any command";
+                }
+                yield content.endsWith(":*")
+                        ? "commands starting \"" + content.substring(0, content.length() - 2) + "\""
+                        : "the command \"" + content + "\"";
+            }
+            case "WebFetch" -> {
+                if (content.isEmpty()) {
+                    yield "any fetch";
+                }
+                yield content.startsWith("domain:")
+                        ? "any fetch from " + content.substring(content.indexOf(':') + 1)
+                        : rule.text();
+            }
+            default -> rule.text();
+        };
+    }
+
+    /** {@code any}, narrowed to the folder a rule of {@code //abs/dir/**} or {@code ./dir/**} names. */
+    private static String filesInWords(final String any, final PermissionRules.Rule rule) {
+        final String content = rule.ruleContent();
+        if (content.isEmpty()) {
+            return any;
+        }
+        if (!content.endsWith("/**")) {
+            return rule.text();
+        }
+        final String folder = content.substring(0, content.length() - 2);
+        if (folder.startsWith("//")) {
+            return any + " under " + Labels.shortPath(folder.substring(1));
+        }
+        return folder.startsWith("./") ? any + " under " + folder : rule.text();
+    }
+
+    private static boolean isWrite(final Approval a) {
+        return a.kind() == ApprovalKind.TOOL && a.toolName().equals("Write");
+    }
+
+    /** What follows the last dot of {@code path}'s file name, or the whole name: what {@link #code} colours by. */
+    private static String extension(final String path) {
+        final String name = path.substring(path.lastIndexOf('/') + 1);
+        return name.substring(name.lastIndexOf('.') + 1);
+    }
+
+    private static JButton button(final String text, final String icon, final Runnable action, final boolean primary) {
+        final JButton b = new JButton(text, icon == null ? null : Icons.get(icon));
+        b.setFocusable(false);
+        if (primary) {
+            b.putClientProperty("JButton.buttonType", "default");
+        }
+        b.addActionListener(_ -> action.run());
+        return b;
+    }
+
+    private static JComponent code(final String text, final String syntax, final int maxLines) {
+        final RSyntaxTextArea area = Editors.viewer(syntax);
+        area.setText(text);
+        area.setCaretPosition(0);
+        area.setLineWrap(true);
+        final int lines = Math.min(maxLines, Math.max(1, area.getLineCount()));
+        final JScrollPane sp = new JScrollPane(area);
+        sp.setPreferredSize(new Dimension(400, lines * area.getLineHeight() + 12));
+        return sp;
+    }
+
+    private static JComponent diff(final String path, final String before, final String after) {
+        final DiffPane d = new DiffPane();
+        d.show(path, before, after);
+        final JComponent c = d.component();
+        c.setPreferredSize(new Dimension(400, Math.min(320, d.area().getLineCount() * d.area().getLineHeight() + 12)));
+        return c;
+    }
+
     /**
      * Lays the groups out in order. A component that stays is never taken out of the list, only moved within it, so
      * the card the keyboard is in keeps it while cards above it or of other groups come and go; what is no longer shown
@@ -242,7 +491,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         final Set<String> named = new HashSet<>();
         order.clear();
         final String own = queue.session();
-        final List<Approval> mine = queue.approvals().stream().filter(a -> !own.isEmpty() && a.session().equals(own)).toList();
+        final List<Approval> mine = queue.approvals().stream()
+                .filter(a -> !own.isEmpty() && a.session().equals(own)).toList();
         if (!mine.isEmpty()) {
             want.add(thisSession);
             want.add(name("this", own, named));
@@ -250,7 +500,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 place(cards.get(a.id()), want);
             }
         }
-        final Map<String, List<Approval>> others = bySession(queue.approvals().stream().filter(a -> own.isEmpty() || !a.session().equals(own)).toList(),
+        final Map<String, List<Approval>> others =
+                bySession(queue.approvals().stream().filter(a -> own.isEmpty() || !a.session().equals(own)).toList(),
                 Approval::session, Approval::createdMillis);
         if (!others.isEmpty()) {
             otherSessions.setText(own.isEmpty() ? "SESSIONS" : "OTHER SESSIONS");
@@ -281,7 +532,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 // moved within the list: no removeNotify, the focus stays
                 list.setComponentZOrder(c, i);
             } else {
-                // new to the list: added, as it holds no focus yet (setComponentZOrder refuses a component of no window)
+                // new to the list: added, as it holds no focus yet (setComponentZOrder refuses a component of no
+                // window)
                 list.add(c, i);
             }
         }
@@ -297,7 +549,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     private JLabel name(final String group, final String session, final Set<String> named) {
         final String key = group + "\n" + session;
         named.add(key);
-        return names.computeIfAbsent(key, k -> {
+        return names.computeIfAbsent(key, _ -> {
             final JLabel l = Plain.only(new JLabel(session.isEmpty() ? "comando" : session));
             l.setName("session");
             l.setFont(l.getFont().deriveFont(Font.BOLD));
@@ -307,79 +559,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         });
     }
 
-    /** {@code items} by session, each oldest first as given, the session with the oldest item first. */
-    private static <T> Map<String, List<T>> bySession(final List<T> items, final Function<T, String> session, final ToLongFunction<T> created) {
-        final Map<String, List<T>> groups = new LinkedHashMap<>();
-        for (final T t : items) {
-            groups.computeIfAbsent(session.apply(t), k -> new ArrayList<>()).add(t);
-        }
-        final List<Map.Entry<String, List<T>>> sorted = new ArrayList<>(groups.entrySet());
-        sorted.sort(Comparator.comparingLong(e -> e.getValue().stream().mapToLong(created).min().orElse(Long.MAX_VALUE)));
-        final Map<String, List<T>> out = new LinkedHashMap<>();
-        for (final Map.Entry<String, List<T>> e : sorted) {
-            out.put(e.getKey(), e.getValue());
-        }
-        return out;
-    }
-
-    @Override
-    public void unmount() {
-        ages.stop();
-    }
-
-    /**
-     * The inbox came forward: it shows its top, so the first request is the first thing read; again once the cards are
-     * laid out, as a card's text, set as it is built, can scroll its viewport. Nothing moves while the keyboard is in a
-     * card: the user is answering it.
-     */
-    public void shown() {
-        if (holdsFocus()) {
-            return;
-        }
-        toTop();
-        Edt.later(() -> {
-            if (!holdsFocus()) {
-                toTop();
-            }
-        });
-    }
-
     private void toTop() {
         scroll.getViewport().setViewPosition(new Point(0, 0));
-    }
-
-    /** The scroll position, for tests. */
-    int scrollTop() {
-        return scroll.getViewport().getViewPosition().y;
-    }
-
-    /** Moves the keyboard focus to the first card: this session's oldest, else the oldest of the session next in line. */
-    public void focusFirst() {
-        if (!order.isEmpty()) {
-            focus.request(order.getFirst());
-        }
-    }
-
-    /** Whether the keyboard focus is inside a card, where the card's keys take precedence over window-wide ones. */
-    public boolean holdsFocus() {
-        return cardOf(focus.owner()) != null;
-    }
-
-    /** Refreshes each card's age. */
-    void tick() {
-        final long now = clock.getAsLong();
-        for (final Card c : cards.values()) {
-            c.age.setText(age(c.approval.createdMillis(), now));
-        }
-    }
-
-    boolean ticking() {
-        return ages.running();
-    }
-
-    /** For tests: whether waiting cards want their ages ticked, shown or not. */
-    boolean ageWanted() {
-        return ages.wanted();
     }
 
     /** The card that took the place of {@code gone} in view order: the next remaining one, else the previous one. */
@@ -420,15 +601,35 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     }
 
     /**
-     * When the request was asked and how long ago: "asked 13:25 · now", "asked 13:25 · 2 min ago"; empty when unknown.
+     * What the inbox shows.
+     *
+     * @param approvals every session's waiting requests, oldest first
+     * @param session   the focused panel's session, whose cards come first; empty when the panel has none
      */
-    static String age(final long createdMillis, final long now) {
-        final String ago = Labels.ago(createdMillis, now);
-        if (ago.isEmpty()) {
-            return ago;
+    public record Queue(List<Approval> approvals, String session) {
+        public Queue {
+            approvals = List.copyOf(approvals);
+            session = session == null ? "" : session;
         }
-        return "asked " + Labels.startedAt(createdMillis, now, ZoneId.systemDefault()) + " · "
-                + (ago.equals("now") ? ago : ago + " ago");
+    }
+
+    /** Where the keyboard focus is and how to move it: the window's focus manager, or a fake in tests. */
+    interface Focus {
+        Focus WINDOW = new Focus() {
+            @Override
+            public Component owner() {
+                return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            }
+
+            @Override
+            public void request(final Component c) {
+                c.requestFocusInWindow();
+            }
+        };
+
+        Component owner();
+
+        void request(Component c);
     }
 
     /** One approval. */
@@ -452,9 +653,10 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         private final JPanel confirm = new JPanel();
         private final JTextArea confirmText = wrapped();
         private final JLabel choose = Plain.only(new JLabel("Choose an answer"));
+
         private JButton primaryButton;
         /** When a first L asked for the second, or -1; a click on Always arms without a deadline. */
-        private long armedAt = -1;
+        private long armedAtMillis = -1;
         private boolean armedByClick;
         private Timer disarm;
 
@@ -462,7 +664,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
             this.approval = a;
             setName("approval-" + a.id());
             final JsonNode in = Json.parse(a.inputJson());
-            this.rules = a.kind() == ApprovalKind.TOOL ? ruleSource.apply(a.toolName(), k -> in.path(k).asString("")) : null;
+            this.rules = a.kind() == ApprovalKind.TOOL
+                    ? ruleSource.apply(a.toolName(), k -> in.path(k).asString("")) : null;
             this.scope = rules == null ? "" : inWords(rules);
             setLayout(new BorderLayout(0, Theme.GAP));
             setBorder(border(Theme.CARD_BORDER));
@@ -477,10 +680,22 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
             updateReady();
         }
 
+        @Override
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+
+        private static String describe(final JsonNode in) {
+            final String d = in.path("description").asString("");
+            return d.isEmpty() ? "" : "\n# " + d;
+        }
+
         private JComponent header(final Approval a, final JsonNode in) {
             final JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             p.setOpaque(false);
-            final JLabel head = new JLabel("<html><b>" + MarkdownHtml.escape(a.session()) + "</b>&nbsp;&nbsp;" + MarkdownHtml.escape(title(a)) + "&nbsp;&nbsp;</html>");
+            final JLabel head = new JLabel(
+                    "<html><b>" + MarkdownHtml.escape(a.session()) + "</b>&nbsp;&nbsp;" + MarkdownHtml.escape(title(a))
+                            + "&nbsp;&nbsp;</html>");
             head.setIcon(Icons.get(switch (a.kind()) {
                 case QUESTION -> "question";
                 case PLAN -> "plan";
@@ -508,7 +723,18 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 case QUESTION -> questionsPanel(in);
                 case PLAN -> {
                     final HtmlPane plan = new HtmlPane();
-                    plan.setMarkdown(in.path("plan").asString(""));
+                    final String text = in.path("plan").asString("");
+                    // the text as written until its page is rendered: a card that can be approved says what it asks
+                    plan.setHtml("<pre>" + MarkdownHtml.escape(text) + "</pre>");
+                    plan.setCaretPosition(0);
+                    UiErrands.start("plan-render", () -> {
+                        final MarkdownPage page =
+                                MarkdownPage.render(text, null, MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+                        Edt.later(() -> {
+                            plan.showPage(page);
+                            plan.setCaretPosition(0);
+                        });
+                    });
                     final JScrollPane sp = new JScrollPane(plan);
                     sp.setPreferredSize(new Dimension(400, 260));
                     yield sp;
@@ -527,14 +753,10 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                     if (edit != null) {
                         yield diff(edit.path(), edit.before(), edit.after());
                     }
-                    yield a.toolName().equals("Bash") ? code(in.path("command").asString("") + describe(in), "sh", 10) : code(Json.pretty(in), "json", 12);
+                    yield a.toolName().equals("Bash") ? code(in.path("command").asString("") + describe(in), "sh", 10)
+                            : code(Json.pretty(in), "json", 12);
                 }
             };
-        }
-
-        private static String describe(final JsonNode in) {
-            final String d = in.path("description").asString("");
-            return d.isEmpty() ? "" : "\n# " + d;
         }
 
         private JComponent questionsPanel(final JsonNode in) {
@@ -557,7 +779,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                     b.setActionCommand(option);
                     b.setOpaque(false);
                     b.setAlignmentX(Component.LEFT_ALIGNMENT);
-                    b.addItemListener(e -> updateReady());
+                    b.addItemListener(_ -> updateReady());
                     if (!multi) {
                         group.add(b);
                     }
@@ -621,9 +843,13 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                     buttons.add(button("Skip", "deny", this::deny, false));
                 }
                 case PLAN -> {
-                    buttons.add(button("Approve plan  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    final JButton edits = button("Approve, auto-accept edits", "check", () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
-                    edits.setToolTipText("Approve the plan and accept file edits for the rest of this session; a session in bypass stays in bypass");
+                    buttons.add(
+                            button("Approve plan  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
+                    final JButton edits = button("Approve, auto-accept edits", "check",
+                            () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
+                    edits.setToolTipText(
+                            "Approve the plan and accept file edits for the rest of this session; a session in bypass "
+                                    + "stays in bypass");
                     buttons.add(edits);
                     buttons.add(button("Keep planning", "deny", this::deny, false));
                 }
@@ -637,14 +863,16 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 }
                 case TOOL -> {
                     buttons.add(button("Allow once  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    final JButton session = button("For session  S", null, () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
+                    final JButton session = button("For session  S", null,
+                            () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
                     session.setName("session");
                     session.setToolTipText(Plain.text("Adds " + rules.text() + " for the rest of this session"));
                     buttons.add(session);
                     if (rules.persistable()) {
                         final JButton always = button("Always  L", null, this::alwaysClicked, false);
                         always.setName("always");
-                        always.setToolTipText(Plain.text("Adds " + rules.text() + " to this project's .claude/settings.local.json"));
+                        always.setToolTipText(
+                                Plain.text("Adds " + rules.text() + " to this project's .claude/settings.local.json"));
                         buttons.add(always);
                     }
                     buttons.add(button("Deny  D", "deny", this::deny, false));
@@ -670,7 +898,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
                 final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, Theme.GAP, 0));
                 row.setOpaque(false);
                 row.setAlignmentX(Component.LEFT_ALIGNMENT);
-                final JButton yes = button("Always allow", "check", () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)), false);
+                final JButton yes = button("Always allow", "check",
+                        () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)), false);
                 yes.setName("confirm-always");
                 row.add(yes);
                 final JButton cancel = button("Cancel", null, this::disarm, false);
@@ -743,17 +972,17 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
 
         /** A first L asks for a second within {@link #CONFIRM_MILLIS}; a local settings rule outlives the session. */
         private void alwaysKey() {
-            final long now = clock.getAsLong();
-            if (armedByClick || (armedAt >= 0 && now - armedAt <= CONFIRM_MILLIS)) {
+            final long nowMillis = clock.getAsLong();
+            if (armedByClick || (armedAtMillis >= 0 && nowMillis - armedAtMillis <= CONFIRM_MILLIS)) {
                 answer(approval, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
                 return;
             }
-            armedAt = now;
+            armedAtMillis = nowMillis;
             showConfirm("Press L again to always allow " + scope);
             if (disarm != null) {
                 disarm.stop();
             }
-            disarm = new Timer((int) CONFIRM_MILLIS, e -> {
+            disarm = new Timer((int) CONFIRM_MILLIS, _ -> {
                 if (!armedByClick) {
                     disarm();
                 }
@@ -775,7 +1004,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         }
 
         private void disarm() {
-            armedAt = -1;
+            armedAtMillis = -1;
             armedByClick = false;
             confirm.setVisible(false);
             revalidate();
@@ -911,195 +1140,6 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
             }
             return m;
         }
-
-        @Override
-        public Dimension getMaximumSize() {
-            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-        }
-    }
-
-    /** A group's header, as the sidebar's and the folder tabs'. */
-    private static JLabel section(final String text) {
-        final JLabel l = SidebarLook.header(text);
-        l.setName("section");
-        l.setBorder(BorderFactory.createEmptyBorder(Theme.SPACE_M, 0, Theme.SPACE_XS, 0));
-        l.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return l;
-    }
-
-    private static void collect(final Component c, final List<Component> out) {
-        out.add(c);
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, out);
-            }
-        }
-    }
-
-    private static AbstractAction keyAction(final Runnable r) {
-        return new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        };
-    }
-
-    private static Border border(final Color line) {
-        return BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(line, 1, true),
-                BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD));
-    }
-
-    /** Wrapped, read-only text in the theme's text colour, for the Always confirmation. */
-    private static JTextArea wrapped() {
-        final JTextArea t = muted("");
-        t.setForeground(null); // the look and feel's, which follows a theme change
-        return t;
-    }
-
-    /** Muted, wrapped, read-only text; a text area never renders HTML, so text from Claude stays text. */
-    private static JTextArea muted(final String text) {
-        final JTextArea t = new JTextArea(text);
-        t.setEditable(false);
-        t.setFocusable(false);
-        t.setOpaque(false);
-        t.setLineWrap(true);
-        t.setWrapStyleWord(true);
-        t.setForeground(Theme.MUTED);
-        t.setFont(new JLabel().getFont());
-        t.setBorder(BorderFactory.createEmptyBorder());
-        t.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return t;
-    }
-
-    static String title(final Approval a) {
-        return switch (a.kind()) {
-            case QUESTION -> "asks";
-            case PLAN -> "presents a plan";
-            case SQL_WRITE -> {
-                // the connection the statement would change is part of the question, not only of the status bar
-                final String connection = Json.parse(a.inputJson()).path("connection").asString("");
-                yield connection.isEmpty() ? "wants to run a statement" : "wants to run a statement on " + connection;
-            }
-            case CONNECTION -> "wants to change connection " + a.summary();
-            case TERMINAL -> "wants to type into the Terminal of " + a.summary();
-            case TOOL -> toolTitle(a, Json.parse(a.inputJson()));
-        };
-    }
-
-    /** What the tool call {@code a} wants, each thing said once: a file by its path, a command by itself. */
-    private static String toolTitle(final Approval a, final JsonNode in) {
-        final String tool = a.toolName();
-        final String path = switch (tool) {
-            case "Write", "Edit", "MultiEdit" -> in.path("file_path").asString("").strip();
-            case "NotebookEdit" -> in.path("notebook_path").asString("").strip();
-            default -> "";
-        };
-        if (!path.isEmpty()) {
-            return (tool.equals("Write") ? "wants to write " : "wants to edit ") + Labels.shortPath(path);
-        }
-        if (tool.equals("Bash")) {
-            // the command, never the description: it is what runs, and the agent's own words about it could be wrong
-            return "wants to run: " + Clip.keepStart(a.summary(), TITLE_CHARS);
-        }
-        final String rest = withoutToolWord(tool, a.summary());
-        return "wants to use " + tool + (rest.isEmpty() ? "" : ": " + Labels.shortPath(rest));
-    }
-
-    /** {@code summary} without its first word when the tool's name ends in it: "Read /a", "Fetch https://a.org". */
-    private static String withoutToolWord(final String tool, final String summary) {
-        final int space = summary.indexOf(' ');
-        final String first = space < 0 ? summary : summary.substring(0, space);
-        if (first.isEmpty() || !tool.endsWith(first)) {
-            return summary;
-        }
-        return space < 0 ? "" : summary.substring(space + 1);
-    }
-
-    /** What {@code rules} allow in plain words, joined as {@link PermissionRules.Rules#text} joins them. */
-    private static String inWords(final PermissionRules.Rules rules) {
-        return String.join(", ", rules.rules().stream().map(ApprovalInbox::inWords).toList());
-    }
-
-    /** What {@code rule} allows in plain words; a shape with no words prints as the rule. */
-    private static String inWords(final PermissionRules.Rule rule) {
-        final String content = rule.ruleContent();
-        return switch (rule.toolName()) {
-            case "Edit" -> filesInWords("any edit", rule);
-            case "Read" -> filesInWords("any read", rule);
-            case "Bash" -> {
-                if (content.isEmpty()) {
-                    yield "any command";
-                }
-                yield content.endsWith(":*")
-                        ? "commands starting \"" + content.substring(0, content.length() - 2) + "\""
-                        : "the command \"" + content + "\"";
-            }
-            case "WebFetch" -> {
-                if (content.isEmpty()) {
-                    yield "any fetch";
-                }
-                yield content.startsWith("domain:")
-                        ? "any fetch from " + content.substring(content.indexOf(':') + 1)
-                        : rule.text();
-            }
-            default -> rule.text();
-        };
-    }
-
-    /** {@code any}, narrowed to the folder a rule of {@code //abs/dir/**} or {@code ./dir/**} names. */
-    private static String filesInWords(final String any, final PermissionRules.Rule rule) {
-        final String content = rule.ruleContent();
-        if (content.isEmpty()) {
-            return any;
-        }
-        if (!content.endsWith("/**")) {
-            return rule.text();
-        }
-        final String folder = content.substring(0, content.length() - 2);
-        if (folder.startsWith("//")) {
-            return any + " under " + Labels.shortPath(folder.substring(1));
-        }
-        return folder.startsWith("./") ? any + " under " + folder : rule.text();
-    }
-
-    private static boolean isWrite(final Approval a) {
-        return a.kind() == ApprovalKind.TOOL && a.toolName().equals("Write");
-    }
-
-    /** What follows the last dot of {@code path}'s file name, or the whole name: what {@link #code} colours by. */
-    private static String extension(final String path) {
-        final String name = path.substring(path.lastIndexOf('/') + 1);
-        return name.substring(name.lastIndexOf('.') + 1);
-    }
-
-    private static JButton button(final String text, final String icon, final Runnable action, final boolean primary) {
-        final JButton b = new JButton(text, icon == null ? null : Icons.get(icon));
-        b.setFocusable(false);
-        if (primary) {
-            b.putClientProperty("JButton.buttonType", "default");
-        }
-        b.addActionListener(e -> action.run());
-        return b;
-    }
-
-    private static JComponent code(final String text, final String syntax, final int maxLines) {
-        final RSyntaxTextArea area = Editors.viewer(syntax);
-        area.setText(text);
-        area.setCaretPosition(0);
-        area.setLineWrap(true);
-        final int lines = Math.min(maxLines, Math.max(1, area.getLineCount()));
-        final JScrollPane sp = new JScrollPane(area);
-        sp.setPreferredSize(new Dimension(400, lines * area.getLineHeight() + 12));
-        return sp;
-    }
-
-    private static JComponent diff(final String path, final String before, final String after) {
-        final DiffPane d = new DiffPane();
-        d.show(path, before, after);
-        final JComponent c = d.component();
-        c.setPreferredSize(new Dimension(400, Math.min(320, d.area().getLineCount() * d.area().getLineHeight() + 12)));
-        return c;
     }
 
     private static final class ListPanel extends JPanel implements Scrollable {

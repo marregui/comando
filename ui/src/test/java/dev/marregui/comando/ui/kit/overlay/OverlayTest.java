@@ -2,7 +2,6 @@ package dev.marregui.comando.ui.kit.overlay;
 
 import javax.swing.JLabel;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -15,11 +14,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - The error text is kept.
 @ExtendWith(OnEdt.class)
 class OverlayTest {
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     /// An indeterminate bar runs its 15 ms timer even when hidden, so it is indeterminate only while shown: it animates
     /// after [Overlay#showLoading] and stops on content, empty and error, which keeps its text.

@@ -27,8 +27,8 @@ public final class Ground {
     public static final Ground ICE = builtIn("ICE", "ice_navy");
     public static final Ground MINT = builtIn("MINT", "mint_forest");
     public static final Ground FOG = builtIn("FOG", "fog_slate");
-    private static final Ground[] BUILT_IN = {GRAPHITE, ESPRESSO, MIDNIGHT, EVERGREEN, AUBERGINE, SLATE, PAPER, CREAM, LILAC, ICE,
-            MINT, FOG};
+    private static final Ground[] BUILT_IN = {GRAPHITE, ESPRESSO, MIDNIGHT, EVERGREEN, AUBERGINE, SLATE, PAPER,
+            CREAM, LILAC, ICE, MINT, FOG};
 
     public final String label;
     public final Color color;
@@ -47,9 +47,21 @@ public final class Ground {
         this(name, label, color, false);
     }
 
-    private static Ground builtIn(final String name, final String theme) {
-        final ThemeSpec s = BuiltInThemes.spec(theme);
-        return new Ground(name, s.groundLabel(), s.ground(), s.light());
+    /** The built-in grounds, in their fixed order. */
+    public static Ground[] values() {
+        return BUILT_IN.clone();
+    }
+
+    /** The ground named {@code name}: a built-in one, else one of the themes offered. */
+    public static Optional<Ground> find(final String name) {
+        return Arrays.stream(BUILT_IN).filter(g -> g.name.equals(name)).findFirst()
+                .or(() -> Arrays.stream(NamedTheme.values()).map(t -> t.ground).filter(g -> g.name.equals(name))
+                        .findFirst());
+    }
+
+    /** The ground named {@code name}; {@link #GRAPHITE} for a name no ground has. */
+    public static Ground named(final String name) {
+        return find(name).orElse(GRAPHITE);
     }
 
     /** The ground's name, kept in the preferences: {@code GRAPHITE}, or a theme file's id in capitals. */
@@ -62,19 +74,8 @@ public final class Ground {
         return name;
     }
 
-    /** The built-in grounds, in their fixed order. */
-    public static Ground[] values() {
-        return BUILT_IN.clone();
-    }
-
-    /** The ground named {@code name}: a built-in one, else one of the themes offered. */
-    public static Optional<Ground> find(final String name) {
-        return Arrays.stream(BUILT_IN).filter(g -> g.name.equals(name)).findFirst()
-                .or(() -> Arrays.stream(NamedTheme.values()).map(t -> t.ground).filter(g -> g.name.equals(name)).findFirst());
-    }
-
-    /** The ground named {@code name}; {@link #GRAPHITE} for a name no ground has. */
-    public static Ground named(final String name) {
-        return find(name).orElse(GRAPHITE);
+    private static Ground builtIn(final String name, final String theme) {
+        final ThemeSpec s = BuiltInThemes.spec(theme);
+        return new Ground(name, s.groundLabel(), s.ground(), s.light());
     }
 }

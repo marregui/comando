@@ -46,50 +46,11 @@ class FoldersEditorTest {
 
     private final List<Path> chosen = new ArrayList<>();
 
-    /** Runs {@code f} on the event thread with the editor and answers what it gives. */
-    private static <T> T on(final FoldersEditor e, final Function<FoldersEditor, T> f) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
-        return out.get();
-    }
-
-    /**
-     * The folders' window, with the CLI's config folder at the file system's root so that every folder is inside it.
-     */
-    private FoldersEditor editor(final List<FolderRoot> folders, final RepoChanges repos) throws Exception {
-        return editor(folders, Path.of("/"), repos);
-    }
-
-    private FoldersEditor editor(final List<FolderRoot> folders, final Path claudeDir, final RepoChanges repos) throws Exception {
-        final AtomicReference<FoldersEditor> e = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> e.set(new FoldersEditor(folders, claudeDir, repos, new FoldersEditor.Chooser() {
-            @Override
-            public Optional<Path> folder(final Component owner, final Path start) {
-                return chosen.isEmpty() ? Optional.empty() : Optional.of(chosen.removeFirst());
-            }
-
-            @Override
-            public Optional<Path> file(final Component owner, final Path start) {
-                return folder(owner, start);
-            }
-        })));
-        return e.get();
-    }
-
-    /** Waits until no folder is still being looked up. */
-    private static void settled(final FoldersEditor e) {
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, (FoldersEditor x) -> x.problemsOfAll().values().stream()
-                .noneMatch(p -> "checking…".equals(p.get(FoldersEditor.PATH)))));
-    }
-
-    private static void type(final FoldersEditor e, final String key, final String text) throws Exception {
-        SwingUtilities.invokeAndWait(() -> ((JTextField) e.field(key)).setText(text));
-    }
-
     /// Two existing folders, once looked up, give a valid, clean editor whose save returns them unchanged.
     @Test
     void anUnchangedListIsValidCleanAndSavesAsItWas(@TempDir final Path dir) throws Exception {
-        final FolderRoot a = new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "", List.of("dist"), "knowledge");
+        final FolderRoot a = new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "",
+                List.of("dist"), "knowledge");
         final FolderRoot b = new FolderRoot("B", Files.createDirectories(dir.resolve("b")).toString(), "", List.of());
         final FoldersEditor e = editor(List.of(a, b), new RepoChanges());
         settled(e);
@@ -103,7 +64,8 @@ class FoldersEditorTest {
     @Test
     void theWindowOffersSaveOnceTheListIsValidAndChanged(@TempDir final Path dir) throws Exception {
         final FolderRoot a = new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "", List.of());
-        final FolderRoot kit = new FolderRoot("Kit", Files.createDirectories(dir.resolve("kit")).toString(), "", List.of());
+        final FolderRoot kit = new FolderRoot("Kit", Files.createDirectories(dir.resolve("kit")).toString(), "",
+                List.of());
         final FoldersEditor e = editor(List.of(a), new RepoChanges());
         settled(e);
         assertThat(on(e, FoldersDialog::saveOffered)).as("unchanged").isFalse();
@@ -116,10 +78,12 @@ class FoldersEditorTest {
     /// saving then changes something on disk.
     @Test
     void aMissingIndexOfAnUnchangedListIsOfferedToSave(@TempDir final Path dir) throws Exception {
-        final FolderRoot skills = new FolderRoot("Skills", Files.createDirectories(dir.resolve("skills")).toString(), "INDEX.md", List.of());
+        final FolderRoot skills = new FolderRoot("Skills", Files.createDirectories(dir.resolve("skills")).toString(),
+                "INDEX.md", List.of());
         final FoldersEditor e = editor(List.of(skills), new RepoChanges());
         settled(e);
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, FoldersEditor::messageShown).equals("INDEX.md does not exist yet: Save creates it"));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> on(e, FoldersEditor::messageShown).equals("INDEX.md does not exist yet: Save creates it"));
         assertThat(on(e, FoldersEditor::dirty)).isFalse();
         assertThat(on(e, FoldersEditor::indexesToCreate)).isTrue();
         assertThat(on(e, FoldersDialog::saveOffered)).as("the message says Save creates the index").isTrue();
@@ -148,15 +112,18 @@ class FoldersEditorTest {
 
         type(e, FoldersEditor.PATH, a.path());
         type(e, FoldersEditor.NAME, "B");
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.NAME))).isEqualTo("another folder has this name");
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.NAME)))
+                .isEqualTo("another folder has this name");
         type(e, FoldersEditor.NAME, " ");
         assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.NAME))).isEqualTo("a name is needed");
         type(e, FoldersEditor.NAME, "A");
         type(e, FoldersEditor.INDEX, "../x.md");
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.INDEX))).isEqualTo("must be inside the folder");
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.INDEX)))
+                .isEqualTo("must be inside the folder");
         type(e, FoldersEditor.INDEX, "");
         type(e, FoldersEditor.PATH, "relative/path");
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.PATH))).isEqualTo("a full path, such as ~/notes");
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.PATH)))
+                .isEqualTo("a full path, such as ~/notes");
         type(e, FoldersEditor.PATH, a.path());
         settled(e);
         assertThat(on(e, FoldersEditor::valid)).isTrue();
@@ -167,14 +134,18 @@ class FoldersEditorTest {
     /// dirty, and adds nothing the second time.
     @Test
     void theKitsFoldersTheListLacksGoFirstAndTheUsersStay(@TempDir final Path dir) throws Exception {
-        final FolderRoot memory = new FolderRoot("Memory", Files.createDirectories(dir.resolve("kit/BRAIN/MEMORY")).toString(), "MEMORY.md",
+        final FolderRoot memory = new FolderRoot("Memory",
+                Files.createDirectories(dir.resolve("kit/BRAIN/MEMORY")).toString(), "MEMORY.md",
                 List.of(), "memory");
-        final FolderRoot skills = new FolderRoot("Skills", Files.createDirectories(dir.resolve("kit/skills")).toString(), "", List.of(), "skills");
-        final FolderRoot mine = new FolderRoot("Mine", Files.createDirectories(dir.resolve("notes")).toString(), "", List.of());
+        final FolderRoot skills = new FolderRoot("Skills",
+                Files.createDirectories(dir.resolve("kit/skills")).toString(), "", List.of(), "skills");
+        final FolderRoot mine = new FolderRoot("Mine", Files.createDirectories(dir.resolve("notes")).toString(), "",
+                List.of());
         final FoldersEditor e = editor(List.of(skills, mine), new RepoChanges());
         settled(e);
 
-        assertThat(on(e, (FoldersEditor x) -> x.addFirst(List.of(memory, skills)))).as("Skills is there already").isEqualTo(1);
+        assertThat(on(e, (FoldersEditor x) -> x.addFirst(List.of(memory, skills)))).as("Skills is there already")
+                .isEqualTo(1);
         settled(e);
         assertThat(on(e, FoldersEditor::dirty)).isTrue();
         assertThat(on(e, FoldersEditor::folders)).contains(List.of(memory, skills, mine));
@@ -188,11 +159,17 @@ class FoldersEditorTest {
         final Path notes = Files.createDirectories(dir.resolve("x").resolve("notes"));
         Files.writeString(notes.resolve("INDEX.md"), "# a\n");
         Files.writeString(notes.resolve("MEMORY.md"), "# m\n");
-        final FolderRoot taken = new FolderRoot("notes", Files.createDirectories(dir.resolve("notes")).toString(), "", List.of());
+        final FolderRoot taken = new FolderRoot("notes", Files.createDirectories(dir.resolve("notes")).toString(), "",
+                List.of());
         final FoldersEditor e = editor(List.of(taken), new RepoChanges());
         chosen.add(notes);
-        SwingUtilities.invokeAndWait(e::add);
+        assertThat(on(e, (FoldersEditor x) -> {
+            x.add();
+            return ((JTextField) x.field(FoldersEditor.INDEX)).getText();
+        })).as("the disk is not asked on the event thread").isEmpty();
         settled(e);
+        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, FoldersEditor::folders)
+                .filter(f -> !f.getLast().index().isEmpty()).isPresent());
         final List<FolderRoot> saved = on(e, FoldersEditor::folders).orElseThrow();
         assertThat(saved).hasSize(2);
         assertThat(saved.get(1).name()).isEqualTo("notes 2");
@@ -202,7 +179,33 @@ class FoldersEditorTest {
         assertThat(on(e, FoldersEditor::dirty)).isTrue();
 
         SwingUtilities.invokeAndWait(e::add);
-        assertThat(on(e, (FoldersEditor x) -> x.list().getModel().getSize())).as("a chooser cancelled adds nothing").isEqualTo(2);
+        assertThat(on(e, (FoldersEditor x) -> x.list().getModel().getSize())).as("a chooser cancelled adds nothing")
+                .isEqualTo(2);
+    }
+
+    /// An added folder is not valid until its index is guessed, so a Save cannot lose the guess: once no folder is
+    /// being looked up the index is there. The same holds for a folder taken out and added again, whose lookup already
+    /// answered once.
+    @Test
+    void anAddedFolderIsNotValidUntilItsIndexIsGuessed(@TempDir final Path dir) throws Exception {
+        final Path notes = Files.createDirectories(dir.resolve("notes"));
+        Files.writeString(notes.resolve("INDEX.md"), "# a\n");
+        final FolderRoot a = new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "", List.of());
+        final FoldersEditor e = editor(List.of(a), new RepoChanges());
+        settled(e);
+        for (int i = 0; i < 2; i++) {
+            chosen.add(notes);
+            assertThat(on(e, (FoldersEditor x) -> {
+                x.add();
+                return x.valid();
+            })).as("just added").isFalse();
+            settled(e);
+            assertThat(on(e, FoldersEditor::folders).orElseThrow().getLast().index()).isEqualTo("INDEX.md");
+            on(e, (FoldersEditor x) -> {
+                x.remove();
+                return null;
+            });
+        }
     }
 
     /// Moving the last folder up swaps it, a move past the top is clamped, removing drops it from the list, and its
@@ -227,13 +230,16 @@ class FoldersEditorTest {
     /// and disables the field.
     @Test
     void theListingFileCountsOnlyWithTheTrash(@TempDir final Path dir) throws Exception {
-        final FolderRoot pad = new FolderRoot("Pad", Files.createDirectories(dir.resolve("pad")).toString(), "", List.of(), "scratchpad", true, "ALPHA.md");
+        final FolderRoot pad = new FolderRoot("Pad", Files.createDirectories(dir.resolve("pad")).toString(), "",
+                List.of(), "scratchpad", true, "ALPHA.md");
         final FoldersEditor e = editor(List.of(pad), new RepoChanges());
         settled(e);
         type(e, FoldersEditor.LISTED_IN, "sub/ALPHA.md");
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.LISTED_IN))).isEqualTo("a file name, such as INDEX.md");
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.LISTED_IN)))
+                .isEqualTo("a file name, such as INDEX.md");
         SwingUtilities.invokeAndWait(() -> ((JCheckBox) e.field(FoldersEditor.DELETABLE)).doClick());
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.LISTED_IN))).as("no Trash: no listing to check").isEmpty();
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.LISTED_IN)))
+                .as("no Trash: no listing to check").isEmpty();
         assertThat(on(e, (FoldersEditor x) -> x.field(FoldersEditor.LISTED_IN).isEnabled())).isFalse();
     }
 
@@ -249,11 +255,13 @@ class FoldersEditorTest {
         SwingUtilities.invokeAndWait(() -> repos.set(List.of(new RepoStatus(repo.toString(), "main",
                 List.of(new RepoStatus.FileChange("a", "", RepoStatus.Kind.MODIFIED)), false, ""))));
         final FoldersEditor e = editor(List.of(new FolderRoot("R", repo.toString(), "", List.of()),
-                new FolderRoot("D", inside.toString(), "", List.of()), new FolderRoot("P", plain.toString(), "", List.of())), repos);
+                new FolderRoot("D", inside.toString(), "", List.of()),
+                new FolderRoot("P", plain.toString(), "", List.of())), repos);
         settled(e);
         assertThat(on(e, FoldersEditor::factsShown)).isEqualTo("repo: " + repo + " · main · 1 uncommitted");
         SwingUtilities.invokeAndWait(() -> e.select("D"));
-        assertThat(on(e, FoldersEditor::factsShown)).as("the repository holding it").isEqualTo("repo: " + repo + " · main · 1 uncommitted");
+        assertThat(on(e, FoldersEditor::factsShown)).as("the repository holding it")
+                .isEqualTo("repo: " + repo + " · main · 1 uncommitted");
         SwingUtilities.invokeAndWait(() -> e.select("P"));
         assertThat(on(e, FoldersEditor::factsShown)).isEqualTo("repo: none");
         assertThat(on(e, (FoldersEditor x) -> x.problemsOfAll())).isEqualTo(Map.of());
@@ -264,8 +272,10 @@ class FoldersEditorTest {
     @Test
     void aFolderMustLieInsideTheFoldersHome(@TempDir final Path dir) throws Exception {
         final Path claude = Files.createDirectories(dir.resolve(".claude"));
-        final FolderRoot memory = new FolderRoot("Memory", Files.createDirectories(claude.resolve("MEMORY")).toString(), "", List.of());
-        final FolderRoot kb = new FolderRoot("KB", Files.createDirectories(claude.resolve("KB")).toString(), "", List.of());
+        final FolderRoot memory = new FolderRoot("Memory", Files.createDirectories(claude.resolve("MEMORY")).toString(),
+                "", List.of());
+        final FolderRoot kb = new FolderRoot("KB", Files.createDirectories(claude.resolve("KB")).toString(), "",
+                List.of());
         final FoldersEditor e = editor(List.of(memory, kb), claude, new RepoChanges());
         settled(e);
         assertThat(on(e, FoldersEditor::folders)).contains(List.of(memory, kb));
@@ -276,8 +286,10 @@ class FoldersEditorTest {
         assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.PATH))).startsWith("must be inside ");
         type(e, FoldersEditor.PATH, memory.path());
         type(e, FoldersEditor.NAME, "KB");
-        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.NAME))).isEqualTo("another folder has this name");
-        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.PATH)).isEditable())).as("chosen, not typed").isFalse();
+        assertThat(on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.NAME)))
+                .isEqualTo("another folder has this name");
+        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.PATH)).isEditable()))
+                .as("chosen, not typed").isFalse();
     }
 
     /// With a kit and a brain beside Claude Code's folder, a folder in the brain, which may lie anywhere, is added; one
@@ -288,8 +300,8 @@ class FoldersEditorTest {
         final Path kit = Files.createDirectories(dir.resolve("comando-kit"));
         final Path brain = Files.createDirectories(dir.resolve("comando-brain"));
         final AtomicReference<FoldersEditor> made = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> made.set(new FoldersEditor(List.of(), List.of(claude, kit, brain), new RepoChanges(),
-                new FoldersEditor.Chooser() {
+        SwingUtilities.invokeAndWait(() -> made.set(new FoldersEditor(List.of(), List.of(claude, kit, brain),
+                new RepoChanges(), new FoldersEditor.Chooser() {
                     @Override
                     public Optional<Path> folder(final Component owner, final Path start) {
                         return chosen.isEmpty() ? Optional.empty() : Optional.of(chosen.removeFirst());
@@ -308,16 +320,19 @@ class FoldersEditorTest {
         chosen.add(Files.createDirectories(dir.resolve("elsewhere")));
         SwingUtilities.invokeAndWait(e::add);
         assertThat(on(e, (FoldersEditor x) -> x.list().getModel().getSize())).as("in no root: not added").isEqualTo(1);
-        assertThat(on(e, FoldersEditor::messageShown)).endsWith("elsewhere is outside " + claude + ", " + kit + " or " + brain
+        assertThat(on(e, FoldersEditor::messageShown))
+                .endsWith("elsewhere is outside " + claude + ", " + kit + " or " + brain
                 + ": not added");
     }
 
     /// A chosen folder outside the config folder is not added and says so, a chosen index outside the folder is not
     /// taken, and an index inside it is taken relative to the folder, the message then clearing.
     @Test
-    void onlyFoldersInsideTheConfigFolderArePickedAndARefusedPickChangesNothing(@TempDir final Path dir) throws Exception {
+    void onlyFoldersInsideTheConfigFolderArePickedAndARefusedPickChangesNothing(@TempDir final Path dir)
+            throws Exception {
         final Path claude = Files.createDirectories(dir.resolve(".claude"));
-        final FolderRoot memory = new FolderRoot("Memory", Files.createDirectories(claude.resolve("MEMORY")).toString(), "", List.of());
+        final FolderRoot memory = new FolderRoot("Memory", Files.createDirectories(claude.resolve("MEMORY")).toString(),
+                "", List.of());
         final FoldersEditor e = editor(List.of(memory), claude, new RepoChanges());
         settled(e);
         chosen.add(Files.createDirectories(dir.resolve("elsewhere")));
@@ -328,13 +343,15 @@ class FoldersEditorTest {
 
         chosen.add(dir.resolve("elsewhere").resolve("x.md"));
         SwingUtilities.invokeAndWait(() -> button(e, "Choose a file in the folder").doClick());
-        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.INDEX)).getText())).as("not taken").isEmpty();
+        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.INDEX)).getText())).as("not taken")
+                .isEmpty();
         assertThat(on(e, FoldersEditor::messageShown)).endsWith("x.md is outside the folder: not taken as its index");
 
         Files.writeString(claude.resolve("MEMORY").resolve("MEMORY.md"), "# Memory\n");
         chosen.add(claude.resolve("MEMORY").resolve("MEMORY.md"));
         SwingUtilities.invokeAndWait(() -> button(e, "Choose a file in the folder").doClick());
-        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.INDEX)).getText())).as("relative to the folder").isEqualTo("MEMORY.md");
+        assertThat(on(e, (FoldersEditor x) -> ((JTextField) x.field(FoldersEditor.INDEX)).getText()))
+                .as("relative to the folder").isEqualTo("MEMORY.md");
         await().atMost(Duration.ofSeconds(10)).until(() -> on(e, FoldersEditor::messageShown).isEmpty());
     }
 
@@ -343,29 +360,34 @@ class FoldersEditorTest {
     @Test
     void anIndexNamedButMissingIsCreatedAtSaveUnlessItsFolderIsMissing(@TempDir final Path dir) throws Exception {
         final Path claude = Files.createDirectories(dir.resolve(".claude"));
-        final FolderRoot skills = new FolderRoot("Skills", Files.createDirectories(claude.resolve("skills")).toString(), "", List.of());
+        final FolderRoot skills = new FolderRoot("Skills", Files.createDirectories(claude.resolve("skills")).toString(),
+                "", List.of());
         final FoldersEditor e = editor(List.of(skills), claude, new RepoChanges());
         settled(e);
         type(e, FoldersEditor.INDEX, "INDEX.md");
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, FoldersEditor::messageShown).equals("INDEX.md does not exist yet: Save creates it"));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> on(e, FoldersEditor::messageShown).equals("INDEX.md does not exist yet: Save creates it"));
         assertThat(on(e, FoldersEditor::valid)).as("a note, not a problem").isTrue();
 
         type(e, FoldersEditor.INDEX, "gone/INDEX.md");
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.INDEX)).equals("its folder does not exist"));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> on(e, (FoldersEditor x) -> x.problemShown(FoldersEditor.INDEX))
+                        .equals("its folder does not exist"));
         assertThat(on(e, FoldersEditor::messageShown)).isEqualTo("Index file: its folder does not exist");
-        assertThat(on(e, (FoldersEditor x) -> x.field(FoldersEditor.INDEX).getClientProperty("JComponent.outline"))).isEqualTo("error");
+        assertThat(on(e, (FoldersEditor x) -> x.field(FoldersEditor.INDEX).getClientProperty("JComponent.outline")))
+                .isEqualTo("error");
         assertThat(on(e, FoldersEditor::valid)).isFalse();
     }
 
-    /// Without a kit no root is one Save creates an index in: the default folder's missing `CLAUDE.md` in the user's own
-    /// Claude Code folder is said not to exist and not to be created, and an unchanged list offers no Save, since saving
-    /// would change nothing.
+    /// Without a kit no root is one Save creates an index in: the default folder's missing `CLAUDE.md` in the user's
+    /// own Claude Code folder is said not to exist and not to be created, and an unchanged list offers no Save, since
+    /// saving would change nothing.
     @Test
     void withoutAKitAMissingIndexIsNotOfferedToCreate(@TempDir final Path dir) throws Exception {
         final Path claude = Files.createDirectories(dir.resolve(".claude"));
         final AtomicReference<FoldersEditor> made = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> made.set(new FoldersEditor(FolderRoot.defaults(claude), List.of(claude), List.of(), new RepoChanges(),
-                new FoldersEditor.Chooser() {
+        SwingUtilities.invokeAndWait(() -> made.set(new FoldersEditor(FolderRoot.defaults(claude), List.of(claude),
+                List.of(), new RepoChanges(), new FoldersEditor.Chooser() {
                     @Override
                     public Optional<Path> folder(final Component owner, final Path start) {
                         return Optional.empty();
@@ -383,7 +405,8 @@ class FoldersEditorTest {
     /// their labels' ⓘ, name their rules.
     @Test
     void everyFieldsNameExplainsItUnderTheMouse(@TempDir final Path dir) throws Exception {
-        final FoldersEditor e = editor(List.of(new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "", List.of())),
+        final FoldersEditor e = editor(
+                List.of(new FolderRoot("A", Files.createDirectories(dir.resolve("a")).toString(), "", List.of())),
                 new RepoChanges());
         settled(e);
         final Map<String, String> tips = on(e, (FoldersEditor x) -> {
@@ -391,7 +414,8 @@ class FoldersEditorTest {
             labels(x.component(), out);
             return out;
         });
-        assertThat(tips.keySet()).containsExactly("Name", "Folder", "Index file", "Leave out", "Icon", "Trash", "Listed in", "Group");
+        assertThat(tips.keySet())
+                .containsExactly("Name", "Folder", "Index file", "Leave out", "Icon", "Trash", "Listed in", "Group");
         assertThat(tips.values()).allSatisfy(t -> assertThat(t).isNotBlank());
         final Map<String, String> about = on(e, (FoldersEditor x) -> {
             final Map<String, String> out = new LinkedHashMap<>();
@@ -401,6 +425,24 @@ class FoldersEditorTest {
         assertThat(about.get("Index file")).contains("Named but missing in the kit or the brain: Save creates it")
                 .contains("Empty: the folder has no index");
         assertThat(about.get("Listed in")).contains("An entry moved to the Trash takes its lines out");
+    }
+
+    /// Runs `f` on the event thread with the editor and answers what it gives.
+    private static <T> T on(final FoldersEditor e, final Function<FoldersEditor, T> f) throws Exception {
+        final AtomicReference<T> out = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
+        return out.get();
+    }
+
+    /// Waits until no folder is still being looked up.
+    private static void settled(final FoldersEditor e) {
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> on(e, (FoldersEditor x) -> x.problemsOfAll().values().stream()
+                .noneMatch(p -> "checking…".equals(p.get(FoldersEditor.PATH)))));
+    }
+
+    private static void type(final FoldersEditor e, final String key, final String text) throws Exception {
+        SwingUtilities.invokeAndWait(() -> ((JTextField) e.field(key)).setText(text));
     }
 
     private static void labels(final Component c, final Map<String, String> out) {
@@ -441,5 +483,28 @@ class FoldersEditorTest {
                 find(child, tip, found);
             }
         }
+    }
+
+    /// The folders' window, with the CLI's config folder at the file system's root so that every folder is inside it.
+    private FoldersEditor editor(final List<FolderRoot> folders, final RepoChanges repos) throws Exception {
+        return editor(folders, Path.of("/"), repos);
+    }
+
+    private FoldersEditor editor(final List<FolderRoot> folders, final Path claudeDir, final RepoChanges repos)
+            throws Exception {
+        final AtomicReference<FoldersEditor> e = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() ->
+                e.set(new FoldersEditor(folders, claudeDir, repos, new FoldersEditor.Chooser() {
+                    @Override
+                    public Optional<Path> folder(final Component owner, final Path start) {
+                        return chosen.isEmpty() ? Optional.empty() : Optional.of(chosen.removeFirst());
+                    }
+
+                    @Override
+                    public Optional<Path> file(final Component owner, final Path start) {
+                        return folder(owner, start);
+                    }
+                })));
+        return e.get();
     }
 }

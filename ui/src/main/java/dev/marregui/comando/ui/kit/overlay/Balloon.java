@@ -46,7 +46,7 @@ public final class Balloon {
         SwingUtilities.convertPointToScreen(p, owner);
         shown = PopupFactory.getSharedInstance().getPopup(owner, label, p.x, p.y);
         shown.show();
-        timer = new Timer(SHOW_MILLIS, e -> hide());
+        timer = new Timer(SHOW_MILLIS, _ -> hide());
         timer.setRepeats(false);
         timer.start();
         // the click that showed it has been handled: only a later press or key takes it away

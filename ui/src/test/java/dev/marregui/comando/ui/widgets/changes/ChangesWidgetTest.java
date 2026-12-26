@@ -43,10 +43,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class ChangesWidgetTest {
 
-    private static RepoStatus.FileChange change(final String path, final RepoStatus.Kind kind) {
-        return new RepoStatus.FileChange(path, "", kind);
-    }
-
     private static final RepoStatus REPO = new RepoStatus("/w/eden", "ENG-1", List.of(
             change("server/src/main/java/a/A.java", RepoStatus.Kind.MODIFIED),
             change("server/src/main/java/a/B.java", RepoStatus.Kind.ADDED),
@@ -56,10 +52,6 @@ class ChangesWidgetTest {
     private final List<Intent> sent = new ArrayList<>();
     private final RepoChanges changes = new RepoChanges();
     private final List<Path> opened = new ArrayList<>();
-
-    private ChangesWidget widget() {
-        return new ChangesWidget(new WidgetContext(sent::add, new ActionRegistry()), changes, opened::add);
-    }
 
     /// [ChangesWidget#build] names the repository with its branch and count, groups files as changed, untracked and
     /// removed, joins a chain of single folders into one row, and makes one target per file.
@@ -76,7 +68,8 @@ class ChangesWidgetTest {
         assertThat(changed.detail()).isEqualTo("2 files");
         assertThat(changed.children()).extracting(ViewSpec.TreeNode::label)
                 .as("a chain of single folders in one row").containsExactly("server/src/main/java/a");
-        assertThat(changed.children().getFirst().children()).extracting(ViewSpec.TreeNode::label).containsExactly("A.java", "B.java");
+        assertThat(changed.children().getFirst().children()).extracting(ViewSpec.TreeNode::label)
+                .containsExactly("A.java", "B.java");
         assertThat(repo.children().get(1).children()).extracting(ViewSpec.TreeNode::label).containsExactly("notes");
         final ViewSpec.TreeNode removed = repo.children().get(2);
         assertThat(removed.children()).extracting(ViewSpec.TreeNode::label).containsExactly("README.md");
@@ -118,17 +111,10 @@ class ChangesWidgetTest {
         assertThat(rowShown(tree, "server/src/main/java")).as("the chain split").isTrue();
         assertThat(tree.isExpanded(tree.getPathForRow(rowOf(tree, "a")))).as("the folder the user closed").isFalse();
         assertThat(tree.isExpanded(tree.getPathForRow(rowOf(tree, "b")))).as("a new folder comes open").isTrue();
-        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent()).getUserObject()).label())
+        assertThat(
+                ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath()
+                        .getLastPathComponent()).getUserObject()).label())
                 .isEqualTo("README.md");
-    }
-
-    private static boolean rowShown(final JTree tree, final String label) {
-        try {
-            rowOf(tree, label);
-            return true;
-        } catch (final AssertionError e) {
-            return false;
-        }
     }
 
     /// A failed read shows its reason under the repository; no repositories shows the empty-state row.
@@ -136,8 +122,10 @@ class ChangesWidgetTest {
     void aRepositoryThatCannotBeReadSaysWhy() {
         final ViewSpec.TreeNode root =
                 ChangesWidget.build(List.of(RepoStatus.failed("/w/eden", "not a git repository")), new HashMap<>());
-        assertThat(root.children().getFirst().children().getFirst().label()).isEqualTo("✗ cannot be read: not a git repository");
-        assertThat(ChangesWidget.build(List.of(), new HashMap<>()).children().getFirst().label()).isEqualTo(ChangesWidget.NO_REPOS);
+        assertThat(root.children().getFirst().children().getFirst().label())
+                .isEqualTo("✗ cannot be read: not a git repository");
+        assertThat(ChangesWidget.build(List.of(), new HashMap<>()).children().getFirst().label())
+                .isEqualTo(ChangesWidget.NO_REPOS);
     }
 
     /// All ten rows come open; selecting a file sends `OpenChange` to follow it, and activating it sends `OpenChange`
@@ -196,7 +184,9 @@ class ChangesWidgetTest {
         changes.set(List.of(new RepoStatus(REPO.root(), REPO.branch(), more, false, "")));
         assertThat(sent).as("the selection restored is not the user's move").isEmpty();
         assertThat(tree.isExpanded(tree.getPathForRow(rowOf(tree, ChangesWidget.UNTRACKED)))).isFalse();
-        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent()).getUserObject()).label())
+        assertThat(
+                ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath()
+                        .getLastPathComponent()).getUserObject()).label())
                 .isEqualTo("B.java");
         w.unmount();
         changes.set(List.of());
@@ -213,7 +203,8 @@ class ChangesWidgetTest {
         final ChangesWidget.Actions recorder = new ChangesWidget.Actions() {
             @Override
             public void rollBack(final String root, final List<RepoStatus.FileChange> changes) {
-                calls.add("rollBack " + root + " " + String.join(",", changes.stream().map(RepoStatus.FileChange::path).toList()));
+                calls.add("rollBack " + root + " "
+                        + String.join(",", changes.stream().map(RepoStatus.FileChange::path).toList()));
             }
 
             @Override
@@ -221,8 +212,9 @@ class ChangesWidgetTest {
                 calls.add("remove " + root + " " + String.join(",", paths));
             }
         };
-        final ChangesWidget w = new ChangesWidget(new WidgetContext(sent::add, new ActionRegistry()), changes, opened::add, recorder,
-                (parent, text, title, options) -> {
+        final ChangesWidget w = new ChangesWidget(new WidgetContext(sent::add, new ActionRegistry()), changes,
+                opened::add, recorder,
+                (_, text, _, _) -> {
                     asked.add(text);
                     return answer[0];
                 });
@@ -250,9 +242,24 @@ class ChangesWidgetTest {
         final TreePath readme = tree.getPathForRow(rowOf(tree, "README.md"));
         tree.setSelectionPath(readme);
         final JPopupMenu one = w.menuFor(node(readme));
-        assertThat(items(one)).containsExactly("Compare with HEAD", "Roll back README.md to HEAD…", "Move to the Trash…");
-        assertThat(one.getComponents()).filteredOn(c -> c instanceof JMenuItem m && m.getText().equals("Move to the Trash…"))
+        assertThat(items(one)).containsExactly("Compare with HEAD", "Roll back README.md to HEAD…",
+                "Move to the Trash…");
+        assertThat(one.getComponents())
+                .filteredOn(c -> c instanceof JMenuItem m && m.getText().equals("Move to the Trash…"))
                 .as("a removed file is not removed again").allMatch(c -> !c.isEnabled());
+    }
+
+    private static RepoStatus.FileChange change(final String path, final RepoStatus.Kind kind) {
+        return new RepoStatus.FileChange(path, "", kind);
+    }
+
+    private static boolean rowShown(final JTree tree, final String label) {
+        try {
+            rowOf(tree, label);
+            return true;
+        } catch (final AssertionError _) {
+            return false;
+        }
     }
 
     /// Runs `tree`'s own binding for `key`, as a key typed in it would; false when it has none.
@@ -287,10 +294,15 @@ class ChangesWidgetTest {
     private static int rowOf(final JTree tree, final String label) {
         for (int i = 0; i < tree.getRowCount(); i++) {
             final TreePath p = tree.getPathForRow(i);
-            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n && n.label().equals(label)) {
+            if (((DefaultMutableTreeNode) p.getLastPathComponent()).getUserObject() instanceof ViewSpec.TreeNode n
+                    && n.label().equals(label)) {
                 return i;
             }
         }
-        throw new AssertionError("no row " + label);
+        throw new AssertionError("no row [label=" + label + ']');
+    }
+
+    private ChangesWidget widget() {
+        return new ChangesWidget(new WidgetContext(sent::add, new ActionRegistry()), changes, opened::add);
     }
 }

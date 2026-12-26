@@ -41,7 +41,8 @@ class OnGroundTest {
                     .isEqualTo(Tint.over(Ground.MIDNIGHT.color, Color.WHITE, 0.177f).getRGB());
             assertThat(panel.getBackground().getRGB()).as("the background").isNotEqualTo(graphiteRgb)
                     .isEqualTo(Tint.over(Ground.MIDNIGHT.color, Color.WHITE, 0.115f).getRGB());
-            assertThat(Theme.CARD).isEqualTo(new Color(Theme.CARD.getRGB())).hasSameHashCodeAs(new Color(Theme.CARD.getRGB()));
+            assertThat(Theme.CARD).isEqualTo(new Color(Theme.CARD.getRGB()))
+                    .hasSameHashCodeAs(new Color(Theme.CARD.getRGB()));
         } finally {
             Theme.ground(Ground.GRAPHITE);
         }
@@ -54,10 +55,12 @@ class OnGroundTest {
         try {
             for (final Ground g : Ground.values()) {
                 Theme.ground(g);
-                for (final Color c : new Color[]{Theme.CARD, Theme.CARD_BORDER, Theme.USER_BUBBLE, Theme.INLINE_CODE_GROUND}) {
+                for (final Color c
+                        : new Color[]{Theme.CARD, Theme.CARD_BORDER, Theme.USER_BUBBLE, Theme.INLINE_CODE_GROUND}) {
                     assertThat(Oklch.distance(c, g.color)).as(Theme.hex(c) + " on " + g).isGreaterThan(0.04);
                 }
-                assertThat(Oklch.distance(Theme.CARD_BORDER, Theme.CARD)).as("a card's border on " + g).isGreaterThan(0.03);
+                assertThat(Oklch.distance(Theme.CARD_BORDER, Theme.CARD)).as("a card's border on " + g)
+                        .isGreaterThan(0.03);
             }
         } finally {
             Theme.ground(Ground.GRAPHITE);

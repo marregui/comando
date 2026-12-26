@@ -13,6 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntSupplier;
 
+import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.intent.Intent;
@@ -38,17 +39,20 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(IntentLog.class.getName());
-
     /**
      * Records by their fields, so an accessor that hides a value from the screen does not hide it from the log;
      * values typed by an interface carry their record's class name, read back only from comando's own core types.
      */
     static final Binder BINDER = Binder.builder()
             .fields()
-            .typed(ViewSpec.class, ApprovalDecision.class)
+            .typed(ViewSpec.class, ApprovalDecision.class, Effect.class)
             .allowPrefix("dev.marregui.comando.core.")
             .build();
+    /** The log's schema version (record 133); a log without one is version 1. */
+    static final int VERSION = 1;
+    static final String THRESHOLD = "@threshold";
+    static final String STATE = "@state";
+    private static final System.Logger LOG = System.getLogger(IntentLog.class.getName());
 
     private final BufferedWriter out;
     /** The checkpoint threshold in force, in percent of the context window, as the window's setting gives it. */
@@ -63,75 +67,6 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
     private int applied;
 
     /**
-     * A log: the state the intents start from, the intents, and the checkpoint threshold in force as each was applied
-     * ({@code thresholds.get(i)} for {@code intents.get(i)}; 0 for a log written before the threshold was recorded, which
-     * {@link #loop} replays with a reducer that never checkpoints).
-     */
-    record Replay(AppState initial, List<Intent> intents, List<Integer> thresholds) {
-        Replay {
-            intents = List.copyOf(intents);
-            thresholds = List.copyOf(thresholds);
-        }
-
-        /** The threshold in force as the first intent was applied; 0 when the log has none. */
-        int threshold() {
-            return thresholds.isEmpty() ? 0 : thresholds.getFirst();
-        }
-
-        /**
-         * A loop that starts from {@link #initial} and applies each of {@link #intents}, dispatched to it, under the
-         * threshold logged for that intent, as the run applied it; an intent that is not one of the log's (the window's
-         * own, in a test that drives it after the replay) keeps the threshold in force. A log that recorded no threshold
-         * (every log written before it was) replays with a reducer that never checkpoints.
-         */
-        StateLoop loop(final Clock clock, final StateLoop.EffectHandler effects) {
-            if (threshold() <= 0) {
-                return new StateLoop(initial, new Reducer(clock), effects);
-            }
-            final Thresholds inForce = new Thresholds(intents, thresholds);
-            final StateLoop loop = new StateLoop(initial, new Reducer(clock, inForce::percent), effects);
-            loop.addObserver(inForce);
-            return loop;
-        }
-    }
-
-    /**
-     * The threshold a replay's reducer reads: it moves to the one logged for each of the log's intents as the loop is
-     * about to apply it (observers see an intent before the reducer does). The log's intents are told apart by
-     * identity, so an equal intent the window sends does not advance it. The reducer thread's own.
-     */
-    private static final class Thresholds implements StateLoop.IntentObserver {
-
-        private final List<Intent> intents;
-        private final List<Integer> thresholds;
-        /** The index of the log's next intent. */
-        private int next;
-        private int percent;
-
-        Thresholds(final List<Intent> intents, final List<Integer> thresholds) {
-            this.intents = intents;
-            this.thresholds = thresholds;
-            this.percent = thresholds.getFirst();
-        }
-
-        int percent() {
-            return percent;
-        }
-
-        @Override
-        public void observe(final Intent intent) {
-            if (next < intents.size() && intents.get(next) == intent) {
-                percent = thresholds.get(next);
-                next++;
-            }
-        }
-    }
-
-    /** The log's schema version (record 133); a log without one is version 1. */
-    static final int VERSION = 1;
-    static final String THRESHOLD = "@threshold";
-
-    /**
      * Opens a log whose first line is {@code initial}, the state the logged intents apply to, with the checkpoint
      * threshold {@code threshold} gives now; a later change is logged before the next intent.
      */
@@ -141,7 +76,8 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
         this.applied = thresholdWritten;
         try {
             OwnerOnly.folder(dir);
-            out = Files.newBufferedWriter(dir.resolve("intents-" + Instant.now().toEpochMilli() + ".jsonl"), StandardCharsets.UTF_8,
+            out = Files.newBufferedWriter(dir.resolve("intents-" + Instant.now().toEpochMilli() + ".jsonl"),
+                    StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE_NEW);
             final ObjectNode n = Json.object();
             n.put("at", Instant.now().toString());
@@ -152,11 +88,38 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
             out.write(Json.write(n));
             out.write('\n');
         } catch (final IOException e) {
-            throw new UncheckedIOException("cannot open the intent log in " + dir, e);
+            throw new UncheckedIOException("cannot open the intent log [dir=" + dir + ']', e);
         }
     }
 
-    static final String STATE = "@state";
+    @Override
+    public void observe(final Intent intent) {
+        final int now = threshold.getAsInt();
+        applied = now;
+        try {
+            if (now != thresholdWritten) {
+                final ObjectNode t = Json.object();
+                t.put("at", Instant.now().toString());
+                t.put("type", THRESHOLD);
+                t.put("percent", now);
+                out.write(Json.write(t));
+                out.write('\n');
+                thresholdWritten = now;
+            }
+            out.write(line(intent));
+            out.write('\n');
+            // to the operating system at once: the log is for diagnosing a crash or a kill, which loses a buffer
+            out.flush();
+        } catch (final IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING,
+                    "cannot write the intent log [type=" + intent.getClass().getSimpleName() + ']', e);
+        }
+    }
+
+    @Override
+    public void close() throws IOException {
+        out.close();
+    }
 
     static String line(final Intent intent) throws IOException {
         final ObjectNode n = Json.object();
@@ -190,45 +153,12 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
         return node;
     }
 
-    /** {@code text} blanked as {@link #redact} does when it is a JSON object or array; else unchanged. */
-    private static String redactText(final String text) {
-        try {
-            final JsonNode inner = Json.readFirst(text);
-            return inner.isContainer() ? Json.write(redact(inner)) : text;
-        } catch (final RuntimeException e) {
-            return text; // not JSON: free text keeps its words
-        }
-    }
-
     /**
      * The threshold the intent observed last is applied under, as it was logged for it: the reducer's, which reads it
      * after the observers.
      */
     IntSupplier applied() {
         return () -> applied;
-    }
-
-    @Override
-    public void observe(final Intent intent) {
-        final int now = threshold.getAsInt();
-        applied = now;
-        try {
-            if (now != thresholdWritten) {
-                final ObjectNode t = Json.object();
-                t.put("at", Instant.now().toString());
-                t.put("type", THRESHOLD);
-                t.put("percent", now);
-                out.write(Json.write(t));
-                out.write('\n');
-                thresholdWritten = now;
-            }
-            out.write(line(intent));
-            out.write('\n');
-            // to the operating system at once: the log is for diagnosing a crash or a kill, which loses a buffer
-            out.flush();
-        } catch (final IOException | RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot write the intent log [type=" + intent.getClass().getSimpleName() + ']', e);
-        }
     }
 
     /** The starting state, the intents of a log in order, and the threshold each was applied under. */
@@ -245,8 +175,8 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
             final String type = n.path("type").asString("");
             if (type.equals(STATE)) {
                 if (n.path("version").asInt(1) > VERSION) {
-                    throw new IOException("the log is of version " + n.path("version") + ", written by a later comando; this one reads version "
-                            + VERSION + ": " + file);
+                    throw new IOException("the log was written by a later comando [version=" + n.path("version")
+                            + ", reads=" + VERSION + ", file=" + file + ']');
                 }
                 inForce = n.path("checkpointThreshold").asInt(0);
                 try {
@@ -265,7 +195,7 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
             }
         }
         if (initial == null) {
-            throw new IOException("the log has no starting state: " + file);
+            throw new IOException("the log has no starting state [file=" + file + ']');
         }
         return new Replay(initial, out, thresholds);
     }
@@ -277,7 +207,7 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
         try {
             c = Class.forName(Intent.class.getName() + "$" + type);
         } catch (final ClassNotFoundException e) {
-            throw new IOException("unknown intent type " + type, e);
+            throw new IOException("unknown intent type [type=" + type + ']', e);
         }
         try {
             final JsonNode intent = n.path("intent");
@@ -290,6 +220,16 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
             return (Intent) BINDER.fromTree(intent, c);
         } catch (final JsonException e) {
             throw new IOException(e.getMessage(), e);
+        }
+    }
+
+    /** {@code text} blanked as {@link #redact} does when it is a JSON object or array; else unchanged. */
+    private static String redactText(final String text) {
+        try {
+            final JsonNode inner = Json.readFirst(text);
+            return inner.isContainer() ? Json.write(redact(inner)) : text;
+        } catch (final RuntimeException _) {
+            return text; // not JSON: free text keeps its words
         }
     }
 
@@ -312,8 +252,68 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
         }
     }
 
-    @Override
-    public void close() throws IOException {
-        out.close();
+    /**
+     * A log: the state the intents start from, the intents, and the checkpoint threshold in force as each was applied
+     * ({@code thresholds.get(i)} for {@code intents.get(i)}; 0 for a log written before the threshold was recorded,
+     * which {@link #loop} replays with a reducer that never checkpoints).
+     */
+    record Replay(AppState initial, List<Intent> intents, List<Integer> thresholds) {
+        Replay {
+            intents = List.copyOf(intents);
+            thresholds = List.copyOf(thresholds);
+        }
+
+        /** The threshold in force as the first intent was applied; 0 when the log has none. */
+        int threshold() {
+            return thresholds.isEmpty() ? 0 : thresholds.getFirst();
+        }
+
+        /**
+         * A loop that starts from {@link #initial} and applies each of {@link #intents}, dispatched to it, under the
+         * threshold logged for that intent, as the run applied it; an intent that is not one of the log's (the window's
+         * own, in a test that drives it after the replay) keeps the threshold in force. A log that recorded no
+         * threshold (every log written before it was) replays with a reducer that never checkpoints.
+         */
+        StateLoop loop(final Clock clock, final StateLoop.EffectHandler effects) {
+            if (threshold() <= 0) {
+                return new StateLoop(initial, new Reducer(clock), effects);
+            }
+            final Thresholds inForce = new Thresholds(intents, thresholds);
+            final StateLoop loop = new StateLoop(initial, new Reducer(clock, inForce::percent), effects);
+            loop.addObserver(inForce);
+            return loop;
+        }
+    }
+
+    /**
+     * The threshold a replay's reducer reads: it moves to the one logged for each of the log's intents as the loop is
+     * about to apply it (observers see an intent before the reducer does). The log's intents are told apart by
+     * identity, so an equal intent the window sends does not advance it. The reducer thread's own.
+     */
+    private static final class Thresholds implements StateLoop.IntentObserver {
+
+        private final List<Intent> intents;
+        private final List<Integer> thresholds;
+        /** The index of the log's next intent. */
+        private int next;
+        private int percent;
+
+        Thresholds(final List<Intent> intents, final List<Integer> thresholds) {
+            this.intents = intents;
+            this.thresholds = thresholds;
+            this.percent = thresholds.getFirst();
+        }
+
+        @Override
+        public void observe(final Intent intent) {
+            if (next < intents.size() && intents.get(next) == intent) {
+                percent = thresholds.get(next);
+                next++;
+            }
+        }
+
+        int percent() {
+            return percent;
+        }
     }
 }

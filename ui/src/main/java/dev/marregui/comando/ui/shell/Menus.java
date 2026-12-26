@@ -121,6 +121,9 @@ final class Menus {
             Map.entry("help.cdbLog", "cdb's log, stdout.log in the machine folder"),
             Map.entry("help.dataRoot", "Show comando's data root: panels, sessions, settings, logs"));
 
+    private Menus() {
+    }
+
     /**
      * Where each command in no menu belongs, named in the palette and the keyboard shortcuts; the themes are those
      * offered when it is asked, so it is asked once the theme files are read (record 126).
@@ -133,9 +136,6 @@ final class Menus {
         return areasOf();
     }
 
-    private Menus() {
-    }
-
     /** The icon of command {@code id}, or null; a theme's command is named as its swatch is. */
     static String icon(final String id) {
         return id.startsWith("theme.") ? id : ICONS.get(id);
@@ -146,7 +146,8 @@ final class Menus {
         for (final NamedTheme t : NamedTheme.values()) {
             if (t.commandId().equals(id)) {
                 return t.file.map(f -> t.label + ", from " + f.getFileName() + "; kept across restarts")
-                        .orElse(t.ground.label + " with " + t.tint.label.toLowerCase(Locale.ROOT) + "; kept across restarts");
+                        .orElse(t.ground.label + " with " + t.tint.label.toLowerCase(Locale.ROOT)
+                                + "; kept across restarts");
             }
         }
         return KeyText.of(TIPS.get(id));
@@ -158,7 +159,8 @@ final class Menus {
      */
     static List<MenuEntry.Menu> bar() {
         return List.of(
-                menu("Edit", null, "edit.undo", "edit.redo", SEPARATOR, "edit.cut", "edit.copy", "edit.paste", "edit.selectAll"),
+                menu("Edit", null, "edit.undo", "edit.redo", SEPARATOR, "edit.cut", "edit.copy", "edit.paste",
+                        "edit.selectAll"),
                 menu("Find", null, "view.find", "view.findNext", "view.findPrevious", SEPARATOR, "view.findInFiles",
                         "view.nextHit", "view.previousHit"),
                 menu("Help", null, "view.palette", SEPARATOR, "connection.dialog", SEPARATOR, "help.tutorial",
@@ -193,13 +195,16 @@ final class Menus {
 
     private static Map<String, String> areasOf() {
         final Map<String, String> a = new HashMap<>();
-        put(a, "Panels", "panel.new", "panel.reopen", "panel.openSpec", "panel.save", "panel.rename", "file.close", "panel.next", "panel.previous",
+        put(a, "Panels", "panel.new", "panel.reopen", "panel.openSpec", "panel.save", "panel.rename", "file.close",
+                "panel.next", "panel.previous",
                 "panel.preview", "focus.editor");
         for (int i = 1; i <= 9; i++) {
             a.put("panel." + i, "Panels");
         }
-        put(a, "Run", "run", "run.claude", "run.sql", "terminal.run", "run.stop", "tools.gradle", "terminal.start", "terminal.stop", "terminal.restart");
-        put(a, "Session", "session.toggle", "session.interrupt", "session.compact", "transcript.clear", "panel.bindSession", "session.dialog",
+        put(a, "Run", "run", "run.claude", "run.sql", "terminal.run", "run.stop", "tools.gradle", "terminal.start",
+                "terminal.stop", "terminal.restart");
+        put(a, "Session", "session.toggle", "session.interrupt", "session.compact", "transcript.clear",
+                "panel.bindSession", "session.dialog",
                 "session.import", "session.checkpointThreshold", "session.reflect", "session.clearConversation",
                 "session.wrapUp", "session.fresh", "session.rewrite", "session.copyDetails",
                 "session.clone", "session.remove");

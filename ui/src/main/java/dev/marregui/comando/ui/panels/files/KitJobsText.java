@@ -8,8 +8,6 @@ import dev.marregui.comando.core.model.KitJobs;
 import dev.marregui.comando.core.view.Clip;
 import dev.marregui.comando.ui.kit.text.Plain;
 
-
-
 /** The words of the kit jobs' row in the Kit tab: its detail and its hover text, from the jobs as read. */
 final class KitJobsText {
 
@@ -60,7 +58,7 @@ final class KitJobsText {
             final String d = t.getDayOfWeek().name();
             return d.charAt(0) + d.substring(1, 3).toLowerCase(Locale.ROOT)
                     + String.format(Locale.ROOT, " %02d:%02d", t.getHour(), t.getMinute());
-        } catch (final DateTimeParseException e) {
+        } catch (final DateTimeParseException _) {
             return iso;
         }
     }

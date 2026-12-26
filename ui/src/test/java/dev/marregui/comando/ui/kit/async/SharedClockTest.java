@@ -22,21 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class SharedClockTest {
 
-    /// An owner whose showing state the test sets, announced as the toolkit does, by a `SHOWING_CHANGED` event.
-    private static final class Owner extends JPanel {
-        private boolean shown;
-
-        @Override
-        public boolean isShowing() {
-            return shown;
-        }
-
-        void showing(final boolean on) {
-            shown = on;
-            dispatchEvent(new HierarchyEvent(this, HierarchyEvent.HIERARCHY_CHANGED, this, null, HierarchyEvent.SHOWING_CHANGED));
-        }
-    }
-
     private final SharedClock clock = new SharedClock(1_000);
     private final List<String> ticks = new ArrayList<>();
     private final Owner tabs = new Owner();
@@ -84,7 +69,8 @@ class SharedClockTest {
         assertThat(ticks).as("a stopped timer is not ticked").isEmpty();
     }
 
-    /// A tick that stops a later timer keeps it from ticking in that beat; a tick that starts one ticks it from the next.
+    /// A tick that stops a later timer keeps it from ticking in that beat; a tick that starts one ticks it from the
+    /// next.
     @Test
     void aTickChangesTheNextBeatNotThisOne() {
         final Owner strip = new Owner();
@@ -165,5 +151,21 @@ class SharedClockTest {
         assertThat(SharedClock.seen(true, false)).isEqualTo(SharedClock.Seen.MINIMISED);
         assertThat(SharedClock.seen(false, true)).isEqualTo(SharedClock.Seen.FRONT);
         assertThat(SharedClock.seen(false, false)).isEqualTo(SharedClock.Seen.BEHIND);
+    }
+
+    /// An owner whose showing state the test sets, announced as the toolkit does, by a `SHOWING_CHANGED` event.
+    private static final class Owner extends JPanel {
+        private boolean shown;
+
+        @Override
+        public boolean isShowing() {
+            return shown;
+        }
+
+        void showing(final boolean on) {
+            shown = on;
+            dispatchEvent(new HierarchyEvent(this, HierarchyEvent.HIERARCHY_CHANGED, this, null,
+                    HierarchyEvent.SHOWING_CHANGED));
+        }
     }
 }

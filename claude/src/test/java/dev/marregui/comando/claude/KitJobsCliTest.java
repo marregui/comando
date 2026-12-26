@@ -27,13 +27,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisabledOnOs(OS.WINDOWS)
 class KitJobsCliTest {
 
-
     static final String REPORT = """
             {"root": "/r", "platform": "macos", "scheduler": "launchd", "jobs": [
-              {"name": "transcript-sweep", "description": "Old transcripts to the Trash", "schedule": {"daily": "07:15"},
-               "days": [], "time": "07:15", "command": ["bin/transcript-sweep"], "env": {}, "log": ".transcript-sweep/log",
-               "logPath": "/r/.transcript-sweep/log", "enabled": true, "installed": true, "current": true, "loaded": true,
-               "running": false, "pid": null, "last": {"start": "2026-10-28T19:49:59+01:00", "end": "2026-10-28T19:49:59+01:00", "exit": 0},
+              {"name": "transcript-sweep", "description": "Old transcripts to the Trash", "schedule": {"daily": \
+            "07:15"},
+               "days": [], "time": "07:15", "command": ["bin/transcript-sweep"], "env": {}, "log": \
+            ".transcript-sweep/log",
+               "logPath": "/r/.transcript-sweep/log", "enabled": true, "installed": true, "current": true, "loaded": \
+            true,
+               "running": false, "pid": null, "last": {"start": "2026-10-28T19:49:59+01:00", "end": \
+            "2026-10-28T19:49:59+01:00", "exit": 0},
                "next": "2026-10-29T07:15+01:00", "files": []},
               {"name": "daily-brief", "description": "", "schedule": {"weekly": "MON-FRI 10:15"},
                "days": ["MON", "TUE", "WED", "THU", "FRI"], "time": "10:15", "command": ["bin/daily-brief", "--x"],
@@ -43,30 +46,14 @@ class KitJobsCliTest {
             ]}
             """;
 
-    /** A stand-in {@code kit.py}: writes its arguments and input beside it, prints {@code out}, exits {@code code}. */
-    private static Path fake(final Path root, final String out, final int code) throws IOException {
-        final Path install = Files.createDirectories(root.resolve("install"));
-        Files.writeString(install.resolve("report.json"), out);
-        final Path script = install.resolve("kit.py");
-        Files.writeString(script, """
-                import sys, pathlib
-                here = pathlib.Path(__file__).parent
-                (here / "argv.txt").write_text("\\n".join(sys.argv[1:]))
-                (here / "stdin.txt").write_text(sys.stdin.read())
-                sys.stdout.write((here / "report.json").read_text())
-                sys.stderr.write("said on stderr\\n" if %d else "")
-                sys.exit(%d)
-                """.formatted(code, code));
-        return install;
-    }
-
     /// [KitJobsCli#read] asks `jobs --json --root <root>` and maps every field: days, time, command, env, log, the
     /// scheduler's facts, the last run and the next; a daily job's empty day list is all seven days.
     @Test
     void theReportIsReadIntoTheJobs(@TempDir final Path root) throws IOException {
         final Path install = fake(root, REPORT, 0);
         final KitJobs jobs = new KitJobsCli(root).read();
-        assertThat(Files.readString(install.resolve("argv.txt")).lines()).containsExactly("jobs", "--json", "--root", root.toString());
+        assertThat(Files.readString(install.resolve("argv.txt")).lines())
+                .containsExactly("jobs", "--json", "--root", root.toString());
         assertThat(jobs.read()).isTrue();
         assertThat(jobs.error()).isEmpty();
         final KitJobs.Entry sweep = jobs.jobs().getFirst();
@@ -100,11 +87,15 @@ class KitJobsCliTest {
         final KitJobsCli.Result r = new KitJobsCli(root).save(jobs);
         assertThat(r.exit()).isEqualTo(1);
         assertThat(r.text()).contains("manifest: 2 job(s)").contains("said on stderr");
-        assertThat(Files.readString(install.resolve("argv.txt")).lines()).containsExactly("jobs", "set", "--root", root.toString());
+        assertThat(Files.readString(install.resolve("argv.txt")).lines())
+                .containsExactly("jobs", "set", "--root", root.toString());
         final JsonNode sent = Json.readTree(Files.readString(install.resolve("stdin.txt")));
-        assertThat(sent.get(0).toString()).isEqualTo("{\"name\":\"a\",\"schedule\":{\"daily\":\"07:15\"},\"command\":[\"bin/a\"]}");
-        assertThat(sent.get(1).toString()).isEqualTo("{\"name\":\"b\",\"description\":\"Brief\",\"schedule\":{\"weekly\":\"MON-FRI 10:15\"},"
-                + "\"command\":[\"bin/b\",\"--x\"],\"env\":{\"T\":\"{scheduler}\"},\"log\":\"logs/b.log\",\"enabled\":false}");
+        assertThat(sent.get(0).toString())
+                .isEqualTo("{\"name\":\"a\",\"schedule\":{\"daily\":\"07:15\"},\"command\":[\"bin/a\"]}");
+        assertThat(sent.get(1).toString())
+                .isEqualTo("{\"name\":\"b\",\"description\":\"Brief\",\"schedule\":{\"weekly\":\"MON-FRI 10:15\"},"
+                + "\"command\":[\"bin/b\",\"--x\"],\"env\":{\"T\":\"{scheduler}\"},\"log\":\"logs/b.log\","
+                + "\"enabled\":false}");
     }
 
     /// A service, `"schedule": {"service": "always"}`, reads as a service and is handed back to `jobs set` as one.
@@ -153,18 +144,20 @@ class KitJobsCliTest {
         final KitJobsCli.Result r = new KitJobsCli(root).run("a");
         assertThat(r.exit()).isZero();
         assertThat(r.text()).isEqualTo("job a: started (launchd)");
-        assertThat(Files.readString(install.resolve("argv.txt")).lines()).containsExactly("job", "run", "a", "--root", root.toString());
+        assertThat(Files.readString(install.resolve("argv.txt")).lines())
+                .containsExactly("job", "run", "a", "--root", root.toString());
     }
 
-    /// A root with no `install/kit.py` whose manifest lists jobs, a `kit.py` that fails and one that prints no list each
-    /// read as no jobs with the reason: the row then says they cannot be read. A kit with neither the tool nor a job
-    /// has nothing to read and nothing wrong.
+    /// A root with no `install/kit.py` whose manifest lists jobs, a `kit.py` that fails and one that prints no list
+    /// each read as no jobs with the reason: the row then says they cannot be read. A kit with neither the tool nor a
+    /// job has nothing to read and nothing wrong.
     @Test
     void whatCannotBeReadSaysWhy(@TempDir final Path root) throws IOException {
         assertThat(new KitJobsCli(root).read()).as("no manifest, no tool").isEqualTo(KitJobs.NONE);
         Files.writeString(root.resolve("comando-kit.json"), "{\"kit\": 1, \"name\": \"k\"}");
         assertThat(new KitJobsCli(root).read()).as("a manifest without jobs").isEqualTo(KitJobs.NONE);
-        Files.writeString(root.resolve("comando-kit.json"), "{\"kit\": 1, \"name\": \"k\", \"jobs\": [{\"name\": \"a\", "
+        Files.writeString(root.resolve("comando-kit.json"),
+                "{\"kit\": 1, \"name\": \"k\", \"jobs\": [{\"name\": \"a\", "
                 + "\"schedule\": {\"daily\": \"07:00\"}, \"command\": [\"bin/a\"]}]}");
         assertThat(new KitJobsCli(root).read().error()).contains("no install/kit.py");
         fake(root, "", 2);
@@ -172,5 +165,22 @@ class KitJobsCliTest {
         fake(root, "{\"nothing\": 1}", 0);
         assertThat(new KitJobsCli(root).read().error()).contains("gave no jobs");
         assertThat(new KitJobsCli(root, List.of("no-such-python-here")).read().error()).isNotEmpty();
+    }
+
+    /** A stand-in {@code kit.py}: writes its arguments and input beside it, prints {@code out}, exits {@code code}. */
+    private static Path fake(final Path root, final String out, final int code) throws IOException {
+        final Path install = Files.createDirectories(root.resolve("install"));
+        Files.writeString(install.resolve("report.json"), out);
+        final Path script = install.resolve("kit.py");
+        Files.writeString(script, """
+                import sys, pathlib
+                here = pathlib.Path(__file__).parent
+                (here / "argv.txt").write_text("\\n".join(sys.argv[1:]))
+                (here / "stdin.txt").write_text(sys.stdin.read())
+                sys.stdout.write((here / "report.json").read_text())
+                sys.stderr.write("said on stderr\\n" if %d else "")
+                sys.exit(%d)
+                """.formatted(code, code));
+        return install;
     }
 }

@@ -25,10 +25,6 @@ class AdrIndexTest {
     private static final Pattern ROW = Pattern.compile("^\\| \\[(\\d+)]\\((\\d{4}-[^)]+\\.md)\\) \\| (.*)$");
     private static final Pattern HEADING = Pattern.compile("^# (\\d+)\\. (.+)$");
 
-    /** What a record says of itself, or what the index says of it: title, date, deciders, status. */
-    private record Entry(String title, String date, String decidedBy, String status) {
-    }
-
     /// Every record file has exactly one index row, and every index row links a record file.
     @Test
     void everyRecordHasOneRowAndEveryRowARecord() throws IOException {
@@ -50,7 +46,8 @@ class AdrIndexTest {
                 drifted.add(file + "\n  record: " + own + "\n  index:  " + row);
             }
         }
-        assertThat(drifted).as("index rows that differ from their record; copy the record's text into the row").isEmpty();
+        assertThat(drifted).as("index rows that differ from their record; copy the record's text into the row")
+                .isEmpty();
     }
 
     private static List<String> records() throws IOException {
@@ -102,5 +99,9 @@ class AdrIndexTest {
             out.add(c.strip());
         }
         return out;
+    }
+
+    /** What a record says of itself, or what the index says of it: title, date, deciders, status. */
+    private record Entry(String title, String date, String decidedBy, String status) {
     }
 }

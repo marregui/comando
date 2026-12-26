@@ -59,6 +59,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Attention;
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.state.ConnectionState;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.SessionInfo;
@@ -79,6 +80,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - the column is three icon tabs in one row, exactly Sessions, Kit and Brain, and hides to a rail whose buttons show
 ///   it again
 /// - a folder tab shows one row per folder and opens a file with a double click
+/// - a state change that touches nothing the sidebar lists does not group its sessions again
 /// - a session row's state icon connects, its name opens, its ⓘ shows the card, its menu holds the session's commands
 /// - several sessions are selected at once: a render keeps them, a right click inside them opens the group's menu, ⇧
 ///   and ⌘ presses pick rows and start no drag, ⌘C copies each one's details
@@ -117,7 +119,7 @@ class SessionsSidebarTest {
     void theColumnIsExactlySessionsKitAndBrainInOneRowAndHidesToARailWhoseButtonTogglesItBack() throws Exception {
         final AtomicInteger toggles = new AtomicInteger();
         final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
+        SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(_ -> {
         }, NO_DIALOGS, toggles::incrementAndGet));
         final SessionsSidebar sidebar = s[0];
         final List<String> order = List.of("Sessions", "Kit", "Brain");
@@ -164,11 +166,13 @@ class SessionsSidebarTest {
                 .isLessThan(280);
         for (final String t : order) {
             final JToggleButton h = header(sidebar, t);
-            assertThat(h.getToolTipText()).as(t + " is named by its tooltip").startsWith(t + ": ").hasSizeLessThanOrEqualTo(80);
+            assertThat(h.getToolTipText()).as(t + " is named by its tooltip").startsWith(t + ": ")
+                    .hasSizeLessThanOrEqualTo(80);
             assertThat(h.getAccessibleContext().getAccessibleName()).isEqualTo(t);
         }
 
-        assertThat(search(sidebar.component(), JToggleButton.class, b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
+        assertThat(search(sidebar.component(), JToggleButton.class,
+                b -> "Panels".equals(b.getAccessibleContext().getAccessibleName())))
                 .as("no Panels tab: a session and its panel are one row (record 91)").isNull();
         for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
             SwingUtilities.invokeAndWait(() -> sidebar.selectTab(tab));
@@ -201,7 +205,8 @@ class SessionsSidebarTest {
         assertThat(toggles).hasValue(2);
         // a tab's button on the rail shows the sidebar at that tab
         for (final String t : order) {
-            assertThat(shows(button(sidebar.component(), "Show the sidebar at " + t), sidebar.component())).as(t + " on the rail").isTrue();
+            assertThat(shows(button(sidebar.component(), "Show the sidebar at " + t), sidebar.component()))
+                    .as(t + " on the rail").isTrue();
         }
         final AbstractButton files = button(sidebar.component(), "Show the sidebar at Brain");
         assertThat(files.getIcon()).as("in the tab's icon").isSameAs(header(sidebar, "Brain").getIcon());
@@ -226,8 +231,10 @@ class SessionsSidebarTest {
             }
         };
         final List<Intent> intents = new CopyOnWriteArrayList<>();
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(), List.of(),
-                List.of(new FolderRoot("Scratchpad", "/s", "", List.of()), new FolderRoot("Notes", "/n", "", List.of())));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(),
+                List.of(),
+                List.of(new FolderRoot("Scratchpad", "/s", "", List.of()),
+                        new FolderRoot("Notes", "/n", "", List.of())));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, dialogs, () -> {
@@ -243,9 +250,11 @@ class SessionsSidebarTest {
         assertThat(tree.isRootVisible()).isFalse();
         assertThat(tree.getRowCount()).as("one row per folder").isEqualTo(2);
         SwingUtilities.invokeAndWait(() -> tree.expandRow(0));
-        assertThat(intents).last().isEqualTo(new Intent.WatchFolders(List.of("Scratchpad"), Map.of("Scratchpad", List.of())));
+        assertThat(intents).last()
+                .isEqualTo(new Intent.WatchFolders(List.of("Scratchpad"), Map.of("Scratchpad", List.of())));
 
-        final ViewSpec.TreeNode doc = new ViewSpec.TreeNode("READ-01-X.md", "1 kB", "comando-file:/s/2026-10-14/READ-01-X.md#0", List.of());
+        final ViewSpec.TreeNode doc = new ViewSpec.TreeNode("READ-01-X.md", "1 kB",
+                "comando-file:/s/2026-10-14/READ-01-X.md#0", List.of());
         final ViewSpec.TreeNode read = new ViewSpec.TreeNode("Scratchpad", "/s", List.of(
                 new ViewSpec.TreeNode("2026-10-14", "1 entry", List.of(doc)),
                 new ViewSpec.TreeNode("PLAN.md", "2 kB", "comando-file:/s/PLAN.md#0", List.of())));
@@ -256,13 +265,15 @@ class SessionsSidebarTest {
             tree.setSize(260, 400);
             tree.doLayout();
             final Rectangle row = tree.getRowBounds(2);
-            tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, 0, 0, row.x + 4, row.y + row.height / 2, 1, false,
+            tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, 0, 0, row.x + 4, row.y + row.height / 2,
+                    1, false,
                     MouseEvent.BUTTON1));
         });
         assertThat(opened).as("one click selects, opens nothing").isEmpty();
         SwingUtilities.invokeAndWait(() -> {
             final Rectangle row = tree.getRowBounds(2);
-            tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, 0, 0, row.x + 4, row.y + row.height / 2, 2, false,
+            tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, 0, 0, row.x + 4, row.y + row.height / 2,
+                    2, false,
                     MouseEvent.BUTTON1));
         });
         assertThat(opened).containsExactly(Path.of("/s/2026-10-14/READ-01-X.md"));
@@ -286,7 +297,8 @@ class SessionsSidebarTest {
             s[0].render(state);
         });
         final SessionsSidebar sidebar = s[0];
-        final JList<?> list = find(sidebar.component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(sidebar.component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         SwingUtilities.invokeAndWait(() -> {
             list.setSize(260, 400);
             list.doLayout();
@@ -308,7 +320,8 @@ class SessionsSidebarTest {
         assertThat(intents).as("a ⇧ or ⌘ click on the icon picks the row and starts nothing").isEmpty();
 
         click(list, power, 2);
-        assertThat(intents).as("a double click on a control binds nothing").doesNotHaveAnyElementsOfTypes(Intent.BindSession.class, Intent.OpenSession.class);
+        assertThat(intents).as("a double click on a control binds nothing")
+                .doesNotHaveAnyElementsOfTypes(Intent.BindSession.class, Intent.OpenSession.class);
         intents.clear();
         final Rectangle cell = list.getCellBounds(0, 0);
         click(list, new Rectangle(cell.x + 40, cell.y + 4, 1, 1), 2);
@@ -320,10 +333,12 @@ class SessionsSidebarTest {
         intents.clear();
         final List<JMenuItem> models = sidebar.modelItems(eden);
         assertThat(models).extracting(JMenuItem::getText).containsExactly("fable", "opus", "sonnet", "haiku");
-        assertThat(models).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText).containsExactly("opus");
+        assertThat(models).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText)
+                .containsExactly("opus");
         SwingUtilities.invokeAndWait(() -> models.getFirst().doClick());
         final List<JMenuItem> efforts = sidebar.effortItems(eden);
-        assertThat(efforts).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText).containsExactly("high");
+        assertThat(efforts).filteredOn(AbstractButton::isSelected).extracting(JMenuItem::getText)
+                .containsExactly("high");
         SwingUtilities.invokeAndWait(() -> efforts.getLast().doClick());
         assertThat(intents).containsExactly(new Intent.SetSessionModel("eden", "fable"),
                 new Intent.SetSessionEffort("eden", "max"));
@@ -348,20 +363,22 @@ class SessionsSidebarTest {
         final List<Intent> intents = new CopyOnWriteArrayList<>();
         final List<String> asked = new CopyOnWriteArrayList<>();
         final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
-        final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local")).with(Status.OPEN, "");
+        final ConnectionState local = ConnectionState.closed(ConnectionSpec.questDbDefaults("local"))
+                .with(Status.OPEN, "");
         final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "local", "")),
                 List.of(local), List.of(eden));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, dialogs, () -> {
-            }, (parent, text, title, options) -> {
+            }, (_, _, title, options) -> {
                 asked.add(title + ": " + List.of(options));
                 return 0;
             });
             s[0].render(state);
         });
         final Component root = s[0].component();
-        assertThat(search(root, AbstractButton.class, b -> b.getToolTipText() != null && b.getToolTipText().contains("selected")))
+        assertThat(search(root, AbstractButton.class,
+                b -> b.getToolTipText() != null && b.getToolTipText().contains("selected")))
                 .as("no bar of buttons over a list").isNull();
         final SessionsSidebar sidebar = s[0];
 
@@ -385,7 +402,8 @@ class SessionsSidebarTest {
         final PanelId notes = new PanelId("notes");
         final PanelId strategy = new PanelId("strategy");
         final PanelId other = new PanelId("other");
-        final Map<PanelId, String> texts = new HashMap<>(Map.of(strategy, "i am loving comando so far\n\nthe strategy is ..."));
+        final Map<PanelId, String> texts = new HashMap<>(Map.of(strategy,
+                "i am loving comando so far\n\nthe strategy is ..."));
         final PanelTexts store = new PanelTexts() {
             @Override
             public String load(final PanelId panel) {
@@ -402,7 +420,8 @@ class SessionsSidebarTest {
         };
         final SessionState stopped = SessionState.closed(SessionSpec.fresh("work", "/w"));
         final SessionState running = stopped.withStatus(Status.OPEN, "");
-        final List<PanelState> panels = List.of(new PanelState(notes, "notes", "", "work"), new PanelState(strategy, "strategy", "", "work"),
+        final List<PanelState> panels = List.of(new PanelState(notes, "notes", "", "work"),
+                new PanelState(strategy, "strategy", "", "work"),
                 new PanelState(other, "other", "", ""));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
@@ -411,10 +430,12 @@ class SessionsSidebarTest {
             s[0].render(AppState.initial(panels, List.of(), List.of(stopped)));
         });
         final SessionsSidebar sidebar = s[0];
-        assertThat(on(() -> itemTexts(sidebar.sessionMenu(stopped)))).as("stopped: the session starts to rewrite or clear, as for a prompt")
+        assertThat(on(() -> itemTexts(sidebar.sessionMenu(stopped))))
+                .as("stopped: the session starts to rewrite or clear, as for a prompt")
                 .anyMatch(t -> t.startsWith("Rewrite")).contains("Clear the conversation");
 
-        SwingUtilities.invokeAndWait(() -> sidebar.render(AppState.initial(panels, List.of(), List.of(running)).withPanels(panels, strategy)));
+        SwingUtilities.invokeAndWait(() ->
+                sidebar.render(AppState.initial(panels, List.of(), List.of(running)).withPanels(panels, strategy)));
         assertThat(on(() -> itemTexts(sidebar.sessionMenu(running)))).as("running: a conversation to clear")
                 .contains("Clear the conversation");
         final JMenuItem rewrite = on(() -> menuItem(sidebar.sessionMenu(running), "Rewrite strategy as a document"));
@@ -430,7 +451,8 @@ class SessionsSidebarTest {
         });
 
         intents.clear();
-        SwingUtilities.invokeAndWait(() -> sidebar.render(AppState.initial(panels, List.of(), List.of(running)).withPanels(panels, other)));
+        SwingUtilities.invokeAndWait(() ->
+                sidebar.render(AppState.initial(panels, List.of(), List.of(running)).withPanels(panels, other)));
         final JMenuItem first = on(() -> menuItem(sidebar.sessionMenu(running), "Rewrite notes as a document"));
         assertThat(first.isEnabled()).as("focus elsewhere: the session's first panel, empty, asks nothing").isFalse();
     }
@@ -446,11 +468,13 @@ class SessionsSidebarTest {
         final List<Consumer<Point>> closer = new CopyOnWriteArrayList<>();
         final List<Integer> beside = new CopyOnWriteArrayList<>();
         final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work")).withStatus(Status.OPEN, "");
-        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/w/other")).withStatus(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")), List.of(), List.of(work, other));
+        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/w/other"))
+                .withStatus(Status.OPEN, "");
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")),
+                List.of(), List.of(work, other));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
+            s[0] = new SessionsSidebar(_ -> {
             }, new Dialogs(), () -> {
             });
             s[0].cards(new SessionsSidebar.Cards() {
@@ -479,7 +503,8 @@ class SessionsSidebarTest {
         });
         final SessionsSidebar sidebar = s[0];
         assertThat(closer).as("the sidebar hears the card close").hasSize(1);
-        final JList<?> list = find(sidebar.component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(sidebar.component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         SwingUtilities.invokeAndWait(() -> {
             list.setSize(260, 400);
             list.doLayout();
@@ -504,7 +529,8 @@ class SessionsSidebarTest {
         final int widest = on(() -> {
             int most = 0;
             for (int i = 0; i < list.getModel().getSize(); i++) {
-                final Component r = ((ListCellRenderer<Object>) list.getCellRenderer()).getListCellRendererComponent((JList<Object>) list,
+                final Component r = ((ListCellRenderer<Object>) list.getCellRenderer()).getListCellRendererComponent(
+                        (JList<Object>) list,
                         list.getModel().getElementAt(i), i, false, false);
                 most = Math.max(most, r.getPreferredSize().width);
             }
@@ -518,11 +544,13 @@ class SessionsSidebarTest {
         click(list, otherName, 0);
         assertThat(sidebar.cardRow()).as("onto another name: its card waits the short follow").isEqualTo("other");
         SwingUtilities.invokeAndWait(sidebar::showCardNow);
-        assertThat(told).as("in place of the first, which is not told to close").containsExactly("show work " + workRow.y, "show other " + otherRow.y);
+        assertThat(told).as("in place of the first, which is not told to close")
+                .containsExactly("show work " + workRow.y, "show other " + otherRow.y);
 
         final Rectangle power = bounds(sidebar, SessionRow.Control.POWER);
         click(list, power, 0);
-        assertThat(told).as("onto a control: the card is told, and closes unless the pointer goes into it").endsWith("left");
+        assertThat(told).as("onto a control: the card is told, and closes unless the pointer goes into it")
+                .endsWith("left");
         SwingUtilities.invokeAndWait(() -> closer.getFirst().accept(null));
         assertThat(sidebar.following()).as("closed off the names: it follows no more").isFalse();
         click(list, workName, 0);
@@ -532,62 +560,13 @@ class SessionsSidebarTest {
         click(list, workInfo, 1);
         click(list, workName, 1);
         click(list, workName, 2);
-        assertThat(told).as("a double click opens the session: its card closes").endsWith("show work " + workRow.y, "left");
+        assertThat(told).as("a double click opens the session: its card closes")
+                .endsWith("show work " + workRow.y, "left");
         assertThat(sidebar.following()).isFalse();
 
         click(list, workInfo, 1);
         SwingUtilities.invokeAndWait(() -> closer.getFirst().accept(null));
         assertThat(sidebar.following()).as("closed by its ✕ or a click on it").isFalse();
-    }
-
-    private static List<String> itemTexts(final JPopupMenu menu) {
-        final List<String> out = new ArrayList<>();
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem m) {
-                out.add(m.getText());
-            }
-        }
-        return out;
-    }
-
-    private static <T> T on(final Callable<T> c) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(c.call());
-            } catch (final Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        return out.get();
-    }
-
-    private static JMenuItem menuItem(final JPopupMenu menu, final String text) {
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem m && text.equals(m.getText())) {
-                return m;
-            }
-        }
-        throw new AssertionError("no item " + text);
-    }
-
-    private static ResourceActions.Editor recording(final String noun, final List<String> opened) {
-        return new ResourceActions.Editor() {
-            @Override
-            public void add() {
-                opened.add("new " + noun);
-            }
-
-            @Override
-            public void edit(final String name) {
-                opened.add("edit " + noun + " " + name);
-            }
-
-            @Override
-            public void cloneOf(final String name) {
-                opened.add("clone " + noun + " " + name);
-            }
-        };
     }
 
     /// A running session with a focused panel shows its name in the tint; one whose own panel is closed, or that has no
@@ -602,12 +581,13 @@ class SessionsSidebarTest {
                 .withClosed(List.of(new PanelState(new PanelId("e"), "eden", "", "eden")));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
+            s[0] = new SessionsSidebar(_ -> {
             }, new Dialogs(), () -> {
             });
             s[0].render(state);
         });
-        final JList<?> list = find(s[0].component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(s[0].component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         assertThat(rowText(list, 0)).as("running first; one of its panels has the focus").isEqualTo("work");
         assertThat(rowColor(list, 0)).isEqualTo(Theme.tint().body);
         assertThat(rowText(list, 1)).as("its own panel closed").isEqualTo("eden");
@@ -687,7 +667,8 @@ class SessionsSidebarTest {
         final SessionState beta = SessionState.closed(SessionSpec.fresh("beta", "/w/b"));
         final SessionState alpha = SessionState.closed(SessionSpec.fresh("Alpha", "/w/a"));
         final SessionState gamma = SessionState.closed(SessionSpec.fresh("gamma", "/w/g")).withStatus(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(), List.of(beta, alpha, gamma));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
+                List.of(beta, alpha, gamma));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, new Dialogs(), () -> {
@@ -695,10 +676,12 @@ class SessionsSidebarTest {
             s[0].render(state);
         });
         final SessionsSidebar sidebar = s[0];
-        final JList<?> list = find(sidebar.component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(sidebar.component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         final String sortItem = "Sort: running first, then by name";
         assertThat(names(list)).containsExactly("gamma", "Alpha", "beta");
-        assertThat(on(() -> menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), sortItem).isEnabled())).as("already sorted").isFalse();
+        assertThat(on(() -> menuItem(sidebar.tabMenu(SessionsSidebar.SESSIONS), sortItem).isEnabled()))
+                .as("already sorted").isFalse();
 
         // beta dragged by its text above gamma
         SwingUtilities.invokeAndWait(() -> {
@@ -709,12 +692,15 @@ class SessionsSidebarTest {
         final Rectangle to = cell(list, 0);
         SwingUtilities.invokeAndWait(() -> {
             try {
-                list.dispatchEvent(mouse(list, MouseEvent.MOUSE_PRESSED, from.x + 60, from.y + 6, MouseEvent.BUTTON1_DOWN_MASK));
-            } catch (final HeadlessException e) {
+                list.dispatchEvent(mouse(list, MouseEvent.MOUSE_PRESSED, from.x + 60, from.y + 6,
+                        MouseEvent.BUTTON1_DOWN_MASK));
+            } catch (final HeadlessException _) {
                 // the list's own press handler asks the toolkit for the menu key; the row's drag saw the press first
             }
-            list.dispatchEvent(mouse(list, MouseEvent.MOUSE_DRAGGED, from.x + 60, from.y - 10, MouseEvent.BUTTON1_DOWN_MASK));
-            list.dispatchEvent(mouse(list, MouseEvent.MOUSE_DRAGGED, to.x + 60, to.y + 2, MouseEvent.BUTTON1_DOWN_MASK));
+            list.dispatchEvent(mouse(list, MouseEvent.MOUSE_DRAGGED, from.x + 60, from.y - 10,
+                    MouseEvent.BUTTON1_DOWN_MASK));
+            list.dispatchEvent(mouse(list, MouseEvent.MOUSE_DRAGGED, to.x + 60, to.y + 2,
+                    MouseEvent.BUTTON1_DOWN_MASK));
             list.dispatchEvent(mouse(list, MouseEvent.MOUSE_RELEASED, to.x + 60, to.y + 2, 0));
         });
         assertThat(intents).containsExactly(new Intent.OrderSessions(List.of("beta", "gamma", "Alpha")));
@@ -743,9 +729,11 @@ class SessionsSidebarTest {
     void aSessionsMenuHoldsWhatItsRowHeld() throws Exception {
         final List<Intent> intents = new CopyOnWriteArrayList<>();
         final List<String> copied = new CopyOnWriteArrayList<>();
-        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work").withModel("opus").withEffort("high").resumable("conv-1"))
+        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work").withModel("opus")
+                .withEffort("high").resumable("conv-1"))
                 .withStatus(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")), List.of(), List.of(work));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")),
+                List.of(), List.of(work));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
             s[0] = new SessionsSidebar(intents::add, new Dialogs(), () -> {
@@ -771,30 +759,13 @@ class SessionsSidebarTest {
 
         final SessionState stopped = work.withStatus(Status.CLOSED, "");
         SwingUtilities.invokeAndWait(() -> sidebar.render(state.withSessions(List.of(stopped))));
-        assertThat(on(() -> itemTexts(sidebar.sessionMenu(stopped)))).as("stopped: a fresh start, and Compact and Clear, which start it")
+        assertThat(on(() -> itemTexts(sidebar.sessionMenu(stopped))))
+                .as("stopped: a fresh start, and Compact and Clear, which start it")
                 .contains("Start a new conversation", "Compact the conversation", "Clear the conversation");
         intents.clear();
-        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.sessionMenu(stopped), "Start a new conversation").doClick());
+        SwingUtilities.invokeAndWait(() -> menuItem(sidebar.sessionMenu(stopped), "Start a new conversation")
+                .doClick());
         assertThat(intents).containsExactly(new Intent.StartFresh("work"));
-    }
-
-    /** Three stopped sessions {@code a}, {@code b}, {@code c}, listed by name. */
-    private static AppState threeSessions() {
-        return AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("a", "/w/a")),
-                        SessionState.closed(SessionSpec.fresh("b", "/w/b")),
-                        SessionState.closed(SessionSpec.fresh("c", "/w/c"))));
-    }
-
-    /** The names of the rows selected in {@code list}, then the anchor's and the lead's; on the EDT. */
-    private static List<String> picked(final JList<?> list) {
-        final List<String> out = new ArrayList<>();
-        for (final Object o : list.getSelectedValuesList()) {
-            out.add(((SessionState) o).name());
-        }
-        out.add("anchor " + ((SessionState) list.getModel().getElementAt(list.getAnchorSelectionIndex())).name());
-        out.add("lead " + ((SessionState) list.getModel().getElementAt(list.getLeadSelectionIndex())).name());
-        return out;
     }
 
     /// Several rows are selected at once, and a render that moves them keeps every one of them selected wherever it
@@ -809,7 +780,7 @@ class SessionsSidebarTest {
         assertThat(on(() -> picked(list))).containsExactly("b", "c", "anchor b", "lead c");
 
         final AtomicInteger changes = new AtomicInteger();
-        SwingUtilities.invokeAndWait(() -> list.addListSelectionListener(e -> changes.incrementAndGet()));
+        SwingUtilities.invokeAndWait(() -> list.addListSelectionListener(_ -> changes.incrementAndGet()));
         SwingUtilities.invokeAndWait(() -> sidebar.render(state));
         assertThat(changes).as("the same rows: the same selection, no event").hasValue(0);
 
@@ -853,7 +824,8 @@ class SessionsSidebarTest {
         });
         final Rectangle from = cell(list, 2);
         final Rectangle to = cell(list, 0);
-        for (final int key : new int[] {MouseEvent.SHIFT_DOWN_MASK, MouseEvent.META_DOWN_MASK}) {
+        // the same events with no key last: they reach the list and drag, so the two before were not lost on the way
+        for (final int key : new int[] {MouseEvent.SHIFT_DOWN_MASK, MouseEvent.META_DOWN_MASK, 0}) {
             SwingUtilities.invokeAndWait(() -> {
                 for (final MouseEvent e : List.of(
                         mouse(list, MouseEvent.MOUSE_PRESSED, from.x + 60, from.y + 6,
@@ -870,6 +842,10 @@ class SessionsSidebarTest {
                     }
                 }
             });
+            if (key == 0) {
+                assertThat(intents).as("a plain press drags").isNotEmpty();
+                return;
+            }
             assertThat(intents).as("no drag from a press with " + MouseEvent.getModifiersExText(key)).isEmpty();
             assertThat(names(list)).containsExactly("a", "b", "c");
         }
@@ -966,25 +942,29 @@ class SessionsSidebarTest {
         final SessionState developer = SessionState.closed(SessionSpec.fresh("comando developer", "/w"));
         final SessionState improvement = SessionState.closed(SessionSpec.fresh("comando improvement", "/w"));
         final SessionState goose = SessionState.closed(SessionSpec.fresh("Goose", "/w"));
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(), List.of(developer, improvement, goose));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
+                List.of(developer, improvement, goose));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> { }, new Dialogs(), () -> {
+            s[0] = new SessionsSidebar(_ -> { }, new Dialogs(), () -> {
             });
             s[0].render(state);
         });
         final SessionsSidebar sidebar = s[0];
-        final JList<?> list = find(sidebar.component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(sidebar.component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         assertThat(names(list)).containsExactly("comando developer", "comando improvement", "Goose");
 
         // the second row started with the pointer on the list: it stays second, so the pointer is still on it
-        final AppState started = state.withSessions(List.of(developer, improvement.withStatus(Status.OPEN, ""), goose));
+        final AppState startedMillis = state.withSessions(List.of(developer, improvement.withStatus(Status.OPEN, ""),
+                goose));
         SwingUtilities.invokeAndWait(() -> {
             list.dispatchEvent(mouse(list, MouseEvent.MOUSE_ENTERED, 10, 30, 0));
-            sidebar.render(started);
+            sidebar.render(startedMillis);
         });
         assertThat(names(list)).containsExactly("comando developer", "comando improvement", "Goose");
-        assertThat(((SessionState) list.getModel().getElementAt(1)).status()).as("with its new state").isEqualTo(Status.OPEN);
+        assertThat(((SessionState) list.getModel().getElementAt(1)).status()).as("with its new state")
+                .isEqualTo(Status.OPEN);
 
         // the pointer leaves: running first
         SwingUtilities.invokeAndWait(() -> list.dispatchEvent(mouse(list, MouseEvent.MOUSE_EXITED, -1, -1, 0)));
@@ -992,49 +972,6 @@ class SessionsSidebarTest {
 
         assertThat(SessionsSidebar.held(List.of(developer, improvement), List.of(goose, improvement)))
                 .as("a removed session goes, a new one comes last").containsExactly(improvement, goose);
-    }
-
-    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
-    private static SessionState unread(final SessionState x) {
-        return x.withSpec(x.spec().withUnread(1L));
-    }
-
-    /** What the row at {@code index} says of its group. */
-    private static String group(final JList<?> list, final int index) throws Exception {
-        return on(() -> description(list, index));
-    }
-
-    private static <T> String description(final JList<T> list, final int index) {
-        return list.getCellRenderer().getListCellRendererComponent(list, list.getModel().getElementAt(index), index,
-                false, false)
-                .getAccessibleContext().getAccessibleDescription();
-    }
-
-    private static SessionsSidebar sidebar(final AppState state, final List<Intent> intents) throws Exception {
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intents::add, new Dialogs(), () -> {
-            });
-            s[0].render(state);
-        });
-        return s[0];
-    }
-
-    private static JList<?> sessionList(final SessionsSidebar sidebar) {
-        return find(sidebar.component(), JList.class,
-                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
-    }
-
-    /** Four sessions, one for each group, stored in the opposite order. */
-    private static AppState oneOfEachGroup() {
-        final SessionState idle = SessionState.closed(SessionSpec.fresh("idle", "/w"));
-        final SessionState read = unread(SessionState.closed(SessionSpec.fresh("read", "/w")));
-        final SessionState busy = SessionState.closed(SessionSpec.fresh("busy", "/w")).withStatus(Status.OPEN,
-                "").withTurns(1, 1L);
-        final SessionState asks = SessionState.closed(SessionSpec.fresh("asks", "/w"));
-        return AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(), List.of(idle,
-                read, busy, asks))
-                .withApprovals(List.of(new Approval(1L, "asks", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L)));
     }
 
     /// The rows read in the groups' order, each saying its group, and only the first row of a group carries a heading,
@@ -1202,12 +1139,12 @@ class SessionsSidebarTest {
     /// a new session says it has no id yet and its context is unknown, with no uptime.
     @Test
     void theDetailsNameWhatADecisionOnTheSessionNeeds() {
-        final long started = 1_760_000_000_000L;
+        final long startedMillis = 1_760_000_000_000L;
         final SessionState running = SessionState.closed(SessionSpec.fresh("eden", "/w/eden").withModel("opus")
                         .resumable("e41164bc-160c-4e3e-b43b-3218489da4e1"))
-                .withStatus(Status.OPEN, "").withStarted(started).withBranch("main")
-                .withUsage(0.0, 84_000L, 200_000L, started);
-        final String details = SessionRow.details(running, started + (3 * 60 + 5) * 60_000L, ZoneOffset.UTC, "");
+                .withStatus(Status.OPEN, "").withStarted(startedMillis).withBranch("main")
+                .withUsage(0.0, 84_000L, 200_000L, startedMillis);
+        final String details = SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, ZoneOffset.UTC, "");
         assertThat(details).isEqualTo("""
                 Session: eden
                 Path: /w/eden
@@ -1218,8 +1155,10 @@ class SessionsSidebarTest {
                 Context: 42% (84.0k of 200.0k tokens)
                 Model: opus, effort default
                 """);
-        assertThat(SessionRow.details(SessionState.closed(SessionSpec.fresh("new", "/w/new")), started, ZoneOffset.UTC, ""))
-                .contains("Session id: none yet\n", "Status: closed\n", "Context: unknown until a turn ends\n").doesNotContain("Uptime");
+        assertThat(SessionRow.details(SessionState.closed(SessionSpec.fresh("new", "/w/new")), startedMillis,
+                ZoneOffset.UTC, ""))
+                .contains("Session id: none yet\n", "Status: closed\n", "Context: unknown until a turn ends\n")
+                .doesNotContain("Uptime");
     }
 
     /// The row title is the bold name, muted when its own panel is closed, with waiting approvals counted and the
@@ -1227,15 +1166,18 @@ class SessionsSidebarTest {
     /// state icons, and the power tooltip names the running tool.
     @Test
     void aRowIsOneLineItsStateIconAndTheName() throws Exception {
-        final long started = 1_760_000_000_000L;
+        final long startedMillis = 1_760_000_000_000L;
         final SessionState running = SessionState.closed(
                 SessionSpec.fresh("eden", "/w/eden").resumable("e41164bc-160c-4e3e-b43b-3218489da4e1"))
-                .withStatus(Status.OPEN, "").withStarted(started).withUsage(0.0, 84_000L, 200_000L, started).withBranch("main");
+                .withStatus(Status.OPEN, "").withStarted(startedMillis).withUsage(0.0, 84_000L, 200_000L, startedMillis)
+                .withBranch("main");
         assertThat(SessionRow.title(running, true, false, 0, "")).isEqualTo(new IconRow.Title("eden", null, List.of()));
-        assertThat(SessionRow.title(running, false, false, 2, "")).as("its own panel not open: dimmed; approvals waiting")
+        assertThat(SessionRow.title(running, false, false, 2, ""))
+                .as("its own panel not open: dimmed; approvals waiting")
                 .isEqualTo(new IconRow.Title("eden", Theme.MUTED, List.of(new IconRow.Mark("⚑2", Theme.ATTENTION))));
         assertThat(SessionRow.title(running.withReflection(new Reflection(true, false)), true, false, 0, "").marks())
-                .as("the checkpoint due: the context in purple").containsExactly(new IconRow.Mark("42%", Theme.THINKING));
+                .as("the checkpoint due: the context in purple")
+                .containsExactly(new IconRow.Mark("42%", Theme.THINKING));
         final SessionRow[] row = new SessionRow[1];
         final int[] height = new int[3];
         final Icon[] icons = new Icon[2];
@@ -1244,19 +1186,21 @@ class SessionsSidebarTest {
             row[0].show(running, true, false, 0, false, Color.BLACK, Color.WHITE, "");
             height[0] = row[0].getPreferredSize().height;
             icons[0] = row[0].stateIcon();
-            row[0].show(SessionState.closed(SessionSpec.fresh("new", "/w/new")), false, false, 0, false, Color.BLACK, Color.WHITE, "");
+            row[0].show(SessionState.closed(SessionSpec.fresh("new", "/w/new")), false, false, 0, false, Color.BLACK,
+                    Color.WHITE, "");
             height[1] = row[0].getPreferredSize().height;
             icons[1] = row[0].stateIcon();
             height[2] = new JLabel("<html>x</html>").getPreferredSize().height;
         });
-        System.out.println("session row height: running " + height[0] + " px, stopped " + height[1] + " px, a line " + height[2] + " px");
+        System.out.println("session row height: running " + height[0] + " px, stopped " + height[1] + " px, a line "
+                + height[2] + " px");
         assertThat(height[0]).isEqualTo(height[1]);
         assertThat(height[0]).as("one line").isLessThan(2 * height[2] + 2);
         assertThat(icons).containsExactly(Icons.get("claude"), Icons.get("claude-off"));
         assertThat(SessionIcons.of(running.withStatus(Status.OPENING, ""))).isEqualTo("claude-starting");
         assertThat(SessionIcons.of(running.withStatus(Status.FAILED, ""))).isEqualTo("claude-failed");
         assertThat(SessionRow.powerTip(running)).isEqualTo("Running; click to stop the session");
-        assertThat(SessionRow.powerTip(running.withTurns(1, started).withActivity("Bash", started)))
+        assertThat(SessionRow.powerTip(running.withTurns(1, startedMillis).withActivity("Bash", startedMillis)))
                 .isEqualTo("Working: Bash; running; click to stop the session");
     }
 
@@ -1276,15 +1220,20 @@ class SessionsSidebarTest {
     /// with no tooltip: the row does nothing on a click (record 201).
     @Test
     void aConnectionRowIsItsStateIconAndItsNameAsASessionsIs() throws Exception {
-        final ConnectionState open = ConnectionState.closed(new ConnectionSpec("live", "db.example", 8812, "qdb", "admin", "secret", true))
+        final ConnectionState open = ConnectionState.closed(new ConnectionSpec("live", "db.example", 8812, "qdb",
+                "admin", "secret", true))
                 .with(Status.OPEN, "");
-        assertThat(ConnectionRow.title(open, false)).isEqualTo(new IconRow.Title("live", null, List.of(new IconRow.Mark("prod", Theme.DANGER))));
+        assertThat(ConnectionRow.title(open, false))
+                .isEqualTo(new IconRow.Title("live", null, List.of(new IconRow.Mark("prod", Theme.DANGER))));
         assertThat(ConnectionRow.title(open, true).nameColor()).as("the focused panel uses it: the accent colour")
                 .isEqualTo(Theme.tint().body);
-        assertThat(List.of(ConnectionRow.icon(Status.OPEN), ConnectionRow.icon(Status.CLOSED), ConnectionRow.icon(Status.OPENING),
-                ConnectionRow.icon(Status.FAILED))).containsExactly("database", "database-off", "database-starting", "database-failed");
+        assertThat(List.of(ConnectionRow.icon(Status.OPEN), ConnectionRow.icon(Status.CLOSED),
+                ConnectionRow.icon(Status.OPENING),
+                ConnectionRow.icon(Status.FAILED)))
+                .containsExactly("database", "database-off", "database-starting", "database-failed");
         assertThat(ConnectionRow.details(open)).as("never the password").doesNotContain("secret")
-                .isEqualTo("Connection: live\nHost: db.example:8812\nDatabase: qdb\nUser: admin\nTLS: prefer\nStatus: connected\n"
+                .isEqualTo("Connection: live\nHost: db.example:8812\nDatabase: qdb\nUser: admin\nTLS: prefer\nStatus: "
+                        + "connected\n"
                         + "Production: Claude's writes are refused\n");
 
         final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "live", "")),
@@ -1297,7 +1246,8 @@ class SessionsSidebarTest {
             height[0] = c.getPreferredSize().height;
             painted[0] = ((ConnectionRow) c).titleText();
             painted[1] = String.valueOf(((ConnectionRow) c).power.getToolTipText());
-            height[1] = new SessionRow().show(SessionState.closed(SessionSpec.fresh("new", "/w/new")), true, false, 0, false,
+            height[1] = new SessionRow().show(SessionState.closed(SessionSpec.fresh("new", "/w/new")), true, false, 0,
+                    false,
                     Color.BLACK, Color.WHITE, "").getPreferredSize().height;
         });
         assertThat(height[0]).as("as tall as a session row").isEqualTo(height[1]);
@@ -1310,15 +1260,19 @@ class SessionsSidebarTest {
     @Test
     void theModelAndEffortChipsSayWhatTheSessionRunsAt() {
         final SessionState stopped = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
-        assertThat(List.of(SessionRow.modelName(stopped), SessionRow.effortName(stopped))).containsExactly("default", "default");
-        assertThat(SessionRow.modelName(SessionState.closed(stopped.spec().withModel("claude-opus-5-5")))).as("a full id asked for, shortened")
+        assertThat(List.of(SessionRow.modelName(stopped), SessionRow.effortName(stopped)))
+                .containsExactly("default", "default");
+        assertThat(SessionRow.modelName(SessionState.closed(stopped.spec().withModel("claude-opus-5-5"))))
+                .as("a full id asked for, shortened")
                 .isEqualTo("opus");
         final SessionState running = stopped.withStatus(Status.OPEN, "")
                 .withInfo(new SessionInfo("id", "claude-opus-5-5", "/w", "2.1", "default", List.of(), "high"), 0L);
-        assertThat(List.of(SessionRow.modelName(running), SessionRow.effortName(running))).as("as reported, and from Claude Code's settings")
+        assertThat(List.of(SessionRow.modelName(running), SessionRow.effortName(running)))
+                .as("as reported, and from Claude Code's settings")
                 .containsExactly("opus", "high");
         assertThat(SessionRow.modelTip(running)).startsWith("Model: claude-opus-5-5, as the session reported it");
-        assertThat(SessionRow.effortTip(running)).isEqualTo("Effort: high, Claude Code's setting for this model; a turn may raise it; click to change");
+        assertThat(SessionRow.effortTip(running))
+                .isEqualTo("Effort: high, Claude Code's setting for this model; a turn may raise it; click to change");
         final SessionState set = running.withSpec(running.spec().withEffort("low").withModel("haiku"));
         assertThat(SessionRow.effortName(set)).as("the session's own setting first").isEqualTo("low");
         assertThat(SessionRow.modelName(set)).as("the model it runs until it starts again").isEqualTo("opus");
@@ -1332,37 +1286,47 @@ class SessionsSidebarTest {
         final SessionState running = SessionState.closed(SessionSpec.fresh("eden", "/w/eden").withEffort("medium"))
                 .withStatus(Status.OPEN, "")
                 .withInfo(new SessionInfo("id", "claude-opus-5-5", "/w", "2.1", "default", List.of(), "medium"), 0L);
-        final SessionState raised = running.withInfo(running.info().ranAt("claude-opus-5-5", "low", true).ranAt("claude-sonnet-5-5", "high", false));
-        assertThat(List.of(SessionRow.modelName(raised), SessionRow.effortName(raised))).containsExactly("sonnet", "high");
-        assertThat(SessionRow.effortTip(raised)).isEqualTo("Effort: high for the rest of this turn, raised from the session's own low; click to change");
-        assertThat(SessionRow.modelTip(raised)).isEqualTo("Model: claude-sonnet-5-5 for the rest of this turn, the session's own claude-opus-5-5 after it;"
+        final SessionState raised = running.withInfo(running.info().ranAt("claude-opus-5-5", "low", true)
+                .ranAt("claude-sonnet-5-5", "high", false));
+        assertThat(List.of(SessionRow.modelName(raised), SessionRow.effortName(raised)))
+                .containsExactly("sonnet", "high");
+        assertThat(SessionRow.effortTip(raised))
+                .isEqualTo(
+                        "Effort: high for the rest of this turn, raised from the session's own low; click to change");
+        assertThat(SessionRow.modelTip(raised))
+                .isEqualTo("Model: claude-sonnet-5-5 for the rest of this turn, the session's own claude-opus-5-5 "
+                        + "after it;"
                 + " click to change");
 
         final SessionState after = raised.withInfo(raised.info().turnEnded());
-        assertThat(List.of(SessionRow.modelName(after), SessionRow.effortName(after))).as("the session's own, as its turn started")
+        assertThat(List.of(SessionRow.modelName(after), SessionRow.effortName(after)))
+                .as("the session's own, as its turn started")
                 .containsExactly("opus", "low");
-        assertThat(SessionRow.effortTip(after)).isEqualTo("Effort: low, as the session runs it; a turn may raise it; click to change");
-        assertThat(SessionRow.effortName(after.withStatus(Status.CLOSED, ""))).as("stopped: its own setting").isEqualTo("medium");
+        assertThat(SessionRow.effortTip(after))
+                .isEqualTo("Effort: low, as the session runs it; a turn may raise it; click to change");
+        assertThat(SessionRow.effortName(after.withStatus(Status.CLOSED, ""))).as("stopped: its own setting")
+                .isEqualTo("medium");
     }
-
 
     /// A running session on an older CLI than another session gets an amber `↑` and a details line saying so; a stopped
     /// one gets none; [Versions#compare] compares numerically and treats empty as oldest.
     @Test
     void aRowSaysWhichCliVersionItRunsAndWhenAnotherSessionRunsANewerOne() {
-        final long started = 1_760_000_000_000L;
-        final SessionState older = running("eden", "2.1.302", started);
-        final SessionState newer = running("docs", "2.1.303", started);
+        final long startedMillis = 1_760_000_000_000L;
+        final SessionState older = running("eden", "2.1.302", startedMillis);
+        final SessionState newer = running("docs", "2.1.303", startedMillis);
         final SessionState stopped = SessionState.closed(SessionSpec.fresh("new", "/w/new"));
         final String newest = SessionRow.newestCli(List.of(older, newer, stopped), Engine.CLAUDE);
         assertThat(newest).isEqualTo("2.1.303");
 
         assertThat(SessionRow.title(newer, true, false, 0, newest).marks()).isEmpty();
-        assertThat(SessionRow.title(older, true, false, 0, newest).marks()).as("started before the update: an amber arrow after the name")
+        assertThat(SessionRow.title(older, true, false, 0, newest).marks())
+                .as("started before the update: an amber arrow after the name")
                 .containsExactly(new IconRow.Mark("↑", Theme.ATTENTION));
-        assertThat(SessionRow.details(older, started, ZoneOffset.UTC, newest))
-                .contains("Claude Code: 2.1.302, older than the 2.1.303 another session runs; start this one again to use it\n");
-        assertThat(SessionRow.details(newer, started, ZoneOffset.UTC, newest)).contains("Claude Code: 2.1.303\n");
+        assertThat(SessionRow.details(older, startedMillis, ZoneOffset.UTC, newest))
+                .contains("Claude Code: 2.1.302, older than the 2.1.303 another session runs; start this one again to "
+                        + "use it\n");
+        assertThat(SessionRow.details(newer, startedMillis, ZoneOffset.UTC, newest)).contains("Claude Code: 2.1.303\n");
         assertThat(SessionRow.title(older.withStatus(Status.CLOSED, ""), true, false, 0, newest).marks())
                 .as("a stopped session runs no Claude Code").isEmpty();
 
@@ -1377,10 +1341,10 @@ class SessionsSidebarTest {
     /// on a higher-numbered Claude Code, and one on an older Codex gets it against the newest Codex alone.
     @Test
     void aCodexSessionIsComparedOnlyWithOtherCodexSessions() {
-        final long started = 1_760_000_000_000L;
-        final SessionState claude = running("eden", "2.1.348", started);
-        final SessionState codexNew = codex(running("sol", "0.178.0", started));
-        final SessionState codexOld = codex(running("luna", "0.177.0", started));
+        final long startedMillis = 1_760_000_000_000L;
+        final SessionState claude = running("eden", "2.1.348", startedMillis);
+        final SessionState codexNew = codex(running("sol", "0.178.0", startedMillis));
+        final SessionState codexOld = codex(running("luna", "0.177.0", startedMillis));
         final List<SessionState> all = List.of(claude, codexNew, codexOld);
         assertThat(SessionRow.newestCli(all, Engine.CLAUDE)).isEqualTo("2.1.348");
         assertThat(SessionRow.newestCli(all, Engine.CODEX)).isEqualTo("0.178.0");
@@ -1394,7 +1358,7 @@ class SessionsSidebarTest {
         assertThat(SessionRow.cliText(codexNew)).isEqualTo("codex 0.178.0");
         assertThat(SessionRow.newestCli(all, codexOld)).as("a session's own engine").isEqualTo("0.178.0");
         assertThat(SessionRow.newestCli(all, claude)).isEqualTo("2.1.348");
-        assertThat(SessionRow.details(codexOld, started, ZoneOffset.UTC, newestCodex))
+        assertThat(SessionRow.details(codexOld, startedMillis, ZoneOffset.UTC, newestCodex))
                 .contains("Codex: 0.177.0, older than the 0.178.0 another session runs");
     }
 
@@ -1415,15 +1379,17 @@ class SessionsSidebarTest {
         final long now = System.currentTimeMillis();
         final SessionState busy = running("busy", "2.1.300", now).withTurns(1, now);
         final SessionState idle = running("idle", "2.1.300", now);
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(), List.of(busy, idle));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(),
+                List.of(busy, idle));
         final SessionsSidebar[] s = new SessionsSidebar[1];
         SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
+            s[0] = new SessionsSidebar(_ -> {
             }, NO_DIALOGS, () -> {
             });
             s[0].render(state);
         });
-        final JList<?> list = find(s[0].component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final JList<?> list = find(s[0].component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
         final List<Rectangle> dirty = new CopyOnWriteArrayList<>();
         final Rectangle[] cells = new Rectangle[2];
         final RepaintManager previous = RepaintManager.currentManager(list);
@@ -1456,25 +1422,299 @@ class SessionsSidebarTest {
         assertThat(r.width).as("the icon, not the row").isLessThan(cells[0].width);
     }
 
-    private static SessionState running(final String name, final String cliVersion, final long started) {
-        return SessionState.closed(SessionSpec.fresh(name, "/w/" + name)).withStatus(Status.OPEN, "").withStarted(started)
-                .withInfo(new SessionInfo("id-" + name, "claude-opus-5-5", "/w/" + name, cliVersion, "auto", List.of()), started);
-    }
-
     /// The sidebar paints each row against the newest version of the row's own engine: beside a Claude session on
     /// 2.1.348, the Codex session on the newest Codex has no `↑` and the one on an older Codex has it.
     @Test
     void theSidebarPaintsTheArrowAgainstTheRowsOwnEngine() throws Exception {
-        final long started = 1_760_000_000_000L;
-        final SessionState claude = running("eden", "2.1.348", started);
-        final SessionState codexNew = codex(running("sol", "0.178.0", started));
-        final SessionState codexOld = codex(running("luna", "0.177.0", started));
+        final long startedMillis = 1_760_000_000_000L;
+        final SessionState claude = running("eden", "2.1.348", startedMillis);
+        final SessionState codexNew = codex(running("sol", "0.178.0", startedMillis));
+        final SessionState codexOld = codex(running("luna", "0.177.0", startedMillis));
         final PanelState panel = new PanelState(new PanelId("p"), "main", "", "");
         final AppState state = AppState.initial(List.of(panel), List.of(), List.of(claude, codexNew, codexOld));
         final SessionsSidebar sidebar = sidebar(state, new ArrayList<>());
         final JList<?> list = sessionList(sidebar);
         final List<String> titles = on(() -> titles(list));
         assertThat(titles).containsExactlyInAnyOrder("eden", "sol", "luna ↑");
+    }
+
+    /// Each session has its own row component, so drawing another row does not replace it; no label of a row holds
+    /// HTML, so no draw parses one.
+    @Test
+    void eachSessionKeepsItsOwnRowAndNoRowLabelHoldsHtml() throws Exception {
+        final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
+        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work")).withStatus(Status.OPEN, "");
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")),
+                List.of(), List.of(eden, work));
+        final SessionsSidebar[] s = new SessionsSidebar[1];
+        SwingUtilities.invokeAndWait(() -> {
+            s[0] = new SessionsSidebar(_ -> {
+            }, new Dialogs(), () -> {
+            });
+            s[0].render(state);
+        });
+        final JList<?> list = find(s[0].component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+        final Component first = render(list, 0);
+        final Component second = render(list, 1);
+        assertThat(second).isNotSameAs(first);
+        render(list, 0);
+        assertThat(render(list, 1)).isSameAs(second);
+        for (final Component row : List.of(first, second)) {
+            assertThat(search(row, JLabel.class, l -> l.getText() != null && l.getText().startsWith("<html>")))
+                    .isNull();
+            assertThat(search(row, JLabel.class, l -> l.getClientProperty(BasicHTML.propertyKey) != null)).isNull();
+        }
+    }
+
+    /// A look at the files (the Files command) stays on the folder tab in front, and goes to the Kit tab from any
+    /// other.
+    @Test
+    void aLookAtTheFilesKeepsTheFolderTabInFrontElseTheKit() {
+        assertThat(SessionsSidebar.folderTab(SessionsSidebar.BRAIN)).isEqualTo(SessionsSidebar.BRAIN);
+        assertThat(SessionsSidebar.folderTab(SessionsSidebar.KIT)).isEqualTo(SessionsSidebar.KIT);
+        assertThat(SessionsSidebar.folderTab(SessionsSidebar.SESSIONS)).isEqualTo(SessionsSidebar.KIT);
+    }
+
+    /// A file shown from elsewhere brings to the front the folder tab whose folder holds it most closely: a scratchpad
+    /// file and a memory file the Brain tab, a file no tab holds the Kit tab (records 152, 200).
+    @Test
+    void aFileShownComesUpInTheTabWhoseFolderHoldsIt() throws Exception {
+        final AppState state = AppState.initial(
+                List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(), List.of(),
+                List.of(new FolderRoot("Kit", "/k", "", List.of("BRAIN"), "folder", false, "", "Kit"),
+                        new FolderRoot("Scratchpad", "/k/BRAIN/SCRATCHPAD", "", List.of(), "scratchpad", true,
+                                "INDEX.md", "Brain"),
+                        new FolderRoot("Memory", "/k/BRAIN/MEMORY", "MEMORY.md", List.of(), "memory", false, "",
+                                "Brain")));
+        final SessionsSidebar[] s = new SessionsSidebar[1];
+        SwingUtilities.invokeAndWait(() -> {
+            s[0] = new SessionsSidebar(_ -> {
+            }, NO_DIALOGS, () -> {
+            });
+            s[0].render(state);
+        });
+        final SessionsSidebar sidebar = s[0];
+        final Map<String, Integer> shown = new LinkedHashMap<>();
+        for (final String file : List.of("/k/BRAIN/SCRATCHPAD/2026-11-12/INDEX.md", "/k/BRAIN/MEMORY/MEMORY.md",
+                "/k/CLAUDE.md", "/elsewhere/x.md")) {
+            SwingUtilities.invokeAndWait(() -> {
+                sidebar.revealFile(Path.of(file));
+                shown.put(file, sidebar.selectedTab());
+            });
+        }
+        assertThat(shown.values()).containsExactly(SessionsSidebar.BRAIN, SessionsSidebar.BRAIN,
+                SessionsSidebar.KIT, SessionsSidebar.KIT);
+    }
+
+    /// Each tab's menu lists its own actions first, then the window commands added by the shell; a folder tab has only
+    /// the window commands.
+    @Test
+    void eachTabsMenuOffersItsOwnActionsThenTheWindowsThenHidingTheSidebar() throws Exception {
+        final SessionsSidebar[] s = new SessionsSidebar[1];
+        SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(_ -> {
+        }, NO_DIALOGS, () -> {
+        }));
+        final SessionsSidebar sidebar = s[0];
+        sidebar.onTabMenu((tab, menu) -> menu.add(new JMenuItem("window command " + tab)));
+        final Map<Integer, List<String>> items = new HashMap<>();
+        SwingUtilities.invokeAndWait(() -> {
+            for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
+                final List<String> texts = new ArrayList<>();
+                for (final Component c : sidebar.tabMenu(tab).getComponents()) {
+                    texts.add(c instanceof JMenuItem m ? m.getText() : "—");
+                }
+                items.put(tab, texts);
+            }
+        });
+        assertThat(items.get(SessionsSidebar.SESSIONS)).containsExactly("New session…", "Import stored conversations…",
+                "Sort: running first, then by name", "window command 0");
+        for (final int tab : new int[] {SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
+            assertThat(items.get(tab)).as("the configuration windows alone").containsExactly("window command " + tab);
+        }
+    }
+
+    /// A session's name wider than the sidebar scrolls into view sideways instead of being cut at the edge; while every
+    /// name fits, the list fills the tab and shows no scrollbar.
+    @Test
+    void aNameWiderThanTheSidebarScrollsIntoView() throws Exception {
+        final String longName = "a-session-with-a-name-far-wider-than-a-narrow-sidebar";
+        final SessionState session = SessionState.closed(SessionSpec.fresh(longName, "/w/eden"));
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
+                List.of(session));
+        final SessionsSidebar[] s = new SessionsSidebar[1];
+        SwingUtilities.invokeAndWait(() -> {
+            s[0] = new SessionsSidebar(_ -> {
+            }, NO_DIALOGS, () -> {
+            });
+            s[0].render(state);
+        });
+        final Component root = s[0].component();
+        final JList<?> list = search(root, JList.class,
+                l -> l.getModel().getSize() > 0 && l.getModel().getElementAt(0) instanceof SessionState);
+        final JScrollPane sp = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, list);
+        assertThat(sp.getHorizontalScrollBarPolicy()).isEqualTo(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+
+        SwingUtilities.invokeAndWait(() -> {
+            sp.setSize(120, 300);
+            sp.doLayout();
+            sp.getViewport().doLayout();
+        });
+        assertThat(list.getScrollableTracksViewportWidth()).as("narrow: the list keeps its width").isFalse();
+        assertThat(list.getWidth()).as("narrow: the name is whole, past the edge")
+                .isGreaterThan(sp.getViewport().getWidth());
+
+        SwingUtilities.invokeAndWait(() -> {
+            sp.setSize(900, 300);
+            sp.doLayout();
+            sp.getViewport().doLayout();
+        });
+        assertThat(list.getScrollableTracksViewportWidth()).as("wide: the list fills the tab").isTrue();
+        assertThat(list.getWidth()).isEqualTo(sp.getViewport().getWidth());
+    }
+
+    /// The sidebar reads the clock each time it groups the sessions: a notice causes no read, new sessions do.
+    @Test
+    void aStateChangeItDoesNotListGroupsNothing() throws Exception {
+        final AtomicInteger reads = new AtomicInteger();
+        final AppState s = AppState.initial(List.of(new PanelState(new PanelId("a"), "work", "", "work")), List.of(),
+                List.of(SessionState.closed(SessionSpec.fresh("work", "/w"))));
+        final Notice saved = new Notice(Notice.Level.INFO, "Saved notes", 6L);
+        SwingUtilities.invokeAndWait(() -> {
+            final SessionsSidebar sidebar = new SessionsSidebar(_ -> {
+            }, NO_DIALOGS, () -> {
+            });
+            sidebar.clock = () -> {
+                reads.incrementAndGet();
+                return 0L;
+            };
+            sidebar.render(s);
+            final int first = reads.get();
+            assertThat(first).as("the first render groups").isPositive();
+            sidebar.render(s.withNotices(saved, List.of(saved)));
+            assertThat(reads).as("a notice").hasValue(first);
+            sidebar.render(s.withSessions(new ArrayList<>(s.sessions())));
+            assertThat(reads).as("new sessions").hasValueGreaterThan(first);
+        });
+    }
+
+    private static List<String> itemTexts(final JPopupMenu menu) {
+        final List<String> out = new ArrayList<>();
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem m) {
+                out.add(m.getText());
+            }
+        }
+        return out;
+    }
+
+    private static <T> T on(final Callable<T> c) throws Exception {
+        final AtomicReference<T> out = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                out.set(c.call());
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        return out.get();
+    }
+
+    private static JMenuItem menuItem(final JPopupMenu menu, final String text) {
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem m && text.equals(m.getText())) {
+                return m;
+            }
+        }
+        throw new AssertionError("no item [text=" + text + ']');
+    }
+
+    private static ResourceActions.Editor recording(final String noun, final List<String> opened) {
+        return new ResourceActions.Editor() {
+            @Override
+            public void add() {
+                opened.add("new " + noun);
+            }
+
+            @Override
+            public void edit(final String name) {
+                opened.add("edit " + noun + " " + name);
+            }
+
+            @Override
+            public void cloneOf(final String name) {
+                opened.add("clone " + noun + " " + name);
+            }
+        };
+    }
+
+    /** Three stopped sessions {@code a}, {@code b}, {@code c}, listed by name. */
+    private static AppState threeSessions() {
+        return AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
+                List.of(SessionState.closed(SessionSpec.fresh("a", "/w/a")),
+                        SessionState.closed(SessionSpec.fresh("b", "/w/b")),
+                        SessionState.closed(SessionSpec.fresh("c", "/w/c"))));
+    }
+
+    /** The names of the rows selected in {@code list}, then the anchor's and the lead's; on the EDT. */
+    private static List<String> picked(final JList<?> list) {
+        final List<String> out = new ArrayList<>();
+        for (final Object o : list.getSelectedValuesList()) {
+            out.add(((SessionState) o).name());
+        }
+        out.add("anchor " + ((SessionState) list.getModel().getElementAt(list.getAnchorSelectionIndex())).name());
+        out.add("lead " + ((SessionState) list.getModel().getElementAt(list.getLeadSelectionIndex())).name());
+        return out;
+    }
+
+    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
+    private static SessionState unread(final SessionState x) {
+        return x.withSpec(x.spec().withUnread(1L));
+    }
+
+    /** What the row at {@code index} says of its group. */
+    private static String group(final JList<?> list, final int index) throws Exception {
+        return on(() -> description(list, index));
+    }
+
+    private static <T> String description(final JList<T> list, final int index) {
+        return list.getCellRenderer().getListCellRendererComponent(list, list.getModel().getElementAt(index), index,
+                false, false)
+                .getAccessibleContext().getAccessibleDescription();
+    }
+
+    private static SessionsSidebar sidebar(final AppState state, final List<Intent> intents) throws Exception {
+        final SessionsSidebar[] s = new SessionsSidebar[1];
+        SwingUtilities.invokeAndWait(() -> {
+            s[0] = new SessionsSidebar(intents::add, new Dialogs(), () -> {
+            });
+            s[0].render(state);
+        });
+        return s[0];
+    }
+
+    private static JList<?> sessionList(final SessionsSidebar sidebar) {
+        return find(sidebar.component(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
+    }
+
+    /** Four sessions, one for each group, stored in the opposite order. */
+    private static AppState oneOfEachGroup() {
+        final SessionState idle = SessionState.closed(SessionSpec.fresh("idle", "/w"));
+        final SessionState read = unread(SessionState.closed(SessionSpec.fresh("read", "/w")));
+        final SessionState busy = SessionState.closed(SessionSpec.fresh("busy", "/w")).withStatus(Status.OPEN,
+                "").withTurns(1, 1L);
+        final SessionState asks = SessionState.closed(SessionSpec.fresh("asks", "/w"));
+        return AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(), List.of(idle,
+                read, busy, asks))
+                .withApprovals(List.of(new Approval(1L, "asks", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L)));
+    }
+
+    private static SessionState running(final String name, final String cliVersion, final long startedMillis) {
+        return SessionState.closed(SessionSpec.fresh(name, "/w/" + name)).withStatus(Status.OPEN, "")
+                .withStarted(startedMillis)
+                .withInfo(new SessionInfo("id-" + name, "claude-opus-5-5", "/w/" + name, cliVersion, "auto", List.of()),
+                        startedMillis);
     }
 
     /** The line each row of {@code list} shows, top down. */
@@ -1537,35 +1777,10 @@ class SessionsSidebarTest {
     }
 
     private static MouseEvent mouse(final Component c, final int id, final int x, final int y, final int modifiers) {
-        return new MouseEvent(c, id, System.currentTimeMillis(), modifiers, x, y, id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED ? 1 : 0,
-                false, id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1);
-    }
-
-    /// Each session has its own row component, so drawing another row does not replace it; no label of a row holds
-    /// HTML, so no draw parses one.
-    @Test
-    void eachSessionKeepsItsOwnRowAndNoRowLabelHoldsHtml() throws Exception {
-        final SessionState eden = SessionState.closed(SessionSpec.fresh("eden", "/w/eden"));
-        final SessionState work = SessionState.closed(SessionSpec.fresh("work", "/w/work")).withStatus(Status.OPEN, "");
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "work")),
-                List.of(), List.of(eden, work));
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
-            }, new Dialogs(), () -> {
-            });
-            s[0].render(state);
-        });
-        final JList<?> list = find(s[0].component(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
-        final Component first = render(list, 0);
-        final Component second = render(list, 1);
-        assertThat(second).isNotSameAs(first);
-        render(list, 0);
-        assertThat(render(list, 1)).isSameAs(second);
-        for (final Component row : List.of(first, second)) {
-            assertThat(search(row, JLabel.class, l -> l.getText() != null && l.getText().startsWith("<html>"))).isNull();
-            assertThat(search(row, JLabel.class, l -> l.getClientProperty(BasicHTML.propertyKey) != null)).isNull();
-        }
+        return new MouseEvent(c, id, System.currentTimeMillis(), modifiers, x, y,
+                id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED ? 1 : 0,
+                false, id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON
+                        : MouseEvent.BUTTON1);
     }
 
     private static Component render(final JList<?> list, final int index) throws Exception {
@@ -1575,7 +1790,8 @@ class SessionsSidebarTest {
             list.doLayout();
             @SuppressWarnings("unchecked")
             final JList<Object> l = (JList<Object>) list;
-            c[0] = l.getCellRenderer().getListCellRendererComponent(l, l.getModel().getElementAt(index), index, false, false);
+            c[0] = l.getCellRenderer()
+                    .getListCellRendererComponent(l, l.getModel().getElementAt(index), index, false, false);
         });
         return c[0];
     }
@@ -1598,7 +1814,8 @@ class SessionsSidebarTest {
     private static IconRow row(final JList<?> list, final int index) {
         @SuppressWarnings("unchecked")
         final JList<Object> l = (JList<Object>) list;
-        return (IconRow) l.getCellRenderer().getListCellRendererComponent(l, l.getModel().getElementAt(index), index, false, false);
+        return (IconRow) l.getCellRenderer()
+                .getListCellRendererComponent(l, l.getModel().getElementAt(index), index, false, false);
     }
 
     private static Rectangle bounds(final SessionsSidebar sidebar, final SessionRow.Control control) throws Exception {
@@ -1615,22 +1832,6 @@ class SessionsSidebarTest {
 
     private static void click(final Component c, final Rectangle at, final int clicks) throws Exception {
         SwingUtilities.invokeAndWait(() -> c.dispatchEvent(event(c, at, clicks)));
-    }
-
-    /** Dialogs that do nothing, for tests that override what they look at. */
-    private static class Dialogs implements SessionsSidebar.Dialogs {
-        @Override
-        public ResourceActions.Editor sessions() {
-            return recording("session", new CopyOnWriteArrayList<>());
-        }
-
-        @Override
-        public void importSessions() {
-        }
-
-        @Override
-        public void openFile(final Path file) {
-        }
     }
 
     private static void layout(final Component c) {
@@ -1655,125 +1856,20 @@ class SessionsSidebarTest {
         return false;
     }
 
-    /// A look at the files (the Files command) stays on the folder tab in front, and goes to the Kit tab from any
-    /// other.
-    @Test
-    void aLookAtTheFilesKeepsTheFolderTabInFrontElseTheKit() {
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.BRAIN)).isEqualTo(SessionsSidebar.BRAIN);
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.KIT)).isEqualTo(SessionsSidebar.KIT);
-        assertThat(SessionsSidebar.folderTab(SessionsSidebar.SESSIONS)).isEqualTo(SessionsSidebar.KIT);
-    }
-
-    /// A file shown from elsewhere brings to the front the folder tab whose folder holds it most closely: a scratchpad
-    /// file and a memory file the Brain tab, a file no tab holds the Kit tab (records 152, 200).
-    @Test
-    void aFileShownComesUpInTheTabWhoseFolderHoldsIt() throws Exception {
-        final AppState state = AppState.initial(
-                List.of(new PanelState(new PanelId("p"), "spec", "", "")), List.of(), List.of(),
-                List.of(new FolderRoot("Kit", "/k", "", List.of("BRAIN"), "folder", false, "", "Kit"),
-                        new FolderRoot("Scratchpad", "/k/BRAIN/SCRATCHPAD", "", List.of(), "scratchpad", true,
-                                "INDEX.md", "Brain"),
-                        new FolderRoot("Memory", "/k/BRAIN/MEMORY", "MEMORY.md", List.of(), "memory", false, "",
-                                "Brain")));
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(_ -> {
-            }, NO_DIALOGS, () -> {
-            });
-            s[0].render(state);
-        });
-        final SessionsSidebar sidebar = s[0];
-        final Map<String, Integer> shown = new LinkedHashMap<>();
-        for (final String file : List.of("/k/BRAIN/SCRATCHPAD/2026-11-12/INDEX.md", "/k/BRAIN/MEMORY/MEMORY.md",
-                "/k/CLAUDE.md", "/elsewhere/x.md")) {
-            SwingUtilities.invokeAndWait(() -> {
-                sidebar.revealFile(Path.of(file));
-                shown.put(file, sidebar.selectedTab());
-            });
-        }
-        assertThat(shown.values()).containsExactly(SessionsSidebar.BRAIN, SessionsSidebar.BRAIN,
-                SessionsSidebar.KIT, SessionsSidebar.KIT);
-    }
-
     private static AbstractButton button(final Component root, final String name) {
         return find(root, AbstractButton.class, b -> name.equals(b.getAccessibleContext().getAccessibleName()));
     }
 
-    /// Each tab's menu lists its own actions first, then the window commands added by the shell; a folder tab has only
-    /// the window commands.
-    @Test
-    void eachTabsMenuOffersItsOwnActionsThenTheWindowsThenHidingTheSidebar() throws Exception {
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> s[0] = new SessionsSidebar(intent -> {
-        }, NO_DIALOGS, () -> {
-        }));
-        final SessionsSidebar sidebar = s[0];
-        sidebar.onTabMenu((tab, menu) -> menu.add(new JMenuItem("window command " + tab)));
-        final Map<Integer, List<String>> items = new HashMap<>();
-        SwingUtilities.invokeAndWait(() -> {
-            for (final int tab : new int[] {SessionsSidebar.SESSIONS, SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
-                final List<String> texts = new ArrayList<>();
-                for (final Component c : sidebar.tabMenu(tab).getComponents()) {
-                    texts.add(c instanceof JMenuItem m ? m.getText() : "—");
-                }
-                items.put(tab, texts);
-            }
-        });
-        assertThat(items.get(SessionsSidebar.SESSIONS)).containsExactly("New session…", "Import stored conversations…",
-                "Sort: running first, then by name", "window command 0");
-        for (final int tab : new int[] {SessionsSidebar.KIT, SessionsSidebar.BRAIN}) {
-            assertThat(items.get(tab)).as("the configuration windows alone").containsExactly("window command " + tab);
-        }
-    }
-
     /** The tab header named {@code title}: by its accessible name, which stays when a narrow row drops its text. */
     private static JToggleButton header(final SessionsSidebar sidebar, final String title) {
-        return find(sidebar.component(), JToggleButton.class, b -> title.equals(b.getAccessibleContext().getAccessibleName()));
+        return find(sidebar.component(), JToggleButton.class,
+                b -> title.equals(b.getAccessibleContext().getAccessibleName()));
     }
 
     private static <T extends Component> T find(final Component root, final Class<T> type, final Predicate<T> match) {
         final T found = search(root, type, match);
         assertThat(found).as(type.getSimpleName()).isNotNull();
         return found;
-    }
-
-    /// A session's name wider than the sidebar scrolls into view sideways instead of being cut at the edge; while every
-    /// name fits, the list fills the tab and shows no scrollbar.
-    @Test
-    void aNameWiderThanTheSidebarScrollsIntoView() throws Exception {
-        final String longName = "a-session-with-a-name-far-wider-than-a-narrow-sidebar";
-        final SessionState session = SessionState.closed(SessionSpec.fresh(longName, "/w/eden"));
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(),
-                List.of(session));
-        final SessionsSidebar[] s = new SessionsSidebar[1];
-        SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(intent -> {
-            }, NO_DIALOGS, () -> {
-            });
-            s[0].render(state);
-        });
-        final Component root = s[0].component();
-        final JList<?> list = search(root, JList.class,
-                l -> l.getModel().getSize() > 0 && l.getModel().getElementAt(0) instanceof SessionState);
-        final JScrollPane sp = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, list);
-        assertThat(sp.getHorizontalScrollBarPolicy()).isEqualTo(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-
-        SwingUtilities.invokeAndWait(() -> {
-            sp.setSize(120, 300);
-            sp.doLayout();
-            sp.getViewport().doLayout();
-        });
-        assertThat(list.getScrollableTracksViewportWidth()).as("narrow: the list keeps its width").isFalse();
-        assertThat(list.getWidth()).as("narrow: the name is whole, past the edge")
-                .isGreaterThan(sp.getViewport().getWidth());
-
-        SwingUtilities.invokeAndWait(() -> {
-            sp.setSize(900, 300);
-            sp.doLayout();
-            sp.getViewport().doLayout();
-        });
-        assertThat(list.getScrollableTracksViewportWidth()).as("wide: the list fills the tab").isTrue();
-        assertThat(list.getWidth()).isEqualTo(sp.getViewport().getWidth());
     }
 
     private static <T extends Component> T search(final Component root, final Class<T> type, final Predicate<T> match) {
@@ -1789,5 +1885,21 @@ class SessionsSidebarTest {
             }
         }
         return null;
+    }
+
+    /** Dialogs that do nothing, for tests that override what they look at. */
+    private static class Dialogs implements SessionsSidebar.Dialogs {
+        @Override
+        public ResourceActions.Editor sessions() {
+            return recording("session", new CopyOnWriteArrayList<>());
+        }
+
+        @Override
+        public void importSessions() {
+        }
+
+        @Override
+        public void openFile(final Path file) {
+        }
     }
 }

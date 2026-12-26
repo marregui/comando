@@ -9,7 +9,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -35,55 +34,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class FilesTabJobsTest {
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private static List<FolderRoot> folders() {
-        return List.of(
-                new FolderRoot("Memory", "/b/m", "", List.of(), "memory", false, "", "Brain"),
-                new FolderRoot("Kit", "/k", "", List.of(), "folder", false, "", "Kit"),
-                new FolderRoot("Notes", "/n", "", List.of()));
-    }
-
-    private static KitJobs.Entry entry(final String name, final String days, final boolean current, final Integer exit, final boolean running, final String next) {
-        final List<String> d = days.equals("daily") ? KitJob.WEEKDAYS : List.of(days.split(","));
-        return new KitJobs.Entry(new KitJob(name, "", d, "07:30", List.of("bin/" + name), Map.of(), "", true),
-                true, current, true, running, exit == null ? "" : "2026-10-26T07:30+01:00", exit, next, "/k/.kit-jobs/" + name + ".log");
-    }
-
     private static final KitJobs FINE = new KitJobs(true, List.of(
             entry("kb-drift", "MON", true, 0, false, "2026-11-02T07:30+01:00"),
             entry("transcript-sweep", "daily", true, 0, false, "2026-10-29T07:15+01:00")), "");
 
     private final List<String> did = new ArrayList<>();
-
-    private FilesTab tab() {
-        final FilesTab tab = new FilesTab(i -> { }, p -> { }, p -> { }, (parent, text, title, options) -> 1);
-        tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(), folders()));
-        tab.onJobs(() -> did.add("configure"), () -> did.add("apply"));
-        return tab;
-    }
-
-    private static List<String> rows(final JTree tree) {
-        final List<String> out = new ArrayList<>();
-        for (int i = 0; i < tree.getRowCount(); i++) {
-            out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent()).getUserObject()).label());
-        }
-        return out;
-    }
-
-    private static DefaultMutableTreeNode node(final JTree tree, final String label) {
-        tree.expandRow(rows(tree).indexOf("KIT")); // the Jobs row is inside the kit's
-        for (int i = 0; i < tree.getRowCount(); i++) {
-            final DefaultMutableTreeNode n = (DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent();
-            if (((ViewSpec.TreeNode) n.getUserObject()).label().equals(label)) {
-                return n;
-            }
-        }
-        throw new AssertionError("no row " + label);
-    }
 
     /// The Jobs row is the first inside the KIT row, which is the Kit group's one folder named in capitals; with no Kit
     /// folder it is a top-level row of its own, last, after a separator; it has the clock icon and goes when the jobs
@@ -96,7 +51,8 @@ class FilesTabJobsTest {
         tab.showJobs(FINE);
         assertThat(rows(tree)).as("inside the kit's row, not beside it").containsExactly("BRAIN", "KIT", "Notes");
         final DefaultMutableTreeNode jobs = node(tree, FilesTab.JOBS);
-        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) jobs.getParent()).getUserObject()).label()).isEqualTo("KIT");
+        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) jobs.getParent()).getUserObject()).label())
+                .isEqualTo("KIT");
         assertThat(jobs.getParent().getIndex(jobs)).as("first inside it").isZero();
         assertThat(tab.header(jobs)).isNull();
         assertThat(tab.rowIcon((ViewSpec.TreeNode) jobs.getUserObject())).contains(FilesTab.JOBS_ICON);
@@ -104,7 +60,8 @@ class FilesTabJobsTest {
         tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
                 List.of(new FolderRoot("Notes", "/n", "", List.of()))));
         assertThat(rows(tree)).as("no Kit folder: last, a row of its own").containsExactly("Notes", FilesTab.JOBS);
-        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(1).getLastPathComponent())).as("after a separator").isEmpty();
+        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(1).getLastPathComponent()))
+                .as("after a separator").isEmpty();
 
         tab.showJobs(KitJobs.NONE);
         assertThat(rows(tree)).containsExactly("Notes");
@@ -115,19 +72,25 @@ class FilesTabJobsTest {
     @Test
     void theDetailAndTipSayTheMostPressingFirst() {
         assertThat(FilesTab.jobsDetail(FINE)).isEqualTo("2 jobs · next Thu 07:15");
-        assertThat(FilesTab.jobsTip(FINE)).isEqualTo("Next: transcript-sweep Thu 07:15; double-click to configure the jobs");
-        final KitJobs pending = new KitJobs(true, List.of(entry("a", "MON", false, 0, false, "2026-11-02T07:30+01:00")), "");
+        assertThat(FilesTab.jobsTip(FINE))
+                .isEqualTo("Next: transcript-sweep Thu 07:15; double-click to configure the jobs");
+        final KitJobs pending = new KitJobs(true,
+                List.of(entry("a", "MON", false, 0, false, "2026-11-02T07:30+01:00")), "");
         assertThat(FilesTab.jobsTip(pending)).startsWith("The scheduler lags the manifest");
-        final KitJobs failed = new KitJobs(true, List.of(entry("a", "MON", false, 2, false, "2026-11-02T07:30+01:00")), "");
+        final KitJobs failed = new KitJobs(true,
+                List.of(entry("a", "MON", false, 2, false, "2026-11-02T07:30+01:00")), "");
         assertThat(FilesTab.jobsTip(failed)).startsWith("Last run failed: a;");
-        final KitJobs running = new KitJobs(true, List.of(entry("a", "MON", false, 2, true, "2026-11-02T07:30+01:00")), "");
+        final KitJobs running = new KitJobs(true,
+                List.of(entry("a", "MON", false, 2, true, "2026-11-02T07:30+01:00")), "");
         assertThat(FilesTab.jobsTip(running)).isEqualTo("Running now: a");
         final KitJobs broken = new KitJobs(true, List.of(), "python3 not found ".repeat(10));
-        assertThat(FilesTab.jobsTip(broken)).startsWith("Kit jobs cannot be read: python3").hasSizeLessThanOrEqualTo(80);
+        assertThat(FilesTab.jobsTip(broken)).startsWith("Kit jobs cannot be read: python3")
+                .hasSizeLessThanOrEqualTo(80);
         assertThat(FilesTab.jobsDetail(broken)).isEqualTo("cannot be read");
         assertThat(FilesTab.jobsDetail(running)).isEqualTo("1 job · running a");
         final KitJob off = new KitJob("b", "", List.of("TUE"), "08:00", List.of("bin/b"), Map.of(), "", false);
-        final KitJobs withPaused = new KitJobs(true, List.of(FINE.jobs().getFirst(), new KitJobs.Entry(off, false, false, null, false, "", null, "", "")), "");
+        final KitJobs withPaused = new KitJobs(true, List.of(FINE.jobs().getFirst(),
+                new KitJobs.Entry(off, false, false, null, false, "", null, "", "")), "");
         assertThat(FilesTab.jobsDetail(withPaused)).isEqualTo("2 jobs · 1 paused · next Mon 07:30");
         final KitJobs none = new KitJobs(true, List.of(), "");
         assertThat(FilesTab.jobsDetail(none)).as("a kit whose manifest lists no job").isEqualTo("none");
@@ -179,6 +142,41 @@ class FilesTabJobsTest {
         assertThat(did).hasSize(before.get() + 1).last().isEqualTo("configure");
     }
 
+    private static List<FolderRoot> folders() {
+        return List.of(
+                new FolderRoot("Memory", "/b/m", "", List.of(), "memory", false, "", "Brain"),
+                new FolderRoot("Kit", "/k", "", List.of(), "folder", false, "", "Kit"),
+                new FolderRoot("Notes", "/n", "", List.of()));
+    }
+
+    private static KitJobs.Entry entry(final String name, final String days, final boolean current, final Integer exit,
+            final boolean running, final String next) {
+        final List<String> d = days.equals("daily") ? KitJob.WEEKDAYS : List.of(days.split(","));
+        return new KitJobs.Entry(new KitJob(name, "", d, "07:30", List.of("bin/" + name), Map.of(), "", true),
+                true, current, true, running, exit == null ? "" : "2026-10-26T07:30+01:00", exit, next,
+                "/k/.kit-jobs/" + name + ".log");
+    }
+
+    private static List<String> rows(final JTree tree) {
+        final List<String> out = new ArrayList<>();
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i)
+                    .getLastPathComponent()).getUserObject()).label());
+        }
+        return out;
+    }
+
+    private static DefaultMutableTreeNode node(final JTree tree, final String label) {
+        tree.expandRow(rows(tree).indexOf("KIT")); // the Jobs row is inside the kit's
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            final DefaultMutableTreeNode n = (DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent();
+            if (((ViewSpec.TreeNode) n.getUserObject()).label().equals(label)) {
+                return n;
+            }
+        }
+        throw new AssertionError("no row [label=" + label + ']');
+    }
+
     private static List<String> items(final JPopupMenu menu) {
         final List<String> out = new ArrayList<>();
         for (int i = 0; i < menu.getComponentCount(); i++) {
@@ -187,5 +185,13 @@ class FilesTabJobsTest {
             }
         }
         return out;
+    }
+
+    private FilesTab tab() {
+        final FilesTab tab = new FilesTab(_ -> { }, _ -> { }, _ -> { }, (_, _, _, _) -> 1);
+        tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
+                folders()));
+        tab.onJobs(() -> did.add("configure"), () -> did.add("apply"));
+        return tab;
     }
 }

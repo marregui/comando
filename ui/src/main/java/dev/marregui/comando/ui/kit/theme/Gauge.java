@@ -15,6 +15,8 @@ import javax.accessibility.AccessibleStateSet;
 import javax.accessibility.AccessibleValue;
 import javax.swing.JComponent;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * An instrument of the console style (record 151): a caption, then a track filled from the left to a share of a
  * hundred, with an optional tick on the track. Its colours are the theme's, read at each paint. It has no timer: it
@@ -67,21 +69,25 @@ public final class Gauge extends JComponent {
     }
 
     /** The caption given; for tests. */
+    @TestOnly
     public String caption() {
         return caption;
     }
 
     /** The share shown; for tests. */
+    @TestOnly
     public int percent() {
         return percent;
     }
 
     /** The fill's colour; for tests. */
+    @TestOnly
     public Color fill() {
         return fill;
     }
 
     /** The tick's place; for tests. */
+    @TestOnly
     public OptionalInt tick() {
         return tick;
     }

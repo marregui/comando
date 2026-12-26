@@ -38,6 +38,7 @@ import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.Labels;
+import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Always shows its rule and needs a second press within the window; a rule that may not be saved offers the session
 ///   only
 /// - a question starts with no choice and shows descriptions as text; the other answer is multi-line and sent by button
+/// - a plan is readable at once, before it is rendered
 /// - a plan can be approved with edits accepted; the age ticks while cards wait; a statement card names its connection
 class ApprovalInboxTest {
 
@@ -58,47 +60,12 @@ class ApprovalInboxTest {
     private final List<Intent> sent = new ArrayList<>();
     private final AtomicLong now = new AtomicLong(T0);
     private final FakeFocus focus = new FakeFocus();
-    private final ApprovalInbox inbox = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus);
+    private final ApprovalInbox inbox = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()),
+            now::get, focus);
 
     @AfterEach
     void unmount() {
         inbox.unmount();
-    }
-
-    /** The focus owner a test sets, and every component the inbox asked to focus. */
-    private static final class FakeFocus implements ApprovalInbox.Focus {
-        Component owner;
-        final List<Component> requested = new ArrayList<>();
-
-        @Override
-        public Component owner() {
-            return owner;
-        }
-
-        @Override
-        public void request(final Component c) {
-            requested.add(c);
-        }
-    }
-
-    private static Approval bash(final long id, final String command) {
-        return new Approval(id, "work", ApprovalKind.TOOL, "Bash", "{\"command\":\"" + command + "\"}", command, T0);
-    }
-
-    private static Approval question(final long id) {
-        return new Approval(id, "work", ApprovalKind.QUESTION, "AskUserQuestion", """
-                {"questions":[{"question":"Which approach?","multiSelect":false,"options":[
-                  {"label":"Fast","description":"<html><img src='http://x/y.png'>skips the cache"},
-                  {"label":"Safe","description":"keeps the cache"}]}]}""", "Which approach?", T0);
-    }
-
-    private static Approval plan(final long id) {
-        return new Approval(id, "work", ApprovalKind.PLAN, "ExitPlanMode", "{\"plan\":\"1. do it\"}", "plan", T0);
-    }
-
-    /// Every card under no session in front.
-    private static void render(final ApprovalInbox box, final List<Approval> approvals) {
-        box.render(new ApprovalInbox.Queue(approvals, ""));
     }
 
     /// Shown again, the inbox scrolls to the oldest request at the top, unless the focus is in a card, when nothing
@@ -128,77 +95,6 @@ class ApprovalInboxTest {
         SwingUtilities.invokeAndWait(inbox::shown);
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(inbox.scrollTop()).as("answering a card: nothing moves").isEqualTo(400);
-    }
-
-    private static void layout(final Component c) {
-        c.doLayout();
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                layout(child);
-            }
-        }
-    }
-
-    /** As a shown window would: every cached size dropped, then laid out from the top. */
-    private static void relayout(final Component c) {
-        invalidateAll(c);
-        layout(c);
-    }
-
-    private static void invalidateAll(final Component c) {
-        c.invalidate();
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                invalidateAll(child);
-            }
-        }
-    }
-
-    private List<Component> cards() {
-        return cardsOf(inbox);
-    }
-
-    private static List<Component> cardsOf(final ApprovalInbox inbox) {
-        final Container list = (Container) ((JScrollPane) find(inbox.component(), c -> c instanceof JScrollPane)).getViewport().getView();
-        final List<Component> out = new ArrayList<>();
-        for (final Component c : list.getComponents()) {
-            if (c instanceof JPanel) {
-                out.add(c);
-            }
-        }
-        return out;
-    }
-
-    private static Component find(final Component root, final Predicate<Component> p) {
-        if (p.test(root)) {
-            return root;
-        }
-        if (root instanceof Container k) {
-            for (final Component c : k.getComponents()) {
-                final Component f = find(c, p);
-                if (f != null) {
-                    return f;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static Component named(final Component root, final String name) {
-        return find(root, c -> name.equals(c.getName()));
-    }
-
-    private static boolean press(final Component c, final int key, final int modifiers) {
-        return SwingUtilities.processKeyBindings(new KeyEvent(c, KeyEvent.KEY_PRESSED, 0, modifiers, key, KeyEvent.CHAR_UNDEFINED));
-    }
-
-    private static void type(final Component c, final char ch) {
-        SwingUtilities.processKeyBindings(new KeyEvent(c, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, ch));
-    }
-
-    private ApprovalDecision decision() {
-        assertThat(sent).hasSize(1);
-        return ((Intent.ApprovalAnswered) sent.getFirst()).decision();
     }
 
     /// Letters typed in the note type and answer nothing; Enter then denies with the note, never allowing the call.
@@ -256,7 +152,8 @@ class ApprovalInboxTest {
         render(inbox, List.of(new Approval(1, "work", ApprovalKind.TOOL, "MultiEdit", """
                 {"file_path":"/src/A.java","edits":[{"old_string":"int a = 1;","new_string":"int a = 2;"},
                   {"old_string":"int b = 1;","new_string":"long b = 1;"}]}""", "edit A.java", T0)));
-        final JTextComponent viewer = (JTextComponent) find(cards().getFirst(), c -> c instanceof JTextComponent t && !t.isEditable() && t.isFocusable());
+        final JTextComponent viewer = (JTextComponent) find(cards().getFirst(),
+                c -> c instanceof JTextComponent t && !t.isEditable() && t.isFocusable());
         assertThat(viewer.getText()).contains("+++ /src/A.java").contains("-int a = 1;").contains("+int a = 2;")
                 .contains("-int b = 1;").contains("+long b = 1;").doesNotContain("old_string");
     }
@@ -265,7 +162,8 @@ class ApprovalInboxTest {
     @Test
     void theCardsLettersWorkFromItsViewer() {
         render(inbox, List.of(bash(1, "ls -la")));
-        final Component viewer = find(cards().getFirst(), c -> c instanceof JTextComponent t && !t.isEditable() && t.isFocusable());
+        final Component viewer = find(cards().getFirst(),
+                c -> c instanceof JTextComponent t && !t.isEditable() && t.isFocusable());
         press(viewer, KeyEvent.VK_ENTER, 0);
         assertThat(decision()).isEqualTo(ApprovalDecision.allowOnce());
     }
@@ -342,7 +240,8 @@ class ApprovalInboxTest {
         final Component now = focus.requested.getLast();
         assertThat(now).isSameAs(named(inbox.component(), "inbox"));
         assertThat(now.isFocusable()).isTrue();
-        for (final int key : new int[] {KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_ENTER, KeyEvent.VK_L, KeyEvent.VK_L, KeyEvent.VK_D}) {
+        for (final int key : new int[] {KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_ENTER, KeyEvent.VK_L, KeyEvent.VK_L,
+                KeyEvent.VK_D}) {
             press(now, key, 0);
         }
         assertThat(sent).as("no answer from the keys typed after the withdrawal").isEmpty();
@@ -365,7 +264,8 @@ class ApprovalInboxTest {
         final Component card = cards().getFirst();
         assertThat(((JTextComponent) named(card, "rule")).getText())
                 .isEqualTo("Always: commands starting \"git commit\"");
-        assertThat(((AbstractButton) named(card, "always")).getToolTipText()).contains("Bash(git commit:*)", "settings.local.json");
+        assertThat(((AbstractButton) named(card, "always")).getToolTipText())
+                .contains("Bash(git commit:*)", "settings.local.json");
 
         press(card, KeyEvent.VK_L, 0);
         assertThat(sent).isEmpty();
@@ -406,10 +306,12 @@ class ApprovalInboxTest {
     /// the card grown to hold them.
     @Test
     void aLongRulesConfirmationKeepsItsButtonsInsideTheCard() throws Exception {
-        final String command = "CLAUDE_CONFIG_DIR=/tmp/k python3 install/kit.py instance new Expert --slug expert --root /tmp/k "
+        final String command =
+                "CLAUDE_CONFIG_DIR=/tmp/k python3 install/kit.py instance new Expert --slug expert --root /tmp/k "
                 + "--data-root /tmp/d --seed /tmp/s/expert-seed.lst --seed-from /tmp/b 2>&1";
-        final ApprovalInbox wide = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus,
-                (tool, field) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule("Bash", "cd:*"),
+        final ApprovalInbox wide = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()),
+                now::get, focus,
+                (_, _) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule("Bash", "cd:*"),
                         new PermissionRules.Rule("Bash", command), new PermissionRules.Rule("Bash", "head:*")), true));
         try {
             SwingUtilities.invokeAndWait(() -> {
@@ -430,10 +332,12 @@ class ApprovalInboxTest {
                 final Rectangle r = SwingUtilities.convertRectangle(b.getParent(), b.getBounds(), card);
                 assertThat(r.height).as(name + " has its height").isEqualTo(b.getPreferredSize().height);
                 assertThat(r.y + r.height).as(name + " lies inside the card").isLessThanOrEqualTo(card.getHeight());
-                assertThat(r.x + r.width).as(name + " lies inside the card's width").isLessThanOrEqualTo(card.getWidth());
+                assertThat(r.x + r.width).as(name + " lies inside the card's width")
+                        .isLessThanOrEqualTo(card.getWidth());
             }
             final Component text = named(card, "confirm");
-            assertThat(text.getWidth()).as("the confirmation wraps within the card").isLessThanOrEqualTo(card.getWidth());
+            assertThat(text.getWidth()).as("the confirmation wraps within the card")
+                    .isLessThanOrEqualTo(card.getWidth());
         } finally {
             wide.unmount();
         }
@@ -455,14 +359,17 @@ class ApprovalInboxTest {
     /// When the rule may not be saved, the card has no Always button, offers the session only, and L does nothing.
     @Test
     void aRuleThatMayNotBeSavedOffersTheSessionOnlyAndLDoesNothing() {
-        final ApprovalInbox sessionOnly = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus,
-                (tool, field) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule(tool, "")), false));
+        final ApprovalInbox sessionOnly = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()),
+                now::get, focus,
+                (tool, _) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule(tool, "")), false));
         try {
-            render(sessionOnly, List.of(new Approval(1, "work", ApprovalKind.TOOL, "mcp__x__delete_all", "{}", "delete all", T0)));
+            render(sessionOnly,
+                    List.of(new Approval(1, "work", ApprovalKind.TOOL, "mcp__x__delete_all", "{}", "delete all", T0)));
             final Component card = cardsOf(sessionOnly).getFirst();
             assertThat(named(card, "always")).isNull();
             assertThat(((JTextComponent) named(card, "rule")).getText()).isEqualTo("For session: mcp__x__delete_all");
-            assertThat(((AbstractButton) named(card, "session")).getToolTipText()).contains("mcp__x__delete_all", "this session");
+            assertThat(((AbstractButton) named(card, "session")).getToolTipText())
+                    .contains("mcp__x__delete_all", "this session");
 
             press(card, KeyEvent.VK_L, 0);
             press(card, KeyEvent.VK_L, 0);
@@ -477,8 +384,9 @@ class ApprovalInboxTest {
     /// A compound command's rules are shown joined, in the rule line and in the confirmation, and allowed together.
     @Test
     void severalRulesShowJoined() {
-        final ApprovalInbox compound = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus,
-                (tool, field) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule("Bash", "git status"),
+        final ApprovalInbox compound = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()),
+                now::get, focus,
+                (_, _) -> new PermissionRules.Rules(List.of(new PermissionRules.Rule("Bash", "git status"),
                         new PermissionRules.Rule("Bash", "npm test:*")), true));
         try {
             render(compound, List.of(bash(1, "git status && npm test")));
@@ -571,12 +479,15 @@ class ApprovalInboxTest {
         final FontMetrics fm = free.getFontMetrics(free.getFont());
         final JScrollPane box = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, free);
         assertThat(box.getViewport().getPreferredSize().width).as("120 characters").isEqualTo(120 * fm.charWidth('m'));
-        assertThat(box.getViewport().getPreferredSize().height).as("five lines").isGreaterThanOrEqualTo(5 * fm.getHeight());
+        assertThat(box.getViewport().getPreferredSize().height).as("five lines")
+                .isGreaterThanOrEqualTo(5 * fm.getHeight());
         assertThat(box.getMaximumSize()).as("never wider than that").isEqualTo(box.getPreferredSize());
         assertThat(free.getFont()).as("the editors' font").isEqualTo(Theme.mono());
 
         final int menu = Platform.menuShortcutMask();
-        for (final KeyStroke k : List.of(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menu), KeyStroke.getKeyStroke(KeyEvent.VK_Z, menu | InputEvent.SHIFT_DOWN_MASK),
+        for (final KeyStroke k :
+                List.of(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menu),
+                KeyStroke.getKeyStroke(KeyEvent.VK_Z, menu | InputEvent.SHIFT_DOWN_MASK),
                 KeyStroke.getKeyStroke(KeyEvent.VK_C, menu), KeyStroke.getKeyStroke(KeyEvent.VK_V, menu),
                 KeyStroke.getKeyStroke(KeyEvent.VK_X, menu), KeyStroke.getKeyStroke(KeyEvent.VK_A, menu))) {
             final Object action = free.getInputMap().get(k);
@@ -596,7 +507,8 @@ class ApprovalInboxTest {
     @Test
     void aPlanCanBeApprovedWithEditsAccepted() {
         render(inbox, List.of(plan(1)));
-        final AbstractButton edits = (AbstractButton) find(cards().getFirst(), c -> c instanceof AbstractButton b && b.getText().startsWith("Approve, auto-accept"));
+        final AbstractButton edits = (AbstractButton) find(cards().getFirst(),
+                c -> c instanceof AbstractButton b && b.getText().startsWith("Approve, auto-accept"));
         edits.doClick();
         assertThat(decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION));
     }
@@ -620,6 +532,111 @@ class ApprovalInboxTest {
         assertThat(inbox.ageWanted()).isFalse();
     }
 
+    /// A SQL write request's title names the connection it would change.
+    @Test
+    void aStatementCardNamesItsConnection() {
+        final Approval sql = new Approval(9, "work", ApprovalKind.SQL_WRITE, "db_run_sql",
+                "{\"connection\":\"local QuestDB\",\"sql\":\"insert into t values (1)\"}",
+                "Run on local QuestDB: insert", T0);
+        assertThat(ApprovalInbox.title(sql)).isEqualTo("wants to run a statement on local QuestDB");
+    }
+
+    /// The event thread is held, so no rendered page can land: the card shows the plan's text all the same.
+    @Test
+    void aPlanIsShownAsWrittenUntilItIsRendered() throws Exception {
+        final String[] shown = new String[1];
+        SwingUtilities.invokeAndWait(() -> {
+            render(inbox, List.of(plan(1)));
+            final HtmlPane pane = (HtmlPane) find(cards().getFirst(), c -> c instanceof HtmlPane);
+            shown[0] = pane.getText();
+        });
+        assertThat(shown[0]).contains("1. do it");
+    }
+
+    private static Approval bash(final long id, final String command) {
+        return new Approval(id, "work", ApprovalKind.TOOL, "Bash", "{\"command\":\"" + command + "\"}", command, T0);
+    }
+
+    private static Approval question(final long id) {
+        return new Approval(id, "work", ApprovalKind.QUESTION, "AskUserQuestion", """
+                {"questions":[{"question":"Which approach?","multiSelect":false,"options":[
+                  {"label":"Fast","description":"<html><img src='http://x/y.png'>skips the cache"},
+                  {"label":"Safe","description":"keeps the cache"}]}]}""", "Which approach?", T0);
+    }
+
+    private static Approval plan(final long id) {
+        return new Approval(id, "work", ApprovalKind.PLAN, "ExitPlanMode", "{\"plan\":\"1. do it\"}", "plan", T0);
+    }
+
+    /// Every card under no session in front.
+    private static void render(final ApprovalInbox box, final List<Approval> approvals) {
+        box.render(new ApprovalInbox.Queue(approvals, ""));
+    }
+
+    private static void layout(final Component c) {
+        c.doLayout();
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                layout(child);
+            }
+        }
+    }
+
+    /** As a shown window would: every cached size dropped, then laid out from the top. */
+    private static void relayout(final Component c) {
+        invalidateAll(c);
+        layout(c);
+    }
+
+    private static void invalidateAll(final Component c) {
+        c.invalidate();
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                invalidateAll(child);
+            }
+        }
+    }
+
+    private static List<Component> cardsOf(final ApprovalInbox inbox) {
+        final Container list = (Container) ((JScrollPane) find(inbox.component(),
+                c -> c instanceof JScrollPane)).getViewport().getView();
+        final List<Component> out = new ArrayList<>();
+        for (final Component c : list.getComponents()) {
+            if (c instanceof JPanel) {
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    private static Component find(final Component root, final Predicate<Component> p) {
+        if (p.test(root)) {
+            return root;
+        }
+        if (root instanceof Container k) {
+            for (final Component c : k.getComponents()) {
+                final Component f = find(c, p);
+                if (f != null) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Component named(final Component root, final String name) {
+        return find(root, c -> name.equals(c.getName()));
+    }
+
+    private static boolean press(final Component c, final int key, final int modifiers) {
+        return SwingUtilities.processKeyBindings(
+                new KeyEvent(c, KeyEvent.KEY_PRESSED, 0, modifiers, key, KeyEvent.CHAR_UNDEFINED));
+    }
+
+    private static void type(final Component c, final char ch) {
+        SwingUtilities.processKeyBindings(new KeyEvent(c, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, ch));
+    }
+
     private static <T> void collect(final Component root, final Class<T> type, final List<T> out) {
         if (type.isInstance(root)) {
             out.add(type.cast(root));
@@ -631,11 +648,29 @@ class ApprovalInboxTest {
         }
     }
 
-    /// A SQL write request's title names the connection it would change.
-    @Test
-    void aStatementCardNamesItsConnection() {
-        final Approval sql = new Approval(9, "work", ApprovalKind.SQL_WRITE, "db_run_sql",
-                "{\"connection\":\"local QuestDB\",\"sql\":\"insert into t values (1)\"}", "Run on local QuestDB: insert", T0);
-        assertThat(ApprovalInbox.title(sql)).isEqualTo("wants to run a statement on local QuestDB");
+    private List<Component> cards() {
+        return cardsOf(inbox);
+    }
+
+    private ApprovalDecision decision() {
+        assertThat(sent).hasSize(1);
+        return ((Intent.ApprovalAnswered) sent.getFirst()).decision();
+    }
+
+    /** The focus owner a test sets, and every component the inbox asked to focus. */
+    private static final class FakeFocus implements ApprovalInbox.Focus {
+        final List<Component> requested = new ArrayList<>();
+
+        Component owner;
+
+        @Override
+        public Component owner() {
+            return owner;
+        }
+
+        @Override
+        public void request(final Component c) {
+            requested.add(c);
+        }
     }
 }

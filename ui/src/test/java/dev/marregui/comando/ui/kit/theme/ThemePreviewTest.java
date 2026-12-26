@@ -21,7 +21,8 @@ class ThemePreviewTest {
     void aThemeIsDrawnInItsOwnColours() {
         assertThat(Theme.groundChosen()).isEqualTo(Ground.GRAPHITE);
         final BufferedImage paper = draw(NamedTheme.PAPER_OCHRE);
-        assertThat(paper.getRGB(186, 6) & 0xFFFFFF).as("paper's ground").isEqualTo(Ground.PAPER.color.getRGB() & 0xFFFFFF);
+        assertThat(paper.getRGB(186, 6) & 0xFFFFFF).as("paper's ground")
+                .isEqualTo(Ground.PAPER.color.getRGB() & 0xFFFFFF);
         final int bar = paper.getRGB(9, 48) & 0xFFFFFF;
         assertThat(Oklch.distance(new Color(bar), Tint.OCHRE.at(0.5f))).as("the bar in ochre").isLessThan(0.08);
         assertThat(darkest(paper)).as("dark text on paper").isLessThan(0.3);
@@ -55,7 +56,8 @@ class ThemePreviewTest {
     private static BufferedImage draw(final NamedTheme t) {
         final BufferedImage img = new BufferedImage(200, 100, BufferedImage.TYPE_INT_RGB);
         final Graphics2D g = img.createGraphics();
-        ThemePreview.paint(g, t, 0, 0, 200, 100, new Font(Font.SANS_SERIF, Font.PLAIN, 12), new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        ThemePreview.paint(g, t, 0, 0, 200, 100, new Font(Font.SANS_SERIF, Font.PLAIN, 12),
+                new Font(Font.MONOSPACED, Font.PLAIN, 11));
         g.dispose();
         return img;
     }

@@ -5,8 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
-import javax.swing.SwingUtilities;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -18,6 +16,7 @@ import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.port.TerminalPort;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// An agent drives the Terminal of a panel the user is not looking at, through the window's terminal port (record
@@ -47,10 +46,12 @@ class TerminalToolsUiTest {
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
                     -> loop.state().focused() != null && onEdt(TerminalToolsUiTest::windowShown));
             loop.dispatch(new Intent.OpenFile("", one.toString(), 0));
-            Awaitility.await("one's panel").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("one.md"));
+            Awaitility.await("one's panel").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("one.md"));
             final PanelId behind = loop.state().focused();
             loop.dispatch(new Intent.OpenFile("", two.toString(), 0));
-            Awaitility.await("two's panel").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("two.md"));
+            Awaitility.await("two's panel").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("two.md"));
             final PanelId front = loop.state().focused();
             final TerminalPort terminals = app.ui().terminals();
 
@@ -61,7 +62,8 @@ class TerminalToolsUiTest {
             Awaitility.await("the shell takes input").atMost(WAIT).until(()
                     -> !terminals.send(behind, "echo t86-$((6*7))", true).startsWith("refused"));
             Awaitility.await("its answer").atMost(WAIT).until(()
-                    -> terminals.read(behind, since, 200, 65_536).orElseThrow().text().lines().anyMatch("t86-42"::equals));
+                    -> terminals.read(behind, since, 200, 65_536).orElseThrow().text().lines()
+                            .anyMatch("t86-42"::equals));
             final TerminalPort.Page page = terminals.read(behind, since, 200, 65_536).orElseThrow();
             assertThat(page.first()).as("read from the kept line number").isGreaterThanOrEqualTo(since);
             assertThat(page.next()).as("the cursor moved past the answer").isGreaterThan(since);
@@ -91,25 +93,5 @@ class TerminalToolsUiTest {
             }
         }
         return false;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
     }
 }

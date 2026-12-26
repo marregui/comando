@@ -15,12 +15,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - No chip shrinks below the minimum.
 class ShrinkingRowTest {
 
-    private static JComponent box(final int width) {
-        final JPanel p = new JPanel();
-        p.setPreferredSize(new Dimension(width, 20));
-        return p;
-    }
-
     /// At 340 px all fit; at 290 px the 50 px shortfall comes from the last chip alone, so the first chip and the plug
     /// after it stay put; at 240 px the last chip stops at the 50 px minimum and the first gives the other 50 px, while
     /// the plugs keep 20 px inside the row; at 100 px both chips stop at the minimum.
@@ -57,5 +51,11 @@ class ShrinkingRowTest {
         row.doLayout();
         assertThat(chipA.getWidth()).as("never below the minimum").isEqualTo(50);
         assertThat(plugA.getWidth()).isEqualTo(20);
+    }
+
+    private static JComponent box(final int width) {
+        final JPanel p = new JPanel();
+        p.setPreferredSize(new Dimension(width, 20));
+        return p;
     }
 }

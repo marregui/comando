@@ -24,12 +24,6 @@ class ReducerSubagentTest {
     private AppState state = States.twoPanels();
     private List<Effect> effects = List.of();
 
-    private void apply(final Intent intent) {
-        final Transition t = reducer.apply(state, intent);
-        state = t.state();
-        effects = t.effects();
-    }
-
     /// An initialised `work` session routes child conversation `toolu_7` to the display effect with conversation
     /// `conv-1`.
     @Test
@@ -60,5 +54,11 @@ class ReducerSubagentTest {
 
         assertThat(effects).isEmpty();
         assertThat(state.notice().text()).contains("no conversation yet");
+    }
+
+    private void apply(final Intent intent) {
+        final Transition t = reducer.apply(state, intent);
+        state = t.state();
+        effects = t.effects();
     }
 }

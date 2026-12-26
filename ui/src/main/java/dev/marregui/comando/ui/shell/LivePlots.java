@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import javax.swing.Timer;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.Status;
@@ -27,28 +29,13 @@ import dev.marregui.comando.ui.kit.format.KeyText;
  */
 final class LivePlots {
 
-    private final IntentSink intents;
-    private final ResultRegistry results;
     /** The longest refresh period: a day, well inside a timer's milliseconds. */
     static final int MAX_SECONDS = 86_400;
 
+    private final IntentSink intents;
+    private final ResultRegistry results;
     private final Map<PanelId, Live> live = new HashMap<>();
-
-    private final class Live {
-        final PanelId panel;
-        final String sql;
-        final String title;
-        final Timer timer;
-        long plotted = -1;
-        boolean shown;
-
-        Live(final PanelId panel, final String sql, final String title, final int seconds) {
-            this.panel = panel;
-            this.sql = sql;
-            this.title = title;
-            this.timer = new Timer(seconds * 1000, e -> tick(this));
-        }
-    }
+    private AppState last;
 
     LivePlots(final IntentSink intents, final ResultRegistry results) {
         this.intents = intents;
@@ -80,40 +67,16 @@ final class LivePlots {
     }
 
     /** A live plot's refresh period in milliseconds; for tests. */
+    @TestOnly
     int periodMillis(final PanelId panel) {
         return live.get(panel).timer.getDelay();
     }
 
-    private AppState last;
-
     /** Every live plot's tick now, as its timer would; for tests. */
+    @TestOnly
     void tickAll() {
         for (final Live l : List.copyOf(live.values())) {
             tick(l);
-        }
-    }
-
-    private void tick(final Live l) {
-        final AppState s = last;
-        final SqlRun run = s == null ? null : s.runOf(l.panel).orElse(null);
-        if (run != null && !run.sql().equals(l.sql)) {
-            stop(l.panel);
-            intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Live plot " + l.title + " stopped: the panel ran another statement", false));
-            return;
-        }
-        // a connection that failed stays failed until the user reconnects: refreshing would reopen it and raise
-        // the same error every period
-        final String connection = s == null ? "" : s.panel(l.panel).map(p -> p.connection()).orElse("");
-        final boolean failed = s != null && s.connection(connection).map(c -> c.status() == Status.FAILED)
-                .orElse(false);
-        if (failed) {
-            stop(l.panel);
-            intents.dispatch(new Intent.Notify(Notice.Level.WARN, "Live plot " + l.title + " stopped: connection " + connection
-                    + " is down; run the query again once it is back, then " + KeyText.of("⌘⇧J"), false, Notice.connection(connection)));
-            return;
-        }
-        if (run == null || !run.status().isActive()) {
-            intents.dispatch(new Intent.RefreshSql(l.panel, l.sql));
         }
     }
 
@@ -132,11 +95,13 @@ final class LivePlots {
             if (run != null && run.status() == RunStatus.FAILED && run.sql().equals(l.sql)) {
                 // a query that failed once fails every period: stop rather than repeat the error
                 stop(l.panel);
-                intents.dispatch(new Intent.Notify(Notice.Level.WARN, "Live plot " + l.title + " stopped: its query failed; the error is in Results",
+                intents.dispatch(new Intent.Notify(Notice.Level.WARN,
+                        "Live plot " + l.title + " stopped: its query failed; the error is in Results",
                         false, Notice.panel(l.panel.value())));
                 continue;
             }
-            if (run == null || run.requestId() == l.plotted || run.status() != RunStatus.DONE || !run.sql().equals(l.sql)) {
+            if (run == null || run.requestId() == l.plotted || run.status() != RunStatus.DONE
+                    || !run.sql().equals(l.sql)) {
                 continue;
             }
             final ResultView r = results.get(run.requestId());
@@ -159,6 +124,49 @@ final class LivePlots {
                 final String why = "Live plot " + l.title + " stopped: " + e.getMessage();
                 intents.dispatch(new Intent.Notify(Notice.Level.WARN, why, false, Notice.panel(l.panel.value())));
             }
+        }
+    }
+
+    private void tick(final Live l) {
+        final AppState s = last;
+        final SqlRun run = s == null ? null : s.runOf(l.panel).orElse(null);
+        if (run != null && !run.sql().equals(l.sql)) {
+            stop(l.panel);
+            intents.dispatch(new Intent.Notify(Notice.Level.INFO,
+                    "Live plot " + l.title + " stopped: the panel ran another statement", false));
+            return;
+        }
+        // a connection that failed stays failed until the user reconnects: refreshing would reopen it and raise
+        // the same error every period
+        final String connection = s == null ? "" : s.panel(l.panel).map(p -> p.connection()).orElse("");
+        final boolean failed = s != null && s.connection(connection).map(c -> c.status() == Status.FAILED)
+                .orElse(false);
+        if (failed) {
+            stop(l.panel);
+            intents.dispatch(new Intent.Notify(Notice.Level.WARN,
+                    "Live plot " + l.title + " stopped: connection " + connection
+                    + " is down; run the query again once it is back, then " + KeyText.of("⌘⇧J"), false,
+                    Notice.connection(connection)));
+            return;
+        }
+        if (run == null || !run.status().isActive()) {
+            intents.dispatch(new Intent.RefreshSql(l.panel, l.sql));
+        }
+    }
+
+    private final class Live {
+        final PanelId panel;
+        final String sql;
+        final String title;
+        final Timer timer;
+        long plotted = -1;
+        boolean shown;
+
+        Live(final PanelId panel, final String sql, final String title, final int seconds) {
+            this.panel = panel;
+            this.sql = sql;
+            this.title = title;
+            this.timer = new Timer(seconds * 1000, _ -> tick(this));
         }
     }
 }

@@ -12,6 +12,7 @@ import java.awt.event.KeyListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -31,6 +32,8 @@ import javax.swing.JLabel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultHighlighter;
@@ -44,6 +47,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ChangeTexts;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
@@ -62,14 +66,20 @@ import static org.awaitility.Awaitility.await;
 /// - rolling back a changed file is one undoable edit; a file HEAD lacks goes to the Trash after a question
 /// - removing asks, then moves the file to the Trash; a removed file stays removed while its text is empty
 /// - Markdown offers both sides rendered; a file not compared is not editable
+/// - Markdown that cannot be rendered goes back to its texts; a symbolic link is not editable
 /// - a failed write says so and is tried again
+/// - of two writes of a file only the newer one's answer counts, and edits come back to a file shown again before its
+///   write answered
 /// - the rendered sides stay level on what did not change, a block one side lacks leaving a gap there, and scroll
 ///   together on those blocks; a scroll the reader makes while they level stays where the reader put it
 /// - the header says what the window's title lacks; a theme chosen shades the comparison on screen again
 class ChangeEditorTest {
 
-    @TempDir
-    Path root;
+    /// How far apart the same block may sit on the two sides, in pixels.
+    private static final int LEVEL = 2;
+    /// The events one levelling takes at most: [ChangeEditor] starts it an event behind the render's, moves gaps in up
+    /// to three passes, one event each, and puts the view back in the next, the pass that finds the sides level.
+    private static final int LEVELLING_EVENTS = 1 + ChangeEditor.LEVEL_PASSES + 1;
 
     private final List<Intent> sent = new CopyOnWriteArrayList<>();
     private final List<Map.Entry<Path, String>> written = new CopyOnWriteArrayList<>();
@@ -79,56 +89,57 @@ class ChangeEditorTest {
     /** Why a write fails; null writes. */
     private final AtomicReference<String> failing = new AtomicReference<>();
 
-    /// How far apart the same block may sit on the two sides, in pixels.
-    private static final int LEVEL = 2;
-    /// The events one levelling takes at most: [ChangeEditor] starts it an event behind the render's, moves gaps in up
-    /// to three passes, one event each, and puts the view back in the next, the pass that finds the sides level.
-    private static final int LEVELLING_EVENTS = 1 + ChangeEditor.LEVEL_PASSES + 1;
+    @TempDir
+    Path root;
 
-    private ChangeEditor editor() throws Exception {
-        return on(null, x -> {
-            final ChangeEditor e = new ChangeEditor(sent::add, (file, text) -> {
-                written.add(Map.entry(file, text));
-                return CompletableFuture.completedFuture(failing.get());
-            }, (parent, text, title, options) -> {
-                asked.add(text);
-                return answer.get();
-            });
-            e.onGone(gone::incrementAndGet);
-            return e;
-        });
+    /// The first of two writes fails after the second succeeded: the first text is not written over the second.
+    @Test
+    void anOlderWriteThatFailsIsNotWrittenOverANewerOne() throws Exception {
+        final List<CompletableFuture<String>> answers = List.of(new CompletableFuture<>(), new CompletableFuture<>());
+        final ChangeEditor e = savedTwiceThenLeft(answers);
+        answers.get(1).complete(null);
+        answers.get(0).complete("disk full");
+        run(e, ChangeEditor::saveAll);
+        run(e, ChangeEditor::saveAll);
+        assertThat(textsOf("A.java")).containsExactly("one-b\n", "two-one-b\n");
+        run(e, ChangeEditor::unmount);
     }
 
-    private static <T> T on(final ChangeEditor e, final Function<ChangeEditor, T> f) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
-        return out.get();
+    /// Both writes fail: the text of the second is written again, that of the first never.
+    @Test
+    void ofTwoFailedWritesTheNewerIsWrittenAgain() throws Exception {
+        final List<CompletableFuture<String>> answers = List.of(new CompletableFuture<>(), new CompletableFuture<>());
+        final ChangeEditor e = savedTwiceThenLeft(answers);
+        answers.get(0).complete("disk full");
+        answers.get(1).complete("disk full");
+        run(e, ChangeEditor::saveAll);
+        run(e, ChangeEditor::saveAll);
+        assertThat(textsOf("A.java")).containsExactly("one-b\n", "two-one-b\n", "two-one-b\n");
+        run(e, ChangeEditor::unmount);
     }
 
-    private static boolean is(final ChangeEditor e, final Predicate<ChangeEditor> p) throws Exception {
-        return on(e, p::test);
-    }
+    /// A file left and shown again before its write answered shows the edits, not the text read from disk; when the
+    /// write then fails the edits are still there, said to be unwritten, and the next save writes them.
+    @Test
+    void editsStayWhenTheirFileIsShownAgainBeforeItsWriteFails() throws Exception {
+        final List<CompletableFuture<String>> answers = List.of(new CompletableFuture<>(), new CompletableFuture<>());
+        final ChangeEditor e = editor(answers);
+        final ChangeTexts a = texts("A.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n");
+        shown(e, a);
+        run(e, x -> x.diff().right().insert("one-", 0));
+        shown(e, texts("B.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
+        shown(e, a);
+        assertThat(right(e)).isEqualTo("one-b\n");
+        assertThat(str(e, ChangeEditor::status)).isNotEqualTo("✓ saved");
 
-    private static String str(final ChangeEditor e, final Function<ChangeEditor, String> f) throws Exception {
-        return on(e, f);
-    }
-
-    private static void run(final ChangeEditor e, final Consumer<ChangeEditor> f) throws Exception {
-        SwingUtilities.invokeAndWait(() -> f.accept(e));
-    }
-
-    private ChangeTexts texts(final String path, final RepoStatus.Kind kind, final String before, final String after) {
-        return new ChangeTexts(root.toString(), new RepoStatus.FileChange(path, "", kind), before, after, "");
-    }
-
-    /** Shows {@code t} and waits until its comparison is on screen. */
-    private static void shown(final ChangeEditor e, final ChangeTexts t) throws Exception {
-        run(e, x -> x.show(t, false));
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> !x.countShown().startsWith("comparing")));
-    }
-
-    private static String right(final ChangeEditor e) throws Exception {
-        return on(e, x -> x.diff().right().getText());
+        answers.getFirst().complete("disk full");
+        assertThat(str(e, ChangeEditor::status)).isNotEqualTo("✓ saved");
+        assertThat(right(e)).isEqualTo("one-b\n");
+        run(e, ChangeEditor::save);
+        answers.getLast().complete(null);
+        assertThat(textsOf("A.java")).containsExactly("one-b\n", "one-b\n");
+        assertThat(str(e, ChangeEditor::status)).isEqualTo("✓ saved");
+        run(e, ChangeEditor::unmount);
     }
 
     /// An edit marks the file edited and is compared again once typing pauses; saving writes the text and marks it
@@ -145,7 +156,8 @@ class ChangeEditorTest {
         assertThat(is(e, x -> x.diff().right().canUndo())).isTrue();
         assertThat(str(e, ChangeEditor::countShown)).isEqualTo("1 difference");
         // compared again once typing pauses: the first line differs now
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, (ChangeEditor x) -> x.diff().chunks().getFirst().leftStart() == 0));
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> on(e, (ChangeEditor x) -> x.diff().chunks().getFirst().leftStart() == 0));
 
         run(e, ChangeEditor::save);
         assertThat(written).containsExactly(Map.entry(root.resolve("A.java"), "xa\nB\nc\n"));
@@ -191,6 +203,26 @@ class ChangeEditorTest {
         assertThat(right(e)).as("one undo").isEqualTo("one\n2\nthree\n");
     }
 
+    /// A changed file rolled back before its comparison shows is left alone: whether its text may be edited is not
+    /// known yet, so nothing is asked, written or sent. Once it shows it rolls back.
+    @Test
+    void aChangedFileIsNotRolledBackBeforeItsComparisonShows() throws Exception {
+        final ChangeEditor e = editor();
+        final ChangeTexts t = texts("A.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n");
+        run(e, x -> {
+            x.show(t, false);
+            x.rollBack();
+        });
+        assertThat(asked).isEmpty();
+        assertThat(written).isEmpty();
+        assertThat(sent).isEmpty();
+
+        shown(e, t);
+        run(e, ChangeEditor::rollBack);
+        assertThat(written).containsExactly(Map.entry(root.resolve("A.java"), "a\n"));
+        run(e, ChangeEditor::unmount);
+    }
+
     /// Rolling back an untracked file asks first, sends nothing when cancelled, and when confirmed sends `RollBack` and
     /// leaves the window.
     @Test
@@ -233,7 +265,8 @@ class ChangeEditorTest {
         run(e, ChangeEditor::save);
         assertThat(written).isEmpty();
         run(e, ChangeEditor::rollBack);
-        assertThat(written).as("rolled back: written again as HEAD has it").containsExactly(Map.entry(root.resolve("gone.txt"), "bye\n"));
+        assertThat(written).as("rolled back: written again as HEAD has it")
+                .containsExactly(Map.entry(root.resolve("gone.txt"), "bye\n"));
         assertThat(sent).containsExactly(new Intent.Unstage(root.toString(), List.of("gone.txt")));
     }
 
@@ -251,6 +284,7 @@ class ChangeEditorTest {
         assertThat(is(e, x -> x.offered("rendered"))).isTrue();
         run(e, ChangeEditor::toggleRendered);
         assertThat(is(e, ChangeEditor::rendering)).isTrue();
+        pagesShown(e);
         assertThat(str(e, x -> x.sides().get(0).pane().getText())).contains("Old");
         assertThat(str(e, x -> x.sides().get(1).pane().getText())).contains("New");
         assertThat(str(e, x -> x.sides().get(0).pane().getText())).as("HEAD's changed heading shaded red")
@@ -260,7 +294,24 @@ class ChangeEditorTest {
 
         shown(e, texts("B.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
         run(e, x -> x.diff().right().insert("x", 0));
-        assertThat(str(e, ChangeEditor::status)).as("the choice holds for Markdown only: other text is edited as ever").isEqualTo("● edited");
+        assertThat(str(e, ChangeEditor::status)).as("the choice holds for Markdown only: other text is edited as ever")
+                .isEqualTo("● edited");
+    }
+
+    /// The sides are rendered off the event thread: the event that asks for them ends with their pages still awaited,
+    /// and of two renders asked for in one event only the newest text's page shows.
+    @Test
+    void theSidesAreRenderedOffTheEventThread() throws Exception {
+        final ChangeEditor e = editor();
+        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, "# Old\n", "# New\n"));
+        final String[] inTheEvent = new String[1];
+        run(e, x -> {
+            x.toggleRendered();
+            inTheEvent[0] = x.sides().get(1).pane().getText();
+        });
+        assertThat(inTheEvent[0]).as("no page yet when the event ends").doesNotContain("New");
+        pagesShown(e);
+        assertThat(str(e, x -> x.sides().get(1).pane().getText())).contains("New");
     }
 
     /// A binary file shown as a note is not editable and offers no rendered view, but offers remove.
@@ -272,6 +323,40 @@ class ChangeEditorTest {
         assertThat(is(e, x -> x.diff().right().isEditable())).isFalse();
         assertThat(is(e, x -> x.offered("rendered"))).isFalse();
         assertThat(is(e, x -> x.offered("remove"))).isTrue();
+    }
+
+    /// A symbolic link is compared and not edited: a write would put a file in the link's place. The file shown after
+    /// it is edited as ever.
+    @Test
+    void aSymbolicLinkIsComparedAndNotEdited() throws Exception {
+        Files.createSymbolicLink(root.resolve("link.txt"), Path.of("target.txt"));
+        final ChangeEditor e = editor();
+        shown(e, texts("link.txt", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
+        assertThat(right(e)).isEqualTo("b\n");
+        assertThat(is(e, x -> x.diff().right().isEditable())).isFalse();
+        shown(e, texts("A.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
+        assertThat(is(e, x -> x.diff().right().isEditable())).isTrue();
+        run(e, ChangeEditor::unmount);
+    }
+
+    /// Sides that cannot be rendered do not leave an older page on screen: the texts show again, no page is awaited,
+    /// and an error notice names the file and the reason.
+    @Test
+    void sidesThatCannotBeRenderedGiveWayToTheTexts() throws Exception {
+        final ChangeEditor e = on(null, _ -> new ChangeEditor(sent::add,
+                (_, _) -> CompletableFuture.completedFuture(null), (_, _, _, _) -> answer.get(), (_, _, _, _) -> {
+            throw new IllegalStateException("no page");
+        }));
+        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, "# Old\n", "# New\n"));
+        run(e, ChangeEditor::toggleRendered);
+        pagesShown(e);
+        assertThat(is(e, ChangeEditor::rendering)).isFalse();
+        assertThat(is(e, x -> x.diff().component().isVisible())).as("the texts on screen").isTrue();
+        assertThat(sent).singleElement().isInstanceOfSatisfying(Intent.Notify.class, n -> {
+            assertThat(n.level()).isEqualTo(Notice.Level.ERROR);
+            assertThat(n.text()).contains("README.md", "no page");
+        });
+        run(e, ChangeEditor::unmount);
     }
 
     /// The same paragraphs after two only the working tree has sit at one height on both sides: at the top, the gap on
@@ -343,6 +428,7 @@ class ChangeEditorTest {
         final String after = "One.\n\nAdded.\n\n" + tail + "Tail.\n";
         run(e, x -> x.show(new ChangeTexts(x.root(), x.change(), x.shown().before(), after, ""), true));
         await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> x.diff().right().getText().equals(after)));
+        pagesShown(e);
         levelled(e);
         assertLevel(e, "Paragraph 20.");
         final int place = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
@@ -359,6 +445,7 @@ class ChangeEditorTest {
         scroll(e, 0, 200);
         run(e, ChangeEditor::toggleRendered);
         run(e, ChangeEditor::toggleRendered);
+        pagesShown(e);
         run(e, x -> layOut(x.component()));
         levelled(e);
         final int head = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
@@ -381,8 +468,9 @@ class ChangeEditorTest {
         run(e, x -> {
             x.toggleRendered();
             x.toggleRendered();
-            SwingUtilities.invokeLater(() -> scrolled[0] = wheeled(x.sides().get(0).scroll()));
+            oncePagesShow(x, 0, () -> scrolled[0] = wheeled(x.sides().get(0).scroll()));
         });
+        pagesShown(e);
         levelled(e);
         assertThat(scrolled[0]).as("the wheel scrolled down the page").isGreaterThan(100);
         final int head = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
@@ -407,13 +495,14 @@ class ChangeEditorTest {
             final int behind = events;
             run(e, x -> {
                 x.show(new ChangeTexts(x.root(), x.change(), x.shown().before(), after, ""), true);
-                later(behind, () -> {
+                oncePagesShow(x, behind, () -> {
                     final JScrollPane scroll = x.sides().get(0).scroll();
                     from[0] = scroll.getVerticalScrollBar().getValue();
                     scrolled[0] = wheeled(scroll);
                 });
             });
             await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> x.diff().right().getText().equals(after)));
+            pagesShown(e);
             levelled(e);
             final String when = "the wheel " + events + " events after the render";
             final int moved = scrolled[0] - from[0];
@@ -467,133 +556,6 @@ class ChangeEditorTest {
         assertThat(w.head).as("the place").isEqualTo(200);
     }
 
-    /// Presses and releases the middle button on the thumb of the vertical bar of {@code scroll}, whose look is
-    /// [Thumbed]; where its view is then.
-    private static int middlePressed(final JScrollPane scroll) {
-        final JScrollBar bar = scroll.getVerticalScrollBar();
-        final Rectangle thumb = ((Thumbed) bar.getUI()).thumb();
-        final int x = thumb.x + thumb.width / 2;
-        final int y = thumb.y + thumb.height / 2;
-        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON2_DOWN_MASK, x, y, 1,
-                false, MouseEvent.BUTTON2));
-        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 1, false, MouseEvent.BUTTON2));
-        return bar.getValue();
-    }
-
-    /// Drags the thumb of the vertical bar of {@code scroll}, whose look is [Thumbed], 60 px down; where its view is
-    /// then.
-    private static int dragged(final JScrollPane scroll) {
-        final JScrollBar bar = scroll.getVerticalScrollBar();
-        final Rectangle thumb = ((Thumbed) bar.getUI()).thumb();
-        final int x = thumb.x + thumb.width / 2;
-        final int y = thumb.y + thumb.height / 2;
-        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y, 1,
-                false, MouseEvent.BUTTON1));
-        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_DRAGGED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y + 60, 1,
-                false, MouseEvent.BUTTON1));
-        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y + 60, 1, false,
-                MouseEvent.BUTTON1));
-        return bar.getValue();
-    }
-
-    /// A scroll bar's look that tells where its thumb is, and moves the thumb to a middle press, as comando's look
-    /// does.
-    private static final class Thumbed extends BasicScrollBarUI {
-        Rectangle thumb() {
-            return getThumbBounds();
-        }
-
-        @Override
-        public boolean getSupportsAbsolutePositioning() {
-            return true;
-        }
-    }
-
-    /// Reads the sides of a long page again with the view at 200, HEAD's bar in the look [Thumbed], and moves HEAD's
-    /// view by {@code reader} once the new texts are shown, and once the caret's scroll has moved the view off the
-    /// place too when {@code afterTheCaret}; the queue, with where HEAD's view ended once levelled.
-    private WheelOnceShown wheeledOnceShown(final boolean afterTheCaret, final ToIntFunction<JScrollPane> reader)
-            throws Exception {
-        final String tail = paragraphs(80);
-        final String after = "One.\n\nAdded.\n\n" + tail + "Tail.\n";
-        final ChangeEditor e = rendered("One.\n\n" + tail, "One.\n\nAdded.\n\n" + tail);
-        assertLevel(e, "Paragraph 0.");
-        levelled(e);
-        run(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().setUI(new Thumbed()));
-        scroll(e, 0, 200);
-        final WheelOnceShown queue = new WheelOnceShown(e, after, afterTheCaret ? 200 : -1, reader);
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-        try {
-            run(e, x -> {
-                queue.armed = true;
-                x.show(new ChangeTexts(x.root(), x.change(), x.shown().before(), after, ""), true);
-            });
-            await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> x.diff().right().getText().equals(after)));
-            levelled(e);
-        } finally {
-            queue.done();
-        }
-        queue.head = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
-        assertLevel(e, "Paragraph 20.");
-        return queue;
-    }
-
-    /// The event queue of [#wheeledOnceShown]: once armed, it moves HEAD's view by its reader right after the first
-    /// event that leaves `after` shown and, when `place` is not negative, HEAD's view off `place`; it records where
-    /// the view was then and where the reader took it. Its fields are written on the event thread, and read by the
-    /// test thread once `invokeAndWait` has returned behind the queue's events, which orders those reads after the
-    /// writes.
-    private static final class WheelOnceShown extends EventQueue {
-        private final ChangeEditor editor;
-        private final String after;
-        private final int place;
-        private final ToIntFunction<JScrollPane> reader;
-        private boolean armed;
-        private int from = -1;
-        private int to = -1;
-        private int head = -1;
-
-        WheelOnceShown(final ChangeEditor editor, final String after, final int place,
-                       final ToIntFunction<JScrollPane> reader) {
-            this.editor = editor;
-            this.after = after;
-            this.place = place;
-            this.reader = reader;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (!armed || !editor.diff().right().getText().equals(after)) {
-                return;
-            }
-            final JScrollPane scroll = editor.sides().get(0).scroll();
-            if (place < 0 || scroll.getVerticalScrollBar().getValue() != place) {
-                armed = false;
-                from = scroll.getVerticalScrollBar().getValue();
-                to = reader.applyAsInt(scroll);
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-    }
-
-    /// Runs {@code task} on the event thread behind {@code events} events posted one after another, each when the one
-    /// before it runs.
-    private static void later(final int events, final Runnable task) {
-        SwingUtilities.invokeLater(events == 0 ? task : () -> later(events - 1, task));
-    }
-
-    /// Turns the wheel down on {@code scroll}; where its view is then.
-    private static int wheeled(final JScrollPane scroll) {
-        scroll.dispatchEvent(new MouseWheelEvent(scroll, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0, 10, 10,
-                0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 5));
-        return scroll.getVerticalScrollBar().getValue();
-    }
-
     /// A key that moves the page up or down, pressed while the sides rendered again still level, is the reader's
     /// scroll and keeps the place the view is at; a copy or a space moves nothing, and the view goes back to the top.
     @Test
@@ -624,51 +586,6 @@ class ChangeEditorTest {
             }
         };
         assertThat(movedWhileLevelling(e, pressOnBar)).as("where the bar and the view were left").isEqualTo(300);
-    }
-
-    /// The key pressed on a side's page, heard by its key listeners straight away: with no window there is no focus
-    /// owner, and a key dispatched to the page reaches none of them.
-    private static Consumer<RenderedMarkdown> pressed(final int key, final int modifiers) {
-        return side -> {
-            final HtmlPane page = side.pane();
-            final KeyEvent pressed = new KeyEvent(page, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers,
-                    key, KeyEvent.CHAR_UNDEFINED);
-            for (final KeyListener l : page.getKeyListeners()) {
-                l.keyPressed(pressed);
-            }
-        };
-    }
-
-    /// Renders the sides again, does {@code input} on the head side in the event after and moves its view to 300
-    /// there, inside a dispatched input event as the reader's scroll is, so the page tells it from its own moves
-    /// whatever the levelling has queued by then; the head side's place once levelled.
-    private static int movedWhileLevelling(final ChangeEditor e, final Consumer<RenderedMarkdown> input)
-            throws Exception {
-        run(e, x -> {
-            x.toggleRendered();
-            x.toggleRendered();
-        });
-        run(e, x -> asInput(() -> {
-            final RenderedMarkdown head = x.sides().get(0);
-            input.accept(head);
-            head.scroll().getVerticalScrollBar().setValue(300);
-        }));
-        levelled(e);
-        return on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
-    }
-
-    /// Runs {@code move} while a mouse click is dispatched, as the reader's input runs: the click's component is
-    /// nowhere on the screen and does nothing else.
-    private static void asInput(final Runnable move) {
-        final JLabel hand = new JLabel();
-        hand.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(final MouseEvent click) {
-                move.run();
-            }
-        });
-        hand.dispatchEvent(new MouseEvent(hand, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 0, 0, 1,
-                false, MouseEvent.BUTTON1));
     }
 
     /// A scroll lands on the other side where the blocks both keep say: at a block, on that block; between two, the
@@ -728,9 +645,11 @@ class ChangeEditorTest {
             final ChangeEditor e = editor();
             shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, "one old word\n", "one new word\n"));
             run(e, ChangeEditor::toggleRendered);
+            pagesShown(e);
             final String darkLine = Theme.hex(Theme.content().removed);
             SwingUtilities.invokeAndWait(() -> Theme.choose(Ground.FOG, Tint.SLATE_INK));
             final String lightLine = Theme.hex(Theme.content().removed);
+            pagesShown(e);
             assertThat(lightLine).as("the two themes shade differently").isNotEqualToIgnoringCase(darkLine);
             assertThat(str(e, x -> x.sides().get(0).pane().getText())).as("the rendered side, in the theme chosen")
                     .containsIgnoringCase(lightLine).doesNotContainIgnoringCase(darkLine);
@@ -744,84 +663,6 @@ class ChangeEditorTest {
         } finally {
             SwingUtilities.invokeAndWait(() -> Theme.choose(Ground.GRAPHITE, Tint.TREASURE));
         }
-    }
-
-    /// A file shown on sides of 1000 by 400 pixels, its two sides rendered.
-    private ChangeEditor rendered(final String before, final String after) throws Exception {
-        final ChangeEditor e = editor();
-        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, before, after));
-        sized(e);
-        run(e, ChangeEditor::toggleRendered);
-        run(e, x -> layOut(x.component()));
-        return e;
-    }
-
-    private static void sized(final ChangeEditor e) throws Exception {
-        run(e, x -> {
-            x.component().setSize(1000, 400);
-            layOut(x.component());
-        });
-    }
-
-    private static void layOut(final Container c) {
-        c.doLayout();
-        for (final Component child : c.getComponents()) {
-            if (child instanceof Container inner) {
-                layOut(inner);
-            }
-        }
-    }
-
-    private static String paragraphs(final int count) {
-        return IntStream.range(0, count).mapToObj(i -> "Paragraph " + i + ".\n\n").collect(Collectors.joining());
-    }
-
-    /// Scrolls side {@code side}, 0 for HEAD's, to {@code y}, and waits for what was queued behind the scroll.
-    private static void scroll(final ChangeEditor e, final int side, final int y) throws Exception {
-        run(e, x -> layOut(x.component()));
-        run(e, x -> x.sides().get(side).scroll().getVerticalScrollBar().setValue(y));
-        run(e, x -> { });
-    }
-
-    /// Waits out the levelling under way, the view put back where it wants: each event queued here runs after the pass
-    /// queued before it, so every queued event moves the levelling on by a pass at least, whatever the machine's speed.
-    private static void levelled(final ChangeEditor e) throws Exception {
-        for (int i = 0; i < LEVELLING_EVENTS; i++) {
-            run(e, x -> { });
-        }
-    }
-
-    /// Asserts {@code text} sits at the same height on the screen on both sides, in at most 3 seconds.
-    private static void assertLevel(final ChangeEditor e, final String text) {
-        await().atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
-            run(e, x -> layOut(x.component()));
-            final int head = on(e, x -> onScreen(x.sides().get(0), text));
-            final int tree = on(e, x -> onScreen(x.sides().get(1), text));
-            assertThat(head).as(text).isCloseTo(tree, within(LEVEL));
-        });
-    }
-
-    /// The height of {@code text}'s first appearance, from the top of the view.
-    private static int onScreen(final RenderedMarkdown side, final String text) {
-        try {
-            final Document d = side.pane().getDocument();
-            final int at = d.getText(0, d.getLength()).indexOf(text);
-            assertThat(at).as(text + " on the page").isNotNegative();
-            return (int) side.pane().modelToView2D(at).getY() - side.scroll().getViewport().getViewPosition().y;
-        } catch (final BadLocationException ex) {
-            throw new AssertionError(ex);
-        }
-    }
-
-    private static int height(final RenderedMarkdown side) {
-        return side.pane().getPreferredSize().height;
-    }
-
-    /// The colours of the words shaded on HEAD's text.
-    private static List<Integer> wordShades(final ChangeEditor e) {
-        return Arrays.stream(e.diff().left().getHighlighter().getHighlights()).map(Highlighter.Highlight::getPainter)
-                .filter(DefaultHighlighter.DefaultHighlightPainter.class::isInstance)
-                .map(p -> ((DefaultHighlighter.DefaultHighlightPainter) p).getColor().getRGB()).toList();
     }
 
     /// An edit is written without asking within a second, the status goes from edited to saved, and the modified
@@ -880,12 +721,369 @@ class ChangeEditorTest {
         await().atMost(Duration.ofSeconds(3)).until(() -> str(e, ChangeEditor::status).equals("✓ saved"));
         assertThat(written.getLast()).isEqualTo(Map.entry(root.resolve("A.java"), "xb\n"));
         final long writes = written.size();
+        // twice the pause before an edit is written: a write still due would come within it
         Thread.sleep(ChangeEditor.AUTOSAVE_MILLIS * 2L);
         assertThat(written).as("nothing left to write once written").hasSize((int) writes);
         run(e, ChangeEditor::unmount);
     }
 
+    private static <T> T on(final ChangeEditor e, final Function<ChangeEditor, T> f) throws Exception {
+        final AtomicReference<T> out = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
+        return out.get();
+    }
+
+    private static boolean is(final ChangeEditor e, final Predicate<ChangeEditor> p) throws Exception {
+        return on(e, p::test);
+    }
+
+    private static String str(final ChangeEditor e, final Function<ChangeEditor, String> f) throws Exception {
+        return on(e, f);
+    }
+
+    private static void run(final ChangeEditor e, final Consumer<ChangeEditor> f) throws Exception {
+        SwingUtilities.invokeAndWait(() -> f.accept(e));
+    }
+
+    /** Shows {@code t} and waits until its comparison is on screen. */
+    private static void shown(final ChangeEditor e, final ChangeTexts t) throws Exception {
+        run(e, x -> x.show(t, false));
+        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> !x.countShown().startsWith("comparing")));
+    }
+
+    private static String right(final ChangeEditor e) throws Exception {
+        return on(e, x -> x.diff().right().getText());
+    }
+
+    /// Presses and releases the middle button on the thumb of the vertical bar of {@code scroll}, whose look is
+    /// [Thumbed]; where its view is then.
+    private static int middlePressed(final JScrollPane scroll) {
+        final JScrollBar bar = scroll.getVerticalScrollBar();
+        final Rectangle thumb = ((Thumbed) bar.getUI()).thumb();
+        final int x = thumb.x + thumb.width / 2;
+        final int y = thumb.y + thumb.height / 2;
+        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON2_DOWN_MASK, x, y, 1,
+                false, MouseEvent.BUTTON2));
+        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, 1, false, MouseEvent.BUTTON2));
+        return bar.getValue();
+    }
+
+    /// Drags the thumb of the vertical bar of {@code scroll}, whose look is [Thumbed], 60 px down; where its view is
+    /// then.
+    private static int dragged(final JScrollPane scroll) {
+        final JScrollBar bar = scroll.getVerticalScrollBar();
+        final Rectangle thumb = ((Thumbed) bar.getUI()).thumb();
+        final int x = thumb.x + thumb.width / 2;
+        final int y = thumb.y + thumb.height / 2;
+        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y, 1,
+                false, MouseEvent.BUTTON1));
+        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_DRAGGED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y + 60, 1,
+                false, MouseEvent.BUTTON1));
+        bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_RELEASED, 0L, 0, x, y + 60, 1, false,
+                MouseEvent.BUTTON1));
+        return bar.getValue();
+    }
+
+    /// Runs {@code task} on the event thread behind {@code events} events posted one after another, each when the one
+    /// before it runs.
+    private static void later(final int events, final Runnable task) {
+        SwingUtilities.invokeLater(events == 0 ? task : () -> later(events - 1, task));
+    }
+
+    /// Turns the wheel down on {@code scroll}; where its view is then.
+    private static int wheeled(final JScrollPane scroll) {
+        scroll.dispatchEvent(new MouseWheelEvent(scroll, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0, 10, 10,
+                0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 5));
+        return scroll.getVerticalScrollBar().getValue();
+    }
+
+    /// The key pressed on a side's page, heard by its key listeners straight away: with no window there is no focus
+    /// owner, and a key dispatched to the page reaches none of them.
+    private static Consumer<RenderedMarkdown> pressed(final int key, final int modifiers) {
+        return side -> {
+            final HtmlPane page = side.pane();
+            final KeyEvent pressed = new KeyEvent(page, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers,
+                    key, KeyEvent.CHAR_UNDEFINED);
+            for (final KeyListener l : page.getKeyListeners()) {
+                l.keyPressed(pressed);
+            }
+        };
+    }
+
+    /// Renders the sides again, does {@code input} on the head side in the event after and moves its view to 300
+    /// there, inside a dispatched input event as the reader's scroll is, so the page tells it from its own moves
+    /// whatever the levelling has queued by then; the head side's place once levelled.
+    private static int movedWhileLevelling(final ChangeEditor e, final Consumer<RenderedMarkdown> input)
+            throws Exception {
+        run(e, x -> {
+            x.toggleRendered();
+            x.toggleRendered();
+            oncePagesShow(x, 0, () -> asInput(() -> {
+                final RenderedMarkdown head = x.sides().get(0);
+                input.accept(head);
+                head.scroll().getVerticalScrollBar().setValue(300);
+            }));
+        });
+        pagesShown(e);
+        levelled(e);
+        return on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
+    }
+
+    /// Runs {@code move} while a mouse click is dispatched, as the reader's input runs: the click's component is
+    /// nowhere on the screen and does nothing else.
+    private static void asInput(final Runnable move) {
+        final JLabel hand = new JLabel();
+        hand.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(final MouseEvent click) {
+                move.run();
+            }
+        });
+        hand.dispatchEvent(new MouseEvent(hand, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 0, 0, 1,
+                false, MouseEvent.BUTTON1));
+    }
+
+    /// Waits until the pages asked for show: they are rendered off the event thread.
+    private static void pagesShown(final ChangeEditor e) {
+        Await.until("the rendered pages", () -> !is(e, ChangeEditor::pagesAwaited));
+    }
+
+    /// Runs `input` as [#later] does, counted from the event queued right after the next pages show, as a reader's
+    /// input behind the render is.
+    private static void oncePagesShow(final ChangeEditor x, final int events, final Runnable input) {
+        final Document tree = x.sides().get(1).pane().getDocument();
+        tree.addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(final DocumentEvent shown) {
+                tree.removeDocumentListener(this);
+                later(events + 1, input);
+            }
+
+            @Override
+            public void removeUpdate(final DocumentEvent emptied) {
+                // the page before goes first
+            }
+
+            @Override
+            public void changedUpdate(final DocumentEvent styled) {
+                // attributes only
+            }
+        });
+    }
+
+    private static void sized(final ChangeEditor e) throws Exception {
+        run(e, x -> {
+            x.component().setSize(1000, 400);
+            layOut(x.component());
+        });
+    }
+
+    private static void layOut(final Container c) {
+        c.doLayout();
+        for (final Component child : c.getComponents()) {
+            if (child instanceof Container inner) {
+                layOut(inner);
+            }
+        }
+    }
+
+    private static String paragraphs(final int count) {
+        return IntStream.range(0, count).mapToObj(i -> "Paragraph " + i + ".\n\n").collect(Collectors.joining());
+    }
+
+    /// Scrolls side {@code side}, 0 for HEAD's, to {@code y}, and waits for what was queued behind the scroll.
+    private static void scroll(final ChangeEditor e, final int side, final int y) throws Exception {
+        run(e, x -> layOut(x.component()));
+        run(e, x -> x.sides().get(side).scroll().getVerticalScrollBar().setValue(y));
+        run(e, _ -> { });
+    }
+
+    /// Waits out the levelling under way, the view put back where it wants: each event queued here runs after the pass
+    /// queued before it, so every queued event moves the levelling on by a pass at least, whatever the machine's speed.
+    private static void levelled(final ChangeEditor e) throws Exception {
+        for (int i = 0; i < LEVELLING_EVENTS; i++) {
+            run(e, _ -> { });
+        }
+    }
+
+    /// Asserts {@code text} sits at the same height on the screen on both sides, in at most 3 seconds.
+    private static void assertLevel(final ChangeEditor e, final String text) {
+        await().atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
+            run(e, x -> layOut(x.component()));
+            final int head = on(e, x -> onScreen(x.sides().get(0), text));
+            final int tree = on(e, x -> onScreen(x.sides().get(1), text));
+            assertThat(head).as(text).isCloseTo(tree, within(LEVEL));
+        });
+    }
+
+    /// The height of {@code text}'s first appearance, from the top of the view.
+    private static int onScreen(final RenderedMarkdown side, final String text) {
+        try {
+            final Document d = side.pane().getDocument();
+            final int at = d.getText(0, d.getLength()).indexOf(text);
+            assertThat(at).as(text + " on the page").isNotNegative();
+            return (int) side.pane().modelToView2D(at).getY() - side.scroll().getViewport().getViewPosition().y;
+        } catch (final BadLocationException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    private static int height(final RenderedMarkdown side) {
+        return side.pane().getPreferredSize().height;
+    }
+
+    /// The colours of the words shaded on HEAD's text.
+    private static List<Integer> wordShades(final ChangeEditor e) {
+        return Arrays.stream(e.diff().left().getHighlighter().getHighlights()).map(Highlighter.Highlight::getPainter)
+                .filter(DefaultHighlighter.DefaultHighlightPainter.class::isInstance)
+                .map(p -> ((DefaultHighlighter.DefaultHighlightPainter) p).getColor().getRGB()).toList();
+    }
+
+    private ChangeEditor editor() throws Exception {
+        return on(null, _ -> {
+            final ChangeEditor e = new ChangeEditor(sent::add, (file, text) -> {
+                written.add(Map.entry(file, text));
+                return CompletableFuture.completedFuture(failing.get());
+            }, (_, text, _, _) -> {
+                asked.add(text);
+                return answer.get();
+            });
+            e.onGone(gone::incrementAndGet);
+            return e;
+        });
+    }
+
+    /** An editor whose writes answer in turn with {@code answers}, which the test completes, then at once. */
+    private ChangeEditor editor(final List<CompletableFuture<String>> answers) throws Exception {
+        final AtomicInteger next = new AtomicInteger();
+        return on(null, _ -> new ChangeEditor(sent::add, (file, text) -> {
+            written.add(Map.entry(file, text));
+            final int i = next.getAndIncrement();
+            return i < answers.size() ? answers.get(i) : CompletableFuture.completedFuture(null);
+        }, (_, _, _, _) -> answer.get()));
+    }
+
+    /** Edits and saves A.java twice, then shows B.java, both writes still unanswered. */
+    private ChangeEditor savedTwiceThenLeft(final List<CompletableFuture<String>> answers) throws Exception {
+        final ChangeEditor e = editor(answers);
+        shown(e, texts("A.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
+        run(e, x -> x.diff().right().insert("one-", 0));
+        run(e, ChangeEditor::save);
+        run(e, x -> x.diff().right().insert("two-", 0));
+        run(e, ChangeEditor::save);
+        shown(e, texts("B.java", RepoStatus.Kind.MODIFIED, "a\n", "b\n"));
+        assertThat(textsOf("A.java")).containsExactly("one-b\n", "two-one-b\n");
+        return e;
+    }
+
+    /** The texts written of {@code name}, in the order the writes began. */
+    private List<String> textsOf(final String name) {
+        return written.stream().filter(w -> w.getKey().getFileName().toString().equals(name)).map(Map.Entry::getValue)
+                .toList();
+    }
+
+    private ChangeTexts texts(final String path, final RepoStatus.Kind kind, final String before, final String after) {
+        return new ChangeTexts(root.toString(), new RepoStatus.FileChange(path, "", kind), before, after, "");
+    }
+
+    /// Reads the sides of a long page again with the view at 200, HEAD's bar in the look [Thumbed], and moves HEAD's
+    /// view by {@code reader} once the new texts are shown, and once the caret's scroll has moved the view off the
+    /// place too when {@code afterTheCaret}; the queue, with where HEAD's view ended once levelled.
+    private WheelOnceShown wheeledOnceShown(final boolean afterTheCaret, final ToIntFunction<JScrollPane> reader)
+            throws Exception {
+        final String tail = paragraphs(80);
+        final String after = "One.\n\nAdded.\n\n" + tail + "Tail.\n";
+        final ChangeEditor e = rendered("One.\n\n" + tail, "One.\n\nAdded.\n\n" + tail);
+        assertLevel(e, "Paragraph 0.");
+        levelled(e);
+        run(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().setUI(new Thumbed()));
+        scroll(e, 0, 200);
+        final WheelOnceShown queue = new WheelOnceShown(e, after, afterTheCaret ? 200 : -1, reader);
+        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
+        try {
+            run(e, x -> {
+                queue.armed = true;
+                x.show(new ChangeTexts(x.root(), x.change(), x.shown().before(), after, ""), true);
+            });
+            await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> x.diff().right().getText().equals(after)));
+            pagesShown(e);
+            levelled(e);
+        } finally {
+            queue.done();
+        }
+        queue.head = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
+        assertLevel(e, "Paragraph 20.");
+        return queue;
+    }
+
+    /// A file shown on sides of 1000 by 400 pixels, its two sides rendered.
+    private ChangeEditor rendered(final String before, final String after) throws Exception {
+        final ChangeEditor e = editor();
+        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, before, after));
+        sized(e);
+        run(e, ChangeEditor::toggleRendered);
+        pagesShown(e);
+        run(e, x -> layOut(x.component()));
+        return e;
+    }
+
     private long writesOf(final String name) {
         return written.stream().filter(w -> w.getKey().getFileName().toString().equals(name)).count();
+    }
+
+    /// A scroll bar's look that tells where its thumb is, and moves the thumb to a middle press, as comando's look
+    /// does.
+    private static final class Thumbed extends BasicScrollBarUI {
+        @Override
+        public boolean getSupportsAbsolutePositioning() {
+            return true;
+        }
+
+        Rectangle thumb() {
+            return getThumbBounds();
+        }
+    }
+
+    /// The event queue of [#wheeledOnceShown]: once armed, it moves HEAD's view by its reader right after the first
+    /// event that leaves `after` shown and, when `place` is not negative, HEAD's view off `place`; it records where
+    /// the view was then and where the reader took it. Its fields are written on the event thread, and read by the
+    /// test thread once `invokeAndWait` has returned behind the queue's events, which orders those reads after the
+    /// writes.
+    private static final class WheelOnceShown extends EventQueue {
+        private final ChangeEditor editor;
+        private final String after;
+        private final int place;
+        private final ToIntFunction<JScrollPane> reader;
+        private boolean armed;
+        private int from = -1;
+        private int to = -1;
+        private int head = -1;
+
+        WheelOnceShown(final ChangeEditor editor, final String after, final int place,
+                       final ToIntFunction<JScrollPane> reader) {
+            this.editor = editor;
+            this.after = after;
+            this.place = place;
+            this.reader = reader;
+        }
+
+        @Override
+        protected void dispatchEvent(final AWTEvent event) {
+            super.dispatchEvent(event);
+            if (!armed || !editor.diff().right().getText().equals(after) || editor.pagesAwaited()) {
+                return;
+            }
+            final JScrollPane scroll = editor.sides().get(0).scroll();
+            if (place < 0 || scroll.getVerticalScrollBar().getValue() != place) {
+                armed = false;
+                from = scroll.getVerticalScrollBar().getValue();
+                to = reader.applyAsInt(scroll);
+            }
+        }
+
+        /// Gives the queue's events back to the queue it was pushed on.
+        void done() {
+            pop();
+        }
     }
 }

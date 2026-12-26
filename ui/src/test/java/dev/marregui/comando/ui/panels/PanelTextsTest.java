@@ -16,10 +16,12 @@ class PanelTextsTest {
     @Test
     void aNoticeInTheHistoryCarriesItsTime() {
         assertThat(StatusBar.historyLine(new Notice(Notice.Level.INFO, "Saved one", 0L))).isEqualTo("Saved one");
-        assertThat(StatusBar.historyLine(new Notice(Notice.Level.INFO, "Saved one", 1_000L))).matches("\\d\\d:\\d\\d:\\d\\d  Saved one");
+        assertThat(StatusBar.historyLine(new Notice(Notice.Level.INFO, "Saved one", 1_000L)))
+                .matches("\\d\\d:\\d\\d:\\d\\d  Saved one");
         final String long400 = "x".repeat(400);
         assertThat(StatusBar.historyLine(new Notice(Notice.Level.ERROR, long400, 0L))).hasSize(160);
-        assertThat(StatusBar.fullLine(new Notice(Notice.Level.ERROR, long400, 0L))).as("the tooltip has the whole text").hasSize(400);
+        assertThat(StatusBar.fullLine(new Notice(Notice.Level.ERROR, long400, 0L))).as("the tooltip has the whole text")
+                .hasSize(400);
     }
 
     /// A short notice keeps a tooltip as wide as its text, with HTML escaped and newlines as breaks; long prose wraps
@@ -31,7 +33,8 @@ class PanelTextsTest {
         final String prose = "word ".repeat(30).strip();
         assertThat(Tooltips.wrapped(prose)).startsWith("<html><div style='width:520px'>");
         final String path = "/" + "p".repeat(150);
-        assertThat(Tooltips.wrapped(path)).doesNotContain("width").isEqualTo("<html>/" + "p".repeat(69) + "<br>" + "p".repeat(70)
+        assertThat(Tooltips.wrapped(path)).doesNotContain("width")
+                .isEqualTo("<html>/" + "p".repeat(69) + "<br>" + "p".repeat(70)
                 + "<br>" + "p".repeat(11) + "</html>");
     }
 }

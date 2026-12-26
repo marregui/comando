@@ -1,16 +1,9 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 
@@ -26,9 +19,16 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.FakeClaude;
 import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
+import static dev.marregui.comando.testkit.FakeClaude.text;
+import static dev.marregui.comando.testkit.FakeClaude.waitFor;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The palette's Wrap up, in the real window against a stand-in for `claude -p` (`./gradlew :app:uiTest`).
@@ -52,37 +52,10 @@ class WrapUpPaletteUiTest {
     void thePalettesWrapUpRunsTheSessionBarsWrapUp() throws Exception {
         final Path stdin = home.resolve("stdin.jsonl");
         final Path clearGo = home.resolve("clear.go");
-        final Path claude = home.resolve("fake-claude.sh");
-        final String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"%s\",\"model\":\"fake\","
-                + "\"cwd\":\"/tmp\",\"claude_code_version\":\"0.0.1\",\"permissionMode\":\"default\","
-                + "\"capabilities\":[]}";
-        final String answer = "{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"m1\","
-                + "\"content\":[{\"type\":\"text\",\"text\":\"done\"}],\"usage\":{\"input_tokens\":10}}}";
-        final String result = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\","
-                + "\"total_cost_usd\":0,\"duration_ms\":1,\"num_turns\":1,\"usage\":{\"input_tokens\":10}}";
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p: /clear waits for clear.go and answers on a new conversation; every other
-                # user line is answered with one turn
-                while IFS= read -r line; do
-                  printf '%%s\\n' "$line" >> '%1$s'
-                  case "$line" in
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"content":"/clear"'*)
-                      while [ ! -f '%2$s' ]; do sleep 0.05; done
-                      printf '%%s\\n' '%4$s'
-                      printf '%%s\\n' '%6$s'
-                      ;;
-                    *'"type":"user"'*)
-                      printf '%%s\\n' '%3$s'
-                      printf '%%s\\n' '%5$s'
-                      printf '%%s\\n' '%6$s'
-                      ;;
-                  esac
-                done
-                """.formatted(stdin, clearGo, init.formatted("fake-1"), init.formatted("fake-2"), answer, result));
-        claude.toFile().setExecutable(true);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh")).keepingInput(stdin)
+                .onPrompt("/clear", waitFor(clearGo), init("fake-2"), result("done"))
+                .onAnyPrompt(init("fake-1"), text("m1", "done"), result("done"))
+                .write();
         try (final App app = new App(new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
                 false), "wrap-up-palette", () -> {
         })) {
@@ -152,43 +125,5 @@ class WrapUpPaletteUiTest {
     /** The showing editor panel of {@code id}, or null. */
     private static EditorPanel editor(final PanelId id) {
         return first(EditorPanel.class, e -> e.isShowing() && e.panel().id().equals(id));
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which,
-            final List<T> out) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
     }
 }

@@ -23,18 +23,6 @@ public final class VersionedLines {
     private VersionedLines() {
     }
 
-    /**
-     * A file's entries, or why it is refused.
-     *
-     * @param refused why the file is kept as it is and not written: a later version; empty when it reads
-     */
-    public record Read(List<String> lines, String refused) {
-        public Read {
-            lines = List.copyOf(lines);
-            refused = refused == null ? "" : refused;
-        }
-    }
-
     /** The first line of a file of {@code format} at {@code version}. */
     public static String header(final String format, final int version) {
         return "# comando " + format + ", version " + version;
@@ -58,8 +46,10 @@ public final class VersionedLines {
                 if (m.matches()) {
                     final long read = Long.parseLong(m.group(2).length() > 9 ? "999999999" : m.group(2));
                     if (read > version) {
-                        return new Read(List.of(), file.getFileName() + " is of version " + read + ", written by a later comando; this one reads version "
-                                + version + ". It is kept as it is and nothing is saved to it until a comando that reads it runs");
+                        return new Read(List.of(), file.getFileName() + " is of version " + read
+                                + ", written by a later comando; this one reads version "
+                                + version + ". It is kept as it is and nothing is saved to it until a comando that "
+                                + "reads it runs");
                     }
                     continue;
                 }
@@ -78,5 +68,17 @@ public final class VersionedLines {
             b.append(l).append('\n');
         }
         return b.toString();
+    }
+
+    /**
+     * A file's entries, or why it is refused.
+     *
+     * @param refused why the file is kept as it is and not written: a later version; empty when it reads
+     */
+    public record Read(List<String> lines, String refused) {
+        public Read {
+            lines = List.copyOf(lines);
+            refused = refused == null ? "" : refused;
+        }
     }
 }

@@ -21,6 +21,8 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.state.BackgroundTask;
@@ -63,35 +65,16 @@ import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
  */
 public final class TranscriptWidget implements Widget<TranscriptView>, Searchable, Copyable, Zoomable {
 
-    /** A way through the conversation, with its key: the same in the widget and in the palette (Session ▸ …). */
-    public enum Move {
-        FIRST("first", "Go to the first block", KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0)),
-        LAST("last", "Go to the latest block and follow it", KeyStroke.getKeyStroke(KeyEvent.VK_END, 0)),
-        PREVIOUS_PROMPT("previousPrompt", "Go to the previous prompt", KeyStroke.getKeyStroke(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK)),
-        NEXT_PROMPT("nextPrompt", "Go to the next prompt", KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK)),
-        PAGE_UP("pageUp", "Page up the transcript", KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0)),
-        PAGE_DOWN("pageDown", "Page down the transcript", KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, 0));
-
-        /** The command's id: {@code transcript.} and this. */
-        public final String id;
-        public final String label;
-        public final KeyStroke key;
-
-        Move(final String id, final String label, final KeyStroke key) {
-            this.id = "transcript." + id;
-            this.label = label;
-            this.key = key;
-        }
-    }
-
     private final WidgetContext context;
     private final TranscriptCanvas canvas = new TranscriptCanvas(this::openLink);
     private final JScrollPane scroll = new JScrollPane(canvas);
     private final JButton latest = new JButton("↓ Latest");
     private final JPanel root = new JPanel(new BorderLayout());
-    private final AgentStrip strip = new AgentStrip(canvas::reveal, id -> openLink(TranscriptCanvas.SUBAGENT_SCHEME + id),
+    private final AgentStrip strip = new AgentStrip(canvas::reveal,
+            id -> openLink(TranscriptCanvas.SUBAGENT_SCHEME + id),
             System::currentTimeMillis);
     private final Overlay overlay = new Overlay(root);
+
     private Transcript transcript;
     private String session = "";
     private int built;
@@ -108,6 +91,8 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
     private int barExtent = -1;
     private List<Approval> waiting = List.of();
     private List<BackgroundTask> tasks = List.of();
+    /** What the widget says over a transcript with no blocks yet; empty for a session's own words. */
+    private String whenEmpty = "";
 
     public TranscriptWidget(final WidgetContext context) {
         this.context = context;
@@ -119,7 +104,7 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         latest.setToolTipText("Scroll to the latest block and follow it");
         latest.setFocusable(false);
-        latest.addActionListener(e -> followLatest());
+        latest.addActionListener(_ -> followLatest());
         final JPanel north = new JPanel();
         north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
         north.setOpaque(false);
@@ -127,7 +112,7 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         north.add(strip);
         root.add(north, BorderLayout.NORTH);
         root.add(new Layered(scroll, latest), BorderLayout.CENTER);
-        scroll.getVerticalScrollBar().getModel().addChangeListener(e -> barChanged());
+        scroll.getVerticalScrollBar().getModel().addChangeListener(_ -> barChanged());
         canvas.onAgentsChanged(this::updateStrip);
         scroll.addHierarchyListener(e -> {
             if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && scroll.isShowing()) {
@@ -158,16 +143,6 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         return overlay;
     }
 
-    /** For tests: whether the next change scrolls to the end. */
-    boolean following() {
-        return following;
-    }
-
-    /** For tests: whether the "Latest" button shows. */
-    boolean latestShown() {
-        return latest.isVisible();
-    }
-
     /**
      * The approval cards waiting on the session this tab shows: the tool calls they hold up read "waiting for your
      * approval" instead of "running". Does nothing when the list equals the last one.
@@ -192,23 +167,6 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         canvas.setBackgroundTasks(this.tasks);
         updateStrip();
     }
-
-    /** The strip of running sub-agents; for tests. */
-    AgentStrip strip() {
-        return strip;
-    }
-
-    private void updateStrip() {
-        final boolean shown = strip.isVisible();
-        strip.show(transcript == null ? List.of() : canvas.runningAgents(), tasks);
-        if (shown != strip.isVisible() && following) {
-            // the strip took or gave back a line of the view: a transcript that followed its end still shows it
-            queueEnd(); // after the layout the change asked for
-        }
-    }
-
-    /** What the widget says over a transcript with no blocks yet; empty for a session's own words. */
-    private String whenEmpty = "";
 
     /** Says {@code text} over a transcript with no blocks yet, not a session's (a sub-agent's tab, record 109). */
     public void whenEmpty(final String text) {
@@ -238,11 +196,160 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
             reset();
         }
         if (transcript.size() == 0) {
-            overlay.showEmpty(whenEmpty.isEmpty() ? "Session " + session + " has no conversation yet. Type a prompt below, or run text from the editor." : whenEmpty);
+            overlay.showEmpty(whenEmpty.isEmpty()
+                    ? "Session " + session
+                            + " has no conversation yet. Type a prompt below, or run text from the editor."
+                    : whenEmpty);
             return;
         }
         overlay.showContent();
         sync();
+    }
+
+    /**
+     * Goes the way {@code m} names. Going to the latest block follows it, as the "Latest" button does; any other way
+     * follows only when it lands at the end.
+     */
+    public void move(final Move m) {
+        if (transcript == null || transcript.size() == 0) {
+            return;
+        }
+        if (m == Move.LAST) {
+            followLatest();
+            return;
+        }
+        scroll.validate();
+        final JScrollBar bar = scroll.getVerticalScrollBar();
+        final int y = bar.getValue();
+        final int page = canvas.getScrollableBlockIncrement(canvas.getVisibleRect(), SwingConstants.VERTICAL, 1);
+        final int to = switch (m) {
+            case FIRST -> 0;
+            case PREVIOUS_PROMPT -> canvas.promptTop(y, false);
+            case NEXT_PROMPT -> canvas.promptTop(y, true);
+            case PAGE_UP -> Math.max(0, y - page);
+            case PAGE_DOWN -> y + page;
+            case LAST -> bar.getMaximum();
+        };
+        if (to < 0) {
+            return; // no prompt that way
+        }
+        bar.setValue(to);
+        following = atEnd();
+        updateLatest();
+    }
+
+    /**
+     * Shows the last turn's report from its first line: the transcript stops following its end and the report's top
+     * goes to the top of the view. A transcript with no report stays where it is. On a pane not on screen yet the move
+     * waits for it to show.
+     */
+    public void showReport() {
+        if (canvas.reportTop() < 0) {
+            return;
+        }
+        following = false;
+        updateLatest();
+        if (scroll.isShowing()) {
+            scrollToReport();
+        } else {
+            reportAsked = true;
+        }
+    }
+
+    @Override
+    public int find(final String text, final boolean forward) {
+        return canvas.find(text, forward);
+    }
+
+    @Override
+    public void rewindFind() {
+        canvas.rewindFind();
+    }
+
+    @Override
+    public void clearFind() {
+        canvas.clearFind();
+    }
+
+    /** The selection when there is one, else every block as Markdown. */
+    @Override
+    public String copyText() {
+        final String selected = canvas.selectionText();
+        return selected.isEmpty() ? canvas.markdown() : selected;
+    }
+
+    /** A selection lies in an item, so there is something to copy when the canvas holds one. */
+    @Override
+    public boolean canCopy() {
+        return canvas.itemCount() > 0;
+    }
+
+    @Override
+    public void zoom(final int steps) {
+        canvas.setZoom(Style.clampZoom(canvas.zoom() + steps));
+    }
+
+    @Override
+    public void resetZoom() {
+        canvas.setZoom(0);
+    }
+
+    /** For tests: whether the next change scrolls to the end. */
+    boolean following() {
+        return following;
+    }
+
+    /** For tests: whether the "Latest" button shows. */
+    @TestOnly
+    boolean latestShown() {
+        return latest.isVisible();
+    }
+
+    /** The strip of running sub-agents; for tests. */
+    AgentStrip strip() {
+        return strip;
+    }
+
+    /**
+     * Follows a link in the transcript; package-private for tests. A Markdown link to a file the session's folder does
+     * not hold is looked for as a bare file reference is (record 111): sessions name files relative to the folder they
+     * worked in, which may lie deeper than their own.
+     */
+    void openLink(final String href) {
+        if (href.startsWith(SourceLinks.SCHEME)) {
+            context.intents().dispatch(new Intent.OpenFile(session, SourceLinks.path(href), SourceLinks.line(href)));
+        } else if (href.startsWith(TranscriptCanvas.SUBAGENT_SCHEME)) {
+            context.intents()
+                    .dispatch(
+                            new Intent.OpenSubagent(session,
+                                    href.substring(TranscriptCanvas.SUBAGENT_SCHEME.length())));
+        } else {
+            final Path folder = Links.folderOf(session);
+            final Optional<Path> file = folder == null || !LocalLinks.isRelative(href) ? Optional.empty()
+                    : LocalLinks.file(folder, href);
+            if (file.isPresent() && !Files.exists(file.get())) {
+                final Path relative = folder.toAbsolutePath().normalize().relativize(file.get());
+                context.intents().dispatch(new Intent.OpenFile(session, relative.toString(), 0));
+            } else {
+                Links.open(href, folder);
+            }
+        }
+    }
+
+    /** Stops following the end, as the reader scrolling up does; for tests, where nothing is shown to scroll. */
+    @TestOnly
+    void scrolledAway() {
+        following = false;
+        updateLatest();
+    }
+
+    private void updateStrip() {
+        final boolean shown = strip.isVisible();
+        strip.show(transcript == null ? List.of() : canvas.runningAgents(), tasks);
+        if (shown != strip.isVisible() && following) {
+            // the strip took or gave back a line of the view: a transcript that followed its end still shows it
+            queueEnd(); // after the layout the change asked for
+        }
     }
 
     private void reset() {
@@ -309,8 +416,8 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
 
     /**
      * A change of the bar's value alone is the user scrolling; a change of its range is content or the viewport. While
-     * a scroll to the end is queued, a move says nothing either: the canvas keeps the block in view in its place as rows
-     * become exact, and the queued scroll runs at the next event.
+     * a scroll to the end is queued, a move says nothing either: the canvas keeps the block in view in its place as
+     * rows become exact, and the queued scroll runs at the next event.
      */
     private void barChanged() {
         final JScrollBar bar = scroll.getVerticalScrollBar();
@@ -337,85 +444,12 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         scrollToEnd();
     }
 
-    /**
-     * Goes the way {@code m} names. Going to the latest block follows it, as the "Latest" button does; any other way
-     * follows only when it lands at the end.
-     */
-    public void move(final Move m) {
-        if (transcript == null || transcript.size() == 0) {
-            return;
-        }
-        if (m == Move.LAST) {
-            followLatest();
-            return;
-        }
-        scroll.validate();
-        final JScrollBar bar = scroll.getVerticalScrollBar();
-        final int y = bar.getValue();
-        final int page = canvas.getScrollableBlockIncrement(canvas.getVisibleRect(), SwingConstants.VERTICAL, 1);
-        final int to = switch (m) {
-            case FIRST -> 0;
-            case PREVIOUS_PROMPT -> canvas.promptTop(y, false);
-            case NEXT_PROMPT -> canvas.promptTop(y, true);
-            case PAGE_UP -> Math.max(0, y - page);
-            case PAGE_DOWN -> y + page;
-            case LAST -> bar.getMaximum();
-        };
-        if (to < 0) {
-            return; // no prompt that way
-        }
-        bar.setValue(to);
-        following = atEnd();
-        updateLatest();
-    }
-
-    /**
-     * Shows the last turn's report from its first line: the transcript stops following its end and the report's top
-     * goes to the top of the view. A transcript with no report stays where it is. On a pane not on screen yet the move
-     * waits for it to show.
-     */
-    public void showReport() {
-        if (canvas.reportTop() < 0) {
-            return;
-        }
-        following = false;
-        updateLatest();
-        if (scroll.isShowing()) {
-            scrollToReport();
-        } else {
-            reportAsked = true;
-        }
-    }
-
     private void scrollToReport() {
         reportAsked = false;
         scroll.validate();
         final int top = canvas.reportTop();
         if (top >= 0) {
             scroll.getVerticalScrollBar().setValue(top);
-        }
-    }
-
-    /**
-     * Follows a link in the transcript; package-private for tests. A Markdown link to a file the session's folder does
-     * not hold is looked for as a bare file reference is (record 111): sessions name files relative to the folder they
-     * worked in, which may lie deeper than their own.
-     */
-    void openLink(final String href) {
-        if (href.startsWith(SourceLinks.SCHEME)) {
-            context.intents().dispatch(new Intent.OpenFile(session, SourceLinks.path(href), SourceLinks.line(href)));
-        } else if (href.startsWith(TranscriptCanvas.SUBAGENT_SCHEME)) {
-            context.intents().dispatch(new Intent.OpenSubagent(session, href.substring(TranscriptCanvas.SUBAGENT_SCHEME.length())));
-        } else {
-            final Path folder = Links.folderOf(session);
-            final Optional<Path> file = folder == null || !LocalLinks.isRelative(href) ? Optional.empty()
-                    : LocalLinks.file(folder, href);
-            if (file.isPresent() && !Files.exists(file.get())) {
-                final Path relative = folder.toAbsolutePath().normalize().relativize(file.get());
-                context.intents().dispatch(new Intent.OpenFile(session, relative.toString(), 0));
-            } else {
-                Links.open(href, folder);
-            }
         }
     }
 
@@ -431,48 +465,27 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
         bar.setValue(bar.getMaximum());
     }
 
-    /** Stops following the end, as the reader scrolling up does; for tests, where nothing is shown to scroll. */
-    void scrolledAway() {
-        following = false;
-        updateLatest();
-    }
+    /** A way through the conversation, with its key: the same in the widget and in the palette (Session ▸ …). */
+    public enum Move {
+        FIRST("first", "Go to the first block", KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0)),
+        LAST("last", "Go to the latest block and follow it", KeyStroke.getKeyStroke(KeyEvent.VK_END, 0)),
+        PREVIOUS_PROMPT("previousPrompt", "Go to the previous prompt",
+                KeyStroke.getKeyStroke(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK)),
+        NEXT_PROMPT("nextPrompt", "Go to the next prompt",
+                KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK)),
+        PAGE_UP("pageUp", "Page up the transcript", KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0)),
+        PAGE_DOWN("pageDown", "Page down the transcript", KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, 0));
 
-    @Override
-    public int find(final String text, final boolean forward) {
-        return canvas.find(text, forward);
-    }
+        /** The command's id: {@code transcript.} and this. */
+        public final String id;
+        public final String label;
+        public final KeyStroke key;
 
-    @Override
-    public void rewindFind() {
-        canvas.rewindFind();
-    }
-
-    @Override
-    public void clearFind() {
-        canvas.clearFind();
-    }
-
-    /** The selection when there is one, else every block as Markdown. */
-    @Override
-    public String copyText() {
-        final String selected = canvas.selectionText();
-        return selected.isEmpty() ? canvas.markdown() : selected;
-    }
-
-    /** A selection lies in an item, so there is something to copy when the canvas holds one. */
-    @Override
-    public boolean canCopy() {
-        return canvas.itemCount() > 0;
-    }
-
-    @Override
-    public void zoom(final int steps) {
-        canvas.setZoom(Style.clampZoom(canvas.zoom() + steps));
-    }
-
-    @Override
-    public void resetZoom() {
-        canvas.setZoom(0);
+        Move(final String id, final String label, final KeyStroke key) {
+            this.id = "transcript." + id;
+            this.label = label;
+            this.key = key;
+        }
     }
 
     /** The scroll pane with a button floating over its bottom right, clear of the scroll bar. */
@@ -506,7 +519,8 @@ public final class TranscriptWidget implements Widget<TranscriptView>, Searchabl
             final Dimension d = button.getPreferredSize();
             final JScrollBar bar = scroll.getVerticalScrollBar();
             final int barWidth = bar.isVisible() ? bar.getPreferredSize().width : 0;
-            button.setBounds(Math.max(0, getWidth() - d.width - barWidth - Theme.PAD), Math.max(0, getHeight() - d.height - Theme.PAD), d.width, d.height);
+            button.setBounds(Math.max(0, getWidth() - d.width - barWidth - Theme.PAD),
+                    Math.max(0, getHeight() - d.height - Theme.PAD), d.width, d.height);
         }
     }
 }

@@ -110,6 +110,28 @@ public final class NoteLinks {
         return RepositoryTop.above(folder, Integer.MAX_VALUE).orElse(folder);
     }
 
+    /** How many folders apart {@code file} is from {@code folder}: up to their common folder, then down to its own. */
+    static int distance(final Path folder, final Path file) {
+        final Path parent = file.getParent();
+        int common = 0;
+        final int n = Math.min(folder.getNameCount(), parent.getNameCount());
+        while (common < n && folder.getName(common).equals(parent.getName(common))) {
+            common++;
+        }
+        return folder.getNameCount() - common + parent.getNameCount() - common;
+    }
+
+    /** The {@code name:} a Markdown file's front matter declares; null when it has none. */
+    static String declaredName(final Path file) {
+        byte[] head;
+        try {
+            head = Mapped.head(file, HEAD_BYTES);
+        } catch (final IOException _) {
+            return null;
+        }
+        return FrontMatter.split(new String(head, StandardCharsets.UTF_8)).value("name");
+    }
+
     private static boolean named(final Path f, final String key) {
         final String n = f.getFileName().toString().toLowerCase(Locale.ROOT);
         return n.equals(key) || n.equals(key + ".md");
@@ -131,17 +153,6 @@ public final class NoteLinks {
     private static Optional<Path> nearest(final Path from, final List<Path> files, final Predicate<Path> test) {
         return files.stream().filter(test)
                 .min(Comparator.<Path>comparingInt(f -> distance(from, f)).thenComparing(Path::toString));
-    }
-
-    /** How many folders apart {@code file} is from {@code folder}: up to their common folder, then down to its own. */
-    static int distance(final Path folder, final Path file) {
-        final Path parent = file.getParent();
-        int common = 0;
-        final int n = Math.min(folder.getNameCount(), parent.getNameCount());
-        while (common < n && folder.getName(common).equals(parent.getName(common))) {
-            common++;
-        }
-        return folder.getNameCount() - common + parent.getNameCount() - common;
     }
 
     /** The files under {@code root}, its hidden folders and {@code node_modules} left out. */
@@ -173,20 +184,9 @@ public final class NoteLinks {
                     return FileVisitResult.CONTINUE;
                 }
             });
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             // what was found before the failure is still searched
         }
         return out;
-    }
-
-    /** The {@code name:} a Markdown file's front matter declares; null when it has none. */
-    static String declaredName(final Path file) {
-        byte[] head;
-        try {
-            head = Mapped.head(file, HEAD_BYTES);
-        } catch (final IOException e) {
-            return null;
-        }
-        return FrontMatter.split(new String(head, StandardCharsets.UTF_8)).value("name");
     }
 }

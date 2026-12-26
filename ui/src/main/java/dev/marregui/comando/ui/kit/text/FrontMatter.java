@@ -13,23 +13,6 @@ import java.util.regex.Pattern;
  */
 public final class FrontMatter {
 
-    /** A key and its value, as read. */
-    public record Fact(String key, String value) {
-    }
-
-    /** The facts read and the text without them: the front matter's characters become spaces, so offsets hold. */
-    public record Split(List<Fact> facts, String body) {
-
-        public boolean any() {
-            return !facts.isEmpty();
-        }
-
-        /** The value of {@code key}; null when there is none. */
-        public String value(final String key) {
-            return facts.stream().filter(f -> f.key().equals(key)).map(Fact::value).findFirst().orElse(null);
-        }
-    }
-
     /** The lines front matter may span, closing line included: a longer block is not taken for it. */
     static final int MAX_LINES = 200;
 
@@ -160,5 +143,22 @@ public final class FrontMatter {
             return s.startsWith("\"") ? inner.replace("\\\"", "\"").replace("\\\\", "\\") : inner.replace("''", "'");
         }
         return s;
+    }
+
+    /** A key and its value, as read. */
+    public record Fact(String key, String value) {
+    }
+
+    /** The facts read and the text without them: the front matter's characters become spaces, so offsets hold. */
+    public record Split(List<Fact> facts, String body) {
+
+        public boolean any() {
+            return !facts.isEmpty();
+        }
+
+        /** The value of {@code key}; null when there is none. */
+        public String value(final String key) {
+            return facts.stream().filter(f -> f.key().equals(key)).map(Fact::value).findFirst().orElse(null);
+        }
     }
 }

@@ -31,43 +31,19 @@ import dev.marregui.comando.core.dispatch.Target;
  */
 final class PanelTokenMaker extends TokenMakerBase {
 
-    enum Kind {
-        SQL, PROSE
-    }
-
     private final PanelDocument doc;
-    private final TokenMaker sql = TokenMakerFactory.getDefaultInstance().getTokenMaker(SyntaxConstants.SYNTAX_STYLE_SQL);
-    private final TokenMaker prose = TokenMakerFactory.getDefaultInstance().getTokenMaker(SyntaxConstants.SYNTAX_STYLE_MARKDOWN);
+    private final TokenMaker sql = TokenMakerFactory.getDefaultInstance()
+            .getTokenMaker(SyntaxConstants.SYNTAX_STYLE_SQL);
+    private final TokenMaker prose = TokenMakerFactory.getDefaultInstance()
+            .getTokenMaker(SyntaxConstants.SYNTAX_STYLE_MARKDOWN);
     private final Segment other = new Segment();
     /** The blocks met since the last edit, by first line. */
     private final TreeMap<Integer, Span> spans = new TreeMap<>();
+
     private long version = -1;
 
     PanelTokenMaker(final PanelDocument doc) {
         this.doc = doc;
-    }
-
-    /**
-     * A block: its lines, its kind, the line that holds a marker or a Claude command (-1 when none), and the state each
-     * of its lines ends in, filled in order as far as a line has needed.
-     */
-    private static final class Span {
-        final int first;
-        final int last;
-        final Kind kind;
-        final int marker;
-        final int command;
-        final int[] ends;
-        int known;
-
-        Span(final int first, final int last, final Kind kind, final int marker, final int command) {
-            this.first = first;
-            this.last = last;
-            this.kind = kind;
-            this.marker = marker;
-            this.command = command;
-            this.ends = new int[last - first + 1];
-        }
     }
 
     @Override
@@ -97,9 +73,52 @@ final class PanelTokenMaker extends TokenMakerBase {
         return TokenTypes.NULL;
     }
 
+    // ---- the editor's per-language questions are SQL's: comments toggle as "--", identifiers are marked
+
+    @Override
+    public String[] getLineCommentStartAndEnd(final int languageIndex) {
+        return sql.getLineCommentStartAndEnd(languageIndex);
+    }
+
+    @Override
+    public boolean getMarkOccurrencesOfTokenType(final int type) {
+        return sql.getMarkOccurrencesOfTokenType(type);
+    }
+
+    @Override
+    public OccurrenceMarker getOccurrenceMarker() {
+        return sql.getOccurrenceMarker();
+    }
+
+    /** SQL's token types are all standard; Markdown keeps its line states in internal ones. */
+    @Override
+    public int getClosestStandardTokenTypeForInternalType(final int type) {
+        return prose.getClosestStandardTokenTypeForInternalType(type);
+    }
+
     /** The kind of the block holding {@code line}; for tests. */
     Kind kindOf(final int line) {
         return span(line).kind;
+    }
+
+    private static int leadingWhitespace(final Segment text) {
+        int i = text.offset;
+        final int end = text.offset + text.count;
+        while (i < end && Character.isWhitespace(text.array[i])) {
+            i++;
+        }
+        return i;
+    }
+
+    private static boolean isBlank(final Segment text) {
+        return leadingWhitespace(text) == text.offset + text.count;
+    }
+
+    private static boolean isMarker(final String block) {
+        final String text = block.strip();
+        final int eol = text.indexOf('\n');
+        final String first = (eol < 0 ? text : text.substring(0, eol)).strip().toLowerCase(Locale.ROOT);
+        return first.equals(Classifier.SQL_MARKER) || first.equals(Classifier.CLAUDE_MARKER);
     }
 
     private Span span(final int line) {
@@ -118,7 +137,8 @@ final class PanelTokenMaker extends TokenMakerBase {
         final boolean marked = isMarker(block);
         final int marker = marked ? first : -1;
         int command = -1;
-        if (c.target() == Target.CLAUDE && c.text().length() > 1 && c.text().charAt(0) == '/' && Character.isLetter(c.text().charAt(1))) {
+        if (c.target() == Target.CLAUDE && c.text().length() > 1 && c.text().charAt(0) == '/'
+                && Character.isLetter(c.text().charAt(1))) {
             command = marked ? first + 1 : first;
         }
         final Kind kind = c.target() == Target.SQL && doc.sqlLive() ? Kind.SQL : Kind.PROSE;
@@ -182,46 +202,30 @@ final class PanelTokenMaker extends TokenMakerBase {
         }
     }
 
-    private static int leadingWhitespace(final Segment text) {
-        int i = text.offset;
-        final int end = text.offset + text.count;
-        while (i < end && Character.isWhitespace(text.array[i])) {
-            i++;
+    enum Kind {
+        SQL, PROSE
+    }
+
+    /**
+     * A block: its lines, its kind, the line that holds a marker or a Claude command (-1 when none), and the state each
+     * of its lines ends in, filled in order as far as a line has needed.
+     */
+    private static final class Span {
+        final int first;
+        final int last;
+        final Kind kind;
+        final int marker;
+        final int command;
+        final int[] ends;
+        int known;
+
+        Span(final int first, final int last, final Kind kind, final int marker, final int command) {
+            this.first = first;
+            this.last = last;
+            this.kind = kind;
+            this.marker = marker;
+            this.command = command;
+            this.ends = new int[last - first + 1];
         }
-        return i;
-    }
-
-    private static boolean isBlank(final Segment text) {
-        return leadingWhitespace(text) == text.offset + text.count;
-    }
-
-    private static boolean isMarker(final String block) {
-        final String text = block.strip();
-        final int eol = text.indexOf('\n');
-        final String first = (eol < 0 ? text : text.substring(0, eol)).strip().toLowerCase(Locale.ROOT);
-        return first.equals(Classifier.SQL_MARKER) || first.equals(Classifier.CLAUDE_MARKER);
-    }
-
-    // ---- the editor's per-language questions are SQL's: comments toggle as "--", identifiers are marked
-
-    @Override
-    public String[] getLineCommentStartAndEnd(final int languageIndex) {
-        return sql.getLineCommentStartAndEnd(languageIndex);
-    }
-
-    @Override
-    public boolean getMarkOccurrencesOfTokenType(final int type) {
-        return sql.getMarkOccurrencesOfTokenType(type);
-    }
-
-    @Override
-    public OccurrenceMarker getOccurrenceMarker() {
-        return sql.getOccurrenceMarker();
-    }
-
-    /** SQL's token types are all standard; Markdown keeps its line states in internal ones. */
-    @Override
-    public int getClosestStandardTokenTypeForInternalType(final int type) {
-        return prose.getClosestStandardTokenTypeForInternalType(type);
     }
 }

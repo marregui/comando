@@ -44,7 +44,8 @@ class SplitDiffTest {
         assertThat(SplitDiff.map(chunks, 0, true)).isEqualTo(0);
         assertThat(SplitDiff.map(chunks, 3, true)).as("unchanged: the same distance").isEqualTo(3);
         assertThat(SplitDiff.map(chunks, 4, true)).as("after the insertion on the right").isEqualTo(5);
-        assertThat(SplitDiff.map(chunks, 4.5, false)).as("inside the inserted line: the point it was inserted at").isEqualTo(4);
+        assertThat(SplitDiff.map(chunks, 4.5, false)).as("inside the inserted line: the point it was inserted at")
+                .isEqualTo(4);
         assertThat(SplitDiff.map(chunks, 5, false)).isEqualTo(4);
         assertThat(SplitDiff.map(chunks, 5.5, true)).as("inside the deleted line: where it went").isEqualTo(6);
         assertThat(SplitDiff.map(chunks, 7, true)).as("past every difference").isEqualTo(7);
@@ -79,7 +80,8 @@ class SplitDiffTest {
     @Test
     void anEmptyTextHasNoLines() {
         assertThat(SplitDiff.lines("")).isEmpty();
-        assertThat(SplitDiff.chunks(SplitDiff.lines(""), SplitDiff.lines("x\n"))).containsExactly(new SplitDiff.Chunk(0, 0, 0, 2));
+        assertThat(SplitDiff.chunks(SplitDiff.lines(""), SplitDiff.lines("x\n")))
+                .containsExactly(new SplitDiff.Chunk(0, 0, 0, 2));
     }
 
     /// Two lines differing in one token mark only that token on each side.
@@ -178,7 +180,8 @@ class SplitDiffTest {
     @Test
     void showingTwoTextsColoursTheirLinesAndWords() {
         final SplitDiff d = new SplitDiff();
-        d.show("A.java", "HEAD", "class A {\n    int x = 1;\n}\n", "Working tree", "class A {\n    int x = 2;\n    int y;\n}\n", false);
+        d.show("A.java", "HEAD", "class A {\n    int x = 1;\n}\n", "Working tree",
+                "class A {\n    int x = 2;\n    int y;\n}\n", false);
         assertThat(d.chunks()).containsExactly(new SplitDiff.Chunk(1, 2, 1, 3));
         assertThat(d.left().getText()).contains("x = 1");
         assertThat(d.right().getText()).contains("x = 2");

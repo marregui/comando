@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -49,6 +50,44 @@ public final class Threads {
         }
     }
 
+    /**
+     * A fork: a virtual thread its caller collects in the same call, with a bound (a process's output read while the
+     * caller waits for the process). It needs no owner, since it cannot outlive the call that started it.
+     */
+    public static Thread fork(final String name, final Runnable task) {
+        final Thread t = virtual(name, task);
+        t.start();
+        return t;
+    }
+
+    /**
+     * A strand: one virtual thread running its tasks in order, for one resource (a connection, the store, a renderer).
+     * Its queue is unbounded and measured: {@link Queues} holds its depth and peak under the strand's name until the
+     * strand terminates.
+     */
+    public static ExecutorService strand(final String name) {
+        return new Strand(name, virtualFactory(name));
+    }
+
+    /**
+     * A strand that also runs tasks after a delay or at a period. Its thread is virtual: waiting for the next task it
+     * holds no operating-system thread, and its timers are kept by the JDK's one delay thread. A task cancelled before
+     * it runs leaves the queue at once. Its queue is unbounded and measured as a strand's is: {@link Queues} holds its
+     * depth (the tasks waiting, delayed and periodic ones included) and peak under the strand's name until it
+     * terminates.
+     */
+    public static ScheduledExecutorService timedStrand(final String name) {
+        return new TimedStrand(name, virtualFactory(name));
+    }
+
+    /**
+     * An executor that runs each task on a virtual thread of its own, all named {@code name}. The owner that asks for
+     * it closes it; nothing here bounds how many run at once, so the owner bounds what it hands in.
+     */
+    public static ExecutorService perTask(final String name) {
+        return Executors.newThreadPerTaskExecutor(virtualFactory(name));
+    }
+
     /** A virtual thread named {@code name}, not started, kept in the list {@link #alive} reads. */
     static Thread virtual(final String name, final Runnable task) {
         final Thread t = Thread.ofVirtual().name(name).unstarted(task);
@@ -69,25 +108,6 @@ public final class Threads {
         synchronized (MADE) {
             MADE.put(t, Boolean.TRUE);
         }
-    }
-
-    /**
-     * A fork: a virtual thread its caller collects in the same call, with a bound (a process's output read while the
-     * caller waits for the process). It needs no owner, since it cannot outlive the call that started it.
-     */
-    public static Thread fork(final String name, final Runnable task) {
-        final Thread t = virtual(name, task);
-        t.start();
-        return t;
-    }
-
-    /**
-     * A strand: one virtual thread running its tasks in order, for one resource (a connection, the store, a renderer).
-     * Its queue is unbounded and measured: {@link Queues} holds its depth and peak under the strand's name until the
-     * strand terminates.
-     */
-    public static ExecutorService strand(final String name) {
-        return new Strand(name, virtualFactory(name));
     }
 
     /** A strand's executor: one thread, an unbounded queue counted as tasks join and leave it. */
@@ -127,17 +147,6 @@ public final class Threads {
     }
 
     /**
-     * A strand that also runs tasks after a delay or at a period. Its thread is virtual: waiting for the next task it
-     * holds no operating-system thread, and its timers are kept by the JDK's one delay thread. A task cancelled before
-     * it runs leaves the queue at once. Its queue is unbounded and measured as a strand's is: {@link Queues} holds its
-     * depth (the tasks waiting, delayed and periodic ones included) and peak under the strand's name until it
-     * terminates.
-     */
-    public static ScheduledExecutorService timedStrand(final String name) {
-        return new TimedStrand(name, virtualFactory(name));
-    }
-
-    /**
      * A timed strand's executor: one thread; its queue, kept by the JDK, is sampled when a task joins it and when it is
      * read, since a cancel or a shutdown empties it without telling.
      */
@@ -166,24 +175,26 @@ public final class Threads {
         }
 
         @Override
-        public ScheduledFuture<?> scheduleAtFixedRate(final Runnable command, final long initialDelay, final long period, final TimeUnit unit) {
+        public ScheduledFuture<?> scheduleAtFixedRate(final Runnable command, final long initialDelay,
+                final long period, final TimeUnit unit) {
             return sampled(super.scheduleAtFixedRate(command, initialDelay, period, unit));
         }
 
         @Override
-        public ScheduledFuture<?> scheduleWithFixedDelay(final Runnable command, final long initialDelay, final long delay, final TimeUnit unit) {
+        public ScheduledFuture<?> scheduleWithFixedDelay(final Runnable command, final long initialDelay,
+                final long delay, final TimeUnit unit) {
             return sampled(super.scheduleWithFixedDelay(command, initialDelay, delay, unit));
-        }
-
-        private <F> F sampled(final F future) {
-            queued.sample();
-            return future;
         }
 
         @Override
         protected void terminated() {
             Queues.drop(name, queued);
             super.terminated();
+        }
+
+        private <F> F sampled(final F future) {
+            queued.sample();
+            return future;
         }
     }
 }

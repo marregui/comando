@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   a reload waits to be applied.
 /// - A file caught holding bytes that are no text keeps its view's text and is still followed.
 /// - A file that never holds still is read anyway at the most looks a change waits.
+/// - A look that fails does not end the looks that follow.
 class FileViewReloadsTest {
 
     private static final long ID = 7;
@@ -196,6 +199,19 @@ class FileViewReloadsTest {
 
         assertThat(reloads).hasSize(1);
         assertThat(shown()).isEqualTo(new ViewSpec.Text(file.toString(), written.toString(), "log", 0, true, true));
+    }
+
+    /// Started, a look that fails with an unchecked exception is not the last: the next one still comes.
+    @Test
+    void aLookThatFailsIsNotTheLast() throws InterruptedException {
+        final CountDownLatch looked = new CountDownLatch(3);
+        try (final FileViewReloads failing = new FileViewReloads(this::apply, () -> {
+            looked.countDown();
+            throw new IllegalStateException("no state");
+        })) {
+            failing.start();
+            assertThat(looked.await(10, TimeUnit.SECONDS)).as("three looks, each failing").isTrue();
+        }
     }
 
     private static void replace(final Path file, final String text) throws IOException {

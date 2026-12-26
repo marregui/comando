@@ -22,7 +22,8 @@ class EdtTest {
     @Test
     void aBoundedWaitRunsTheTaskOnTheEdtAndSaysItRan() {
         final AtomicBoolean onEdt = new AtomicBoolean();
-        assertThat(Edt.runAndWait(() -> onEdt.set(SwingUtilities.isEventDispatchThread()), Duration.ofSeconds(5))).isTrue();
+        assertThat(Edt.runAndWait(() -> onEdt.set(SwingUtilities.isEventDispatchThread()), Duration.ofSeconds(5)))
+                .isTrue();
         assertThat(onEdt).isTrue();
     }
 
@@ -36,7 +37,7 @@ class EdtTest {
             held.countDown();
             try {
                 release.await(10, TimeUnit.SECONDS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
         });

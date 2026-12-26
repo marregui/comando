@@ -50,7 +50,7 @@ final class WorkedIn {
                     if (folder != null) {
                         out.add(RepositoryTop.above(folder).orElse(folder));
                     }
-                } catch (final InvalidPathException e) {
+                } catch (final InvalidPathException _) {
                     // a value that is no path names no folder
                 }
             }

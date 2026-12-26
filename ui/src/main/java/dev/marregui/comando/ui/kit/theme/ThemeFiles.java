@@ -18,10 +18,6 @@ import dev.marregui.comando.core.files.Mapped;
  */
 public final class ThemeFiles {
 
-    /** The folder's themes, in the order of their files' names, and one line per file left out. */
-    public record Read(List<NamedTheme> themes, List<String> problems) {
-    }
-
     private ThemeFiles() {
     }
 
@@ -34,7 +30,8 @@ public final class ThemeFiles {
         }
         List<Path> files;
         try (final Stream<Path> s = Files.list(folder)) {
-            files = s.filter(f -> f.getFileName().toString().endsWith(".json") && Files.isRegularFile(f)).sorted().toList();
+            files = s.filter(f -> f.getFileName().toString().endsWith(".json") && Files.isRegularFile(f))
+                    .sorted().toList();
         } catch (final IOException e) {
             problems.add(folder + ": cannot be listed: " + e.getMessage());
             return new Read(themes, problems);
@@ -52,7 +49,8 @@ public final class ThemeFiles {
                 final List<String> low = ThemeRules.problems(t.ground, t.tint);
                 if (!low.isEmpty()) {
                     // left out: its id stays free for a file that reads well
-                    problems.add(name + ": " + low.getFirst() + (low.size() > 1 ? " (and " + (low.size() - 1) + " more)" : ""));
+                    problems.add(name + ": " + low.getFirst()
+                            + (low.size() > 1 ? " (and " + (low.size() - 1) + " more)" : ""));
                     continue;
                 }
                 ids.add(spec.id());
@@ -64,5 +62,9 @@ public final class ThemeFiles {
             }
         }
         return new Read(themes, problems);
+    }
+
+    /** The folder's themes, in the order of their files' names, and one line per file left out. */
+    public record Read(List<NamedTheme> themes, List<String> problems) {
     }
 }

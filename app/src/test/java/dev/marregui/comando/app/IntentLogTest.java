@@ -65,8 +65,10 @@ class IntentLogTest {
             new Intent.ApprovalAnswered(2L, new ApprovalDecision.Answer(Map.of("Q?", "A"), Map.of("Q?", "Details"))),
             new Intent.ShowView("eden", "t", new ViewSpec.Table(List.of("a"), List.of(List.of("1"))), Placement.LOWER),
             new Intent.ShowView("eden", "p", new ViewSpec.Plot("x", "y", true,
-                    List.of(new ViewSpec.Series("s", new double[]{1, 2}, new double[]{3, Double.NaN}))), Placement.LOWER),
-            new Intent.ShowView("", "tree", new ViewSpec.Tree(new ViewSpec.TreeNode("r", "d", "comando-file:/a#1", List.of())), Placement.SIDE),
+                    List.of(new ViewSpec.Series("s", new double[]{1, 2}, new double[]{3, Double.NaN}))),
+                    Placement.LOWER),
+            new Intent.ShowView("", "tree",
+                    new ViewSpec.Tree(new ViewSpec.TreeNode("r", "d", "comando-file:/a#1", List.of())), Placement.SIDE),
             new Intent.ShowView("", "c", ViewSpec.Console.running(4L, "gradle build"), Placement.LOWER),
             new Intent.SelectLowerTab(LowerTab.view(7L)),
             new Intent.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, 0.4)),
@@ -75,6 +77,9 @@ class IntentLogTest {
             new Intent.RefreshSql(new PanelId("p1"), "SELECT 1"),
             new Intent.EditPanel(null, "text", EditMode.APPEND),
             new Intent.CommandFinished(4L, 1, 10L, false, ViewSpec.TreeNode.NONE, Map.of("A.b", "boom")),
+            new Intent.EffectFailed(new Effect.OpenDb(new ConnectionSpec("lab", "h", 8812, "qdb", "u", "", true,
+                    "require")), "adapter down"),
+            new Intent.EffectFailed(new Effect.SendToClaude("eden", "why?", "one"), "adapter down"),
             new Intent.Notify(Notice.Level.WARN, "careful", true));
 
     /// A log of one sample per intent kind, written to a file and replayed, gives back the initial state and every
@@ -97,9 +102,8 @@ class IntentLogTest {
         assertThat(read).hasSize(SAMPLE.size());
         for (int i = 0; i < SAMPLE.size(); i++) {
             final Intent expected = SAMPLE.get(i);
-            if (expected instanceof Intent.ShowView v && v.spec() instanceof ViewSpec.Plot) {
+            if (expected instanceof Intent.ShowView v && v.spec() instanceof final ViewSpec.Plot a) {
                 // arrays compare by identity in records; compare the parts
-                final ViewSpec.Plot a = (ViewSpec.Plot) v.spec();
                 final ViewSpec.Plot b = (ViewSpec.Plot) ((Intent.ShowView) read.get(i)).spec();
                 assertThat(b.series().getFirst().x()).containsExactly(a.series().getFirst().x());
                 assertThat(Double.isNaN(b.series().getFirst().y()[1])).isTrue();
@@ -136,7 +140,7 @@ class IntentLogTest {
         assertThat(lines.getFirst()).contains("\"version\":1", "\"checkpointThreshold\":90");
         assertThat(lines.get(2)).contains("\"type\":\"@threshold\"", "\"percent\":40");
 
-        try (final StateLoop loop = replay.loop(Clock.SYSTEM, e -> { })) {
+        try (final StateLoop loop = replay.loop(Clock.SYSTEM, _ -> { })) {
             loop.applyNow(replay.intents().get(0));
             assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("50 % under 90 %").isFalse();
             loop.applyNow(replay.intents().get(1));
@@ -149,15 +153,17 @@ class IntentLogTest {
     /// added after the log stands in for that write. The run, wired as [App] wires it, applies the intent under the
     /// value the log wrote for it, so its replay applies it as the run did.
     @Test
-    void aThresholdSetBetweenTheLogsLineAndTheReducersReadReplaysAsTheRunApplied(@TempDir final Path dir) throws Exception {
+    void aThresholdSetBetweenTheLogsLineAndTheReducersReadReplaysAsTheRunApplied(@TempDir final Path dir)
+            throws Exception {
         final AppState initial = States.twoPanels();
         final AtomicInteger threshold = new AtomicInteger(90);
         final Intent half = new Intent.SessionTurnEnded("work", 0, 0.1, 500_000L, 1_000_000L, false, "");
         boolean live;
         try (final IntentLog log = new IntentLog(dir, initial, threshold::get);
-             final StateLoop run = new StateLoop(initial, new Reducer(Clock.SYSTEM, App.appliedThreshold(log, threshold::get)), e -> { })) {
+             final StateLoop run = new StateLoop(initial,
+                     new Reducer(Clock.SYSTEM, App.appliedThreshold(log, threshold::get)), _ -> { })) {
             run.addObserver(log);
-            run.addObserver(i -> threshold.set(40));
+            run.addObserver(_ -> threshold.set(40));
             run.applyNow(half);
             live = run.state().session("work").orElseThrow().reflection().due();
         }
@@ -166,7 +172,7 @@ class IntentLogTest {
             file = files.findFirst().orElseThrow();
         }
         final IntentLog.Replay replay = IntentLog.read(file);
-        try (final StateLoop loop = replay.loop(Clock.SYSTEM, e -> { })) {
+        try (final StateLoop loop = replay.loop(Clock.SYSTEM, _ -> { })) {
             loop.applyNow(replay.intents().getFirst());
             assertThat(loop.state().session("work").orElseThrow().reflection().due())
                     .as("replayed under %s; the run applied it so too", replay.thresholds()).isEqualTo(live);
@@ -225,7 +231,8 @@ class IntentLogTest {
     /// A `SaveConnection` whose spec holds the password `s3cret` is logged with an empty `password` field.
     @Test
     void passwordsNeverReachTheLog() throws Exception {
-        final String line = IntentLog.line(new Intent.SaveConnection("", new ConnectionSpec("lab", "h", 8812, "qdb", "u", "s3cret", false)));
+        final String line = IntentLog.line(new Intent.SaveConnection("",
+                new ConnectionSpec("lab", "h", 8812, "qdb", "u", "s3cret", false)));
         assertThat(line).doesNotContain("s3cret").contains("\"password\":\"\"");
     }
 
@@ -254,18 +261,23 @@ class IntentLogTest {
     void aLogWithoutAThresholdReplaysWithAReducerThatNeverCheckpoints() {
         final AppState start = States.twoPanels();
         final Intent turn = new Intent.SessionTurnEnded("work", 0, 0.1, 900_000L, 1_000_000L, false, "");
-        try (final StateLoop loop = new IntentLog.Replay(start, List.of(turn), List.of()).loop(Clock.SYSTEM, e -> { })) {
+        try (final StateLoop loop = new IntentLog.Replay(start, List.of(turn), List.of()).loop(Clock.SYSTEM,
+                _ -> { })) {
             loop.applyNow(turn);
-            assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("no threshold: never due").isFalse();
+            assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("no threshold: never due")
+                    .isFalse();
         }
-        try (final StateLoop loop = new IntentLog.Replay(start, List.of(turn), List.of(40)).loop(Clock.SYSTEM, e -> { })) {
+        try (final StateLoop loop = new IntentLog.Replay(start, List.of(turn), List.of(40)).loop(Clock.SYSTEM,
+                _ -> { })) {
             loop.applyNow(turn);
             assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("40 %: due at 90 %").isTrue();
         }
         final Intent low = new Intent.SessionTurnEnded("work", 0, 0.1, 500_000L, 1_000_000L, false, "");
-        try (final StateLoop loop = new IntentLog.Replay(start, List.of(low, low), List.of(90, 40)).loop(Clock.SYSTEM, e -> { })) {
+        try (final StateLoop loop = new IntentLog.Replay(start, List.of(low, low), List.of(90, 40)).loop(Clock.SYSTEM,
+                _ -> { })) {
             loop.applyNow(new Intent.SessionTurnEnded("work", 0, 0.1, 500_000L, 1_000_000L, false, ""));
-            assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("not the log's: still 90 %").isFalse();
+            assertThat(loop.state().session("work").orElseThrow().reflection().due()).as("not the log's: still 90 %")
+                    .isFalse();
         }
     }
 }

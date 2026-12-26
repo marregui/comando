@@ -2,6 +2,7 @@ package dev.marregui.comando.ui.panels.editor;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
@@ -56,37 +57,6 @@ class EditorPanelOutlineTest {
             ### Detail
             """;
 
-    private static EditorPanel panel(final String title, final Path file, final String text) throws Exception {
-        final EditorPanel[] p = new EditorPanel[1];
-        SwingUtilities.invokeAndWait(() -> {
-            p[0] = new EditorPanel(new PanelState(new PanelId(title), title, "", ""), intent -> { }, new SchemaRegistry());
-            p[0].editor().load(text);
-            p[0].file(file, true);
-            p[0].setSize(900, 600);
-            p[0].doLayout();
-        });
-        return p[0];
-    }
-
-    private static JButton button(final EditorPanel p) {
-        return find(p, "Outline");
-    }
-
-    private static JButton find(final Container c, final String name) {
-        for (final Component k : c.getComponents()) {
-            if (k instanceof JButton b && name.equals(b.getAccessibleContext().getAccessibleName())) {
-                return b;
-            }
-            if (k instanceof Container sub) {
-                final JButton f = find(sub, name);
-                if (f != null) {
-                    return f;
-                }
-            }
-        }
-        return null;
-    }
-
     /// The outline of a document with front matter, a fenced `#` line and a repeated heading lists four sections whose
     /// ids (`scope`, `scope-1`) match those [MarkdownHtml#render] writes; typing a heading adds it, and each click on
     /// the button toggles the pane and reports the new choice.
@@ -100,14 +70,16 @@ class EditorPanelOutlineTest {
 
         SwingUtilities.invokeAndWait(() -> button(p).doClick());
         assertThat(kept).as("the next panel opens the same way").containsExactly(true);
-        Awaitility.await("the headings read").atMost(Duration.ofSeconds(5)).until(() -> p.outlinePane().sections().size() == 4);
+        Awaitility.await("the headings read").atMost(Duration.ofSeconds(5))
+                .until(() -> p.outlinePane().sections().size() == 4);
         assertThat(p.outlinePane().sections()).containsExactly(
                 new MarkdownHtml.Section(1, "Plan", "plan", 3),
                 new MarkdownHtml.Section(2, "Scope", "scope", 7),
                 new MarkdownHtml.Section(2, "Scope", "scope-1", 13),
                 new MarkdownHtml.Section(3, "Detail", "detail", 14));
         final String html = MarkdownHtml.render(DOC);
-        assertThat(html).as("the ids the rendered page gives").contains("id=\"plan\"", "id=\"scope\"", "id=\"scope-1\"", "id=\"detail\"");
+        assertThat(html).as("the ids the rendered page gives")
+                .contains("id=\"plan\"", "id=\"scope\"", "id=\"scope-1\"", "id=\"detail\"");
 
         // typing changes the headings: read again once it pauses
         SwingUtilities.invokeAndWait(() -> p.editor().area().append("## Added\n"));
@@ -126,7 +98,7 @@ class EditorPanelOutlineTest {
     void aDoubleClickOnAHeadingPutsItsLineAtTheTopOfTheText() throws Exception {
         final EditorPanel p = panel("plan.md", Path.of("/d/plan.md"), DOC + "\nfiller\n".repeat(200) + "## Far\n");
         SwingUtilities.invokeAndWait(() -> {
-            p.outline(true, on -> { });
+            p.outline(true, _ -> { });
             p.edit();
             p.setSize(900, 300);
             p.validate();
@@ -136,16 +108,18 @@ class EditorPanelOutlineTest {
         final int far = p.outlinePane().sections().size() - 1;
         final int line = p.outlinePane().sections().get(far).line();
         SwingUtilities.invokeAndWait(() -> {
-            final var list = p.outlinePane().list();
+            final JList<MarkdownHtml.Section> list = p.outlinePane().list();
             list.setSize(200, 400);
-            final var r = list.getCellBounds(far, far);
-            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 5, r.y + 2, 1, false, MouseEvent.BUTTON1));
+            final Rectangle r = list.getCellBounds(far, far);
+            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 5, r.y + 2, 1, false,
+                    MouseEvent.BUTTON1));
         });
         assertThat(p.editor().area().getCaretLineNumber()).as("a single click goes nowhere").isZero();
         SwingUtilities.invokeAndWait(() -> {
-            final var list = p.outlinePane().list();
-            final var r = list.getCellBounds(far, far);
-            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 5, r.y + 2, 2, false, MouseEvent.BUTTON1));
+            final JList<MarkdownHtml.Section> list = p.outlinePane().list();
+            final Rectangle r = list.getCellBounds(far, far);
+            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 5, r.y + 2, 2, false,
+                    MouseEvent.BUTTON1));
         });
         assertThat(p.editor().area().getCaretLineNumber()).isEqualTo(line);
     }
@@ -158,9 +132,11 @@ class EditorPanelOutlineTest {
         SwingUtilities.invokeAndWait(() -> {
             final OutlinePane o = new OutlinePane();
             o.onOpen(opened::add);
-            o.show(List.of(new MarkdownHtml.Section(1, "Plan", "plan", 3), new MarkdownHtml.Section(2, "Scope", "scope", 7)));
-            final var list = o.list();
-            final Object key = list.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+            o.show(List.of(new MarkdownHtml.Section(1, "Plan", "plan", 3),
+                    new MarkdownHtml.Section(2, "Scope", "scope", 7)));
+            final JList<MarkdownHtml.Section> list = o.list();
+            final Object key = list.getInputMap(JComponent.WHEN_FOCUSED)
+                    .get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
             list.clearSelection();
             list.getActionMap().get(key).actionPerformed(null);
             list.setSelectedIndex(1);
@@ -205,18 +181,49 @@ class EditorPanelOutlineTest {
         assertThat(kept).as("the choice is the user's, not the text's").containsExactly(true);
     }
 
-    private static <T> T onEdt(final Supplier<T> read) throws Exception {
-        final AtomicReference<T> value = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> value.set(read.get()));
-        return value.get();
-    }
-
     /// A `.sql` file hides the Outline button and shows no outline even when the outline is wanted.
     @Test
     void textThatDoesNotRenderAsAPageHasNoOutline() throws Exception {
         final EditorPanel p = panel("query.sql", Path.of("/d/query.sql"), "select 1;\n");
-        SwingUtilities.invokeAndWait(() -> p.outline(true, on -> { }));
+        SwingUtilities.invokeAndWait(() -> p.outline(true, _ -> { }));
         assertThat(button(p).isVisible()).isFalse();
         assertThat(p.outlineShows()).as("wanted, but a SQL file is no page").isFalse();
+    }
+
+    private static EditorPanel panel(final String title, final Path file, final String text) throws Exception {
+        final EditorPanel[] p = new EditorPanel[1];
+        SwingUtilities.invokeAndWait(() -> {
+            p[0] = new EditorPanel(new PanelState(new PanelId(title), title, "", ""), _ -> { }, new SchemaRegistry());
+            p[0].editor().load(text);
+            p[0].file(file, true);
+            p[0].setSize(900, 600);
+            p[0].doLayout();
+        });
+        return p[0];
+    }
+
+    private static JButton button(final EditorPanel p) {
+        return find(p, "Outline");
+    }
+
+    private static JButton find(final Container c, final String name) {
+        for (final Component k : c.getComponents()) {
+            if (k instanceof JButton b && name.equals(b.getAccessibleContext().getAccessibleName())) {
+                return b;
+            }
+            if (k instanceof Container sub) {
+                final JButton f = find(sub, name);
+                if (f != null) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static <T> T onEdt(final Supplier<T> read) throws Exception {
+        final AtomicReference<T> value = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> value.set(read.get()));
+        return value.get();
     }
 }

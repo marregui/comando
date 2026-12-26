@@ -37,8 +37,6 @@ import dev.marregui.comando.core.port.WaitLog;
  */
 public final class MetricsLog implements AutoCloseable, WaitLog {
 
-    private static final System.Logger LOG = System.getLogger(MetricsLog.class.getName());
-
     /** Keeps nothing: tests, comando run with its metrics left out, and a window without a data root. */
     public static final MetricsLog NONE =
             new MetricsLog(System::currentTimeMillis, null, null, null);
@@ -48,7 +46,7 @@ public final class MetricsLog implements AutoCloseable, WaitLog {
      * (record 146). The live check before it is the endpoint's and waits on its own bound.
      */
     static final Duration CONTEXT_QUERY_WITHIN = Duration.ofSeconds(2);
-
+    private static final System.Logger LOG = System.getLogger(MetricsLog.class.getName());
     /** The setting that moves the machine folder, as the kit reads it. */
     private static final String METRICS_HOME_ENV = "KIT_METRICS_HOME";
 
@@ -122,79 +120,10 @@ public final class MetricsLog implements AutoCloseable, WaitLog {
         return shadowSetting(System::getenv, Path.of(System.getProperty("user.home")));
     }
 
-    /**
-     * The shadow server's base URL as the machine has it set: the value of {@link MetricsSink#SHADOW_ENV} when
-     * {@code env} has it (blank: none), else the first line of {@link #SHADOW_FILE} in the machine folder,
-     * {@link #METRICS_HOME_ENV} or else {@code .comando-cdb} under {@code userHome}, the file the kit's writers read.
-     * Null when the file is missing or unreadable: the file is never an error. A file with no line end is one line.
-     */
-    static String shadowSetting(final UnaryOperator<String> env, final Path userHome) {
-        final String named = env.apply(MetricsSink.SHADOW_ENV);
-        if (named != null) {
-            return named;
-        }
-        final String home = env.apply(METRICS_HOME_ENV);
-        try {
-            final Path folder = home == null || home.isBlank() ? userHome.resolve(MACHINE_FOLDER) : Path.of(home);
-            final String text = new String(Mapped.head(folder.resolve(SHADOW_FILE), SHADOW_FILE_BYTES),
-                    StandardCharsets.UTF_8);
-            final int end = text.indexOf('\n');
-            return (end < 0 ? text : text.substring(0, end)).strip();
-        } catch (final IOException | RuntimeException _) {
-            // handled: no file, or one that cannot be read, is no shadow
-            return null;
-        }
-    }
-
-    /** A new event of {@code type}, stamped now; {@link #write} keeps it. */
-    ObjectNode event(final String type) {
-        final ObjectNode e = Json.object();
-        e.put("ts", Instant.ofEpochMilli(clock.getAsLong()).toString());
-        e.put("event", type);
-        return e;
-    }
-
-    /** The current time, as the events are stamped. */
-    long now() {
-        return clock.getAsLong();
-    }
-
     /** The shadow server each batch also goes to; null with none, and for a log that keeps nothing. */
     @TestOnly
     public URI shadow() {
         return sink == null ? null : sink.shadow();
-    }
-
-    /**
-     * The context and its window the last {@code turn} of conversation {@code id} ended with (record 120), as the
-     * server keeps it; empty when it has none, when no server runs or answers within {@link #CONTEXT_QUERY_WITHIN}, and
-     * for a log that keeps nothing. Waits on the server for the endpoint's live check (the machine's: its token, at
-     * most 2 s), then at most {@link #CONTEXT_QUERY_WITHIN} for the query: off the EDT.
-     */
-    Optional<long[]> lastContext(final String id) {
-        if (sink == null || id == null || !CONVERSATION.matcher(id).matches()) {
-            return Optional.empty();
-        }
-        final Optional<URI> base = endpoint.live();
-        if (base.isEmpty()) {
-            return Optional.empty();
-        }
-        try {
-            final JsonNode row = sink.exec(base.get(), "SELECT context, context_window FROM comando_turn"
-                    + " WHERE conversation = '" + id + "' AND context > 0 ORDER BY ts DESC LIMIT 1",
-                    CONTEXT_QUERY_WITHIN).path("dataset").path(0);
-            final long context = row.path(0).asLong(-1);
-            if (context > 0) {
-                return Optional.of(new long[]{context, row.path(1).asLong(0)});
-            }
-        } catch (final IOException | RuntimeException e) {
-            // handled: the session bar shows no context until the first turn reports one
-            LOG.log(System.Logger.Level.DEBUG, "cdb did not answer, no context kept [conversation=" + id
-                    + ", cause=" + e + ']');
-        } catch (final InterruptedException _) {
-            Thread.currentThread().interrupt();
-        }
-        return Optional.empty();
     }
 
     /**
@@ -260,18 +189,87 @@ public final class MetricsLog implements AutoCloseable, WaitLog {
         write(e);
     }
 
-    /** Hands {@code event} to the sink, which never blocks; {@code event} must not change after. */
-    void write(final ObjectNode event) {
-        if (sink != null) {
-            sink.offer(event);
-        }
-    }
-
     /** Ends the sink, letting it send what is queued for a moment; idempotent. */
     @Override
     public void close() {
         if (sink != null) {
             sink.close();
+        }
+    }
+
+    /**
+     * The shadow server's base URL as the machine has it set: the value of {@link MetricsSink#SHADOW_ENV} when
+     * {@code env} has it (blank: none), else the first line of {@link #SHADOW_FILE} in the machine folder,
+     * {@link #METRICS_HOME_ENV} or else {@code .comando-cdb} under {@code userHome}, the file the kit's writers read.
+     * Null when the file is missing or unreadable: the file is never an error. A file with no line end is one line.
+     */
+    static String shadowSetting(final UnaryOperator<String> env, final Path userHome) {
+        final String named = env.apply(MetricsSink.SHADOW_ENV);
+        if (named != null) {
+            return named;
+        }
+        final String home = env.apply(METRICS_HOME_ENV);
+        try {
+            final Path folder = home == null || home.isBlank() ? userHome.resolve(MACHINE_FOLDER) : Path.of(home);
+            final String text = new String(Mapped.head(folder.resolve(SHADOW_FILE), SHADOW_FILE_BYTES),
+                    StandardCharsets.UTF_8);
+            final int end = text.indexOf('\n');
+            return (end < 0 ? text : text.substring(0, end)).strip();
+        } catch (final IOException | RuntimeException _) {
+            // handled: no file, or one that cannot be read, is no shadow
+            return null;
+        }
+    }
+
+    /** A new event of {@code type}, stamped now; {@link #write} keeps it. */
+    ObjectNode event(final String type) {
+        final ObjectNode e = Json.object();
+        e.put("ts", Instant.ofEpochMilli(clock.getAsLong()).toString());
+        e.put("event", type);
+        return e;
+    }
+
+    /** The current time, as the events are stamped. */
+    long now() {
+        return clock.getAsLong();
+    }
+
+    /**
+     * The context and its window the last {@code turn} of conversation {@code id} ended with (record 120), as the
+     * server keeps it; empty when it has none, when no server runs or answers within {@link #CONTEXT_QUERY_WITHIN}, and
+     * for a log that keeps nothing. Waits on the server for the endpoint's live check (the machine's: its token, at
+     * most 2 s), then at most {@link #CONTEXT_QUERY_WITHIN} for the query: off the EDT.
+     */
+    Optional<long[]> lastContext(final String id) {
+        if (sink == null || id == null || !CONVERSATION.matcher(id).matches()) {
+            return Optional.empty();
+        }
+        final Optional<URI> base = endpoint.live();
+        if (base.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            final JsonNode row = sink.exec(base.get(), "SELECT context, context_window FROM comando_turn"
+                    + " WHERE conversation = '" + id + "' AND context > 0 ORDER BY ts DESC LIMIT 1",
+                    CONTEXT_QUERY_WITHIN).path("dataset").path(0);
+            final long context = row.path(0).asLong(-1);
+            if (context > 0) {
+                return Optional.of(new long[]{context, row.path(1).asLong(0)});
+            }
+        } catch (final IOException | RuntimeException e) {
+            // handled: the session bar shows no context until the first turn reports one
+            LOG.log(System.Logger.Level.DEBUG, "cdb did not answer, no context kept [conversation=" + id
+                    + ", cause=" + e + ']');
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+        return Optional.empty();
+    }
+
+    /** Hands {@code event} to the sink, which never blocks; {@code event} must not change after. */
+    void write(final ObjectNode event) {
+        if (sink != null) {
+            sink.offer(event);
         }
     }
 }

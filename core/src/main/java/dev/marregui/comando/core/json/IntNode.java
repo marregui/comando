@@ -12,14 +12,6 @@ final class IntNode extends NumericNode {
         this.value = value;
     }
 
-    static IntNode valueOf(final int value) {
-        return value >= MIN_SHARED && value <= MAX_SHARED ? SHARED[value - MIN_SHARED] : new IntNode(value);
-    }
-
-    int value() {
-        return value;
-    }
-
     @Override
     public boolean isIntegralNumber() {
         return true;
@@ -97,6 +89,14 @@ final class IntNode extends NumericNode {
 
     @Override
     public int hashCode() {
+        return value;
+    }
+
+    static IntNode valueOf(final int value) {
+        return value >= MIN_SHARED && value <= MAX_SHARED ? SHARED[value - MIN_SHARED] : new IntNode(value);
+    }
+
+    int value() {
         return value;
     }
 

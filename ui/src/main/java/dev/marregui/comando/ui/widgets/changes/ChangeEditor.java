@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +27,7 @@ import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -46,6 +46,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ChangeTexts;
@@ -65,6 +66,7 @@ import dev.marregui.comando.ui.kit.icon.IconMenus;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
+import dev.marregui.comando.ui.kit.text.MarkdownPage;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
 import dev.marregui.comando.ui.kit.text.SplitDiff;
@@ -79,21 +81,14 @@ import dev.marregui.comando.ui.kit.vcs.RepoChanges;
  * here (⌘Z, ⌘⇧Z), and the text is written every second while it has edits, and on leaving the file (another file,
  * closing the window, quitting comando); beside the side's title it says "edited" until written, then "saved". Edits
  * whose write failed as the window left their file are kept and written again every second until a write succeeds;
- * the file shown again meanwhile shows them, not yet written. Roll
- * back, in that side's menu, puts {@code HEAD}'s text in its place, as one edit that undo takes back, saves it and
- * takes the file out of the index; a file {@code HEAD} does not have, or one git renamed, goes back through git, its
- * version to the Trash. Remove moves the file to the Trash, from the same menu. A read of the file while it has edits
- * not yet written is left unshown: the edits win. EDT only.
+ * the file shown again meanwhile shows them, not yet written. Of several writes of a file only the newest one's answer
+ * counts. Roll back, in that side's menu, puts {@code HEAD}'s text in its place, as one edit that undo takes back,
+ * saves it and takes the file out of the index; a file {@code HEAD} does not have, or one git renamed, goes back
+ * through git, its version to the Trash. Remove moves the file to the Trash, from the same menu. Both wait for a write
+ * of the file under way, which would bring the file back. A read of the file while it has edits not yet written is left
+ * unshown: the edits win. Markdown that cannot be rendered goes back to its texts, a notice saying why. EDT only.
  */
 public final class ChangeEditor implements Unmountable {
-
-    private static final System.Logger LOG = System.getLogger(ChangeEditor.class.getName());
-
-    /** Writes a file's text; completes with null once written, or with why it was not. */
-    @FunctionalInterface
-    public interface Writer {
-        CompletableFuture<String> write(Path file, String text);
-    }
 
     /** How long the line match may take before the texts are compared as a whole. */
     public static final long DIFF_MILLIS = 2_000;
@@ -106,20 +101,20 @@ public final class ChangeEditor implements Unmountable {
      * {@link HtmlPane} waits to size its pictures again, so its redraw comes first.
      */
     static final int LEVEL_MILLIS = 200;
-    /** How far apart, in pixels, the same block may sit on the two sides: a gap of a pixel is no block's height. */
-    private static final int LEVEL_SLACK = 1;
     /**
      * How many times gaps are moved in one levelling: the first opens every gap, the next take up what a gap's height
      * missed. A page of 50 blocks, rows and items came level within three.
      */
     static final int LEVEL_PASSES = 3;
+    private static final System.Logger LOG = System.getLogger(ChangeEditor.class.getName());
+    /** How far apart, in pixels, the same block may sit on the two sides: a gap of a pixel is no block's height. */
+    private static final int LEVEL_SLACK = 1;
     private static final String SAVE_TIP = "Saved every second, and when this window or comando closes";
 
     private final IntentSink intents;
     private final Writer writer;
+    private final Renderer renderer;
     private final ResourceActions.Questions questions;
-    private Runnable gone = () -> {
-    };
     private final SplitDiff diff = new SplitDiff();
     private final RenderedMarkdown headRendered = new RenderedMarkdown();
     private final RenderedMarkdown treeRendered = new RenderedMarkdown();
@@ -139,18 +134,27 @@ public final class ChangeEditor implements Unmountable {
     private final Timer autosave;
     /** Stops hearing the theme chosen; the window is gone. */
     private final Runnable stopHearingTheme;
+    /** The gaps open on {@code HEAD}'s rendered side, in points, by the line of the block below each. */
+    private final Map<Integer, Integer> headGaps = new HashMap<>();
+    /** The gaps open on the working tree's rendered side. */
+    private final Map<Integer, Integer> treeGaps = new HashMap<>();
+    /** The edits being written, and those of files no longer shown whose write failed. */
+    private final PendingWrites writes = new PendingWrites();
+
+    private Runnable gone = () -> {
+    };
     /** What follows the levelling under way: the view put back where a render wants it. */
     private Runnable afterLevel = () -> {
     };
     /** Hears whether edits wait to be written: the window marks itself modified while they do. */
-    private Consumer<Boolean> modified = m -> {
+    private Consumer<Boolean> modified = _ -> {
     };
 
     /** The texts on screen. */
     private ChangeTexts shown;
     private String root;
     private RepoStatus.FileChange change;
-    /** The working tree's text as last read or written. */
+    /** The working tree's text as last read or written; null while a write is under way or failed. */
     private String saved = "";
     /** Whether the file is in the working tree, so the empty text of a removed file is not written. */
     private boolean onDisk;
@@ -160,6 +164,8 @@ public final class ChangeEditor implements Unmountable {
     private boolean edited;
     /** The rendered sides shown rather than the texts; kept from one Markdown file to the next. */
     private boolean rendering;
+    /** True from another file's {@link #show} until its texts are on screen: the sides still hold the last file's. */
+    private boolean arriving;
     /** True while code sets the texts, so setting them is not taken for an edit. */
     private boolean loading;
     /** True while one rendered side follows the other's scroll. */
@@ -182,10 +188,6 @@ public final class ChangeEditor implements Unmountable {
     /** Where each side's bar was last seen, so a move is measured from there. */
     private int headSeen;
     private int treeSeen;
-    /** The gaps open on {@code HEAD}'s rendered side, in points, by the line of the block below each. */
-    private final Map<Integer, Integer> headGaps = new HashMap<>();
-    /** The gaps open on the working tree's rendered side. */
-    private final Map<Integer, Integer> treeGaps = new HashMap<>();
     /** The heights of {@code HEAD}'s blocks as last levelled, by line: while they hold, the sides are level. */
     private Map<Integer, Integer> headHeights = Map.of();
     /** The heights of the working tree's blocks as last levelled. */
@@ -196,20 +198,25 @@ public final class ChangeEditor implements Unmountable {
     private int[] treeAnchors = {};
     /** Counts the comparisons asked for; only the newest is shown when its work ends. */
     private long asked;
-    /** Edits of files no longer shown whose write failed, by file: written again every second until one succeeds. */
-    private final Map<Path, Unsaved> unsaved = new LinkedHashMap<>();
-    /** The files of {@link #unsaved} being written now, so a slow write is not started again on top of itself. */
-    private final Set<Path> writing = new HashSet<>();
-
-    /** The edits of a file no longer shown, not yet written. */
-    private record Unsaved(String root, RepoStatus.FileChange change, String text) {
-    }
+    /** Counts the renders of the two sides asked for; only the newest's pages are shown. */
+    private long rendersAsked;
+    /** The sides on screen are not yet the pages asked for, so they are not of the comparison and are not levelled. */
+    private boolean pagesAwaited;
+    /** The next pages shown start from the top: a render that asked for it may be passed over by a newer one. */
+    private boolean fromTop;
     private String counted = "";
 
     public ChangeEditor(final IntentSink intents, final Writer writer, final ResourceActions.Questions questions) {
+        this(intents, writer, questions, MarkdownPage::render);
+    }
+
+    /** With what renders the Markdown sides; a test's may fail. */
+    ChangeEditor(final IntentSink intents, final Writer writer, final ResourceActions.Questions questions,
+                 final Renderer renderer) {
         this.intents = intents;
         this.writer = writer;
         this.questions = questions;
+        this.renderer = renderer;
         previous = arrow("↑", KeyText.of("Previous difference (⇧F7)"), diff::previous);
         next = arrow("↓", "Next difference (F7)", diff::next);
         rollBack = IconMenus.item("Roll back to HEAD", "rollback", this::rollBack);
@@ -217,7 +224,7 @@ public final class ChangeEditor implements Unmountable {
         mode = ToolButton.of("preview", "", this::toggleRendered);
         recompare = new Debouncer(RECOMPARE_MILLIS, this::recompare);
         relevel = new Debouncer(LEVEL_MILLIS, this::level);
-        autosave = new Timer(AUTOSAVE_MILLIS, e -> {
+        autosave = new Timer(AUTOSAVE_MILLIS, _ -> {
             if (edited) {
                 save();
             }
@@ -255,11 +262,6 @@ public final class ChangeEditor implements Unmountable {
         return diff;
     }
 
-    /** The file shown, in the working tree; null before the first. */
-    Path file() {
-        return root == null ? null : Path.of(root).resolve(change.path());
-    }
-
     /** Whether edits typed here wait to be written. */
     public boolean edited() {
         return edited;
@@ -267,26 +269,6 @@ public final class ChangeEditor implements Unmountable {
 
     public boolean rendering() {
         return rendering;
-    }
-
-    /** For tests: what the count beside the buttons says. */
-    String countShown() {
-        return count.getText();
-    }
-
-    /** For tests: what the header says of the file shown. */
-    String titleShown() {
-        return title.getText();
-    }
-
-    /** For tests: whether the switch to the rendered sides is offered, and whether Roll back and Remove are on. */
-    boolean offered(final String action) {
-        return switch (action) {
-            case "rendered" -> mode.isVisible();
-            case "rollback" -> rollBack.isEnabled();
-            case "remove" -> remove.isEnabled();
-            default -> throw new IllegalArgumentException(action);
-        };
     }
 
     /** What is said beside the working tree's title: edited, saved, not saved, or nothing. */
@@ -308,11 +290,6 @@ public final class ChangeEditor implements Unmountable {
         stopHearingTheme.run();
     }
 
-    /** For tests: the rendered sides, HEAD's then the working tree's. */
-    List<RenderedMarkdown> sides() {
-        return List.of(headRendered, treeRendered);
-    }
-
     /**
      * Shows {@code texts}. {@code again}: a new read of the file shown, which keeps the place the user scrolled to and
      * is left unshown while edits wait to be written; else another file, whose edits are written first. The comparison
@@ -326,26 +303,34 @@ public final class ChangeEditor implements Unmountable {
             save();
         }
         final RepoStatus.FileChange c = texts.change();
-        // edits of this file whose write failed while another file was shown come back as edits still to write
-        final Unsaved kept = again ? null : unsaved.remove(Path.of(texts.root()).resolve(c.path()));
-        final boolean same = again && texts.note().isEmpty() && diff.left().getText().equals(texts.before())
-                && diff.right().getText().equals(texts.after());
+        // edits of this file not known to be on disk win over the text read from it
+        final PendingWrites.Edits kept = writes.latest(Path.of(texts.root()).resolve(c.path()));
+        final String after = kept == null ? texts.after() : kept.text();
+        // a side not editable is shown afresh: whether it may be edited is found with the comparison
+        final boolean same = again && editable && !arriving && texts.note().isEmpty()
+                && diff.left().getText().equals(texts.before()) && diff.right().getText().equals(after);
         shown = texts;
         root = texts.root();
         change = c;
-        saved = texts.after();
+        saved = kept == null ? texts.after() : null;
         edited = false;
+        arriving |= !again;
         if (!same) {
             say(Said.NOTHING);
         }
         onDisk = c.kind() != RepoStatus.Kind.DELETED;
         markdown = isMarkdown(c.path());
-        editable = texts.note().isEmpty() && !Files.isSymbolicLink(file());
+        // another file may be edited once its comparison shows; one read again stays as it was until then
+        editable &= !arriving && texts.note().isEmpty();
         // the window's title names the file
         title.setText(Plain.text(RepoChanges.describe(c.kind()) + (c.from().isEmpty() ? "" : " from " + c.from())
                 + "   · " + Labels.shortPath(texts.root())));
         title.setForeground(RepoChanges.color(c.kind()));
         if (!texts.note().isEmpty()) {
+            // a comparison or a render still under way is of a text no longer shown
+            asked++;
+            rendersAsked++;
+            arriving = false;
             note.setText(Plain.text(texts.note()));
             counted = "";
             cards.show(center, "note");
@@ -361,81 +346,19 @@ public final class ChangeEditor implements Unmountable {
         }
         counted = "comparing…";
         updateButtons();
+        if (arriving) {
+            // what is typed now would be typed into the last file's text
+            diff.editable(false);
+        }
         final long mine = ++asked;
         final String before = texts.before();
-        final String after = kept == null ? texts.after() : kept.text();
+        final Path file = file();
         UiErrands.start("diff-compute", () -> {
+            final boolean link = Files.isSymbolicLink(file);
             final SplitDiff.Model m = SplitDiff.compute(before, after, DIFF_MILLIS);
             Edt.later(() -> {
                 if (mine == asked) {
-                    apply(c, m, again, kept);
-                } else if (kept != null) {
-                    unsaved.putIfAbsent(Path.of(kept.root()).resolve(kept.change().path()), kept);
-                }
-            });
-        });
-    }
-
-    /** Shows a comparison worked out for {@code c}; {@code kept}, when not null, its edits not yet written. */
-    private void apply(final RepoStatus.FileChange c, final SplitDiff.Model m, final boolean again,
-                       final Unsaved kept) {
-        if (!m.compared()) {
-            if (kept != null) {
-                // not editable here: the edits wait to be written as they did
-                unsaved.putIfAbsent(Path.of(kept.root()).resolve(kept.change().path()), kept);
-            }
-            note.setText(Plain.text(m.note()));
-            counted = "";
-            editable = false;
-            cards.show(center, "note");
-            showMode();
-            updateButtons();
-            return;
-        }
-        loading = true;
-        try {
-            diff.show(c.path(), "HEAD" + (c.from().isEmpty() ? "" : " · " + c.from()), "Working tree", m, again);
-            diff.editable(editable);
-            diff.right().discardAllEdits();
-        } finally {
-            loading = false;
-        }
-        count(m);
-        if (kept != null) {
-            edited = true;
-            say(Said.FAILED);
-        }
-        showMode();
-        if (renderedShown()) {
-            renderSides(again);
-        }
-        cards.show(center, renderedShown() ? "rendered" : "diff");
-        updateButtons();
-    }
-
-    private void count(final SplitDiff.Model m) {
-        final int n = m.chunks().size();
-        counted = (n == 0 ? "no differences" : n == 1 ? "1 difference" : n + " differences") + (m.note().isEmpty() ? "" : " · " + m.note());
-    }
-
-    /** The differences of the text as edited, once typing pauses; dropped when more was typed meanwhile. */
-    private void recompare() {
-        if (shown == null || !shown.note().isEmpty()) {
-            return;
-        }
-        final long mine = ++asked;
-        final String before = diff.left().getText();
-        final String after = diff.right().getText();
-        UiErrands.start("diff-compute", () -> {
-            final SplitDiff.Model m = SplitDiff.compute(before, after, DIFF_MILLIS);
-            Edt.later(() -> {
-                if (mine == asked) {
-                    diff.remark(m);
-                    count(m);
-                    if (renderedShown()) {
-                        renderSides(true);
-                    }
-                    updateButtons();
+                    apply(c, m, after, again, !link);
                 }
             });
         });
@@ -447,113 +370,107 @@ public final class ChangeEditor implements Unmountable {
      * text is empty.
      */
     public CompletableFuture<String> save() {
-        if (!editable || !edited || change == null) {
+        if (!editable || !edited || change == null || arriving) {
             return CompletableFuture.completedFuture(null);
         }
         final String text = diff.right().getText();
         edited = false;
         updateButtons();
-        if (text.equals(saved) || !onDisk && text.isEmpty()) {
+        if (text.equals(saved) || !onDisk && text.isEmpty() && !writes.underWay(file())) {
             say(text.equals(saved) ? Said.SAVED : Said.NOTHING);
             return CompletableFuture.completedFuture(null);
         }
-        final String r = root;
-        final RepoStatus.FileChange c = change;
-        return writer.write(file(), text).thenApply(reason -> {
-            Edt.later(() -> saved(r, c, text, reason));
-            return reason;
-        });
-    }
-
-    private void saved(final String r, final RepoStatus.FileChange c, final String text, final String reason) {
-        final boolean here = Objects.equals(root, r) && change != null && change.path().equals(c.path());
-        if (reason != null) {
-            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot save " + Path.of(c.path()).getFileName() + ": " + reason, null));
-            if (here) {
-                edited = true;
-                updateButtons();
-                say(Said.FAILED);
-            } else {
-                // the window shows another file now: the edits wait, and are written again every second
-                unsaved.putIfAbsent(Path.of(r).resolve(c.path()), new Unsaved(r, c, text));
-            }
-            return;
-        }
-        if (here) {
-            saved = text;
-            onDisk = true;
-            shown = new ChangeTexts(r, change, shown.before(), text, "");
-            if (!edited) {
-                say(Said.SAVED);
-            }
-        }
+        // until the write answers, the disk may hold either text
+        saved = null;
+        return write(new PendingWrites.Edits(root, change, text));
     }
 
     /**
      * Writes the edits of the file shown and every edit of another file still waiting to be written; completes with
-     * null once all are written, else with why the first was not. For quitting.
+     * null once all are written, those whose write was under way already included, else with why the first was not. For
+     * quitting.
      */
     public CompletableFuture<String> saveAll() {
-        final CompletableFuture<String> mine = save();
-        final CompletableFuture<String> others = writeUnsaved();
-        return mine.thenCombine(others, (a, b) -> a != null ? a : b);
+        save();
+        writeUnsaved();
+        final List<CompletableFuture<String>> answers = writes.answers();
+        return CompletableFuture.allOf(answers.toArray(CompletableFuture[]::new))
+                .thenApply(_ -> answers.stream().map(CompletableFuture::join).filter(Objects::nonNull)
+                        .findFirst().orElse(null));
     }
 
     /** Drops the edits not yet written, as when the file is rolled back or removed from elsewhere. */
     public void discard() {
-        edited = false;
+        dropEdits();
         updateButtons();
         say(Said.NOTHING);
     }
 
-    /** Drops the edits waiting to be written of {@code paths} in {@code root}, changed elsewhere. */
-    public void forget(final String root, final Collection<String> paths) {
-        for (final String p : paths) {
-            unsaved.remove(Path.of(root).resolve(p));
-        }
-    }
-
     /**
-     * Writes again the edits of files no longer shown whose write failed; one that succeeds is done, one that fails
-     * again waits for the next second, with a notice as each failed write of the file shown has.
+     * Drops the edits waiting to be written of {@code paths} in {@code root}, changed elsewhere. Completes, on any
+     * thread, once the writes of them under way have answered: a file removed or rolled back before then is written
+     * again.
      */
-    private CompletableFuture<String> writeUnsaved() {
-        final List<CompletableFuture<String>> writes = new ArrayList<>();
-        for (final Map.Entry<Path, Unsaved> e : List.copyOf(unsaved.entrySet())) {
-            final Path file = e.getKey();
-            final Unsaved u = e.getValue();
-            if (!writing.add(file)) {
-                continue;
-            }
-            writes.add(writer.write(file, u.text()).thenApply(reason -> {
-                Edt.later(() -> {
-                    writing.remove(file);
-                    if (reason == null) {
-                        unsaved.remove(file, u);
-                    } else {
-                        intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
-                                "Cannot save " + file.getFileName() + ": " + reason, null));
-                    }
-                });
-                return reason;
-            }));
-        }
-        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
-                .thenApply(x -> writes.stream().map(CompletableFuture::join).filter(Objects::nonNull)
-                        .findFirst().orElse(null));
+    public CompletableFuture<Void> forget(final String root, final Collection<String> paths) {
+        return CompletableFuture.allOf(paths.stream().map(p -> writes.forget(Path.of(root).resolve(p)))
+                .toArray(CompletableFuture[]::new));
     }
 
-    /** What the working tree's side says of its edits. */
-    private enum Said { NOTHING, EDITED, SAVED, FAILED }
-
-    private void say(final Said said) {
-        switch (said) {
-            case NOTHING -> diff.rightStatus("", Theme.MUTED, SAVE_TIP);
-            case EDITED -> diff.rightStatus("● edited", Theme.ATTENTION, SAVE_TIP);
-            case SAVED -> diff.rightStatus("✓ saved", Theme.OK, SAVE_TIP);
-            case FAILED -> diff.rightStatus("✗ not saved", Theme.DANGER, "Writing the file failed; the notice says why, and it is tried again");
+    /** Switches a Markdown file between its texts compared and both sides rendered. */
+    public void toggleRendered() {
+        if (!markdown || shown == null || !shown.note().isEmpty()) {
+            return;
         }
-        modified.accept(said == Said.EDITED || said == Said.FAILED);
+        rendering = !rendering;
+        if (rendering) {
+            renderSides(false);
+        }
+        cards.show(center, rendering ? "rendered" : "diff");
+        showMode();
+        updateButtons();
+        if (!rendering) {
+            diff.right().requestFocusInWindow();
+        }
+    }
+
+    /** The file shown, in the working tree; null before the first. */
+    Path file() {
+        return root == null ? null : Path.of(root).resolve(change.path());
+    }
+
+    /** For tests: whether the pages asked for are still being rendered. */
+    @TestOnly
+    boolean pagesAwaited() {
+        return pagesAwaited;
+    }
+
+    /** For tests: what the count beside the buttons says. */
+    @TestOnly
+    String countShown() {
+        return count.getText();
+    }
+
+    /** For tests: what the header says of the file shown. */
+    @TestOnly
+    String titleShown() {
+        return title.getText();
+    }
+
+    /** For tests: whether the switch to the rendered sides is offered, and whether Roll back and Remove are on. */
+    @TestOnly
+    boolean offered(final String action) {
+        return switch (action) {
+            case "rendered" -> mode.isVisible();
+            case "rollback" -> rollBack.isEnabled();
+            case "remove" -> remove.isEnabled();
+            default -> throw new IllegalArgumentException(action);
+        };
+    }
+
+    /** For tests: the rendered sides, HEAD's then the working tree's. */
+    @TestOnly
+    List<RenderedMarkdown> sides() {
+        return List.of(headRendered, treeRendered);
     }
 
     void undo() {
@@ -582,7 +499,12 @@ public final class ChangeEditor implements Unmountable {
             return;
         }
         final RepoStatus.Kind kind = change.kind();
-        if (editable && (kind == RepoStatus.Kind.MODIFIED || kind == RepoStatus.Kind.DELETED)) {
+        final boolean inHead = kind == RepoStatus.Kind.MODIFIED || kind == RepoStatus.Kind.DELETED;
+        if (inHead && arriving) {
+            // not known yet whether its text may be edited
+            return;
+        }
+        if (inHead && editable) {
             final RSyntaxTextArea r = diff.right();
             r.beginAtomicEdit();
             try {
@@ -598,15 +520,15 @@ public final class ChangeEditor implements Unmountable {
             return;
         }
         final String name = Path.of(change.path()).getFileName().toString();
-        final boolean leaves = kind != RepoStatus.Kind.MODIFIED && kind != RepoStatus.Kind.DELETED && kind != RepoStatus.Kind.CONFLICTED;
+        final boolean leaves = !inHead && kind != RepoStatus.Kind.CONFLICTED;
         final String question = kind == RepoStatus.Kind.UNTRACKED || kind == RepoStatus.Kind.ADDED
                 ? name + " is not in HEAD: rolling it back moves it to the Trash."
                 : "Roll back " + name + " to HEAD? The version you have goes to the Trash.";
         if (questions.ask(body, question, "Roll back", new Object[] {"Roll back", "Cancel"}) != 0) {
             return;
         }
-        edited = false;
-        intents.dispatch(new Intent.RollBack(root, List.of(change)));
+        final Intent back = new Intent.RollBack(root, List.of(change));
+        dropEdits().thenRun(() -> intents.dispatch(back));
         if (leaves) {
             gone.run();
         }
@@ -622,26 +544,266 @@ public final class ChangeEditor implements Unmountable {
                 new Object[] {"Move to Trash", "Cancel"}) != 0) {
             return;
         }
-        edited = false;
-        intents.dispatch(new Intent.RemoveFiles(root, List.of(change.path())));
+        final Intent away = new Intent.RemoveFiles(root, List.of(change.path()));
+        dropEdits().thenRun(() -> intents.dispatch(away));
         gone.run();
     }
 
-    /** Switches a Markdown file between its texts compared and both sides rendered. */
-    public void toggleRendered() {
-        if (!markdown || shown == null || !shown.note().isEmpty()) {
+    /** The lines and words of one side that {@code m} found changed: the newer side's when {@code gained}. */
+    static MarkdownHtml.Marks marks(final SplitDiff.Model m, final boolean gained) {
+        final Set<Integer> lines = new HashSet<>();
+        for (final SplitDiff.Chunk c : m.chunks()) {
+            for (int i = gained ? c.rightStart() : c.leftStart(); i < (gained ? c.rightEnd() : c.leftEnd()); i++) {
+                lines.add(i);
+            }
+        }
+        return new MarkdownHtml.Marks(lines, gained ? m.rightWords() : m.leftWords(), gained);
+    }
+
+    /**
+     * Where a scroll to {@code value} on one side falls on the other: at one of the blocks both keep, {@code here} on
+     * this side and {@code there} on the other, at that block; between two, the same share of the way. Each end of the
+     * scroll is one more such place, so with no block the position is the same share of the length. A block past what
+     * either side can scroll to, or out of order, is passed over.
+     */
+    static int across(final int[] here, final int[] there, final int value, final int fromSpan, final int toSpan) {
+        if (fromSpan <= 0) {
+            return 0;
+        }
+        int x = 0;
+        int y = 0;
+        for (int i = 0; i <= here.length; i++) {
+            final int nextX = i < here.length ? here[i] : fromSpan;
+            final int nextY = i < here.length ? there[i] : toSpan;
+            if (nextX > x && nextX <= fromSpan && nextY >= y && nextY <= toSpan) {
+                if (value <= nextX) {
+                    return y + (int) Math.round((value - x) * (double) (nextY - y) / (nextX - x));
+                }
+                x = nextX;
+                y = nextY;
+            }
+        }
+        return toSpan;
+    }
+
+    /**
+     * Runs {@code r} on {@code key} while {@code c} has the keyboard; the Changes view's tree binds its keys so too.
+     */
+    static void bind(final JComponent c, final KeyStroke key, final String name, final Runnable r) {
+        c.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
+        c.getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                r.run();
+            }
+        });
+    }
+
+    /**
+     * Brings a block {@code by} points back to its match: out of the gap above the block on the {@code lower} side as
+     * far as there is one, the rest into the gap above its match on the {@code higher} side.
+     */
+    private static void moveGap(final Map<Integer, Integer> lower, final int lowerLine,
+                                final Map<Integer, Integer> higher, final int higherLine, final int by) {
+        final int open = lower.getOrDefault(lowerLine, 0);
+        final int taken = Math.min(open, by);
+        if (open == taken) {
+            lower.remove(lowerLine);
+        } else {
+            lower.put(lowerLine, open - taken);
+        }
+        if (by > taken) {
+            higher.merge(higherLine, by - taken, Integer::sum);
+        }
+    }
+
+    private static boolean isMarkdown(final String path) {
+        final String p = path.toLowerCase(Locale.ROOT);
+        return p.endsWith(".md") || p.endsWith(".markdown");
+    }
+
+    /** Why a write that ended with {@code failure} was not made, as its notice says it. */
+    private static String reason(final Throwable failure) {
+        return (failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure)
+                .toString();
+    }
+
+    private static int span(final BoundedRangeModel m) {
+        return m.getMaximum() - m.getExtent() - m.getMinimum();
+    }
+
+    private static JButton arrow(final String text, final String tip, final Runnable r) {
+        final JButton b = new JButton(text);
+        b.putClientProperty("JButton.buttonType", "toolBarButton");
+        b.setToolTipText(tip);
+        b.getAccessibleContext().setAccessibleName(tip);
+        b.setFocusable(false);
+        b.addActionListener(_ -> r.run());
+        return b;
+    }
+
+    private static JComponent titled(final String name, final JComponent c) {
+        final JPanel p = new JPanel(new BorderLayout());
+        final JLabel l = new JLabel(name);
+        l.setForeground(Theme.MUTED_STRONG);
+        l.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        p.add(l, BorderLayout.NORTH);
+        p.add(c, BorderLayout.CENTER);
+        return p;
+    }
+
+    /**
+     * Shows a comparison worked out for {@code c}, whose working tree's side is {@code after} and may be edited when
+     * {@code writable}.
+     */
+    private void apply(final RepoStatus.FileChange c, final SplitDiff.Model m, final String after,
+                       final boolean again, final boolean writable) {
+        final PendingWrites.Edits newest = writes.latest(file());
+        if (!arriving && (edited || newest != null && !newest.text().equals(after))) {
+            // typed while the file read again was compared: the edits win
+            recompare.request();
             return;
         }
-        rendering = !rendering;
-        if (rendering) {
-            renderSides(false);
+        arriving = false;
+        edited = false;
+        editable = writable && m.compared();
+        if (!m.compared()) {
+            // not editable here: edits whose write failed wait to be written as they did
+            rendersAsked++;
+            note.setText(Plain.text(m.note()));
+            counted = "";
+            cards.show(center, "note");
+            showMode();
+            updateButtons();
+            return;
         }
-        cards.show(center, rendering ? "rendered" : "diff");
+        loading = true;
+        try {
+            diff.show(c.path(), "HEAD" + (c.from().isEmpty() ? "" : " · " + c.from()), "Working tree", m, again);
+            diff.editable(editable);
+            diff.right().discardAllEdits();
+        } finally {
+            loading = false;
+        }
+        count(m);
+        if (writes.underWay(file())) {
+            say(Said.EDITED);
+        } else if (editable && writes.take(file()) != null) {
+            edited = true;
+            say(Said.FAILED);
+        }
         showMode();
-        updateButtons();
-        if (!rendering) {
-            diff.right().requestFocusInWindow();
+        if (renderedShown()) {
+            renderSides(again);
         }
+        cards.show(center, renderedShown() ? "rendered" : "diff");
+        updateButtons();
+    }
+
+    private void count(final SplitDiff.Model m) {
+        final int n = m.chunks().size();
+        counted = (n == 0 ? "no differences" : n == 1 ? "1 difference" : n + " differences")
+                + (m.note().isEmpty() ? "" : " · " + m.note());
+    }
+
+    /** The differences of the text as edited, once typing pauses; dropped when more was typed meanwhile. */
+    private void recompare() {
+        if (shown == null || !shown.note().isEmpty() || arriving) {
+            return;
+        }
+        final long mine = ++asked;
+        final String before = diff.left().getText();
+        final String after = diff.right().getText();
+        UiErrands.start("diff-compute", () -> {
+            final SplitDiff.Model m = SplitDiff.compute(before, after, DIFF_MILLIS);
+            Edt.later(() -> {
+                if (mine == asked) {
+                    diff.remark(m);
+                    count(m);
+                    if (renderedShown()) {
+                        renderSides(true);
+                    }
+                    updateButtons();
+                }
+            });
+        });
+    }
+
+    /** Writes {@code edits}, the newest of their file; completes with null once written, else with why not. */
+    private CompletableFuture<String> write(final PendingWrites.Edits edits) {
+        final CompletableFuture<String> answer = writer.write(edits.file(), edits.text()).handle((reason, failure) -> {
+            if (failure == null) {
+                return reason;
+            }
+            LOG.log(System.Logger.Level.WARNING, "a write ended with an exception [file=" + edits.file() + ']',
+                    failure);
+            return reason(failure);
+        });
+        final long number = writes.begin(edits, answer);
+        answer.thenAccept(reason -> Edt.later(() -> answered(number, edits, reason)));
+        return answer;
+    }
+
+    /** Takes the answer of a write; one that a newer write of the file followed changes nothing on screen. */
+    private void answered(final long number, final PendingWrites.Edits edits, final String reason) {
+        final boolean here = edits.file().equals(file());
+        if (here && reason == null) {
+            onDisk = true;
+        }
+        if (!writes.answered(number, edits, reason == null)) {
+            return;
+        }
+        if (reason != null) {
+            intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                    "Cannot save " + edits.file().getFileName() + ": " + reason, null));
+            if (here && editable && !arriving) {
+                // the side holds these edits or newer ones; those of a file not on screen wait in the pending writes
+                writes.take(edits.file());
+                edited = true;
+                updateButtons();
+                say(Said.FAILED);
+            }
+            return;
+        }
+        if (here) {
+            saved = edits.text();
+            if (shown.note().isEmpty()) {
+                shown = new ChangeTexts(edits.root(), change, shown.before(), edits.text(), "");
+            }
+            if (!edited && !arriving) {
+                say(Said.SAVED);
+            }
+        }
+    }
+
+    /**
+     * Drops the edits of the file shown, one whose write may yet fail included: it is not written again. Completes once
+     * its write under way, if any, has answered.
+     */
+    private CompletableFuture<?> dropEdits() {
+        edited = false;
+        return change == null ? CompletableFuture.completedFuture(null) : writes.forget(file());
+    }
+
+    /**
+     * Writes again the edits of files no longer shown whose write failed; one that succeeds is done, one that fails
+     * again waits for the next second, with a notice as each failed write of the file shown has.
+     */
+    private void writeUnsaved() {
+        for (final PendingWrites.Edits edits : writes.waiting()) {
+            write(edits);
+        }
+    }
+
+    private void say(final Said said) {
+        switch (said) {
+            case NOTHING -> diff.rightStatus("", Theme.MUTED, SAVE_TIP);
+            case EDITED -> diff.rightStatus("● edited", Theme.ATTENTION, SAVE_TIP);
+            case SAVED -> diff.rightStatus("✓ saved", Theme.OK, SAVE_TIP);
+            case FAILED -> diff.rightStatus("✗ not saved", Theme.DANGER,
+                    "Writing the file failed; the notice says why, and it is tried again");
+        }
+        modified.accept(said == Said.EDITED || said == Said.FAILED);
     }
 
     /** Whether the rendered sides show: chosen, and the file is Markdown. */
@@ -653,27 +815,73 @@ public final class ChangeEditor implements Unmountable {
      * Renders both sides, each shaded as its text is: the blocks whose lines the comparison found changed, and the
      * words inside them, red on {@code HEAD}'s side, green on the working tree's. A comparison not yet worked out for
      * the texts shown shades nothing and lies level on nothing: the sides scroll by the share of their length. The view
-     * stays where it was when {@code keepPlace}, else starts from the top. Levelling follows in events of its own.
+     * stays where it was when {@code keepPlace}, else starts from the top. Rendering runs off the EDT and only the
+     * newest pages are shown; levelling follows in events of its own. Sides that cannot be rendered give way to the
+     * texts.
      */
     private void renderSides(final boolean keepPlace) {
-        final Path folder = file().getParent();
+        final Path file = file();
+        final Path folder = file.getParent();
         final String before = diff.left().getText();
         final String after = diff.right().getText();
-        final SplitDiff.Model m = diff.model();
         final boolean current = comparisonShown();
+        final MarkdownHtml.Marks lost = current ? marks(diff.model(), false) : MarkdownHtml.Marks.NONE;
+        final MarkdownHtml.Marks gained = current ? marks(diff.model(), true) : MarkdownHtml.Marks.NONE;
+        final MarkdownHtml.Anchors anchors = current ? MarkdownHtml.Anchors.gaps(Map.of()) : MarkdownHtml.Anchors.NONE;
+        fromTop |= !keepPlace;
+        pagesAwaited = true;
+        final long mine = ++rendersAsked;
+        UiErrands.start("changes-render", () -> {
+            final MarkdownPage head;
+            final MarkdownPage tree;
+            try {
+                head = renderer.render(before, folder, lost, anchors);
+                tree = renderer.render(after, folder, gained, anchors);
+            } catch (final RuntimeException | StackOverflowError e) {
+                Edt.later(() -> {
+                    if (mine == rendersAsked && renderedShown() && !arriving) {
+                        notRendered(file, e);
+                    }
+                });
+                return;
+            }
+            Edt.later(() -> {
+                // texts that changed meanwhile are compared again, which renders them
+                if (mine == rendersAsked && renderedShown() && before.equals(diff.left().getText())
+                        && after.equals(diff.right().getText())) {
+                    showSides(head, tree);
+                }
+            });
+        });
+    }
+
+    /** Goes back to the texts of {@code file}, whose sides could not be rendered: they would show an older page. */
+    private void notRendered(final Path file, final Throwable failure) {
+        rendering = false;
+        pagesAwaited = false;
+        cards.show(center, "diff");
+        showMode();
+        updateButtons();
+        intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                "Cannot show " + file.getFileName() + " rendered, its texts are shown: " + failure, failure));
+    }
+
+    private void showSides(final MarkdownPage head, final MarkdownPage tree) {
+        final boolean keepPlace = !fromTop;
+        fromTop = false;
+        pagesAwaited = false;
         final JScrollBar headBar = headRendered.scroll().getVerticalScrollBar();
         final JScrollBar treeBar = treeRendered.scroll().getVerticalScrollBar();
         final int headAt = keepPlace ? headBar.getValue() : 0;
         final int treeAt = keepPlace ? treeBar.getValue() : 0;
-        final MarkdownHtml.Anchors anchors = current ? MarkdownHtml.Anchors.gaps(Map.of()) : MarkdownHtml.Anchors.NONE;
         headGaps.clear();
         treeGaps.clear();
         headHeights = Map.of();
         treeHeights = Map.of();
         headAnchors = new int[0];
         treeAnchors = new int[0];
-        headRendered.show(before, folder, current ? marks(m, false) : MarkdownHtml.Marks.NONE, anchors);
-        treeRendered.show(after, folder, current ? marks(m, true) : MarkdownHtml.Marks.NONE, anchors);
+        headRendered.show(head);
+        treeRendered.show(tree);
         // a new page shows its top, and opening a gap keeps the view where it is: the view goes back once they are
         // open, unless the reader scrolled meanwhile, whose place wins
         readerScrolled = false;
@@ -745,7 +953,7 @@ public final class ChangeEditor implements Unmountable {
 
     /** One pass of levelling, one of {@code passes} left; true when no other is needed. */
     private boolean levelled(final int passes) {
-        if (!renderedShown() || !comparisonShown()) {
+        if (!renderedShown() || pagesAwaited || !comparisonShown()) {
             return true;
         }
         final HtmlPane head = headRendered.pane();
@@ -801,24 +1009,6 @@ public final class ChangeEditor implements Unmountable {
         return any;
     }
 
-    /**
-     * Brings a block {@code by} points back to its match: out of the gap above the block on the {@code lower} side as
-     * far as there is one, the rest into the gap above its match on the {@code higher} side.
-     */
-    private static void moveGap(final Map<Integer, Integer> lower, final int lowerLine,
-                                final Map<Integer, Integer> higher, final int higherLine, final int by) {
-        final int open = lower.getOrDefault(lowerLine, 0);
-        final int taken = Math.min(open, by);
-        if (open == taken) {
-            lower.remove(lowerLine);
-        } else {
-            lower.put(lowerLine, open - taken);
-        }
-        if (by > taken) {
-            higher.merge(higherLine, by - taken, Integer::sum);
-        }
-    }
-
     /** The theme chosen shades the comparison on screen: the texts' marks and the rendered sides are drawn again. */
     private void shadeAgain() {
         diff.remark(diff.model());
@@ -826,21 +1016,11 @@ public final class ChangeEditor implements Unmountable {
         treeRendered.pane().followTheme();
     }
 
-    /** The lines and words of one side that {@code m} found changed: the newer side's when {@code gained}. */
-    static MarkdownHtml.Marks marks(final SplitDiff.Model m, final boolean gained) {
-        final Set<Integer> lines = new HashSet<>();
-        for (final SplitDiff.Chunk c : m.chunks()) {
-            for (int i = gained ? c.rightStart() : c.leftStart(); i < (gained ? c.rightEnd() : c.leftEnd()); i++) {
-                lines.add(i);
-            }
-        }
-        return new MarkdownHtml.Marks(lines, gained ? m.rightWords() : m.leftWords(), gained);
-    }
-
     private void showMode() {
         mode.setVisible(markdown && shown != null && shown.note().isEmpty());
         mode.setIcon(Icons.get(rendering ? "edit" : "preview"));
-        final String tip = KeyText.of(rendering ? "Compare and edit the texts (⌘⇧M)" : "Show both sides rendered (⌘⇧M)");
+        final String tip = KeyText.of(
+                rendering ? "Compare and edit the texts (⌘⇧M)" : "Show both sides rendered (⌘⇧M)");
         mode.setToolTipText(tip);
         mode.getAccessibleContext().setAccessibleName(rendering ? "Compare the texts" : "Show rendered");
     }
@@ -852,11 +1032,6 @@ public final class ChangeEditor implements Unmountable {
         rollBack.setEnabled(change != null);
         remove.setEnabled(change != null && change.kind() != RepoStatus.Kind.DELETED);
         count.setText(counted);
-    }
-
-    private static boolean isMarkdown(final String path) {
-        final String p = path.toLowerCase(Locale.ROOT);
-        return p.endsWith(".md") || p.endsWith(".markdown");
     }
 
     private void build() {
@@ -902,7 +1077,8 @@ public final class ChangeEditor implements Unmountable {
         }
         final int shortcut = Platform.menuShortcutMask();
         bind(diff.right(), KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut), "comando-undo", this::undo);
-        bind(diff.right(), KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut | KeyEvent.SHIFT_DOWN_MASK), "comando-redo", this::redo);
+        bind(diff.right(), KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut | KeyEvent.SHIFT_DOWN_MASK), "comando-redo",
+                this::redo);
         bind(diff.right(), KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcut), "comando-redo", this::redo);
     }
 
@@ -928,7 +1104,7 @@ public final class ChangeEditor implements Unmountable {
         final BoundedRangeModel b = treeRendered.scroll().getVerticalScrollBar().getModel();
         headSeen = a.getValue();
         treeSeen = b.getValue();
-        a.addChangeListener(e -> {
+        a.addChangeListener(_ -> {
             final int now = a.getValue();
             // a press that only sets the bar adjusting moves nothing
             if (now != headSeen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
@@ -942,7 +1118,7 @@ public final class ChangeEditor implements Unmountable {
             headSeen = now;
             follow(a, b);
         });
-        b.addChangeListener(e -> {
+        b.addChangeListener(_ -> {
             final int now = b.getValue();
             // a press that only sets the bar adjusting moves nothing
             if (now != treeSeen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
@@ -1007,64 +1183,18 @@ public final class ChangeEditor implements Unmountable {
         }
     }
 
-    private static int span(final BoundedRangeModel m) {
-        return m.getMaximum() - m.getExtent() - m.getMinimum();
+    /** Writes a file's text; completes with null once written, or with why it was not. */
+    @FunctionalInterface
+    public interface Writer {
+        CompletableFuture<String> write(Path file, String text);
     }
 
-    /**
-     * Where a scroll to {@code value} on one side falls on the other: at one of the blocks both keep, {@code here} on
-     * this side and {@code there} on the other, at that block; between two, the same share of the way. Each end of the
-     * scroll is one more such place, so with no block the position is the same share of the length. A block past what
-     * either side can scroll to, or out of order, is passed over.
-     */
-    static int across(final int[] here, final int[] there, final int value, final int fromSpan, final int toSpan) {
-        if (fromSpan <= 0) {
-            return 0;
-        }
-        int x = 0;
-        int y = 0;
-        for (int i = 0; i <= here.length; i++) {
-            final int nextX = i < here.length ? here[i] : fromSpan;
-            final int nextY = i < here.length ? there[i] : toSpan;
-            if (nextX > x && nextX <= fromSpan && nextY >= y && nextY <= toSpan) {
-                if (value <= nextX) {
-                    return y + (int) Math.round((value - x) * (double) (nextY - y) / (nextX - x));
-                }
-                x = nextX;
-                y = nextY;
-            }
-        }
-        return toSpan;
+    /** Renders one Markdown side, off the EDT. */
+    @FunctionalInterface
+    interface Renderer {
+        MarkdownPage render(String markdown, Path folder, MarkdownHtml.Marks marks, MarkdownHtml.Anchors anchors);
     }
 
-    private static JButton arrow(final String text, final String tip, final Runnable r) {
-        final JButton b = new JButton(text);
-        b.putClientProperty("JButton.buttonType", "toolBarButton");
-        b.setToolTipText(tip);
-        b.getAccessibleContext().setAccessibleName(tip);
-        b.setFocusable(false);
-        b.addActionListener(e -> r.run());
-        return b;
-    }
-
-    private static JComponent titled(final String name, final JComponent c) {
-        final JPanel p = new JPanel(new BorderLayout());
-        final JLabel l = new JLabel(name);
-        l.setForeground(Theme.MUTED_STRONG);
-        l.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        p.add(l, BorderLayout.NORTH);
-        p.add(c, BorderLayout.CENTER);
-        return p;
-    }
-
-    /** Runs {@code r} on {@code key} while {@code c} has the keyboard; the Changes view's tree binds its keys so too. */
-    static void bind(final JComponent c, final KeyStroke key, final String name, final Runnable r) {
-        c.getInputMap(JComponent.WHEN_FOCUSED).put(key, name);
-        c.getActionMap().put(name, new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        });
-    }
+    /** What the working tree's side says of its edits. */
+    private enum Said { NOTHING, EDITED, SAVED, FAILED }
 }

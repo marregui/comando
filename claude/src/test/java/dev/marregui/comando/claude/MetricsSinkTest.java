@@ -382,12 +382,6 @@ class MetricsSinkTest {
         final AtomicReference<String> secret = new AtomicReference<>();
         final AtomicReference<URI> up = new AtomicReference<>();
 
-        static Endpoint at(final URI uri) {
-            final Endpoint e = new Endpoint();
-            e.live.set(uri);
-            return e;
-        }
-
         @Override
         public Optional<URI> ensureUp() {
             ensured.incrementAndGet();
@@ -402,6 +396,12 @@ class MetricsSinkTest {
         @Override
         public Optional<String> secret() {
             return Optional.ofNullable(secret.get());
+        }
+
+        static Endpoint at(final URI uri) {
+            final Endpoint e = new Endpoint();
+            e.live.set(uri);
+            return e;
         }
     }
 
@@ -449,6 +449,11 @@ class MetricsSinkTest {
             server.start();
         }
 
+        @Override
+        public void close() {
+            down();
+        }
+
         URI uri() {
             return URI.create("http://127.0.0.1:" + server.getAddress().getPort());
         }
@@ -464,9 +469,13 @@ class MetricsSinkTest {
             }
         }
 
-        @Override
-        public void close() {
-            down();
+        private static void answer(final HttpExchange exchange, final int status, final String text)
+                throws IOException {
+            final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
         }
 
         private void exec(final HttpExchange exchange) throws IOException {
@@ -524,15 +533,6 @@ class MetricsSinkTest {
             }
             answer(exchange, 401, "{\"error\":\"unauthorized\"}");
             return false;
-        }
-
-        private static void answer(final HttpExchange exchange, final int status, final String text)
-                throws IOException {
-            final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(status, bytes.length);
-            exchange.getResponseBody().write(bytes);
-            exchange.close();
         }
     }
 }

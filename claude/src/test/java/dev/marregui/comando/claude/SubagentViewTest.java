@@ -46,10 +46,10 @@ class SubagentViewTest {
     /** Long enough for at least three follow periods. */
     private static final Duration QUIET = Duration.ofMillis(3 * PERIOD_MILLIS + 500);
 
-    @TempDir
-    Path tmp;
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
+    @TempDir
+    Path tmp;
     private ClaudeAdapter adapter;
     private Path subagents;
 
@@ -72,59 +72,6 @@ class SubagentViewTest {
         adapter.close();
     }
 
-    /** Starts the session {@code work}, whose sub-agents are then followed. */
-    private void live() {
-        adapter.start(SessionSpec.fresh("work", tmp.toString()));
-        sink.await(Intent.SessionStarted.class, WAIT);
-    }
-
-    private void agent(final String id, final String description, final boolean finished, final String firstLine) throws IOException {
-        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"), "{\"agentType\":\"general-purpose\",\"description\":\""
-                + description + "\",\"toolUseId\":\"toolu_" + id + "\"" + (finished ? ",\"finished\":true" : "") + "}");
-        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(firstLine) + "\n");
-    }
-
-    private void grow(final String id, final String line) throws IOException {
-        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(line) + "\n", StandardOpenOption.APPEND);
-    }
-
-    private static String text(final String t) {
-        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"" + t + "\"}]}}";
-    }
-
-    /** What the sub-agent's tab says of its following (record 109). */
-    private static String state(final Intent i) {
-        return ((ViewSpec.Agent) (i instanceof Intent.ShowView v ? v.spec() : ((Intent.RefreshView) i).spec())).state();
-    }
-
-    /** The texts of the tab's transcript: sub-agent {@code toolUseId}'s, as read so far. */
-    private List<String> said(final String toolUseId) {
-        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey("work", toolUseId));
-        final List<String> out = new ArrayList<>();
-        for (int i = 0; i < t.size(); i++) {
-            if (t.get(i) instanceof Block.AssistantText a) {
-                out.add(a.text());
-            }
-        }
-        return out;
-    }
-
-    private void awaitSaid(final String toolUseId, final String text) {
-        Awaitility.await("the tab shows " + text).atMost(WAIT).until(() -> said(toolUseId).contains(text));
-    }
-
-    private boolean tabOf(final Intent.ShowView v, final String toolUseId) {
-        return v.spec() instanceof ViewSpec.Agent a && a.toolUseId().equals(toolUseId);
-    }
-
-    private <T extends Intent> Optional<T> within(final Class<T> type, final Predicate<T> match, final Duration d) {
-        try {
-            return Optional.of(sink.await(type, match, d));
-        } catch (final AssertionError e) {
-            return Optional.empty();
-        }
-    }
-
     /// The view opens in the lower placement titled "agent · Count the widgets" as `FOLLOWING`, holds the first step,
     /// is followed, and after the file grows holds both steps, read on from where it was.
     @Test
@@ -138,7 +85,8 @@ class SubagentViewTest {
         assertThat(shown.session()).isEmpty();
         assertThat(shown.title()).isEqualTo("agent · Count the widgets");
         assertThat(shown.placement()).isEqualTo(Placement.LOWER);
-        assertThat(shown.spec()).isEqualTo(new ViewSpec.Agent("work", "toolu_a1", "Count the widgets", ClaudeAdapter.FOLLOWING));
+        assertThat(shown.spec())
+                .isEqualTo(new ViewSpec.Agent("work", "toolu_a1", "Count the widgets", ClaudeAdapter.FOLLOWING));
         assertThat(said("toolu_a1")).containsExactly("first step");
         assertThat(adapter.followedSubagents()).isEqualTo(1);
 
@@ -232,12 +180,13 @@ class SubagentViewTest {
         assertThat(adapter.followedSubagents()).isEqualTo(ClaudeAdapter.TAILS);
 
         // the first one no longer follows: its view says so once, and its growth refreshes nothing; the fifth's does
-        final Intent.RefreshView stopped = sink.await(Intent.RefreshView.class, r -> r.title().equals("agent · agent 1"), WAIT);
+        final Intent.RefreshView stopped = sink.await(Intent.RefreshView.class,
+                r -> r.title().equals("agent · agent 1"), WAIT);
         assertThat(state(stopped)).isEqualTo(ClaudeAdapter.STOPPED_TOO_MANY);
         grow("b1", "more");
         grow("b5", "more");
         awaitSaid("toolu_b5", "more");
-        within(Intent.RefreshView.class, r -> false, QUIET);
+        within(Intent.RefreshView.class, _ -> false, QUIET);
         assertThat(said("toolu_b1")).as("no longer read").doesNotContain("more");
         assertThat(sink.of(Intent.RefreshView.class)).filteredOn(r -> r.title().equals("agent · agent 1")).hasSize(1);
     }
@@ -268,7 +217,8 @@ class SubagentViewTest {
         // the same sub-agent opened again keeps its title, read again whole
         final int shownBefore = sink.of(Intent.ShowView.class).size();
         adapter.showSubagent("work", "conv-1", "toolu_x1");
-        assertThat(sink.await(Intent.ShowView.class, v -> tabOf(v, "toolu_x1") && sink.of(Intent.ShowView.class).size() > shownBefore, WAIT).title())
+        assertThat(sink.await(Intent.ShowView.class,
+                v -> tabOf(v, "toolu_x1") && sink.of(Intent.ShowView.class).size() > shownBefore, WAIT).title())
                 .isEqualTo(a.title());
         assertThat(said("toolu_x1")).containsExactly("A-first", "A-more");
     }
@@ -285,7 +235,7 @@ class SubagentViewTest {
 
         grow("d1", "second");
         awaitSaid("toolu_d1", "second");
-        within(Intent.RefreshView.class, r -> false, QUIET); // three more periods
+        within(Intent.RefreshView.class, _ -> false, QUIET); // three more periods
         assertThat(said("toolu_d1")).as("read once, by one follower").containsExactly("first", "second");
     }
 
@@ -304,6 +254,63 @@ class SubagentViewTest {
 
         sink.clear();
         adapter.showSubagent("work", "conv-1", "toolu_q1");
-        assertThat(within(Intent.class, x -> x instanceof Intent.ShowView || x instanceof Intent.Notify, Duration.ofSeconds(1))).isEmpty();
+        assertThat(within(Intent.class, x -> x instanceof Intent.ShowView || x instanceof Intent.Notify,
+                Duration.ofSeconds(1))).isEmpty();
+    }
+
+    private static String text(final String t) {
+        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\""
+                + t + "\"}]}}";
+    }
+
+    /** What the sub-agent's tab says of its following (record 109). */
+    private static String state(final Intent i) {
+        return ((ViewSpec.Agent) (i instanceof Intent.ShowView v ? v.spec() : ((Intent.RefreshView) i).spec())).state();
+    }
+
+    /** Starts the session {@code work}, whose sub-agents are then followed. */
+    private void live() {
+        adapter.start(SessionSpec.fresh("work", tmp.toString()));
+        sink.await(Intent.SessionStarted.class, WAIT);
+    }
+
+    private void agent(final String id, final String description, final boolean finished, final String firstLine)
+            throws IOException {
+        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"),
+                "{\"agentType\":\"general-purpose\",\"description\":\""
+                + description + "\",\"toolUseId\":\"toolu_" + id + "\"" + (finished ? ",\"finished\":true" : "") + "}");
+        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(firstLine) + "\n");
+    }
+
+    private void grow(final String id, final String line) throws IOException {
+        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(line) + "\n", StandardOpenOption.APPEND);
+    }
+
+    /** The texts of the tab's transcript: sub-agent {@code toolUseId}'s, as read so far. */
+    private List<String> said(final String toolUseId) {
+        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey("work", toolUseId));
+        final List<String> out = new ArrayList<>();
+        for (int i = 0; i < t.size(); i++) {
+            if (t.get(i) instanceof Block.AssistantText a) {
+                out.add(a.text());
+            }
+        }
+        return out;
+    }
+
+    private void awaitSaid(final String toolUseId, final String text) {
+        Awaitility.await("the tab shows " + text).atMost(WAIT).until(() -> said(toolUseId).contains(text));
+    }
+
+    private boolean tabOf(final Intent.ShowView v, final String toolUseId) {
+        return v.spec() instanceof ViewSpec.Agent a && a.toolUseId().equals(toolUseId);
+    }
+
+    private <T extends Intent> Optional<T> within(final Class<T> type, final Predicate<T> match, final Duration d) {
+        try {
+            return Optional.of(sink.await(type, match, d));
+        } catch (final AssertionError _) {
+            return Optional.empty();
+        }
     }
 }

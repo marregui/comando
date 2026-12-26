@@ -48,10 +48,11 @@ public final class TranscriptGate {
         final Thread watch = new Thread(() -> {
             try {
                 Thread.sleep(EXIT_GRACE_MILLIS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 return;
             }
-            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS + " ms after the measurement; "
+            System.out.println("GATE FAILED: the JVM is still alive " + EXIT_GRACE_MILLIS
+                    + " ms after the measurement; "
                     + "something keeps AWT open (a Swing timer, a displayable component). Non-daemon threads:");
             Thread.getAllStackTraces().keySet().stream()
                     .filter(t -> !t.isDaemon() && t != Thread.currentThread())
@@ -115,11 +116,15 @@ public final class TranscriptGate {
         final double p99 = ms(sorted[(int) (sorted.length * 0.99)]);
         final double max = ms(sorted[sorted.length - 1]);
         final long over = Arrays.stream(frames).filter(f -> f > 16_000_000L).count();
-        System.out.printf(Locale.ROOT, "frames %d (delta %d chars), content %d px%n", frames.length, delta, canvas.contentHeight());
-        System.out.printf(Locale.ROOT, "frame p50 %.2f ms, p99 %.2f ms, max %.2f ms, over 16 ms: %d%n", p50, p99, max, over);
-        System.out.printf(Locale.ROOT, "width change: visible part laid out and painted %.2f ms, idle pass %.2f ms in 8 ms slices%n",
+        System.out.printf(Locale.ROOT, "frames %d (delta %d chars), content %d px%n", frames.length, delta,
+                canvas.contentHeight());
+        System.out.printf(Locale.ROOT, "frame p50 %.2f ms, p99 %.2f ms, max %.2f ms, over 16 ms: %d%n", p50,
+                p99, max, over);
+        System.out.printf(Locale.ROOT,
+                "width change: visible part laid out and painted %.2f ms, idle pass %.2f ms in 8 ms slices%n",
                 ms(resize), ms(idle));
-        System.out.printf(Locale.ROOT, "full exact relayout %.2f ms, paint after a scroll %.2f ms%n", ms(full), ms(scrollPaint));
+        System.out.printf(Locale.ROOT, "full exact relayout %.2f ms, paint after a scroll %.2f ms%n", ms(full),
+                ms(scrollPaint));
         final long[] openSorted = openFrames.clone();
         Arrays.sort(openSorted);
         final double openP99 = ms(openSorted[(int) (openSorted.length * 0.99)]);
@@ -130,14 +135,20 @@ public final class TranscriptGate {
         final long[] thinkingSorted = thinkingFrames.clone();
         Arrays.sort(thinkingSorted);
         final double thinkingP99 = ms(thinkingSorted[(int) (thinkingSorted.length * 0.99)]);
-        System.out.printf(Locale.ROOT, "open thinking streamed (%d frames): p50 %.2f ms, p99 %.2f ms, max %.2f ms%n", thinkingSorted.length,
-                ms(thinkingSorted[thinkingSorted.length / 2]), thinkingP99, ms(thinkingSorted[thinkingSorted.length - 1]));
+        System.out.printf(Locale.ROOT, "open thinking streamed (%d frames): p50 %.2f ms, p99 %.2f ms, max %.2f ms%n",
+                thinkingSorted.length,
+                ms(thinkingSorted[thinkingSorted.length / 2]), thinkingP99,
+                ms(thinkingSorted[thinkingSorted.length - 1]));
         final long[] codeSorted = codeFrames.clone();
         Arrays.sort(codeSorted);
-        System.out.printf(Locale.ROOT, "1 500-line code fence, its last 100 lines streamed (%d frames): p50 %.2f ms, p99 %.2f ms, max %.2f ms%n",
-                codeSorted.length, ms(codeSorted[codeSorted.length / 2]), ms(codeSorted[(int) (codeSorted.length * 0.99)]),
+        System.out.printf(Locale.ROOT,
+                "1 500-line code fence, its last 100 lines streamed (%d frames): p50 %.2f ms, p99 %.2f ms, max %.2f "
+                        + "ms%n",
+                codeSorted.length, ms(codeSorted[codeSorted.length / 2]),
+                ms(codeSorted[(int) (codeSorted.length * 0.99)]),
                 ms(codeSorted[codeSorted.length - 1]));
-        System.out.printf(Locale.ROOT, "find in %d blocks, a word in most: first search %.2f ms, the next match %.2f ms; "
+        System.out.printf(Locale.ROOT,
+                "find in %d blocks, a word in most: first search %.2f ms, the next match %.2f ms; "
                 + "a word in a few, from the end backwards: %.2f ms%n", find[2], ms(find[0]), ms(find[1]), ms(find[3]));
         double longTurnP99 = 0.0;
         final String[] names = {"folding as it ends", "opening", "closing"};
@@ -299,7 +310,8 @@ public final class TranscriptGate {
     private static long[] codeFence(final int delta, final int width, final int height, final BufferedImage img) {
         final StringBuilder code = new StringBuilder("Here is the class:\n\n```java\n");
         for (int i = 0; i < 1500; i++) {
-            code.append("    private static final int FIELD_").append(i).append(" = compute(").append(i).append(", \"x\"); // note\n");
+            code.append("    private static final int FIELD_").append(i).append(" = compute(").append(i)
+                    .append(", \"x\"); // note\n");
         }
         final String head = code.substring(0, nthLine(code, 1403));
         final String full = code.append("```\n").toString();
@@ -310,7 +322,8 @@ public final class TranscriptGate {
         final long[] frames = new long[(full.length() - head.length()) / delta];
         for (int i = 0; i < frames.length; i++) {
             final long t = System.nanoTime();
-            canvas.update(0, new Block.AssistantText("m", 0, full.substring(0, head.length() + (i + 1) * delta), true, ""));
+            canvas.update(0,
+                    new Block.AssistantText("m", 0, full.substring(0, head.length() + (i + 1) * delta), true, ""));
             canvas.ensureLayout(width);
             paintTop(canvas, width, height, img, Math.max(0, canvas.contentHeight() - height));
             frames[i] = System.nanoTime() - t;
@@ -362,7 +375,13 @@ public final class TranscriptGate {
         return new long[]{first, next, n, rare};
     }
 
-    private static void paintTop(final TranscriptCanvas canvas, final int width, final int height, final BufferedImage img, final int top) {
+    private static void paintTop(
+            final TranscriptCanvas canvas,
+            final int width,
+            final int height,
+            final BufferedImage img,
+            final int top
+    ) {
         if (!(canvas.getParent() instanceof JViewport)) {
             canvas.setSize(width, canvas.contentHeight());
         }

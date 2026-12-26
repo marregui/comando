@@ -33,16 +33,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Two connections on one folder share one database.
 class CdbAdapterIntegrationTest {
 
+    /** The bound on each wait, which a passing test ends early; a choice, generous for a loaded CI runner. */
     private static final Duration WAIT = Duration.ofSeconds(30);
     // 2024-01-01T00:00:00Z in microseconds
     private static final long T0 = 1_704_067_200_000_000L;
 
-    @TempDir
-    Path home;
-
     private final ResultRegistry results = new ResultRegistry();
     private final SchemaRegistry schemas = new SchemaRegistry();
     private final RecordingSink sink = new RecordingSink();
+
+    @TempDir
+    Path home;
     private CdbAdapter cdb;
     private ConnectionSpec spec;
 

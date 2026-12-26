@@ -20,6 +20,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
@@ -33,22 +35,13 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 abstract class IconRow extends JPanel {
 
-    /**
-     * A row's name and its marks, shown as plain text: the name in bold, in {@code nameColor} or, when that is null, the
-     * row's foreground; each mark after it in its own colour. Not HTML: a list paints its rows through one renderer,
-     * and an HTML label parses its text into a new document at every paint (the row's text, foreground and graphics
-     * configuration change per cell), which cost 35 % of comando's allocation while a spinner turned (2026-11-02).
-     */
-    record Title(String name, Color nameColor, List<Mark> marks) {
-        Title {
-            marks = List.copyOf(marks);
-        }
-    }
+    static final String INFO_TIP = "Show the card: its facts and its summary";
+    private static final Icon INFO = Icons.get("info");
+    private static final Icon NO_INFO = new EmptyIcon(INFO.getIconWidth(), INFO.getIconHeight());
 
-    /** A mark after the name: {@code text} in {@code color}. */
-    record Mark(String text, Color color) {
-    }
-
+    protected final JButton power = new JButton();
+    /** The ⓘ: drawn on the row the pointer is over; elsewhere its place stays empty, so no row changes width. */
+    protected final JButton info = new JButton();
     /** The name: bold, in a font the look's updates keep bold. */
     private final JLabel title = new JLabel() {
         @Override
@@ -60,12 +53,6 @@ abstract class IconRow extends JPanel {
     /** The name and its marks on one line; the marks' labels are kept and reused, never parsed. */
     private final JPanel line = new JPanel();
     private final List<JLabel> marks = new ArrayList<>();
-    protected final JButton power = new JButton();
-    /** The ⓘ: drawn on the row the pointer is over; elsewhere its place stays empty, so no row changes width. */
-    protected final JButton info = new JButton();
-    static final String INFO_TIP = "Show the card: its facts and its summary";
-    private static final Icon INFO = Icons.get("info");
-    private static final Icon NO_INFO = new EmptyIcon(INFO.getIconWidth(), INFO.getIconHeight());
     private boolean hovered;
 
     IconRow() {
@@ -108,6 +95,7 @@ abstract class IconRow extends JPanel {
     }
 
     /** The line shown, as text: the name and the marks, one space apart; for tests. */
+    @TestOnly
     final String titleText() {
         final StringBuilder sb = new StringBuilder(title.getText());
         for (final JLabel m : marks) {
@@ -119,6 +107,7 @@ abstract class IconRow extends JPanel {
     }
 
     /** The colour the name is drawn in; for tests. */
+    @TestOnly
     final Color titleColor() {
         return title.getForeground();
     }
@@ -142,23 +131,6 @@ abstract class IconRow extends JPanel {
         final Rectangle r = SwingUtilities.convertRectangle(info.getParent(), info.getBounds(), this);
         r.translate(cell.x, cell.y);
         return r;
-    }
-
-    /** An icon that takes room and draws nothing: the ⓘ's place on a row the pointer is not over. */
-    private record EmptyIcon(int width, int height) implements Icon {
-        @Override
-        public void paintIcon(final Component c, final Graphics g, final int x, final int y) {
-        }
-
-        @Override
-        public int getIconWidth() {
-            return width;
-        }
-
-        @Override
-        public int getIconHeight() {
-            return height;
-        }
     }
 
     /** Whether {@code p}, a point in the cell whose bounds this row was laid out to, is on the state icon. */
@@ -186,18 +158,52 @@ abstract class IconRow extends JPanel {
         return onIcon(cell, p) ? Optional.ofNullable(power.getToolTipText()) : Optional.empty();
     }
 
-    /** A renderer is never in a window, so nothing lays it out for a hit test; this does, as painting would. */
-    private void layOut(final Rectangle cell) {
-        setBounds(0, 0, cell.width, cell.height);
-        layOut((Container) this);
-    }
-
     private static void layOut(final Container c) {
         c.doLayout();
         for (final Component child : c.getComponents()) {
             if (child instanceof Container k) {
                 layOut(k);
             }
+        }
+    }
+
+    /** A renderer is never in a window, so nothing lays it out for a hit test; this does, as painting would. */
+    private void layOut(final Rectangle cell) {
+        setBounds(0, 0, cell.width, cell.height);
+        layOut((Container) this);
+    }
+
+    /**
+     * A row's name and its marks, shown as plain text: the name in bold, in {@code nameColor} or, when that is null,
+     * the row's foreground; each mark after it in its own colour. Not HTML: a list paints its rows through one
+     * renderer, and an HTML label parses its text into a new document at every paint (the row's text, foreground and
+     * graphics configuration change per cell), which cost 35 % of comando's allocation while a spinner turned
+     * (2026-11-02).
+     */
+    record Title(String name, Color nameColor, List<Mark> marks) {
+        Title {
+            marks = List.copyOf(marks);
+        }
+    }
+
+    /** A mark after the name: {@code text} in {@code color}. */
+    record Mark(String text, Color color) {
+    }
+
+    /** An icon that takes room and draws nothing: the ⓘ's place on a row the pointer is not over. */
+    private record EmptyIcon(int width, int height) implements Icon {
+        @Override
+        public void paintIcon(final Component c, final Graphics g, final int x, final int y) {
+        }
+
+        @Override
+        public int getIconWidth() {
+            return width;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return height;
         }
     }
 }

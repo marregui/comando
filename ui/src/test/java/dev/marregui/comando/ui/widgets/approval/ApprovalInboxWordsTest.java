@@ -217,7 +217,7 @@ class ApprovalInboxWordsTest {
 
     private String scope(final boolean persistable, final PermissionRules.Rule... rules) {
         final ApprovalInbox inbox = new ApprovalInbox(context(), now::get, ApprovalInbox.Focus.WINDOW,
-                (tool, field) -> new PermissionRules.Rules(List.of(rules), persistable));
+                (_, _) -> new PermissionRules.Rules(List.of(rules), persistable));
         return ((JTextComponent) named(card(tool("Bash", "{\"command\":\"x\"}", "x"), inbox), "rule")).getText();
     }
 }

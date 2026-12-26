@@ -73,29 +73,29 @@ final class MetricsLines {
      */
     List<String> of(final JsonNode event) {
         final List<String> out = new ArrayList<>();
-        final long ts;
+        final long tsNanos;
         try {
-            ts = nanos(Instant.parse(event.path("ts").asString("")));
+            tsNanos = nanos(Instant.parse(event.path("ts").asString("")));
         } catch (final DateTimeException | ArithmeticException _) {
             return out;
         }
         switch (event.path("event").asString("")) {
-            case "turn" -> turn(event, ts, out);
-            case "agent" -> agent(event, ts, out);
+            case "turn" -> turn(event, tsNanos, out);
+            case "agent" -> agent(event, tsNanos, out);
             case "usage" -> add(out, row("comando_usage").tag("provider", event.path("provider"))
                     .tag("window_name", event.path("window")).doubleField("pct", event.path("pct"))
-                    .stringField("resets", event.path("resets")), ts);
+                    .stringField("resets", event.path("resets")), tsNanos);
             case "queues" -> {
                 for (final JsonNode q : event.path("queues")) {
                     add(out, row("comando_queue").tag("name", q.path("name")).longField("depth", q.path("depth"))
-                            .longField("peak", q.path("peak")), ts);
+                            .longField("peak", q.path("peak")), tsNanos);
                 }
             }
             case "wait" -> add(out, row("comando_wait").tag("session", event.path("session"))
                     .tag("kind", event.path("kind")).tag("tool", event.path("tool"))
                     .tag("outcome", event.path("outcome"))
                     .longField("card", event.path("card")).timestampField("opened", event.path("opened"))
-                    .longField("wait_ms", event.path("wait_ms")), ts);
+                    .longField("wait_ms", event.path("wait_ms")), tsNanos);
             default -> {
                 // a type with no table is not sent; the sink counts it
             }
@@ -130,9 +130,9 @@ final class MetricsLines {
         return out.append('"').toString();
     }
 
-    private static void add(final List<String> out, final Row row, final long ts) {
+    private static void add(final List<String> out, final Row row, final long tsNanos) {
         if (row.hasFields()) {
-            out.add(row.end(ts));
+            out.add(row.end(tsNanos));
         }
     }
 
@@ -140,7 +140,7 @@ final class MetricsLines {
         return Math.addExact(Math.multiplyExact(at.getEpochSecond(), 1_000_000_000L), at.getNano());
     }
 
-    private void turn(final JsonNode e, final long ts, final List<String> out) {
+    private void turn(final JsonNode e, final long tsNanos, final List<String> out) {
         final JsonNode usage = e.path("usage");
         add(out, row("comando_turn").tag("session", e.path("session")).tag("conversation", e.path("conversation"))
                 .tag("model", e.path("model")).tag("effort", e.path("effort")).tag("subtype", e.path("subtype"))
@@ -162,7 +162,7 @@ final class MetricsLines {
                 .longField("web_fetch_requests", usage.path("server_tool_use").path("web_fetch_requests"))
                 .boolField("error", e.path("error"))
                 .doubleField("cost_usd_total", e.path("cost_usd"))
-                .stringField("usage_raw", usage.isObject() ? Json.write(usage) : null), ts);
+                .stringField("usage_raw", usage.isObject() ? Json.write(usage) : null), tsNanos);
         final JsonNode models = e.path("models");
         if (!models.isObject()) {
             return;
@@ -183,11 +183,11 @@ final class MetricsLines {
                     .longField("context_window", m.path("contextWindow"))
                     .longField("max_output_tokens", m.path("maxOutputTokens"))
                     .doubleField("cost_usd", m.path("costUSD"))
-                    .stringField("raw", m.isObject() ? Json.write(m) : null), ts);
+                    .stringField("raw", m.isObject() ? Json.write(m) : null), tsNanos);
         }
     }
 
-    private void agent(final JsonNode e, final long ts, final List<String> out) {
+    private void agent(final JsonNode e, final long tsNanos, final List<String> out) {
         final JsonNode spend = e.path("spend");
         String spendModels = null;
         if (spend.path("models").isArray()) {
@@ -211,7 +211,7 @@ final class MetricsLines {
                 .longField("spend_input", spend.path("input"))
                 .longField("spend_output", spend.path("output"))
                 .longField("spend_cache_read", spend.path("cache_read"))
-                .longField("spend_cache_create", spend.path("cache_create")), ts);
+                .longField("spend_cache_create", spend.path("cache_create")), tsNanos);
     }
 
     private Row row(final String table) {

@@ -121,136 +121,6 @@ public final class Binder {
         return read(node, type);
     }
 
-    // ---- writing
-
-    private JsonNode write(final Object value) {
-        return switch (value) {
-            case null -> Json.nullNode();
-            case JsonNode n -> n;
-            case String s -> Json.text(s);
-            case Boolean b -> Json.bool(b);
-            case Integer i -> Json.number(i.intValue());
-            case Long l -> Json.number(l.longValue());
-            case Double d -> Json.number(d.doubleValue());
-            case Float f -> Json.number(f.floatValue());
-            case Enum<?> e -> Json.text(e.name());
-            case Optional<?> o -> o.isPresent() ? write(o.get()) : Json.nullNode();
-            case Path p -> Json.text(p.toUri().toString());
-            case Collection<?> c -> writeAll(c);
-            case Map<?, ?> m -> writeMap(m);
-            default -> value.getClass().isArray() ? writeArray(value) : writeRecord(value);
-        };
-    }
-
-    private ArrayNode writeAll(final Collection<?> values) {
-        final ArrayNode a = Json.array();
-        for (final Object v : values) {
-            a.add(write(v));
-        }
-        return a;
-    }
-
-    private ArrayNode writeArray(final Object array) {
-        final ArrayNode a = Json.array();
-        final int n = Array.getLength(array);
-        for (int i = 0; i < n; i++) {
-            a.add(write(Array.get(array, i)));
-        }
-        return a;
-    }
-
-    private ObjectNode writeMap(final Map<?, ?> map) {
-        final ObjectNode o = Json.object();
-        for (final Map.Entry<?, ?> e : map.entrySet()) {
-            final String key = switch (e.getKey()) {
-                case String s -> s;
-                case Enum<?> k -> k.name();
-                case null -> throw new JsonException("cannot write a map with a null key", "");
-                default -> throw new JsonException("cannot write a map key of this type",
-                        "type=" + className(e.getKey()));
-            };
-            o.set(key, write(e.getValue()));
-        }
-        return o;
-    }
-
-    private ObjectNode writeRecord(final Object value) {
-        final Class<?> type = value.getClass();
-        if (!type.isRecord()) {
-            throw new JsonException("cannot write a value that is not a record", "type=" + type.getName());
-        }
-        final Shape shape = shapes.get(type);
-        final ObjectNode o = Json.object();
-        if (isTyped(type)) {
-            o.put(TYPE, type.getName());
-        }
-        final boolean skipNulls = omitNulls.contains(type);
-        for (int i = 0; i < shape.names.length; i++) {
-            final Object component = shape.get(i, value);
-            if (component != null || !skipNulls) {
-                o.set(shape.names[i], write(component));
-            }
-        }
-        return o;
-    }
-
-    // ---- reading
-
-    private Object read(final JsonNode node, final Type type) {
-        final Class<?> raw = raw(type);
-        final boolean absent = node == null || node.isMissingNode() || node.isNull();
-        if (raw == Optional.class) {
-            return absent ? Optional.empty() : Optional.ofNullable(read(node, argument(type, 0)));
-        }
-        if (absent) {
-            return raw.isPrimitive() ? zero(raw) : null;
-        }
-        if (raw == String.class) {
-            return text(node, raw);
-        }
-        if (raw == int.class || raw == Integer.class) {
-            final Long value = integral(node, raw, Integer.MIN_VALUE, Integer.MAX_VALUE);
-            return value == null ? null : value.intValue();
-        }
-        if (raw == long.class || raw == Long.class) {
-            return integral(node, raw, Long.MIN_VALUE, Long.MAX_VALUE);
-        }
-        if (raw == double.class || raw == Double.class) {
-            return floating(node, raw);
-        }
-        if (raw == float.class || raw == Float.class) {
-            final Double value = floating(node, raw);
-            return value == null ? null : value.floatValue();
-        }
-        if (raw == boolean.class || raw == Boolean.class) {
-            return bool(node, raw);
-        }
-        if (raw.isEnum()) {
-            return constant(node, raw);
-        }
-        if (raw == Path.class) {
-            return path(node);
-        }
-        if (Collection.class.isAssignableFrom(raw)) {
-            return readAll(node, raw, argument(type, 0));
-        }
-        if (Map.class.isAssignableFrom(raw)) {
-            return readMap(node, raw, argument(type, 0), argument(type, 1));
-        }
-        if (raw.isArray()) {
-            final Type component = type instanceof final GenericArrayType g ? g.getGenericComponentType()
-                    : raw.getComponentType();
-            return readArray(node, raw, component);
-        }
-        if (isTyped(raw)) {
-            return readRecord(node, subtype(node, raw));
-        }
-        if (raw.isRecord()) {
-            return readRecord(node, raw);
-        }
-        throw new JsonException("cannot read a value of this type", "type=" + type.getTypeName());
-    }
-
     private static String text(final JsonNode node, final Class<?> type) {
         if (node.isString()) {
             return node.stringValue();
@@ -392,17 +262,6 @@ public final class Binder {
         }
     }
 
-    private Collection<Object> readAll(final JsonNode node, final Class<?> raw, final Type element) {
-        if (!node.isArray()) {
-            throw mismatch(node, raw);
-        }
-        final Collection<Object> out = collection(raw);
-        for (final JsonNode e : node) {
-            out.add(read(e, element));
-        }
-        return out;
-    }
-
     private static Collection<Object> collection(final Class<?> raw) {
         if (raw.isAssignableFrom(ArrayList.class)) {
             return new ArrayList<>();
@@ -417,6 +276,199 @@ public final class Binder {
             return new TreeSet<>();
         }
         throw new JsonException("cannot read a collection of this type", "type=" + raw.getName());
+    }
+
+    private static JsonException mismatch(final JsonNode node, final Class<?> type) {
+        return new JsonException("cannot read this JSON as the type",
+                "type=" + type.getName() + ", json=" + kind(node));
+    }
+
+    private static String kind(final JsonNode node) {
+        if (node.isObject()) {
+            return "object";
+        }
+        if (node.isArray()) {
+            return "array";
+        }
+        if (node.isString()) {
+            return "string";
+        }
+        if (node.isNumber()) {
+            return "number";
+        }
+        return node.isBoolean() ? "boolean" : "value";
+    }
+
+    private static JsonException outOfRange(final Class<?> type) {
+        return new JsonException("cannot read a number out of the type's range", "type=" + type.getName());
+    }
+
+    private static String className(final Object value) {
+        return value.getClass().getName();
+    }
+
+    private static Object zero(final Class<?> primitive) {
+        return Array.get(Array.newInstance(primitive, 1), 0);
+    }
+
+    private static Class<?> raw(final Type type) {
+        return switch (type) {
+            case Class<?> c -> c;
+            case ParameterizedType p -> raw(p.getRawType());
+            case GenericArrayType g -> raw(g.getGenericComponentType()).arrayType();
+            case WildcardType w -> raw(w.getUpperBounds()[0]);
+            case TypeVariable<?> v -> raw(v.getBounds()[0]);
+            default -> throw new JsonException("cannot read a value of this type", "type=" + type.getTypeName());
+        };
+    }
+
+    private static Type argument(final Type type, final int index) {
+        if (type instanceof final ParameterizedType p) {
+            final Type a = p.getActualTypeArguments()[index];
+            return a instanceof final WildcardType w ? w.getUpperBounds()[0] : a;
+        }
+        return Object.class;
+    }
+
+    // ---- writing
+
+    private JsonNode write(final Object value) {
+        return switch (value) {
+            case null -> Json.nullNode();
+            case JsonNode n -> n;
+            case String s -> Json.text(s);
+            case Boolean b -> Json.bool(b);
+            case Integer i -> Json.number(i.intValue());
+            case Long l -> Json.number(l.longValue());
+            case Double d -> Json.number(d.doubleValue());
+            case Float f -> Json.number(f.floatValue());
+            case Enum<?> e -> Json.text(e.name());
+            case Optional<?> o -> o.isPresent() ? write(o.get()) : Json.nullNode();
+            case Path p -> Json.text(p.toUri().toString());
+            case Collection<?> c -> writeAll(c);
+            case Map<?, ?> m -> writeMap(m);
+            default -> value.getClass().isArray() ? writeArray(value) : writeRecord(value);
+        };
+    }
+
+    private ArrayNode writeAll(final Collection<?> values) {
+        final ArrayNode a = Json.array();
+        for (final Object v : values) {
+            a.add(write(v));
+        }
+        return a;
+    }
+
+    private ArrayNode writeArray(final Object array) {
+        final ArrayNode a = Json.array();
+        final int n = Array.getLength(array);
+        for (int i = 0; i < n; i++) {
+            a.add(write(Array.get(array, i)));
+        }
+        return a;
+    }
+
+    private ObjectNode writeMap(final Map<?, ?> map) {
+        final ObjectNode o = Json.object();
+        for (final Map.Entry<?, ?> e : map.entrySet()) {
+            final String key = switch (e.getKey()) {
+                case String s -> s;
+                case Enum<?> k -> k.name();
+                case null -> throw new JsonException("cannot write a map with a null key", "");
+                default -> throw new JsonException("cannot write a map key of this type",
+                        "type=" + className(e.getKey()));
+            };
+            o.set(key, write(e.getValue()));
+        }
+        return o;
+    }
+
+    private ObjectNode writeRecord(final Object value) {
+        final Class<?> type = value.getClass();
+        if (!type.isRecord()) {
+            throw new JsonException("cannot write a value that is not a record", "type=" + type.getName());
+        }
+        final Shape shape = shapes.get(type);
+        final ObjectNode o = Json.object();
+        if (isTyped(type)) {
+            o.put(TYPE, type.getName());
+        }
+        final boolean skipNulls = omitNulls.contains(type);
+        for (int i = 0; i < shape.names.length; i++) {
+            final Object component = shape.get(i, value);
+            if (component != null || !skipNulls) {
+                o.set(shape.names[i], write(component));
+            }
+        }
+        return o;
+    }
+
+    // ---- reading
+
+    private Object read(final JsonNode node, final Type type) {
+        final Class<?> raw = raw(type);
+        final boolean absent = node == null || node.isMissingNode() || node.isNull();
+        if (raw == Optional.class) {
+            return absent ? Optional.empty() : Optional.ofNullable(read(node, argument(type, 0)));
+        }
+        if (absent) {
+            return raw.isPrimitive() ? zero(raw) : null;
+        }
+        if (raw == String.class) {
+            return text(node, raw);
+        }
+        if (raw == int.class || raw == Integer.class) {
+            final Long value = integral(node, raw, Integer.MIN_VALUE, Integer.MAX_VALUE);
+            return value == null ? null : value.intValue();
+        }
+        if (raw == long.class || raw == Long.class) {
+            return integral(node, raw, Long.MIN_VALUE, Long.MAX_VALUE);
+        }
+        if (raw == double.class || raw == Double.class) {
+            return floating(node, raw);
+        }
+        if (raw == float.class || raw == Float.class) {
+            final Double value = floating(node, raw);
+            return value == null ? null : value.floatValue();
+        }
+        if (raw == boolean.class || raw == Boolean.class) {
+            return bool(node, raw);
+        }
+        if (raw.isEnum()) {
+            return constant(node, raw);
+        }
+        if (raw == Path.class) {
+            return path(node);
+        }
+        if (Collection.class.isAssignableFrom(raw)) {
+            return readAll(node, raw, argument(type, 0));
+        }
+        if (Map.class.isAssignableFrom(raw)) {
+            return readMap(node, raw, argument(type, 0), argument(type, 1));
+        }
+        if (raw.isArray()) {
+            final Type component = type instanceof final GenericArrayType g ? g.getGenericComponentType()
+                    : raw.getComponentType();
+            return readArray(node, raw, component);
+        }
+        if (isTyped(raw)) {
+            return readRecord(node, subtype(node, raw));
+        }
+        if (raw.isRecord()) {
+            return readRecord(node, raw);
+        }
+        throw new JsonException("cannot read a value of this type", "type=" + type.getTypeName());
+    }
+
+    private Collection<Object> readAll(final JsonNode node, final Class<?> raw, final Type element) {
+        if (!node.isArray()) {
+            throw mismatch(node, raw);
+        }
+        final Collection<Object> out = collection(raw);
+        for (final JsonNode e : node) {
+            out.add(read(e, element));
+        }
+        return out;
     }
 
     private Map<Object, Object> readMap(final JsonNode node, final Class<?> raw, final Type key, final Type value) {
@@ -509,58 +561,6 @@ public final class Binder {
             }
         }
         return false;
-    }
-
-    private static JsonException mismatch(final JsonNode node, final Class<?> type) {
-        return new JsonException("cannot read this JSON as the type",
-                "type=" + type.getName() + ", json=" + kind(node));
-    }
-
-    private static String kind(final JsonNode node) {
-        if (node.isObject()) {
-            return "object";
-        }
-        if (node.isArray()) {
-            return "array";
-        }
-        if (node.isString()) {
-            return "string";
-        }
-        if (node.isNumber()) {
-            return "number";
-        }
-        return node.isBoolean() ? "boolean" : "value";
-    }
-
-    private static JsonException outOfRange(final Class<?> type) {
-        return new JsonException("cannot read a number out of the type's range", "type=" + type.getName());
-    }
-
-    private static String className(final Object value) {
-        return value.getClass().getName();
-    }
-
-    private static Object zero(final Class<?> primitive) {
-        return Array.get(Array.newInstance(primitive, 1), 0);
-    }
-
-    private static Class<?> raw(final Type type) {
-        return switch (type) {
-            case Class<?> c -> c;
-            case ParameterizedType p -> raw(p.getRawType());
-            case GenericArrayType g -> raw(g.getGenericComponentType()).arrayType();
-            case WildcardType w -> raw(w.getUpperBounds()[0]);
-            case TypeVariable<?> v -> raw(v.getBounds()[0]);
-            default -> throw new JsonException("cannot read a value of this type", "type=" + type.getTypeName());
-        };
-    }
-
-    private static Type argument(final Type type, final int index) {
-        if (type instanceof final ParameterizedType p) {
-            final Type a = p.getActualTypeArguments()[index];
-            return a instanceof final WildcardType w ? w.getUpperBounds()[0] : a;
-        }
-        return Object.class;
     }
 
     /** A record's components, as names, generic types and readers, and its canonical constructor. */

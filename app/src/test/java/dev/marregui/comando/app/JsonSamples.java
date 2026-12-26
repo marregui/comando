@@ -143,6 +143,23 @@ final class JsonSamples {
                 new MachineCdb.Ports(9000, 9003, 8812, 9009), "tok-123", "9.3.2");
     }
 
+    /// One [Mixed] with every component set where it can be, empty or null where that is the case it covers.
+    static Mixed mixed() {
+        final Map<String, List<Integer>> map = new LinkedHashMap<>();
+        map.put("k", List.of(1, 2));
+        return new Mixed(Optional.of("x"), Optional.empty(), Optional.of(3), Path.of("/tmp/a b/c.txt"),
+                Notice.Level.WARN, List.of(StartMode.NEW, StartMode.FORK), new double[]{1.5, Double.NaN, -0.0, 1e20},
+                null, null, Double.NaN, 0.25f, Long.MAX_VALUE, new PanelId("p1"), Arrays.asList("a", null), map);
+    }
+
+    /// One [Typed] with each kind of place a typed value can sit.
+    static Typed typed() {
+        return new Typed(new ViewSpec.Markdown("m"), new ViewSpec.Table(List.of("c"), List.of(List.of("v"))),
+                List.of(new ViewSpec.Search(), new ViewSpec.Changes("/r", "", "n")),
+                Map.of("one", new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), null,
+                new ViewState(1L, "t", new ViewSpec.Deliverables(), Placement.SIDE, true, "s", 3L));
+    }
+
     /// Shapes no store file holds today: a present and an empty `Optional`, a `Path`, enums, a `double[]` with `NaN`,
     /// a null text and box, a float, a nested record, a list with a null, a map of lists.
     record Mixed(Optional<String> some, Optional<String> none, Optional<Integer> number, Path path, Notice.Level level,
@@ -170,26 +187,9 @@ final class JsonSamples {
         }
     }
 
-    /// One [Mixed] with every component set where it can be, empty or null where that is the case it covers.
-    static Mixed mixed() {
-        final Map<String, List<Integer>> map = new LinkedHashMap<>();
-        map.put("k", List.of(1, 2));
-        return new Mixed(Optional.of("x"), Optional.empty(), Optional.of(3), Path.of("/tmp/a b/c.txt"),
-                Notice.Level.WARN, List.of(StartMode.NEW, StartMode.FORK), new double[]{1.5, Double.NaN, -0.0, 1e20},
-                null, null, Double.NaN, 0.25f, Long.MAX_VALUE, new PanelId("p1"), Arrays.asList("a", null), map);
-    }
-
     /// Values of the interfaces whose implementations carry `@type`: as a field of the interface, of an implementation,
     /// in a list, in a map, absent, and inside a nested record.
     record Typed(ViewSpec view, ViewSpec.Table table, List<ViewSpec> views, Map<String, ApprovalDecision> decisions,
                  ApprovalDecision none, ViewState state) {
-    }
-
-    /// One [Typed] with each kind of place a typed value can sit.
-    static Typed typed() {
-        return new Typed(new ViewSpec.Markdown("m"), new ViewSpec.Table(List.of("c"), List.of(List.of("v"))),
-                List.of(new ViewSpec.Search(), new ViewSpec.Changes("/r", "", "n")),
-                Map.of("one", new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), null,
-                new ViewState(1L, "t", new ViewSpec.Deliverables(), Placement.SIDE, true, "s", 3L));
     }
 }

@@ -29,7 +29,8 @@ class DataRootFoldersTest {
         App.ownerOnlyFolders(config);
 
         for (final Path dir : List.of(config.logDir(), config.runDir(), config.auditDir())) {
-            assertThat(Files.getPosixFilePermissions(dir)).as(dir.toString()).isEqualTo(PosixFilePermissions.fromString("rwx------"));
+            assertThat(Files.getPosixFilePermissions(dir)).as(dir.toString())
+                    .isEqualTo(PosixFilePermissions.fromString("rwx------"));
         }
         assertThat(home.resolve("metrics")).doesNotExist();
     }

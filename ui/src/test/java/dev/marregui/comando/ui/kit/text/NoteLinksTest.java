@@ -21,17 +21,6 @@ class NoteLinksTest {
     @TempDir
     Path repo;
 
-    /** A brain laid out as the CLI's memory: snake-case files, kebab-case names in their front matter. */
-    private Path memory() throws IOException {
-        Files.createDirectories(repo.resolve(".git"));
-        final Path memory = Files.createDirectories(repo.resolve("MEMORY"));
-        Files.writeString(memory.resolve("feedback_verification_discipline.md"),
-                "---\nname: feedback-verification-discipline\ndescription: x\nmetadata:\n  type: feedback\n---\n\nBody\n");
-        Files.writeString(memory.resolve("MEMORY.md"), "# Index\n");
-        Files.writeString(Files.createDirectories(repo.resolve("KB/claude")).resolve("CLAUDE_INTERNALS.md"), "# Internals\n");
-        return memory;
-    }
-
     /// A kebab-case name resolves to the snake-case file whose front matter `name` is it.
     @Test
     void aMemoryLinkResolvesByTheNameInItsFrontMatter() throws IOException {
@@ -45,10 +34,13 @@ class NoteLinksTest {
     @Test
     void aFileNameWinsAndIsFoundAnywhereInTheRepository() throws IOException {
         final Path memory = memory();
-        assertThat(NoteLinks.resolve(memory, "CLAUDE_INTERNALS")).contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
-        assertThat(NoteLinks.resolve(memory, "claude_internals")).as("in any letter case").contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
+        assertThat(NoteLinks.resolve(memory, "CLAUDE_INTERNALS"))
+                .contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
+        assertThat(NoteLinks.resolve(memory, "claude_internals")).as("in any letter case")
+                .contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
         assertThat(NoteLinks.resolve(memory, "MEMORY.md")).contains(memory.resolve("MEMORY.md"));
-        assertThat(NoteLinks.resolve(memory, "KB/claude/CLAUDE_INTERNALS")).as("a path from the root").contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
+        assertThat(NoteLinks.resolve(memory, "KB/claude/CLAUDE_INTERNALS")).as("a path from the root")
+                .contains(repo.resolve("KB/claude/CLAUDE_INTERNALS.md"));
     }
 
     /// With `MEMORY.md` in two folders, each folder resolves to its own.
@@ -57,7 +49,8 @@ class NoteLinksTest {
         final Path memory = memory();
         Files.writeString(repo.resolve("KB/claude/MEMORY.md"), "# Another\n");
         assertThat(NoteLinks.resolve(memory, "MEMORY")).contains(memory.resolve("MEMORY.md"));
-        assertThat(NoteLinks.resolve(repo.resolve("KB/claude"), "MEMORY")).contains(repo.resolve("KB/claude/MEMORY.md"));
+        assertThat(NoteLinks.resolve(repo.resolve("KB/claude"), "MEMORY"))
+                .contains(repo.resolve("KB/claude/MEMORY.md"));
     }
 
     /// A folder further below the repository's top than a written file's lookup goes still has that top as its root,
@@ -77,7 +70,8 @@ class NoteLinksTest {
     void aNameWithDashesFindsAFileWithUnderscores() throws IOException {
         final Path memory = memory();
         Files.writeString(memory.resolve("project_current_lane.md"), "No front matter\n");
-        assertThat(NoteLinks.resolve(memory, "project-current-lane")).contains(memory.resolve("project_current_lane.md"));
+        assertThat(NoteLinks.resolve(memory, "project-current-lane"))
+                .contains(memory.resolve("project_current_lane.md"));
     }
 
     /// An unknown name, a name only matched under `.git`, and a null folder resolve to empty.
@@ -97,5 +91,18 @@ class NoteLinksTest {
         Files.writeString(loose.resolve("a.md"), "a");
         assertThat(NoteLinks.rootOf(loose)).isEqualTo(loose);
         assertThat(NoteLinks.resolve(loose, "a")).contains(loose.resolve("a.md"));
+    }
+
+    /** A brain laid out as the CLI's memory: snake-case files, kebab-case names in their front matter. */
+    private Path memory() throws IOException {
+        Files.createDirectories(repo.resolve(".git"));
+        final Path memory = Files.createDirectories(repo.resolve("MEMORY"));
+        Files.writeString(memory.resolve("feedback_verification_discipline.md"),
+                "---\nname: feedback-verification-discipline\ndescription: x\nmetadata:\n  type: feedback\n---\n\n"
+                + "Body\n");
+        Files.writeString(memory.resolve("MEMORY.md"), "# Index\n");
+        Files.writeString(Files.createDirectories(repo.resolve("KB/claude")).resolve("CLAUDE_INTERNALS.md"),
+                "# Internals\n");
+        return memory;
     }
 }

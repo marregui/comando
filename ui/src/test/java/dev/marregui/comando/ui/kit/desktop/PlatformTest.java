@@ -29,7 +29,8 @@ class PlatformTest {
     void withoutADisplayMenuShortcutsUseCommandOnMacOsAndCtrlElsewhere() {
         assertThat(Platform.menuShortcutMask(true)).isEqualTo(InputEvent.META_DOWN_MASK);
         assertThat(Platform.menuShortcutMask(false)).isEqualTo(InputEvent.CTRL_DOWN_MASK);
-        assertThat(Platform.menuShortcutMask()).isEqualTo(Platform.macKeys() ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK);
+        assertThat(Platform.menuShortcutMask())
+                .isEqualTo(Platform.macKeys() ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK);
     }
 
     /// [Platform#onPath] lists one candidate per path entry in order, skipping empty and blank entries, and none for a

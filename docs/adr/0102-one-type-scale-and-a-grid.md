@@ -20,7 +20,7 @@ headings, ×1.45, ×1.25 and ×1.1 for the transcript's headings. Insets were 5,
 | where each sits | group headers caption; hints, chips, a fact's label, line numbers and code in the transcript small; the tab card's title title and its Summary subtitle; headings of answers and pages title, subtitle, then body in the serif, which sets the third level apart from the fourth | the closest step to each former size |
 | spacing | a 4-point grid, `Theme.SPACE_XS` 4, `SPACE_S` 8, `SPACE_M` 12, `SPACE_L` 16; `GAP` is 8, `PAD` 12; 1 to 3 pixels stay where they nudge a line or an icon into place | one rhythm across cards, dialogs and bars |
 | rows | a table's row is its text with 8 pixels round it, up to the grid (`Theme.rowHeight`): 24 for the 13 pt font | rows on the grid |
-| exceptions | About keeps its own faces and sizes (record 60); a field's hint stays 6 pixels in, where FlatLaf's field puts its text | their own designs |
+| exceptions | About keeps its own faces and sizes (record 60) | their own designs |
 
 Miguel agreed to the phase. Claude chose the steps' assignments.
 

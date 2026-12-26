@@ -41,7 +41,8 @@ class AppCloseTest {
         });
 
         assertThatThrownBy(() -> App.closeAll(owned)).isInstanceOf(AssertionError.class).hasMessage("a second error")
-                .satisfies(e -> assertThat(e.getSuppressed()).extracting(Throwable::getMessage).containsExactly("a class that cannot load"));
+                .satisfies(e -> assertThat(e.getSuppressed()).extracting(Throwable::getMessage)
+                        .containsExactly("a class that cannot load"));
         assertThat(closed).containsExactly("peers", "tools", "claude", "store");
         assertThat(owned).isEmpty();
     }
@@ -58,11 +59,15 @@ class AppCloseTest {
         final KitRoot before = KitRoot.plain(home.resolve("before"));
         KitRoot.use(before);
         try {
-            assertThatThrownBy(() -> new App(new AppConfig(data, home.resolve("no-claude").toString(), home.resolve("projects"), true), "rollback",
+            assertThatThrownBy(() ->
+                    new App(new AppConfig(data, home.resolve("no-claude").toString(), home.resolve("projects"), true),
+                            "rollback",
                     () -> {
                     }))
-                    .as("the start's own failure is reported").isInstanceOf(UncheckedIOException.class).hasMessageContaining("intent log");
-            assertThat(KitRoot.current()).as("the rollback closed the first part it owned: the root before it is back").isSameAs(before);
+                    .as("the start's own failure is reported").isInstanceOf(UncheckedIOException.class)
+                    .hasMessageContaining("intent log");
+            assertThat(KitRoot.current()).as("the rollback closed the first part it owned: the root before it is back")
+                    .isSameAs(before);
         } finally {
             KitRoot.use(outer);
         }

@@ -10,8 +10,6 @@ import javax.swing.SwingUtilities;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.async.Debouncer;
 
-
-
 /**
  * The card a session row shows in place of a tooltip: the row the pointer rests on over its text, the wait before
  * the card follows it there once a click on an ⓘ opened one, and the card shown, left and closed.

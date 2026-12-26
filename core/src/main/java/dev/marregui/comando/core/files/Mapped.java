@@ -6,6 +6,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,8 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.jetbrains.annotations.TestOnly;
 
 /**
  * A file mapped read-only, for one thread and one read (record 140). Every file comando reads goes through here: the
@@ -44,18 +47,6 @@ public final class Mapped implements AutoCloseable {
         this.segment = segment;
     }
 
-    /** What a read does with the mapping. */
-    @FunctionalInterface
-    public interface Body<T> {
-        T read(Mapped file) throws IOException;
-    }
-
-    /** Takes each line, without its line end; {@code false} ends the walk. The slice is valid only during the call. */
-    @FunctionalInterface
-    public interface LineSink {
-        boolean line(MemorySegment line) throws IOException;
-    }
-
     /**
      * Maps {@code file} at the size it has now; bytes appended later are not seen. The caller closes it, on this
      * thread. Only a regular file, or a link to one, is opened; anything else fails at once as a
@@ -76,6 +67,32 @@ public final class Mapped implements AutoCloseable {
         } catch (final IOException | RuntimeException e) {
             arena.close();
             throw e;
+        }
+    }
+
+    /**
+     * Returns once the bytes and the attributes of {@code file}, as they are now, are on the disk. It is here because
+     * only this class opens a channel on a file. Opened for writing, so a file its owner may only write is forced, or
+     * for reading when it is read-only, which is enough on macOS and Linux. An interrupt, pending or arriving, does not
+     * stop it, though it closes the channel: the file is forced, and the interrupt is pending again on return.
+     */
+    public static void force(final Path file) throws IOException {
+        final StandardOpenOption access = Files.isWritable(file) ? StandardOpenOption.WRITE : StandardOpenOption.READ;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                interrupted |= Thread.interrupted();
+                try (final FileChannel channel = FileChannel.open(file, access)) {
+                    channel.force(true);
+                    return;
+                } catch (final ClosedByInterruptException _) {
+                    // the interrupt is still set: the next pass takes it and forces again
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -110,6 +127,7 @@ public final class Mapped implements AutoCloseable {
     }
 
     /** The lines of {@code file} that hold {@code lowerCaseNeedle}, as UTF-8 text; the others are never decoded. */
+    @TestOnly
     public static List<String> linesWith(final Path file, final byte[] lowerCaseNeedle) throws IOException {
         return read(file, m -> {
             final List<String> out = new ArrayList<>();
@@ -128,19 +146,6 @@ public final class Mapped implements AutoCloseable {
         final byte[] out = new byte[Math.toIntExact(slice.byteSize())];
         copy(slice, 0L, out, 0, out.length);
         return out;
-    }
-
-    /** {@code count} bytes of {@code from} from {@code at} on, one at a time: see the class's note on bulk copies. */
-    private static void copy(
-            final MemorySegment from,
-            final long at,
-            final byte[] into,
-            final int offset,
-            final int count
-    ) {
-        for (int i = 0; i < count; i++) {
-            into[offset + i] = from.get(ValueLayout.JAVA_BYTE, at + i);
-        }
     }
 
     /** {@code slice} as UTF-8 text. */
@@ -191,6 +196,31 @@ public final class Mapped implements AutoCloseable {
     @Override
     public void close() {
         arena.close();
+    }
+
+    /** {@code count} bytes of {@code from} from {@code at} on, one at a time: see the class's note on bulk copies. */
+    private static void copy(
+            final MemorySegment from,
+            final long at,
+            final byte[] into,
+            final int offset,
+            final int count
+    ) {
+        for (int i = 0; i < count; i++) {
+            into[offset + i] = from.get(ValueLayout.JAVA_BYTE, at + i);
+        }
+    }
+
+    /** What a read does with the mapping. */
+    @FunctionalInterface
+    public interface Body<T> {
+        T read(Mapped file) throws IOException;
+    }
+
+    /** Takes each line, without its line end; {@code false} ends the walk. The slice is valid only during the call. */
+    @FunctionalInterface
+    public interface LineSink {
+        boolean line(MemorySegment line) throws IOException;
     }
 
     /** Reads a segment from its start. */

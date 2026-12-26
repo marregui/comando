@@ -1,5 +1,6 @@
 package dev.marregui.comando.mcp;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
@@ -88,6 +89,8 @@ import static org.awaitility.Awaitility.await;
 /// - At most a bound of requests run at once, and a smaller bound of one session's; one past either is refused at once.
 /// - A request whose body does not arrive in time has its connection closed, and its place comes back; one whose
 ///   headers do not arrive in time too, and the connections open at once are bounded.
+/// - The bodies of the requests that run share one bound of bytes, given back with each answer; a client that does not
+///   take its answer in time has its connection closed.
 class McpServerTest {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
@@ -97,13 +100,17 @@ class McpServerTest {
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
     private final List<String> queries = new ArrayList<>();
     private final AtomicReference<AppState> state = new AtomicReference<>(States.twoPanels());
-    private McpServer server;
-    private McpGateway.Ticket ticket;
     /** Raw connections a test opened, closed after it. */
     private final List<Socket> held = new ArrayList<>();
+    /** The waits of the cards closed so far, as the request threads keep them. */
+    private final List<Wait> waited = new CopyOnWriteArrayList<>();
 
-    /** The error every query fails with, when set: a batch whose later statement the server refuses. */
+    /**
+     * The error every query fails with, when set: a batch whose later statement the server refuses. Written
+     * by the test's thread, read by the server's request threads.
+     */
     private volatile String failWith;
+    /** The rows every query answers, when set; written and read as {@link #failWith} is. */
     private volatile QueryPort.Rows answer;
 
     private final QueryPort db = new QueryPort() {
@@ -117,38 +124,23 @@ class McpServerTest {
                 return CompletableFuture.failedFuture(new SQLException(failure));
             }
             final QueryPort.Rows given = answer;
-            return CompletableFuture.completedFuture(given != null ? given : new Rows(List.of("x"), List.of(List.of("1"), List.of("2")), -1L, false));
+            return CompletableFuture.completedFuture(given != null ? given
+                    : new Rows(List.of("x"), List.of(List.of("1"), List.of("2")), -1L, false));
         }
 
         @Override
         public CompletableFuture<Rows> describe(final ConnectionSpec spec, final String table) {
-            return CompletableFuture.completedFuture(new Rows(List.of("column", "type"), List.of(List.of("ts", "TIMESTAMP")), -1L, false));
+            return CompletableFuture.completedFuture(new Rows(List.of("column", "type"),
+                    List.of(List.of("ts", "TIMESTAMP")), -1L, false));
         }
     };
-
+    private McpServer server;
+    private McpGateway.Ticket ticket;
     private McpTools tools;
-    /** The waits of the cards closed so far, as the request threads keep them. */
-    private final List<Wait> waited = new CopyOnWriteArrayList<>();
-
-    /** One closed card's wait. */
-    private record Wait(ApprovalKind kind, WaitLog.Outcome outcome, long waitMs) {
-    }
 
     @BeforeEach
     void start() throws Exception {
         server = start(Duration.ofMinutes(5));
-    }
-
-    private McpServer start(final Duration approvalTimeout) throws Exception {
-        return start(approvalTimeout, new FakeClock());
-    }
-
-    private McpServer start(final Duration approvalTimeout, final Clock clock) throws Exception {
-        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), clock, approvalTimeout);
-        tools.waits((card, outcome, waitMs) -> waited.add(new Wait(card.kind(), outcome, waitMs)));
-        final McpServer s = McpServer.start(tools, 0, "test");
-        ticket = s.register("work");
-        return s;
     }
 
     @AfterEach
@@ -157,33 +149,6 @@ class McpServerTest {
             s.close();
         }
         server.close();
-    }
-
-    private HttpResponse<String> post(final String token, final String body, final String origin) throws Exception {
-        final HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(server.url()))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (token != null) {
-            b.header("Authorization", "Bearer " + token);
-        }
-        if (origin != null) {
-            b.header("Origin", origin);
-        }
-        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private JsonNode rpc(final String method, final String params) throws Exception {
-        final HttpResponse<String> r = post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + method + "\",\"params\":" + params + "}", null);
-        assertThat(r.statusCode()).isEqualTo(200);
-        return Json.readTree(r.body());
-    }
-
-    private JsonNode tool(final String name, final String args) throws Exception {
-        return rpc("tools/call", "{\"name\":\"" + name + "\",\"arguments\":" + args + "}").path("result");
-    }
-
-    private static String text(final JsonNode result) {
-        return result.path("content").path(0).path("text").asString();
     }
 
     /// No token or an unknown token answers 401, a known token from a foreign origin 403, the same from `localhost`
@@ -232,8 +197,8 @@ class McpServerTest {
         final JsonNode init = rpc("initialize", "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{}}");
         assertThat(init.path("result").path("protocolVersion").asString()).isEqualTo("2025-11-25");
         assertThat(init.path("result").path("serverInfo").path("name").asString()).isEqualTo("comando");
-        assertThat(rpc("initialize", "{\"protocolVersion\":\"1999-01-01\"}").path("result").path("protocolVersion").asString())
-                .isEqualTo(McpServer.DEFAULT_PROTOCOL);
+        assertThat(rpc("initialize", "{\"protocolVersion\":\"1999-01-01\"}").path("result")
+                .path("protocolVersion").asString()).isEqualTo(McpServer.DEFAULT_PROTOCOL);
 
         final JsonNode tools = rpc("tools/list", "{}").path("result").path("tools");
         assertThat(tools).extracting(t -> t.path("name").asString())
@@ -242,7 +207,8 @@ class McpServerTest {
 
         // Claude Code 2.1.296 asks for server/discover first and falls back to initialize on this error
         assertThat(rpc("server/discover", "{}").path("error").path("code").asInt()).isEqualTo(-32601);
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", null).statusCode()).isEqualTo(202);
+        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", null)
+                .statusCode()).isEqualTo(202);
     }
 
     /// At most the bound of requests run at once: with a bound of one, a request made while an approval waits for the
@@ -250,23 +216,27 @@ class McpServerTest {
     @Test
     void requestsPastTheBoundAreRefusedAtOnce() throws Exception {
         server.close();
-        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), new FakeClock(), Duration.ofMinutes(5));
+        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), new FakeClock(),
+                Duration.ofMinutes(5));
         server = McpServer.start(tools, 0, "test", 1);
         ticket = server.register("work");
         final CompletableFuture<JsonNode> waiting = CompletableFuture.supplyAsync(() -> {
             try {
-                return tool("approve", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"},\"tool_use_id\":\"t1\"}");
+                return tool("approve",
+                        "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"ls\"},\"tool_use_id\":\"t1\"}");
             } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
         });
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
-        final HttpResponse<String> refused = post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}", null);
+        final HttpResponse<String> refused = post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}",
+                null);
         assertThat(refused.statusCode()).isEqualTo(503);
         assertThat(refused.headers().firstValue("Retry-After")).contains("1");
         server.resolve(asked.approval(), ApprovalDecision.allowOnce());
         waiting.get(WAIT.toSeconds(), TimeUnit.SECONDS);
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}", null).statusCode()).isEqualTo(200);
+        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}", null).statusCode())
+                .isEqualTo(200);
     }
 
     /// One session's client that holds requests open without sending their bodies takes at most its own bound: with
@@ -278,8 +248,10 @@ class McpServerTest {
         final McpGateway.Ticket rogue = server.register("rogue");
         final List<Socket> sockets = List.of(bodiless(rogue.token()), bodiless(rogue.token()));
         assertThat(firstAnswer(sockets).getValue()).as("rogue's request past its own bound").isEqualTo(503);
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", null).statusCode()).isEqualTo(200);
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}", null).statusCode()).isEqualTo(200);
+        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", null).statusCode())
+                .isEqualTo(200);
+        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}", null).statusCode())
+                .isEqualTo(200);
     }
 
     /// A request that announces a body and sends none has its connection closed once its deadline (here 500 ms) passes,
@@ -296,12 +268,15 @@ class McpServerTest {
         int end;
         try {
             end = holder.getInputStream().read();
-        } catch (final SocketException e) {
+        } catch (final SocketException _) {
             end = -1; // a reset is a close too
         }
         assertThat(end).as("the held request's connection is closed, nothing answered").isEqualTo(-1);
-        // the connection closes at the deadline, the request's place frees when its thread has left the handler, just after
-        await().atMost(WAIT).until(() -> post(rogue.token(), "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}", null).statusCode() == 200);
+        // the connection closes at the deadline, the request's place frees when its thread has left the handler, just
+        // after
+        await().atMost(WAIT)
+                .until(() -> post(rogue.token(), "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}", null)
+                        .statusCode() == 200);
     }
 
     /// A connection that sends a request line and one header and never ends its headers, with no credential, is closed
@@ -313,20 +288,64 @@ class McpServerTest {
         final URI url = URI.create(server.url());
         final Socket s = new Socket(url.getHost(), url.getPort());
         held.add(s);
-        s.getOutputStream().write(("POST " + url.getPath() + " HTTP/1.1\r\nHost: 127.0.0.1\r\n").getBytes(StandardCharsets.US_ASCII));
+        s.getOutputStream()
+                .write(("POST " + url.getPath()
+                        + " HTTP/1.1\r\nHost: 127.0.0.1\r\n").getBytes(StandardCharsets.US_ASCII));
         s.getOutputStream().flush();
         s.setSoTimeout(3000);
         int end;
         try {
             end = s.getInputStream().read();
-        } catch (final SocketTimeoutException e) {
+        } catch (final SocketTimeoutException _) {
             end = -2; // still open
-        } catch (final SocketException e) {
+        } catch (final SocketException _) {
             end = -1; // a reset is a close too
         }
         assertThat(end).as("closed by the deadline (-1), not still open at 3 s (-2)").isEqualTo(-1);
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}", null).statusCode()).as("the server still answers")
-                .isEqualTo(200);
+        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}", null).statusCode())
+                .as("the server still answers").isEqualTo(200);
+    }
+
+    /// With 1,000 bytes for every body together, a request that would hold more is refused 503 with `Retry-After`
+    /// before it is read; requests that fit give their bytes back, so twenty of 600 bytes in turn all answer.
+    @Test
+    void theBodiesOfTheRunningRequestsShareOneBound() throws Exception {
+        restart(new McpServer.Bounds(4, 4, Duration.ofMinutes(1), 1_000, Duration.ofMinutes(1)));
+        final HttpResponse<String> refused = post(ticket.token(), ping(1_001), null);
+        assertThat(refused.statusCode()).isEqualTo(503);
+        assertThat(refused.headers().firstValue("Retry-After")).contains("1");
+        // the refused request reserved nothing, and each of these gives its bytes back before its answer
+        for (int i = 0; i < 20; i++) {
+            assertThat(post(ticket.token(), ping(600), null).statusCode()).as("request " + i).isEqualTo(200);
+        }
+    }
+
+    /// A client that asks for a large answer and never reads it has its connection closed once the answer's deadline
+    /// (here 300 ms) passes: its next bytes fail.
+    @Test
+    void aClientThatDoesNotReadItsAnswerIsClosedAtTheDeadline() throws Exception {
+        restart(new McpServer.Bounds(4, 4, Duration.ofMinutes(1), McpServer.MAX_BODIES, Duration.ofMillis(300)));
+        final URI url = URI.create(server.url());
+        final Socket s = new Socket(url.getHost(), url.getPort());
+        held.add(s);
+        // the answer names the unknown method: larger than the sockets' buffers hold
+        final byte[] body = ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + "m".repeat(16 << 20) + "\"}")
+                .getBytes(StandardCharsets.US_ASCII);
+        final OutputStream out = s.getOutputStream();
+        out.write(("POST " + url.getPath() + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer "
+                + ticket.token() + "\r\nContent-Length: " + body.length + "\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+        await().atMost(WAIT).until(() -> {
+            try {
+                out.write('\r');
+                return false;
+            } catch (final IOException _) {
+                return true;
+            }
+        });
+        assertThat(post(ticket.token(), ping(100), null).statusCode()).as("the server still answers").isEqualTo(200);
     }
 
     /// The connections open at once are bounded: the JDK's server is made with its connection bound set, which it reads
@@ -335,47 +354,8 @@ class McpServerTest {
     void theOpenConnectionsAreBounded() {
         assertThat(System.getProperty(McpServer.MAX_CONNECTIONS_PROPERTY)).as("set before the JDK's server was made")
                 .isEqualTo(Integer.toString(McpServer.MAX_CONNECTIONS));
-        assertThat(McpServer.MAX_CONNECTIONS).as("above the requests that run at once").isGreaterThan(McpServer.MAX_REQUESTS);
-    }
-
-    private void restart(final McpServer.Bounds bounds) throws Exception {
-        server.close();
-        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), new FakeClock(), Duration.ofMinutes(5));
-        server = McpServer.start(tools, 0, "test", bounds);
-        ticket = server.register("work");
-    }
-
-    /// A raw connection that sends a POST from `token` announcing a body of 100 bytes and sends no body.
-    private Socket bodiless(final String token) throws Exception {
-        final URI url = URI.create(server.url());
-        final Socket s = new Socket(url.getHost(), url.getPort());
-        held.add(s);
-        final OutputStream out = s.getOutputStream();
-        out.write(("POST " + url.getPath() + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + token
-                + "\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-        out.flush();
-        return s;
-    }
-
-    /// The first of `sockets` the server answers within [#WAIT], with the status of its answer.
-    private static Map.Entry<Socket, Integer> firstAnswer(final List<Socket> sockets) throws Exception {
-        final long end = System.nanoTime() + WAIT.toNanos();
-        while (System.nanoTime() - end < 0) {
-            for (final Socket s : sockets) {
-                final InputStream in = s.getInputStream();
-                s.setSoTimeout(50);
-                final int first;
-                try {
-                    first = in.read();
-                } catch (final SocketTimeoutException e) {
-                    continue;
-                }
-                s.setSoTimeout((int) WAIT.toMillis());
-                final String line = (char) first + new String(in.readNBytes(11), StandardCharsets.US_ASCII); // "HTTP/1.1 503"
-                return Map.entry(s, Integer.parseInt(line.substring(9, 12)));
-            }
-        }
-        throw new AssertionError("no request was answered in " + WAIT);
+        assertThat(McpServer.MAX_CONNECTIONS).as("above the requests that run at once")
+                .isGreaterThan(McpServer.MAX_REQUESTS);
     }
 
     /// A Bash permission call raises a tool approval for the session summarised as its command; allowing it for the
@@ -384,7 +364,8 @@ class McpServerTest {
     void bashApprovalForTheSessionAddsARuleForThatCommandPrefix() throws Exception {
         final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
             try {
-                return tool("approve", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"git status\"},\"tool_use_id\":\"t1\"}");
+                return tool("approve",
+                        "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"git status\"},\"tool_use_id\":\"t1\"}");
             } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -395,7 +376,7 @@ class McpServerTest {
         assertThat(asked.approval().session()).isEqualTo("work");
 
         server.resolve(asked.approval(), new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION));
-        final JsonNode result = Json.readTree(text(call.get()));
+        final JsonNode result = Json.readTree(text(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)));
         assertThat(result.path("behavior").asString()).isEqualTo("allow");
         assertThat(result.path("updatedInput").path("command").asString()).isEqualTo("git status");
         final JsonNode update = result.path("updatedPermissions").path(0);
@@ -412,14 +393,17 @@ class McpServerTest {
     void alwaysAllowingAFetchAllowsThatHostOnly() throws Exception {
         final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
             try {
-                return tool("approve", "{\"tool_name\":\"WebFetch\",\"input\":{\"url\":\"https://Docs.Example.org/x?y=1\",\"prompt\":\"p\"},\"tool_use_id\":\"t2\"}");
+                return tool("approve",
+                        "{\"tool_name\":\"WebFetch\",\"input\":{\"url\":\"https://Docs.Example.org/x?y=1\","
+                                + "\"prompt\":\"p\"},\"tool_use_id\":\"t2\"}");
             } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
         });
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
         server.resolve(asked.approval(), new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
-        final JsonNode update = Json.readTree(text(call.get())).path("updatedPermissions").path(0);
+        final JsonNode update = Json.readTree(text(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)))
+                .path("updatedPermissions").path(0);
         assertThat(update.path("destination").asString()).isEqualTo("localSettings");
         assertThat(update.path("rules").path(0).path("toolName").asString()).isEqualTo("WebFetch");
         assertThat(update.path("rules").path(0).path("ruleContent").asString()).isEqualTo("domain:docs.example.org");
@@ -430,16 +414,19 @@ class McpServerTest {
     void aCancelledCallWithdrawsItsCardAndIsDenied() throws Exception {
         final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
             try {
-                return tool("approve", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm -rf build\"},\"tool_use_id\":\"t3\"}");
+                return tool("approve",
+                        "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm -rf build\"},\"tool_use_id\":\"t3\"}");
             } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
         });
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
         // the request id 7 is the one rpc() sends; Claude Code cancels it on an interrupt
-        assertThat(post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}", null)
+        assertThat(post(ticket.token(),
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}", null)
                 .statusCode()).isEqualTo(202);
-        assertThat(Json.readTree(text(call.get())).path("behavior").asString()).isEqualTo("deny");
+        assertThat(Json.readTree(text(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS))).path("behavior").asString())
+                .isEqualTo("deny");
         assertThat(sink.await(Intent.ApprovalWithdrawn.class, WAIT).id()).isEqualTo(asked.approval().id());
         assertThat(waited).extracting(Wait::outcome).containsExactly(WaitLog.Outcome.CANCELLED);
     }
@@ -449,7 +436,9 @@ class McpServerTest {
     void questionAnswersGoBackInTheUpdatedInput() throws Exception {
         final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
             try {
-                return tool("approve", "{\"tool_name\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"question\":\"Colour?\",\"options\":[{\"label\":\"Red\"}]}]}}");
+                return tool("approve",
+                        "{\"tool_name\":\"AskUserQuestion\",\"input\":{\"questions\":[{\"question\":\"Colour?\","
+                                + "\"options\":[{\"label\":\"Red\"}]}]}}");
             } catch (final Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -457,7 +446,7 @@ class McpServerTest {
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
         assertThat(asked.approval().kind()).isEqualTo(ApprovalKind.QUESTION);
         server.resolve(asked.approval(), new ApprovalDecision.Answer(Map.of("Colour?", "Red")));
-        final JsonNode result = Json.readTree(text(call.get()));
+        final JsonNode result = Json.readTree(text(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)));
         assertThat(result.path("updatedInput").path("answers").path("Colour?").asString()).isEqualTo("Red");
         assertThat(result.path("updatedInput").path("questions").isArray()).isTrue();
         assertThat(waited).singleElement().satisfies(w -> {
@@ -549,7 +538,8 @@ class McpServerTest {
     void unansweredApprovalIsDeniedAtTheDeadlineAndWithdrawn() throws Exception {
         server.close();
         server = start(Duration.ofMillis(300));
-        final JsonNode result = Json.readTree(text(tool("approve", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm -rf /\"}}")));
+        final JsonNode result = Json.readTree(text(tool("approve",
+                "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm -rf /\"}}")));
         assertThat(result.path("behavior").asString()).isEqualTo("deny");
         sink.await(Intent.ApprovalWithdrawn.class, WAIT);
     }
@@ -595,23 +585,24 @@ class McpServerTest {
         final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
             try {
                 return tool("approve", "{\"tool_name\":\"Bash\",\"input\":{\"command\":\"make\"}}");
-            } catch (final Exception e) {
+            } catch (final Exception _) {
                 return null;
             }
         });
         sink.await(Intent.ApprovalRequested.class, WAIT);
         server.close();
-        final JsonNode r = call.get();
+        final JsonNode r = call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
         if (r != null) { // the response may or may not make it out before the listener stops
             assertThat(Json.readTree(text(r)).path("behavior").asString()).isEqualTo("deny");
         }
     }
 
-    /// The table tool answers without error and shows a lower-placement table view for the session; a JSON `null` is SQL
-    /// NULL, a null cell, told apart from the text `"null"`.
+    /// The table tool answers without error and shows a lower-placement table view for the session; a JSON `null` is
+    /// SQL NULL, a null cell, told apart from the text `"null"`.
     @Test
     void tableBecomesAViewIntent() throws Exception {
-        final JsonNode r = tool("ui_show_table", "{\"title\":\"top\",\"columns\":[\"a\",\"b\"],\"rows\":[[1,\"x\"],[2,null],[3,\"null\"]]}");
+        final JsonNode r = tool("ui_show_table",
+                "{\"title\":\"top\",\"columns\":[\"a\",\"b\"],\"rows\":[[1,\"x\"],[2,null],[3,\"null\"]]}");
         assertThat(r.path("isError").asBoolean(false)).isFalse();
         final Intent.ShowView show = sink.await(Intent.ShowView.class, WAIT);
         assertThat(show.session()).isEqualTo("work");
@@ -640,9 +631,11 @@ class McpServerTest {
         assertThat(r.path("isError").asBoolean()).isTrue();
         assertThat(text(r)).contains("row 0 must be an array of 2 values");
         final JsonNode p = tool("ui_plot", "{\"title\":\"p\",\"series\":[{\"x\":[1,2],\"y\":[1]}]}");
-        assertThat(text(p)).contains("x has 2 points, y has 1");
-        final JsonNode t = tool("ui_show_view", "{\"type\":\"text\",\"title\":\"t\",\"data\":{\"path\":\"/a\\u0000b\",\"text\":\"x\"}}");
-        assertThat(text(t)).as("a path no file system can name never reaches the window").contains("path is not a file path");
+        assertThat(text(p)).contains("x and y differ in length").contains("x=2, y=1");
+        final JsonNode t = tool("ui_show_view",
+                "{\"type\":\"text\",\"title\":\"t\",\"data\":{\"path\":\"/a\\u0000b\",\"text\":\"x\"}}");
+        assertThat(text(t)).as("a path no file system can name never reaches the window")
+                .contains("path is not a file path");
         assertThat(sink.of(Intent.ShowView.class)).isEmpty();
     }
 
@@ -670,12 +663,6 @@ class McpServerTest {
         assertThat(insert.panel()).isEqualTo(States.P2);
 
         assertThat(text(tool("ui_insert", "{\"text\":\"x\",\"panel\":\"nope\"}"))).contains("no panel 'nope'");
-    }
-
-    private JsonNode toolAs(final McpGateway.Ticket t, final String name, final String args) throws Exception {
-        final HttpResponse<String> r = post(t.token(), "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\""
-                + name + "\",\"arguments\":" + args + "}}", null);
-        return Json.readTree(r.body()).path("result");
     }
 
     /// A session bound to no panel gets a tool error for an edit or SQL without a panel name, and nothing is edited or
@@ -727,7 +714,8 @@ class McpServerTest {
     /// A layout with a lower share outside 0.05–0.95 is refused and sends no layout change, the panel and tab included.
     @Test
     void aRefusedLayoutChangesNothing() throws Exception {
-        assertThat(text(tool("ui_set_layout", "{\"panel\":\"two\",\"lower_tab\":\"results\",\"lower_share\":2}"))).contains("between 0.05 and 0.95");
+        assertThat(text(tool("ui_set_layout", "{\"panel\":\"two\",\"lower_tab\":\"results\",\"lower_share\":2}")))
+                .contains("between 0.05 and 0.95");
         assertThat(sink.of(Intent.SessionLayout.class)).isEmpty();
     }
 
@@ -769,13 +757,15 @@ class McpServerTest {
     void layoutFocusesSelectsAndArranges() throws Exception {
         // work's own panel is one; two is a document attached to it
         state.set(state.get().withPanel(new PanelState(States.P2, "two", "local", "work", true)));
-        final JsonNode r = tool("ui_set_layout", "{\"panel\":\"two\",\"lower_tab\":\"approvals\",\"sidebar\":false,\"lower_share\":0.5}");
+        final JsonNode r = tool("ui_set_layout",
+                "{\"panel\":\"two\",\"lower_tab\":\"approvals\",\"sidebar\":false,\"lower_share\":0.5}");
         assertThat(r.path("isError").asBoolean(false)).isFalse();
         // one intent naming the session: the reducer decides what the user's window allows
-        assertThat(sink.await(Intent.SessionLayout.class, WAIT)).isEqualTo(new Intent.SessionLayout("work", States.P2, LowerTab.APPROVALS,
-                new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, 0.5)));
+        assertThat(sink.await(Intent.SessionLayout.class, WAIT)).isEqualTo(new Intent.SessionLayout("work", States.P2,
+                LowerTab.APPROVALS, new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, 0.5)));
 
-        assertThat(text(tool("ui_set_layout", "{\"panel\":\"two\"}"))).contains("will focus panel two once the user pauses typing");
+        assertThat(text(tool("ui_set_layout", "{\"panel\":\"two\"}")))
+                .contains("will focus panel two once the user pauses typing");
         // the focused panel needs no focus: the reply says so rather than promise a pending one
         assertThat(text(tool("ui_set_layout", "{\"panel\":\"one\",\"lower_tab\":\"session\"}")))
                 .isEqualTo("panel one already has the focus; selected lower tab session");
@@ -912,11 +902,13 @@ class McpServerTest {
     void anOpenedFileIsReadAsTheUsersClickReadsIt(@TempDir final Path dir) throws Exception {
         final Path docs = Files.createDirectories(dir.resolve("docs"));
         Files.writeString(docs.resolve("README.md"), "# hi\n");
-        Files.write(docs.resolve("logo.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, (byte) 0xff, (byte) 0xfe});
+        Files.write(docs.resolve("logo.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
+                (byte) 0xff, (byte) 0xfe});
         state.set(state.get().withSessions(List.of(SessionState.closed(SessionSpec.fresh("work", dir.toString())))));
 
         // relative to the session's directory; Markdown at no line is rendered
-        assertThat(text(tool("ui_open_file", "{\"path\":\"docs/README.md\"}"))).contains("opened " + docs.resolve("README.md"));
+        assertThat(text(tool("ui_open_file", "{\"path\":\"docs/README.md\"}")))
+                .contains("opened " + docs.resolve("README.md"));
         final Intent.ShowView rendered = sink.await(Intent.ShowView.class, WAIT);
         assertThat(rendered.spec()).isEqualTo(new ViewSpec.Markdown("# hi\n", docs.resolve("README.md").toString()));
         assertThat(rendered.placement()).isEqualTo(Placement.SIDE);
@@ -937,7 +929,8 @@ class McpServerTest {
         // a binary file is said to be one
         sink.clear();
         tool("ui_open_file", "{\"path\":\"docs/logo.png\"}");
-        assertThat(((ViewSpec.Text) sink.await(Intent.ShowView.class, WAIT).spec()).text()).contains("is a binary file of 10 bytes");
+        assertThat(((ViewSpec.Text) sink.await(Intent.ShowView.class, WAIT).spec()).text())
+                .contains("is a binary file of 10 bytes");
 
         // a folder or a missing file is a tool error, and nothing is shown
         sink.clear();
@@ -984,7 +977,7 @@ class McpServerTest {
         final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, WAIT);
         assertThat(asked.approval().kind()).isEqualTo(ApprovalKind.SQL_WRITE);
         server.resolve(asked.approval(), new ApprovalDecision.Deny("not today"));
-        final JsonNode r = call.get();
+        final JsonNode r = call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
         assertThat(r.path("isError").asBoolean()).isTrue();
         assertThat(text(r)).contains("not today");
         assertThat(queries).isEmpty();
@@ -1010,7 +1003,7 @@ class McpServerTest {
         final ConnectionSpec elsewhere = new ConnectionSpec("local", "elsewhere", 8812, "qdb", "admin", "quest", false);
         state.set(state.get().withConnection(ConnectionState.closed(elsewhere)));
         server.resolve(asked.approval(), ApprovalDecision.allowOnce());
-        final JsonNode r = call.get();
+        final JsonNode r = call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
         assertThat(r.path("isError").asBoolean()).isTrue();
         assertThat(text(r)).contains("changed while the card was open; nothing ran");
         assertThat(queries).as("neither the old target nor the new").isEmpty();
@@ -1034,13 +1027,15 @@ class McpServerTest {
         final JsonNode r = call.get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(r.path("isError").asBoolean()).isTrue();
         assertThat(text(r)).contains("The session ended before the user answered");
-        assertThat(sink.await(Intent.ApprovalWithdrawn.class, WAIT).id()).as("its card goes").isEqualTo(asked.approval().id());
+        assertThat(sink.await(Intent.ApprovalWithdrawn.class, WAIT).id()).as("its card goes")
+                .isEqualTo(asked.approval().id());
         server.resolve(asked.approval(), ApprovalDecision.allowOnce());
         assertThat(queries).as("a late allow runs nothing").isEmpty();
         assertThat(waited).extracting(Wait::outcome).containsExactly(WaitLog.Outcome.SESSION_ENDED);
         // a session already gone asks again: no card is shown, and no wait is kept for it
         sink.clear();
-        assertThat(tools.call("work", "approve", Json.readTree("{\"tool_name\":\"Bash\",\"input\":{\"command\":\"make\"}}"))
+        assertThat(tools.call("work", "approve",
+                Json.readTree("{\"tool_name\":\"Bash\",\"input\":{\"command\":\"make\"}}"))
                 .text()).contains("The session ended before the user answered");
         assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
         assertThat(waited).hasSize(1);
@@ -1062,7 +1057,8 @@ class McpServerTest {
         final JsonNode r = call.get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(r.path("isError").asBoolean()).isTrue();
         assertThat(text(r)).contains("syntax error at end of input");
-        assertThat(sink.of(Intent.SchemaChanged.class)).extracting(Intent.SchemaChanged::connection).containsExactly("local");
+        assertThat(sink.of(Intent.SchemaChanged.class)).extracting(Intent.SchemaChanged::connection)
+                .containsExactly("local");
     }
 
     /// A write on a connection marked production is refused as a tool error naming it, with no approval card.
@@ -1077,28 +1073,6 @@ class McpServerTest {
         assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
     }
 
-    /** Panel two bound to a second session, "reviews", running. */
-    private void reviewsInPanelTwo() {
-        final AppState s = state.get();
-        state.set(withSession(s, "reviews").withPanel(s.panel(States.P2).orElseThrow().withSession("reviews")));
-    }
-
-    private static AppState withSession(final AppState s, final String name) {
-        final List<SessionState> sessions = new ArrayList<>(s.sessions());
-        sessions.add(SessionState.closed(SessionSpec.fresh(name, "/tmp")).withStatus(Status.OPEN, ""));
-        return s.withSessions(sessions);
-    }
-
-    private CompletableFuture<JsonNode> async(final String name, final String args) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                return tool(name, args);
-            } catch (final Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-    }
-
     /// `session_send` hands the prompt, headed with the sender, to the other session as a prompt from another session,
     /// which the reducer appends to that session's panel and runs there, with no approval card; it answers which panel
     /// and the block to read after.
@@ -1108,12 +1082,16 @@ class McpServerTest {
         transcripts.of("reviews").append(new Block.UserPrompt("earlier", "two", ""));
         final JsonNode r = tool("session_send", "{\"session\":\"reviews\",\"text\":\"Review the diff\"}");
         assertThat(r.path("isError").asBoolean()).isFalse();
-        assertThat(sink.of(Intent.ApprovalRequested.class)).as("the sessions are trusted with each other: nothing is asked").isEmpty();
+        assertThat(sink.of(Intent.ApprovalRequested.class))
+                .as("the sessions are trusted with each other: nothing is asked").isEmpty();
         final String prompt = "[from session work]\nReview the diff";
         assertThat(text(r)).contains("sent to reviews in panel two").contains("\"after\": 1");
-        assertThat(sink.of(Intent.PromptSession.class)).containsExactly(new Intent.PromptSession("reviews", prompt, "work"));
-        final Transition t = new Reducer(new FakeClock()).apply(state.get(), sink.of(Intent.PromptSession.class).getFirst());
-        assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews") && c.text().equals(prompt));
+        assertThat(sink.of(Intent.PromptSession.class)).containsExactly(new Intent.PromptSession("reviews", prompt,
+                "work"));
+        final Transition t = new Reducer(new FakeClock()).apply(state.get(),
+                sink.of(Intent.PromptSession.class).getFirst());
+        assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews")
+                && c.text().equals(prompt));
     }
 
     /// A queued Slack request returns the connector result from the turn with its own receipt, even when the
@@ -1207,24 +1185,6 @@ class McpServerTest {
         }
     }
 
-    private String appendSlackPrompt(final Transcript transcript) {
-        await().atMost(WAIT).until(() -> !sink.of(Intent.PromptSession.class).isEmpty());
-        final Intent.PromptSession prompt = sink.of(Intent.PromptSession.class).getLast();
-        assertThat(prompt.session()).isEqualTo("reviews");
-        assertThat(prompt.from()).isEqualTo("work");
-        transcript.append(new Block.UserPrompt(prompt.text(), "two", "", Block.UNKNOWN_TIME, true));
-        return prompt.text().lines().reduce((_, line) -> line).orElseThrow();
-    }
-
-    private static Block.ToolCall slackCall(
-            final String id,
-            final String input,
-            final String result,
-            final Block.ToolStatus status
-    ) {
-        return new Block.ToolCall(id, "mcp__claude_ai_Slack__slack_read_thread", input, result, status, "");
-    }
-
     /// A prompt `session_send` sends to a session whose checkpoint runs goes through and queues behind the checkpoint
     /// (record 130): the tool says it waits for its turn, and the reducer sends it to Claude.
     @Test
@@ -1232,12 +1192,14 @@ class McpServerTest {
         reviewsInPanelTwo();
         final Reducer reducer = new Reducer(new FakeClock());
         state.set(reducer.apply(state.get(), new Intent.Checkpoint("reviews")).state());
-        assertThat(state.get().session("reviews").orElseThrow().isCheckpointing()).as("precondition: the checkpoint runs").isTrue();
+        assertThat(state.get().session("reviews").orElseThrow().isCheckpointing())
+                .as("precondition: the checkpoint runs").isTrue();
         final JsonNode r = tool("session_send", "{\"session\":\"reviews\",\"text\":\"Review the diff\"}");
         assertThat(r.path("isError").asBoolean()).isFalse();
         assertThat(text(r)).contains("the prompt waits for its turn");
         final Transition t = reducer.apply(state.get(), sink.of(Intent.PromptSession.class).getFirst());
-        assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews") && c.text().contains("Review the diff"));
+        assertThat(t.effects()).anyMatch(e -> e instanceof Effect.SendToClaude c && c.name().equals("reviews")
+                && c.text().contains("Review the diff"));
     }
 
     /// A `/reflect` `session_send` sends to a session whose checkpoint runs is refused, not queued: no checkpoint
@@ -1275,9 +1237,11 @@ class McpServerTest {
     void promptsToItselfAnUnknownSessionOrOneWithoutAnOpenPanelAreRefused() throws Exception {
         reviewsInPanelTwo();
         assertThat(text(tool("session_send", "{\"session\":\"work\",\"text\":\"x\"}"))).contains("is this session");
-        assertThat(text(tool("session_send", "{\"session\":\"nope\",\"text\":\"x\"}"))).contains("no session 'nope'").contains("reviews");
+        assertThat(text(tool("session_send", "{\"session\":\"nope\",\"text\":\"x\"}"))).contains("no session 'nope'")
+                .contains("reviews");
         state.set(withSession(state.get(), "headless"));
-        assertThat(text(tool("session_send", "{\"session\":\"headless\",\"text\":\"x\"}"))).contains("has no open panel");
+        assertThat(text(tool("session_send", "{\"session\":\"headless\",\"text\":\"x\"}")))
+                .contains("has no open panel");
         assertThat(text(tool("session_send", "{\"session\":\"reviews\"}"))).contains("required");
         assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
     }
@@ -1290,7 +1254,8 @@ class McpServerTest {
         final Transcript t = transcripts.of("reviews");
         t.append(new Block.UserPrompt("[from session work]\nwhich branch?", "two", ""));
         t.append(new Block.AssistantText("m1", 0, "Checking.", false, ""));
-        final int running = t.append(new Block.ToolCall("u1", "Bash", "{\"command\":\"git branch --show-current\"}", "", Block.ToolStatus.RUNNING, ""));
+        final int running = t.append(new Block.ToolCall("u1", "Bash", "{\"command\":\"git branch --show-current\"}", "",
+                Block.ToolStatus.RUNNING, ""));
         t.append(new Block.AssistantText("m1", 1, "still", true, ""));
 
         final String first = text(tool("session_read", "{\"session\":\"reviews\",\"after\":0}"));
@@ -1354,13 +1319,14 @@ class McpServerTest {
         final String timedOut = text(tool("session_read", "{\"session\":\"reviews\",\"after\":0,\"wait_seconds\":1}"));
         assertThat(timedOut).contains("busy, still working after 1 s");
 
-        final CompletableFuture<JsonNode> call = async("session_read", "{\"session\":\"reviews\",\"after\":0,\"wait_seconds\":30}");
+        final CompletableFuture<JsonNode> call = async("session_read",
+                "{\"session\":\"reviews\",\"after\":0,\"wait_seconds\":30}");
         // the session is still busy: the read keeps waiting
         assertThatThrownBy(() -> call.get(400, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
         t.append(new Block.AssistantText("m", 0, "done", false, ""));
         t.append(new Block.TurnEnd(0.0, 10, 1, false, "done"));
         state.set(state.get().withSession("reviews", x -> x.withTurns(0, 0L)));
-        final String read = text(call.get());
+        final String read = text(call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS));
         assertThat(read).startsWith("session reviews · idle").contains("[2] turn ended");
     }
 
@@ -1375,7 +1341,8 @@ class McpServerTest {
         t.clear();
         t.append(new Block.Note(Block.NoteKind.INFO, "after the clear", ""));
 
-        final CompletableFuture<JsonNode> call = async("session_read", "{\"session\":\"reviews\",\"after\":3,\"wait_seconds\":60}");
+        final CompletableFuture<JsonNode> call = async("session_read",
+                "{\"session\":\"reviews\",\"after\":3,\"wait_seconds\":60}");
         final String read = text(call.get(WAIT.toSeconds(), TimeUnit.SECONDS));
         assertThat(read).startsWith("session reviews · idle · 1 blocks").doesNotContain("still working")
                 .contains("restarted").contains("[0] note info: after the clear");
@@ -1397,34 +1364,6 @@ class McpServerTest {
     @Test
     void describeListsColumns() throws Exception {
         assertThat(text(tool("db_describe", "{\"table\":\"trades\"}"))).startsWith("column\ttype\nts\tTIMESTAMP");
-    }
-
-
-    /// Holds `data` as panel p1's run 42, with its columns `id` (LONG) and `name` (TEXT), the run in `status`.
-    private ResultRegistry holdRows(final List<List<Object>> data, final SqlRun run) {
-        final ResultRegistry registry = new ResultRegistry();
-        registry.put(new FakeResult(42L, List.of("id", "name"), List.of(ColumnKind.LONG, ColumnKind.TEXT), data));
-        state.set(state.get().withRun(run));
-        tools.results(registry);
-        return registry;
-    }
-
-    /// Holds a result of `rows` rows (`id` 0, 1, … and `name` "n0", "n1", …, every third name NULL) for panel
-    /// p1's run 42, with the run in `status`.
-    private ResultRegistry holdResult(final int rows, final RunStatus status) {
-        final List<List<Object>> data = new ArrayList<>(rows);
-        for (int i = 0; i < rows; i++) {
-            final List<Object> row = new ArrayList<>(2);
-            row.add((long) i);
-            row.add(i % 3 == 2 ? null : "n" + i);
-            data.add(row);
-        }
-        return holdRows(data, run42().withStatus(status));
-    }
-
-    /// Panel p1's run 42, started.
-    private static SqlRun run42() {
-        return SqlRun.queued(42L, States.P1, "local", "select id, name from t").started(0L);
     }
 
     /// `result_list` names the panel's held result with its id, panel, connection, SQL, status, rows and typed
@@ -1549,5 +1488,172 @@ class McpServerTest {
         final ResultStats.Column big = new ResultStats.Column("a", "TEXT", 0, wide, wide, 1);
         assertThat(McpTools.statsText(new ResultStats(1, 1, List.of(big, big, big)), false))
                 .endsWith("(1 of 1 rows scanned; 3 columns cut or left out at 64 kB: pass columns)");
+    }
+
+    private static String text(final JsonNode result) {
+        return result.path("content").path(0).path("text").asString();
+    }
+
+    /// A ping of `bytes` bytes, padded with spaces.
+    private static String ping(final int bytes) {
+        final String ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
+        return ping + " ".repeat(bytes - ping.length());
+    }
+
+    /// The first of `sockets` the server answers within [#WAIT], with the status of its answer.
+    private static Map.Entry<Socket, Integer> firstAnswer(final List<Socket> sockets) throws Exception {
+        final long end = System.nanoTime() + WAIT.toNanos();
+        while (System.nanoTime() - end < 0) {
+            for (final Socket s : sockets) {
+                final InputStream in = s.getInputStream();
+                s.setSoTimeout(50);
+                final int first;
+                try {
+                    first = in.read();
+                } catch (final SocketTimeoutException _) {
+                    continue;
+                }
+                s.setSoTimeout((int) WAIT.toMillis());
+                final String line = (char) first
+                        + new String(in.readNBytes(11), StandardCharsets.US_ASCII); // "HTTP/1.1 503"
+                return Map.entry(s, Integer.parseInt(line.substring(9, 12)));
+            }
+        }
+        throw new AssertionError("no request was answered [waited=" + WAIT + ']');
+    }
+
+    private static AppState withSession(final AppState s, final String name) {
+        final List<SessionState> sessions = new ArrayList<>(s.sessions());
+        sessions.add(SessionState.closed(SessionSpec.fresh(name, "/tmp")).withStatus(Status.OPEN, ""));
+        return s.withSessions(sessions);
+    }
+
+    private static Block.ToolCall slackCall(
+            final String id,
+            final String input,
+            final String result,
+            final Block.ToolStatus status
+    ) {
+        return new Block.ToolCall(id, "mcp__claude_ai_Slack__slack_read_thread", input, result, status, "");
+    }
+
+    /// Panel p1's run 42, started.
+    private static SqlRun run42() {
+        return SqlRun.queued(42L, States.P1, "local", "select id, name from t").started(0L);
+    }
+
+    private McpServer start(final Duration approvalTimeout) throws Exception {
+        return start(approvalTimeout, new FakeClock());
+    }
+
+    private McpServer start(final Duration approvalTimeout, final Clock clock) throws Exception {
+        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), clock, approvalTimeout);
+        tools.waits((card, outcome, waitMs) -> waited.add(new Wait(card.kind(), outcome, waitMs)));
+        final McpServer s = McpServer.start(tools, 0, "test");
+        ticket = s.register("work");
+        return s;
+    }
+
+    private HttpResponse<String> post(final String token, final String body, final String origin) throws Exception {
+        final HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(server.url()))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) {
+            b.header("Authorization", "Bearer " + token);
+        }
+        if (origin != null) {
+            b.header("Origin", origin);
+        }
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode rpc(final String method, final String params) throws Exception {
+        final HttpResponse<String> r = post(ticket.token(), "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + method
+                + "\",\"params\":" + params + "}", null);
+        assertThat(r.statusCode()).isEqualTo(200);
+        return Json.readTree(r.body());
+    }
+
+    private JsonNode tool(final String name, final String args) throws Exception {
+        return rpc("tools/call", "{\"name\":\"" + name + "\",\"arguments\":" + args + "}").path("result");
+    }
+
+    private void restart(final McpServer.Bounds bounds) throws Exception {
+        server.close();
+        tools = new McpTools(sink, state::get, transcripts, db, AuditLog.none(), new FakeClock(),
+                Duration.ofMinutes(5));
+        server = McpServer.start(tools, 0, "test", bounds);
+        ticket = server.register("work");
+    }
+
+    /// A raw connection that sends a POST from `token` announcing a body of 100 bytes and sends no body.
+    private Socket bodiless(final String token) throws Exception {
+        final URI url = URI.create(server.url());
+        final Socket s = new Socket(url.getHost(), url.getPort());
+        held.add(s);
+        final OutputStream out = s.getOutputStream();
+        out.write(("POST " + url.getPath() + " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + token
+                + "\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        return s;
+    }
+
+    private JsonNode toolAs(final McpGateway.Ticket t, final String name, final String args) throws Exception {
+        final HttpResponse<String> r = post(t.token(),
+                "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\""
+                + name + "\",\"arguments\":" + args + "}}", null);
+        return Json.readTree(r.body()).path("result");
+    }
+
+    /** Panel two bound to a second session, "reviews", running. */
+    private void reviewsInPanelTwo() {
+        final AppState s = state.get();
+        state.set(withSession(s, "reviews").withPanel(s.panel(States.P2).orElseThrow().withSession("reviews")));
+    }
+
+    private CompletableFuture<JsonNode> async(final String name, final String args) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return tool(name, args);
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private String appendSlackPrompt(final Transcript transcript) {
+        await().atMost(WAIT).until(() -> !sink.of(Intent.PromptSession.class).isEmpty());
+        final Intent.PromptSession prompt = sink.of(Intent.PromptSession.class).getLast();
+        assertThat(prompt.session()).isEqualTo("reviews");
+        assertThat(prompt.from()).isEqualTo("work");
+        transcript.append(new Block.UserPrompt(prompt.text(), "two", "", Block.UNKNOWN_TIME, true));
+        return prompt.text().lines().reduce((_, line) -> line).orElseThrow();
+    }
+
+    /// Holds `data` as panel p1's run 42, with its columns `id` (LONG) and `name` (TEXT), the run in `status`.
+    private ResultRegistry holdRows(final List<List<Object>> data, final SqlRun run) {
+        final ResultRegistry registry = new ResultRegistry();
+        registry.put(new FakeResult(42L, List.of("id", "name"), List.of(ColumnKind.LONG, ColumnKind.TEXT), data));
+        state.set(state.get().withRun(run));
+        tools.results(registry);
+        return registry;
+    }
+
+    /// Holds a result of `rows` rows (`id` 0, 1, … and `name` "n0", "n1", …, every third name NULL) for panel
+    /// p1's run 42, with the run in `status`.
+    private ResultRegistry holdResult(final int rows, final RunStatus status) {
+        final List<List<Object>> data = new ArrayList<>(rows);
+        for (int i = 0; i < rows; i++) {
+            final List<Object> row = new ArrayList<>(2);
+            row.add((long) i);
+            row.add(i % 3 == 2 ? null : "n" + i);
+            data.add(row);
+        }
+        return holdRows(data, run42().withStatus(status));
+    }
+
+    /** One closed card's wait. */
+    private record Wait(ApprovalKind kind, WaitLog.Outcome outcome, long waitMs) {
     }
 }

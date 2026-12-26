@@ -33,7 +33,8 @@ class DiffGoldenTest {
             final List<String> b = SplitDiff.lines(c.after());
             assertThat(SplitDiff.chunks(a, b)).as(c.name()).isEqualTo(c.chunks());
             assertThat(apply(a, b, c.chunks())).as(c.name() + " applied").isEqualTo(b);
-            assertThat(Diffs.unified(c.path(), c.before(), c.after())).as(c.name()).isEqualTo(c.unified());
+            assertThat(Diffs.unified(c.path(), c.before(), c.after(), 60_000).lines()).as(c.name())
+                    .isEqualTo(c.unified());
         }
     }
 

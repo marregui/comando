@@ -20,7 +20,7 @@ application state is always stored in the data root, the theme included, in one 
 | what | every key the preferences held: `theme.ground`, `theme.tint`, `window.*`, `divider.*`, `sidebar.*`, `sessions.manualOrder`, `sidePane.hidden`, `linear.workspace`, `linear.teams`, `export.dir`, `tools.gradle` | the whole of the window's kept state, not the theme alone |
 | shape | one JSON object, keys in order, each value a string, a number or a boolean; written whole to a file beside it and moved over it, after each change | readable and safe against a crash, as the other store files |
 | from before | when `settings.json` does not exist, the preferences' values are read once, typed, and written to it; the preferences are left as they were | nothing chosen is lost; nothing is deleted |
-| a file that cannot be read | kept aside as `settings.json.unreadable`; the settings start empty | the user's file is never overwritten unseen |
+| a file that is no JSON | kept aside as `settings.json.unreadable-<yyyyMMdd-HHmmss-SSS>`; the settings start empty; a file the disk did not give stays in place and is not written over | the user's file is never overwritten unseen |
 | without a data root | the settings live in memory with the window | tests that open a window without a data root write nothing |
 
 Miguel decided where the settings live and asked for one file; Claude moved every key, not only the theme, and kept the

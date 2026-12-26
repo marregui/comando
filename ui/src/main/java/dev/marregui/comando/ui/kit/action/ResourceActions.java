@@ -24,6 +24,40 @@ import dev.marregui.comando.ui.kit.text.Plain;
  */
 public final class ResourceActions<T> {
 
+    private final Component parent;
+    private final Rows<T> rows;
+    private final Editor editor;
+    private final Consumer<String> remove;
+    private final Questions questions;
+
+    /**
+     * @param parent what the removal question is shown over
+     * @param remove removes the named resource, once the user said so
+     */
+    public ResourceActions(final Component parent, final Rows<T> rows, final Editor editor,
+                           final Consumer<String> remove, final Questions questions) {
+        this.parent = parent;
+        this.rows = rows;
+        this.editor = editor;
+        this.remove = remove;
+        this.questions = questions;
+    }
+
+    /** Opens the editor on a new resource: the tab menu's New…. */
+    public void addNew() {
+        editor.add();
+    }
+
+    /** Removes {@code row} after asking: the row menu's Remove…. */
+    public void remove(final T row) {
+        final Object[] options = rows.inUse().test(row) ? new Object[]{rows.closeVerb() + " and remove", "Leave it"}
+                : new Object[]{"Remove", "Cancel"};
+        if (questions.ask(parent, Plain.text(rows.question().apply(row)),
+                "Remove " + Plain.text(rows.label().apply(row)), options) == 0) {
+            remove.accept(rows.name().apply(row));
+        }
+    }
+
     /** What the menus open: the resource dialog on a new resource, on a stored one, or on an unsaved copy of one. */
     public interface Editor {
         void add();
@@ -57,41 +91,12 @@ public final class ResourceActions<T> {
         /**
          * Rows of a resource kind: named by their resource name, in use unless closed or failed, asked its question.
          */
-        public static <T> Rows<T> of(final ResourceKind<?> kind, final Function<T, String> name, final Function<T, Status> status, final String closeVerb,
+        public static <T> Rows<T> of(final ResourceKind<?> kind, final Function<T, String> name,
+                                     final Function<T, Status> status, final String closeVerb,
                                      final Supplier<AppState> state) {
-            return new Rows<>(kind.noun(), name, name, t -> status.apply(t) != Status.CLOSED && status.apply(t) != Status.FAILED,
+            return new Rows<>(kind.noun(), name, name,
+                    t -> status.apply(t) != Status.CLOSED && status.apply(t) != Status.FAILED,
                     closeVerb, t -> kind.removalQuestion(state.get(), name.apply(t)));
-        }
-    }
-
-    private final Component parent;
-    private final Rows<T> rows;
-    private final Editor editor;
-    private final Consumer<String> remove;
-    private final Questions questions;
-
-    /**
-     * @param parent what the removal question is shown over
-     * @param remove removes the named resource, once the user said so
-     */
-    public ResourceActions(final Component parent, final Rows<T> rows, final Editor editor, final Consumer<String> remove, final Questions questions) {
-        this.parent = parent;
-        this.rows = rows;
-        this.editor = editor;
-        this.remove = remove;
-        this.questions = questions;
-    }
-
-    /** Opens the editor on a new resource: the tab menu's New…. */
-    public void addNew() {
-        editor.add();
-    }
-
-    /** Removes {@code row} after asking: the row menu's Remove…. */
-    public void remove(final T row) {
-        final Object[] options = rows.inUse().test(row) ? new Object[]{rows.closeVerb() + " and remove", "Leave it"} : new Object[]{"Remove", "Cancel"};
-        if (questions.ask(parent, Plain.text(rows.question().apply(row)), "Remove " + Plain.text(rows.label().apply(row)), options) == 0) {
-            remove.accept(rows.name().apply(row));
         }
     }
 }

@@ -22,13 +22,15 @@ class SerifTest {
     @Test
     void withoutNewYorkTheFirstInstalledSerifElseJavasLogicalSerif(@TempDir final Path dir) throws Exception {
         final Path none = dir.resolve("NewYork.ttf");
-        assertThat(Theme.pickSerif(none, Set.of("DejaVu Serif", "Noto Serif")).getName()).as("the name asked for").isEqualTo("Noto Serif");
+        assertThat(Theme.pickSerif(none, Set.of("DejaVu Serif", "Noto Serif")).getName()).as("the name asked for")
+                .isEqualTo("Noto Serif");
         final Font logical = Theme.pickSerif(none, Set.of());
         assertThat(logical.getName()).isEqualTo(Font.SERIF);
         assertThat(logical.isBold()).isTrue();
 
         final Path notAFont = Files.writeString(dir.resolve("broken.ttf"), "not a font");
-        assertThat(Theme.pickSerif(notAFont, Set.of("Georgia")).getName()).as("a file Java cannot read").isEqualTo("Georgia");
+        assertThat(Theme.pickSerif(notAFont, Set.of("Georgia")).getName()).as("a file Java cannot read")
+                .isEqualTo("Georgia");
     }
 
     /// On macOS New York loads bold from [Theme#NEW_YORK] and cannot draw `→`, which is why the fallback exists.

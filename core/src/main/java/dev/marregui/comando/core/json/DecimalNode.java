@@ -16,10 +16,6 @@ final class DecimalNode extends FloatingNode {
         this.value = value;
     }
 
-    BigDecimal value() {
-        return value;
-    }
-
     /** @throws JsonException when the value is beyond a double's range */
     @Override
     public double asDouble() {
@@ -56,6 +52,10 @@ final class DecimalNode extends FloatingNode {
     @Override
     public int hashCode() {
         return value.hashCode();
+    }
+
+    BigDecimal value() {
+        return value;
     }
 
     @Override

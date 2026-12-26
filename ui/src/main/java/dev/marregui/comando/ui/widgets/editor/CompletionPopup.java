@@ -85,7 +85,7 @@ final class CompletionPopup {
 
     /** The list's actions by their name in the area's action map: the trigger's and those of {@link #keys}. */
     private final Map<String, Action> actions = new LinkedHashMap<>();
-    private final CaretListener caret = e -> caretMoved();
+    private final CaretListener caret = _ -> caretMoved();
     /** Moves {@link #typing} to the document the area is given. */
     private final PropertyChangeListener documents = this::documentReplaced;
     private final FocusAdapter focus = new FocusAdapter() {

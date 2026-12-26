@@ -39,7 +39,7 @@ final class ErrorMark {
         }
         try {
             return Integer.parseInt(m.group(1));
-        } catch (final NumberFormatException e) {
+        } catch (final NumberFormatException _) {
             return 0;
         }
     }

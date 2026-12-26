@@ -30,14 +30,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - A plan approved with edits switches the session to accept edits.
 class PermissionRulesTest {
 
-    private static String rule(final String tool, final Map<String, String> input) {
-        return PermissionRules.rules(tool, k -> input.getOrDefault(k, "")).text();
-    }
-
-    private static String bash(final String command) {
-        return rule("Bash", Map.of("command", command));
-    }
-
     /// `git commit`, `./gradlew test`, `npm install` and `python -m pytest` keep their command and subcommand as the
     /// prefix.
     @Test
@@ -64,17 +56,20 @@ class PermissionRulesTest {
         assertThat(bash("echo `id`")).isEqualTo("Bash(echo `id`)");
         assertThat(bash("echo $(id)")).isEqualTo("Bash(echo $(id))");
         assertThat(bash("diff <(ls a) <(ls b)")).isEqualTo("Bash(diff <(ls a) <(ls b))");
-        assertThat(bash("ls\nrm -rf /")).as("split as the CLI splits it; rm keeps its exact text").isEqualTo("Bash(ls:*), Bash(rm -rf /)");
+        assertThat(bash("ls\nrm -rf /")).as("split as the CLI splits it; rm keeps its exact text")
+                .isEqualTo("Bash(ls:*), Bash(rm -rf /)");
         assertThat(bash("sleep 5 & ls")).isEqualTo("Bash(sleep:*), Bash(ls:*)");
         // a command typed with its path is classified by its base name and keeps the path
         assertThat(bash("/usr/bin/git commit -m x")).isEqualTo("Bash(/usr/bin/git commit:*)");
         assertThat(bash("/opt/homebrew/bin/npm run test")).isEqualTo("Bash(/opt/homebrew/bin/npm run test:*)");
-        assertThat(bash("/opt/homebrew/bin/npm exec")).as("a runner with nothing named").isEqualTo("Bash(/opt/homebrew/bin/npm exec)");
+        assertThat(bash("/opt/homebrew/bin/npm exec")).as("a runner with nothing named")
+                .isEqualTo("Bash(/opt/homebrew/bin/npm exec)");
         // a here-document's lines are data: no rule for a line that never runs
         assertThat(bash("cat > deploy.sh <<'EOF'\n#!/bin/bash\ngit push origin main\nnpm publish\nEOF"))
                 .isEqualTo("Bash(cat > deploy.sh <<'EOF'\n#!/bin/bash\ngit push origin main\nnpm publish\nEOF)");
         assertThat(bash("python3 - <<EOF\nimport os\nEOF")).isEqualTo("Bash(python3 - <<EOF\nimport os\nEOF)");
-        assertThat(bash("grep x <<< 'a; rm b' && ls")).as("a here-string is one word of data").isEqualTo("Bash(grep:*), Bash(ls:*)");
+        assertThat(bash("grep x <<< 'a; rm b' && ls")).as("a here-string is one word of data")
+                .isEqualTo("Bash(grep:*), Bash(ls:*)");
         assertThat(bash("FOO=1 make test")).isEqualTo("Bash(FOO=1 make test)");
         assertThat(bash("git -C repo status")).isEqualTo("Bash(git -C repo status)");
         assertThat(bash("\"my tool\" run")).isEqualTo("Bash(\"my tool\" run)");
@@ -130,7 +125,8 @@ class PermissionRulesTest {
         assertThat(bash("docker compose exec db psql")).isEqualTo("Bash(docker compose exec db psql)");
         assertThat(bash("docker compose up -d")).isEqualTo("Bash(docker compose:*)");
         // commands that run code or other commands get their exact text
-        assertThat(bash("source .venv/bin/activate && pytest -q")).isEqualTo("Bash(source .venv/bin/activate), Bash(pytest:*)");
+        assertThat(bash("source .venv/bin/activate && pytest -q"))
+                .isEqualTo("Bash(source .venv/bin/activate), Bash(pytest:*)");
         assertThat(bash(". ./env.sh")).isEqualTo("Bash(. ./env.sh)");
         assertThat(bash("java -jar tool.jar")).isEqualTo("Bash(java -jar tool.jar)");
         assertThat(bash("awk '{print $1}' f")).isEqualTo("Bash(awk '{print $1}' f)");
@@ -145,8 +141,8 @@ class PermissionRulesTest {
         assertThat(bash("npx prettier --write .")).isEqualTo("Bash(npx prettier --write .)");
         assertThat(bash("rm -rf build")).isEqualTo("Bash(rm -rf build)");
         assertThat(bash("/bin/rm -rf build")).isEqualTo("Bash(/bin/rm -rf build)");
-        for (final String c : List.of("su", "doas", "xargs", "exec", "eval", "sh", "zsh", "fish", "ssh", "node", "ruby", "perl", "deno", "bun",
-                "pnpx", "bunx", "uvx")) {
+        for (final String c : List.of("su", "doas", "xargs", "exec", "eval", "sh", "zsh", "fish", "ssh", "node", "ruby",
+                "perl", "deno", "bun", "pnpx", "bunx", "uvx")) {
             assertThat(bash(c + " x")).as(c).isEqualTo("Bash(" + c + " x)");
         }
         assertThat(bash("docker exec web rm -rf /data")).isEqualTo("Bash(docker exec web rm -rf /data)");
@@ -195,15 +191,17 @@ class PermissionRulesTest {
     @Test
     void onlyBashAndFetchRulesMayBeSaved() {
         assertThat(PermissionRules.rules("Bash", k -> k.equals("command") ? "ls" : "").persistable()).isTrue();
-        assertThat(PermissionRules.rules("WebFetch", k -> k.equals("url") ? "https://a.org" : "").persistable()).isTrue();
+        assertThat(PermissionRules.rules("WebFetch", k -> k.equals("url") ? "https://a.org" : "").persistable())
+                .isTrue();
         // nothing to name the rule after: the whole tool, never saved
         for (final String url : new String[]{"example.com/x", "file:///etc/passwd", ""}) {
             final PermissionRules.Rules r = PermissionRules.rules("WebFetch", k -> k.equals("url") ? url : "");
             assertThat(r.persistable()).as(url).isFalse();
         }
-        assertThat(PermissionRules.rules("Bash", k -> "").persistable()).as("a blank command").isFalse();
-        for (final String tool : List.of("Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Glob", "Grep", "mcp__comando__db_run_sql", "Task")) {
-            assertThat(PermissionRules.rules(tool, k -> "/a/b").persistable()).as(tool).isFalse();
+        assertThat(PermissionRules.rules("Bash", _ -> "").persistable()).as("a blank command").isFalse();
+        for (final String tool : List.of("Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Glob", "Grep",
+                "mcp__comando__db_run_sql", "Task")) {
+            assertThat(PermissionRules.rules(tool, _ -> "/a/b").persistable()).as(tool).isFalse();
         }
     }
 
@@ -212,9 +210,12 @@ class PermissionRulesTest {
     /// update.
     @Test
     void theScopeButtonsSendTheDerivedRuleToItsDestination() throws Exception {
-        final McpTools tools = new McpTools(i -> { }, States::twoPanels, new TranscriptRegistry(), null, AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
-        final ObjectNode input = Json.object().put("file_path", "/a/b/c.java").put("old_string", "x").put("new_string", "y");
-        final JsonNode session = Json.readTree(tools.permissionResult("work", "Edit", input, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)));
+        final McpTools tools = new McpTools(_ -> { }, States::twoPanels, new TranscriptRegistry(), null,
+                AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
+        final ObjectNode input = Json.object().put("file_path", "/a/b/c.java").put("old_string", "x")
+                .put("new_string", "y");
+        final JsonNode session = Json.readTree(tools.permissionResult("work", "Edit", input,
+                new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)));
         final JsonNode update = session.path("updatedPermissions").path(0);
         assertThat(update.path("type").asString()).isEqualTo("addRules");
         assertThat(update.path("destination").asString()).isEqualTo("session");
@@ -227,10 +228,12 @@ class PermissionRulesTest {
         final JsonNode wide = always.path("updatedPermissions").path(0);
         assertThat(wide.path("destination").asString()).isEqualTo("session");
         assertThat(wide.path("rules").path(0).has("ruleContent")).isFalse();
-        final JsonNode edit = Json.readTree(tools.permissionResult("work", "Edit", input, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)));
+        final JsonNode edit = Json.readTree(tools.permissionResult("work", "Edit", input,
+                new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)));
         assertThat(edit.path("updatedPermissions").path(0).path("destination").asString()).isEqualTo("session");
 
-        final JsonNode compound = Json.readTree(tools.permissionResult("work", "Bash", Json.object().put("command", "git status && npm test"),
+        final JsonNode compound = Json.readTree(tools.permissionResult("work", "Bash",
+                Json.object().put("command", "git status && npm test"),
                 new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)));
         final JsonNode saved = compound.path("updatedPermissions").path(0);
         assertThat(saved.path("destination").asString()).isEqualTo("localSettings");
@@ -238,7 +241,8 @@ class PermissionRulesTest {
         assertThat(saved.path("rules").path(0).path("ruleContent").asString()).isEqualTo("git status:*");
         assertThat(saved.path("rules").path(1).path("ruleContent").asString()).isEqualTo("npm test:*");
 
-        final JsonNode once = Json.readTree(tools.permissionResult("work", "Bash", Json.object().put("command", "ls"), ApprovalDecision.allowOnce()));
+        final JsonNode once = Json.readTree(tools.permissionResult("work", "Bash", Json.object().put("command", "ls"),
+                ApprovalDecision.allowOnce()));
         assertThat(once.has("updatedPermissions")).isFalse();
     }
 
@@ -246,7 +250,8 @@ class PermissionRulesTest {
     /// write under a protected folder, the kit's own among them.
     @Test
     void aPlanApprovedInABypassKitKeepsTheSessionInBypass() throws Exception {
-        final McpTools tools = new McpTools(i -> { }, States::twoPanels, new TranscriptRegistry(), null, AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
+        final McpTools tools = new McpTools(_ -> { }, States::twoPanels, new TranscriptRegistry(), null,
+                AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
         final ObjectNode plan = Json.object().put("plan", "1. do it");
         SessionKind.INSTANCE.defaults(new SessionKind.Defaults("", "", "bypassPermissions"));
         try {
@@ -256,8 +261,8 @@ class PermissionRulesTest {
                 assertThat(r.path("updatedPermissions")).hasSize(1);
                 assertThat(r.path("updatedPermissions").path(0).path("mode").asString()).isEqualTo("bypassPermissions");
             }
-            final JsonNode bash = Json.readTree(tools.permissionResult("work", "Bash", Json.object().put("command", "ls"),
-                    ApprovalDecision.allowOnce()));
+            final JsonNode bash = Json.readTree(tools.permissionResult("work", "Bash",
+                    Json.object().put("command", "ls"), ApprovalDecision.allowOnce()));
             assertThat(bash.has("updatedPermissions")).isFalse();
         } finally {
             SessionKind.INSTANCE.defaults(SessionKind.Defaults.NONE);
@@ -273,12 +278,16 @@ class PermissionRulesTest {
         final ApprovalDecision forSession = new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION);
         SessionKind.INSTANCE.defaults(new SessionKind.Defaults("", "", "bypassPermissions"));
         try {
-            final JsonNode project = Json.readTree(reporting("default").permissionResult("work", "ExitPlanMode", plan, forSession));
+            final JsonNode project = Json.readTree(reporting("default").permissionResult("work", "ExitPlanMode", plan,
+                    forSession));
             assertThat(project.path("updatedPermissions").path(0).path("mode").asString()).isEqualTo("acceptEdits");
-            final JsonNode once = Json.readTree(reporting("default").permissionResult("work", "ExitPlanMode", plan, ApprovalDecision.allowOnce()));
+            final JsonNode once = Json.readTree(reporting("default").permissionResult("work", "ExitPlanMode", plan,
+                    ApprovalDecision.allowOnce()));
             assertThat(once.has("updatedPermissions")).isFalse();
-            final JsonNode planning = Json.readTree(reporting("plan").permissionResult("work", "ExitPlanMode", plan, forSession));
-            assertThat(planning.path("updatedPermissions").path(0).path("mode").asString()).isEqualTo("bypassPermissions");
+            final JsonNode planning = Json.readTree(reporting("plan").permissionResult("work", "ExitPlanMode", plan,
+                    forSession));
+            assertThat(planning.path("updatedPermissions").path(0).path("mode").asString())
+                    .isEqualTo("bypassPermissions");
         } finally {
             SessionKind.INSTANCE.defaults(SessionKind.Defaults.NONE);
         }
@@ -290,7 +299,7 @@ class PermissionRulesTest {
     void aPlanApprovedInASessionThatOnlyPlansKeepsItInPlanMode() throws Exception {
         final ObjectNode plan = Json.object().put("plan", "1. do it");
         final SessionInfo info = new SessionInfo("conversation", "opus", "/w", "2.1", "plan", List.of());
-        final McpTools tools = new McpTools(i -> { }, () -> States.twoPanels().withSession("work",
+        final McpTools tools = new McpTools(_ -> { }, () -> States.twoPanels().withSession("work",
                 s -> s.withSpec(s.spec().withPlanMode(true)).withInfo(info)), new TranscriptRegistry(), null,
                 AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
         SessionKind.INSTANCE.defaults(new SessionKind.Defaults("", "", "bypassPermissions"));
@@ -311,9 +320,11 @@ class PermissionRulesTest {
     /// mode to `acceptEdits`.
     @Test
     void aPlanApprovedWithEditsSwitchesTheSessionToAcceptEdits() throws Exception {
-        final McpTools tools = new McpTools(i -> { }, States::twoPanels, new TranscriptRegistry(), null, AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
+        final McpTools tools = new McpTools(_ -> { }, States::twoPanels, new TranscriptRegistry(), null,
+                AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
         final ObjectNode plan = Json.object().put("plan", "1. do it");
-        final JsonNode r = Json.readTree(tools.permissionResult("work", "ExitPlanMode", plan, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)));
+        final JsonNode r = Json.readTree(tools.permissionResult("work", "ExitPlanMode", plan,
+                new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)));
         assertThat(r.path("behavior").asString()).isEqualTo("allow");
         assertThat(r.path("updatedInput").path("plan").asString()).isEqualTo("1. do it");
         assertThat(r.path("updatedPermissions")).hasSize(1);
@@ -322,13 +333,22 @@ class PermissionRulesTest {
         assertThat(update.path("mode").asString()).isEqualTo("acceptEdits");
         assertThat(update.path("destination").asString()).isEqualTo("session");
 
-        final JsonNode approved = Json.readTree(tools.permissionResult("work", "ExitPlanMode", plan, ApprovalDecision.allowOnce()));
+        final JsonNode approved = Json.readTree(tools.permissionResult("work", "ExitPlanMode", plan,
+                ApprovalDecision.allowOnce()));
         assertThat(approved.has("updatedPermissions")).isFalse();
+    }
+
+    private static String rule(final String tool, final Map<String, String> input) {
+        return PermissionRules.rules(tool, k -> input.getOrDefault(k, "")).text();
+    }
+
+    private static String bash(final String command) {
+        return rule("Bash", Map.of("command", command));
     }
 
     private static McpTools reporting(final String mode) {
         final SessionInfo info = new SessionInfo("conversation", "opus", "/w", "2.1", mode, List.of());
-        return new McpTools(i -> { }, () -> States.twoPanels().withSession("work", s -> s.withInfo(info)), new TranscriptRegistry(), null,
-                AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
+        return new McpTools(_ -> { }, () -> States.twoPanels().withSession("work", s -> s.withInfo(info)),
+                new TranscriptRegistry(), null, AuditLog.none(), new FakeClock(), Duration.ofMinutes(1));
     }
 }

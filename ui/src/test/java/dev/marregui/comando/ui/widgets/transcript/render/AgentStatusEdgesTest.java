@@ -3,7 +3,6 @@ package dev.marregui.comando.ui.widgets.transcript.render;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -22,23 +21,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class AgentStatusEdgesTest {
 
-    private final AtomicLong now = new AtomicLong(1_000_000L);
-    private final TranscriptCanvas canvas = new TranscriptCanvas(href -> { });
-    private int next;
+    private static final String LAUNCHED =
+            "Async agent launched successfully.\nagentId: a58 (internal ID)\nThe agent is working in the background.";
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
+    private final AtomicLong now = new AtomicLong(1_000_000L);
+    private final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
+
+    private int next;
 
     AgentStatusEdgesTest() {
         canvas.clock(now::get);
-    }
-
-    private int add(final Block b) {
-        final int at = next++;
-        canvas.append(at, b);
-        return at;
     }
 
     /// A background call that returns its "async launched" result at once is not reported done.
@@ -46,7 +38,8 @@ class AgentStatusEdgesTest {
     void aSubagentLaunchedInTheBackgroundIsNotReportedDoneWhileItWorks() {
         // the Agent call returns at once with an "async launched" result; the sub-agent goes on working
         final Block.ToolCall a = new Block.ToolCall("a1", "Agent",
-                "{\"description\":\"survey\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "", Block.ToolStatus.RUNNING, "");
+                "{\"description\":\"survey\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
+                Block.ToolStatus.RUNNING, "");
         final int at = add(a);
         now.addAndGet(300);
         canvas.update(at, a.withResult("Async agent launched successfully.\nagentId: x1 (internal ID)", false));
@@ -77,15 +70,9 @@ class AgentStatusEdgesTest {
 
         final String last = canvas.lastTool("a1");
         // a lone surrogate comes back from codePoints() as a code point in the surrogate range
-        assertThat(last.codePoints().filter(cp -> cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE).count())
+        assertThat(last.codePoints()
+                .filter(cp -> cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE).count())
                 .as("lone surrogates in " + last).isZero();
-    }
-
-    private static final String LAUNCHED = "Async agent launched successfully.\nagentId: a58 (internal ID)\nThe agent is working in the background.";
-
-    private static Block.ToolCall backgroundAgent() {
-        return new Block.ToolCall("a1", "Agent", "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
-                Block.ToolStatus.RUNNING, "");
     }
 
     /// A launched call listed by the session reads "running in background" with its time and the tools its later blocks
@@ -139,9 +126,22 @@ class AgentStatusEdgesTest {
     /// A stored call whose result is a launch line reads "done" and is not running.
     @Test
     void aBackgroundLaunchReadFromAStoredConversationReadsDone() {
-        add(new Block.ToolCall("a1", "Agent", "{\"description\":\"watch\",\"prompt\":\"Do it.\"}", LAUNCHED, Block.ToolStatus.DONE, ""));
+        add(new Block.ToolCall("a1", "Agent", "{\"description\":\"watch\",\"prompt\":\"Do it.\"}", LAUNCHED,
+                Block.ToolStatus.DONE, ""));
 
         assertThat(canvas.cardStatus("a1")).isEqualTo("done");
         assertThat(canvas.runningAgents()).isEmpty();
+    }
+
+    private static Block.ToolCall backgroundAgent() {
+        return new Block.ToolCall("a1", "Agent",
+                "{\"description\":\"watch\",\"prompt\":\"Do it.\",\"run_in_background\":true}", "",
+                Block.ToolStatus.RUNNING, "");
+    }
+
+    private int add(final Block b) {
+        final int at = next++;
+        canvas.append(at, b);
+        return at;
     }
 }

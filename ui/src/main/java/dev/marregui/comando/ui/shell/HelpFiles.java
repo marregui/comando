@@ -20,6 +20,8 @@ import dev.marregui.comando.ui.kit.text.LogLines;
 final class HelpFiles {
 
     static final String TUTORIAL_RESOURCE = "/dev/marregui/comando/ui/help/tutorial.md";
+    /** How many logs comando keeps, the one it writes and the older ones: the count its log handler rotates. */
+    static final int LOGS = 10;
 
     private HelpFiles() {
     }
@@ -33,9 +35,6 @@ final class HelpFiles {
     static Path log(final Path logDir) {
         return logDir.resolve("comando-0.log");
     }
-
-    /** How many logs comando keeps, the one it writes and the older ones: the count its log handler rotates. */
-    static final int LOGS = 10;
 
     /**
      * The log that holds the entry written at {@code atMillis} (see {@link LogLines#offsetOf}), the newest first; empty
@@ -51,7 +50,7 @@ final class HelpFiles {
                 if (LogLines.offsetOf(Mapped.text(file), atMillis) >= 0) {
                     return Optional.of(file);
                 }
-            } catch (final IOException e) {
+            } catch (final IOException _) {
                 // rotated away while read, or not text: the older ones may still hold it
             }
         }
@@ -66,11 +65,6 @@ final class HelpFiles {
      */
     static Path writeTutorial(final Path home) throws IOException {
         return writeTutorial(home, Files::move);
-    }
-
-    /** How a file is moved into place: {@link Files#move}, or a stand-in in tests. */
-    interface Move {
-        void move(Path from, Path to, CopyOption... options) throws IOException;
     }
 
     static Path writeTutorial(final Path home, final Move move) throws IOException {
@@ -96,5 +90,10 @@ final class HelpFiles {
      */
     static String tutorialText(final String markdown) {
         return markdown.replaceAll("\\[([^\\]]+)\\]\\((\\.\\./[^)]+|[a-z-]+\\.md[^)]*|#[^)]+)\\)", "$1");
+    }
+
+    /** How a file is moved into place: {@link Files#move}, or a stand-in in tests. */
+    interface Move {
+        void move(Path from, Path to, CopyOption... options) throws IOException;
     }
 }

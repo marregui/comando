@@ -45,10 +45,10 @@ class SubagentFollowTest {
     /** Three follow periods without growth: a quiet spell alone must not stop a view. */
     private static final Duration QUIET = Duration.ofMillis(3 * PERIOD_MILLIS + 500);
 
-    @TempDir
-    Path tmp;
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
+    @TempDir
+    Path tmp;
     private ClaudeAdapter adapter;
     private Path subagents;
 
@@ -73,67 +73,6 @@ class SubagentFollowTest {
         adapter.close();
     }
 
-    /** Sends {@code command} to the fake CLI and waits for its turn to end, so its events were mapped. */
-    private void stream(final String command) {
-        final int turns = sink.of(Intent.SessionTurnEnded.class).size();
-        adapter.send("work", command, "test");
-        sink.await(Intent.SessionTurnEnded.class, e -> sink.of(Intent.SessionTurnEnded.class).size() > turns, WAIT);
-    }
-
-    private void agent(final String id, final String firstLine) throws IOException {
-        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"),
-                "{\"agentType\":\"general-purpose\",\"description\":\"" + id + "\",\"toolUseId\":\"" + id + "\"}");
-        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(firstLine) + "\n");
-    }
-
-    private void grow(final String id, final String line) throws IOException {
-        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(line) + "\n", StandardOpenOption.APPEND);
-    }
-
-    private static String text(final String t) {
-        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"" + t + "\"}]}}";
-    }
-
-    /** What the sub-agent's tab says of its following (record 109). */
-    private static String state(final Intent i) {
-        return ((ViewSpec.Agent) (i instanceof Intent.ShowView v ? v.spec() : ((Intent.RefreshView) i).spec())).state();
-    }
-
-    /** The texts in sub-agent {@code id}'s transcript, a paragraph each. */
-    private String said(final String id) {
-        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey("work", id));
-        final List<String> out = new ArrayList<>();
-        for (int i = 0; i < t.size(); i++) {
-            if (t.get(i) instanceof Block.AssistantText a) {
-                out.add(a.text());
-            }
-        }
-        return String.join("\n\n", out);
-    }
-
-    /** Waits until sub-agent {@code id}'s transcript holds {@code text}. */
-    private void awaitSaid(final String id, final String text) {
-        Awaitility.await("the tab shows " + text).atMost(WAIT).until(() -> said(id).contains(text));
-    }
-
-    private Intent.RefreshView refreshEndingWith(final String footer) {
-        return sink.await(Intent.RefreshView.class, r -> state(r).equals(footer), WAIT);
-    }
-
-    /** Waits out {@link #QUIET}, failing if the view says in that time that it stopped being updated. */
-    private void quiet() {
-        assertThat(within(Intent.RefreshView.class, r -> !state(r).equals(ClaudeAdapter.FOLLOWING), QUIET))
-                .as("a stop during a quiet spell").isEmpty();
-    }
-
-    private <T extends Intent> Optional<T> within(final Class<T> type, final Predicate<T> match, final Duration d) {
-        try {
-            return Optional.of(sink.await(type, match, d));
-        } catch (final AssertionError e) {
-            return Optional.empty();
-        }
-    }
-
     /// A foreground sub-agent's tab opens as `FOLLOWING` in its session with its transcript, stays followed through
     /// three periods without growth, and stops being followed once its result arrives, its transcript holding every
     /// step.
@@ -145,7 +84,8 @@ class SubagentFollowTest {
         adapter.showSubagent("work", "conv-1", "fg");
         final Intent.ShowView shown = sink.await(Intent.ShowView.class, WAIT);
         assertThat(state(shown)).isEqualTo(ClaudeAdapter.FOLLOWING);
-        assertThat(((ViewSpec.Agent) shown.spec()).session()).as("a tab of the session that started it").isEqualTo("work");
+        assertThat(((ViewSpec.Agent) shown.spec()).session()).as("a tab of the session that started it")
+                .isEqualTo("work");
         assertThat(said("fg")).as("its conversation, as a transcript").startsWith("first step");
 
         quiet(); // a tool runs: the file does not grow
@@ -240,5 +180,67 @@ class SubagentFollowTest {
 
         refreshEndingWith(ClaudeAdapter.STOPPED_SESSION);
         assertThat(adapter.followedSubagents()).isZero();
+    }
+
+    private static String text(final String t) {
+        return "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\""
+                + t + "\"}]}}";
+    }
+
+    /** What the sub-agent's tab says of its following (record 109). */
+    private static String state(final Intent i) {
+        return ((ViewSpec.Agent) (i instanceof Intent.ShowView v ? v.spec() : ((Intent.RefreshView) i).spec())).state();
+    }
+
+    /** Sends {@code command} to the fake CLI and waits for its turn to end, so its events were mapped. */
+    private void stream(final String command) {
+        final int turns = sink.of(Intent.SessionTurnEnded.class).size();
+        adapter.send("work", command, "test");
+        sink.await(Intent.SessionTurnEnded.class, _ -> sink.of(Intent.SessionTurnEnded.class).size() > turns, WAIT);
+    }
+
+    private void agent(final String id, final String firstLine) throws IOException {
+        Files.writeString(subagents.resolve("agent-" + id + ".meta.json"),
+                "{\"agentType\":\"general-purpose\",\"description\":\"" + id + "\",\"toolUseId\":\"" + id + "\"}");
+        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(firstLine) + "\n");
+    }
+
+    private void grow(final String id, final String line) throws IOException {
+        Files.writeString(subagents.resolve("agent-" + id + ".jsonl"), text(line) + "\n", StandardOpenOption.APPEND);
+    }
+
+    /** The texts in sub-agent {@code id}'s transcript, a paragraph each. */
+    private String said(final String id) {
+        final Transcript t = transcripts.of(TranscriptRegistry.subagentKey("work", id));
+        final List<String> out = new ArrayList<>();
+        for (int i = 0; i < t.size(); i++) {
+            if (t.get(i) instanceof Block.AssistantText a) {
+                out.add(a.text());
+            }
+        }
+        return String.join("\n\n", out);
+    }
+
+    /** Waits until sub-agent {@code id}'s transcript holds {@code text}. */
+    private void awaitSaid(final String id, final String text) {
+        Awaitility.await("the tab shows " + text).atMost(WAIT).until(() -> said(id).contains(text));
+    }
+
+    private Intent.RefreshView refreshEndingWith(final String footer) {
+        return sink.await(Intent.RefreshView.class, r -> state(r).equals(footer), WAIT);
+    }
+
+    /** Waits out {@link #QUIET}, failing if the view says in that time that it stopped being updated. */
+    private void quiet() {
+        assertThat(within(Intent.RefreshView.class, r -> !state(r).equals(ClaudeAdapter.FOLLOWING), QUIET))
+                .as("a stop during a quiet spell").isEmpty();
+    }
+
+    private <T extends Intent> Optional<T> within(final Class<T> type, final Predicate<T> match, final Duration d) {
+        try {
+            return Optional.of(sink.await(type, match, d));
+        } catch (final AssertionError _) {
+            return Optional.empty();
+        }
     }
 }

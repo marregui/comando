@@ -23,14 +23,6 @@ public final class ToolText {
         return out.toString();
     }
 
-    private static void values(final JsonNode node, final StringBuilder out) {
-        if (node.isContainer()) {
-            node.forEach(child -> values(child, out));
-        } else if (!node.isNull() && !node.isMissingNode()) {
-            out.append(node.asString("")).append('\n');
-        }
-    }
-
     /**
      * The link a call's summary opens (record 108): the file a file tool works on, the address a fetch reads, a skill's
      * {@code SKILL.md} in the user's skills folder when it is there; empty when the call names none.
@@ -46,31 +38,15 @@ public final class ToolText {
         }
         if (tool.equals("WebFetch")) {
             final String url = in.path("url").asString("").strip();
-            return url.regionMatches(true, 0, "http://", 0, 7) || url.regionMatches(true, 0, "https://", 0, 8) ? url : "";
+            return url.regionMatches(true, 0, "http://", 0, 7) || url.regionMatches(true, 0, "https://", 0, 8) ? url
+                    : "";
         }
         if (tool.equals("Skill")) {
-            final Path file = skillFile(in.path("skill").asString(in.path("command").asString("")).strip(), skillsRoot());
+            final Path file = skillFile(in.path("skill").asString(in.path("command").asString("")).strip(),
+                    skillsRoot());
             return file == null ? "" : ViewSpec.TreeNode.FILE_SCHEME + file;
         }
         return "";
-    }
-
-    /** The user's skills folder: the kit root's {@code skills}, the folder the sessions run on. */
-    static Path skillsRoot() {
-        return HomeDir.claudeDir().resolve("skills");
-    }
-
-    /**
-     * {@code name}'s {@code SKILL.md} under {@code root}, null when it is not there or the name is a plugin's
-     * ({@code a:b}).
-     */
-    static Path skillFile(final String name, final Path root) {
-        final String bare = name.startsWith("/") ? name.substring(1) : name;
-        if (bare.isEmpty() || bare.startsWith(".") || !bare.matches("[\\w.\\-]+")) {
-            return null;
-        }
-        final Path file = root.resolve(bare).resolve("SKILL.md");
-        return Files.isRegularFile(file) ? file : null;
     }
 
     public static String displayName(final String tool) {
@@ -93,7 +69,8 @@ public final class ToolText {
             case "Bash" -> in.path("command").asString("");
             case "Read", "Edit", "MultiEdit", "Write" -> in.path("file_path").asString("");
             case "NotebookEdit" -> in.path("notebook_path").asString("");
-            case "Grep" -> in.path("pattern").asString("") + (in.hasNonNull("path") ? "  in " + in.path("path").asString("") : "");
+            case "Grep" -> in.path("pattern").asString("")
+                    + (in.hasNonNull("path") ? "  in " + in.path("path").asString("") : "");
             case "Glob" -> in.path("pattern").asString("");
             case "WebFetch" -> in.path("url").asString("");
             case "WebSearch" -> in.path("query").asString("");
@@ -104,6 +81,32 @@ public final class ToolText {
             case "ExitPlanMode" -> "plan ready";
             default -> firstValue(in);
         });
+    }
+
+    /** The user's skills folder: the kit root's {@code skills}, the folder the sessions run on. */
+    static Path skillsRoot() {
+        return HomeDir.claudeDir().resolve("skills");
+    }
+
+    /**
+     * {@code name}'s {@code SKILL.md} under {@code root}, null when it is not there or the name is a plugin's
+     * ({@code a:b}).
+     */
+    static Path skillFile(final String name, final Path root) {
+        final String bare = name.startsWith("/") ? name.substring(1) : name;
+        if (bare.isEmpty() || bare.startsWith(".") || !bare.matches("[\\w.\\-]+")) {
+            return null;
+        }
+        final Path file = root.resolve(bare).resolve("SKILL.md");
+        return Files.isRegularFile(file) ? file : null;
+    }
+
+    private static void values(final JsonNode node, final StringBuilder out) {
+        if (node.isContainer()) {
+            node.forEach(child -> values(child, out));
+        } else if (!node.isNull() && !node.isMissingNode()) {
+            out.append(node.asString("")).append('\n');
+        }
     }
 
     private static String oneLine(final String text) {
@@ -118,6 +121,7 @@ public final class ToolText {
             return "";
         }
         final var f = it.next();
-        return f.getKey() + "=" + (f.getValue().isValueNode() && !f.getValue().isNull() ? f.getValue().asString("") : f.getValue().toString());
+        return f.getKey() + "=" + (f.getValue().isValueNode() && !f.getValue().isNull() ? f.getValue().asString("")
+                : f.getValue().toString());
     }
 }

@@ -31,10 +31,6 @@ public record KitJob(String name, String description, List<String> days, String 
     /** The weekdays in week order, as the manifest writes them. */
     public static final List<String> WEEKDAYS = List.of("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN");
 
-    static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]{0,31}");
-    static final Pattern ENV = Pattern.compile("[A-Z_][A-Z0-9_]*");
-    static final Pattern TIME = Pattern.compile("([01]?[0-9]|2[0-3]):([0-5][0-9])");
-
     public static final String NAME_FIELD = "name";
     public static final String DESCRIPTION_FIELD = "description";
     public static final String DAYS_FIELD = "days";
@@ -42,6 +38,10 @@ public record KitJob(String name, String description, List<String> days, String 
     public static final String COMMAND_FIELD = "command";
     public static final String ENV_FIELD = "env";
     public static final String LOG_FIELD = "log";
+
+    static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]{0,31}");
+    static final Pattern ENV = Pattern.compile("[A-Z_][A-Z0-9_]*");
+    static final Pattern TIME = Pattern.compile("([01]?[0-9]|2[0-3]):([0-5][0-9])");
 
     public KitJob {
         Objects.requireNonNull(name, "name");
@@ -66,24 +66,6 @@ public record KitJob(String name, String description, List<String> days, String 
         this(name, description, days, time, command, env, log, enabled, service, false);
     }
 
-    public boolean daily() {
-        return days.size() == WEEKDAYS.size();
-    }
-
-    /** When it runs, as the manifest writes it: {@code daily 07:15}, {@code MON-FRI 10:15}, {@code MON,THU 07:30}. */
-    public String when() {
-        if (service) {
-            return "service";
-        }
-        return (daily() ? "daily" : daysText(days)) + " " + paddedTime();
-    }
-
-    /** The time zero-padded, {@code 07:15}; as typed when it is no time. */
-    public String paddedTime() {
-        final var m = TIME.matcher(time.strip());
-        return m.matches() ? String.format(Locale.ROOT, "%02d:%s", Integer.parseInt(m.group(1)), m.group(2)) : time.strip();
-    }
-
     /**
      * {@code days} as the manifest writes them: a run of three or more as a range ({@code MON-FRI}), else one by one.
      */
@@ -106,15 +88,6 @@ public record KitJob(String name, String description, List<String> days, String 
             i = j + 1;
         }
         return String.join(",", out);
-    }
-
-    /** The program, the command's first word; empty when there is none. */
-    public String program() {
-        return command.isEmpty() ? "" : command.getFirst();
-    }
-
-    public List<String> arguments() {
-        return command.size() <= 1 ? List.of() : command.subList(1, command.size());
     }
 
     /**
@@ -166,23 +139,6 @@ public record KitJob(String name, String description, List<String> days, String 
     }
 
     /**
-     * As {@code kit.py}'s {@code inside}: relative, with {@code /}, no empty part, no {@code ..}, no drive in the first
-     * part.
-     */
-    private static boolean insideRoot(final String rel) {
-        final String[] parts = rel.split("/", -1);
-        if (rel.startsWith("/") || rel.contains("\\") || parts[0].contains(":")) {
-            return false;
-        }
-        for (final String part : parts) {
-            if (part.isEmpty() || part.equals("..")) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
      * The words of {@code line}, split at spaces; '…' and "…" keep spaces inside a word, and a backslash escapes in
      * "…".
      */
@@ -228,15 +184,12 @@ public record KitJob(String name, String description, List<String> days, String 
     public static String line(final List<String> args) {
         final List<String> out = new ArrayList<>(args.size());
         for (final String a : args) {
-            final boolean plain = !a.isEmpty() && a.chars().noneMatch(c -> Character.isWhitespace(c) || c == '\'' || c == '"' || c == '\\');
-            out.add(plain ? a : a.indexOf('\'') < 0 ? "'" + a + "'" : "\"" + a.replace("\\", "\\\\").replace("\"", "\\\"") + "\"");
+            final boolean plain = !a.isEmpty() && a.chars().noneMatch(c -> Character.isWhitespace(c) || c == '\''
+                    || c == '"' || c == '\\');
+            out.add(plain ? a : a.indexOf('\'') < 0 ? "'" + a + "'" : "\"" + a.replace("\\", "\\\\")
+                    .replace("\"", "\\\"") + "\"");
         }
         return String.join(" ", out);
-    }
-
-    /** The environment as {@code NAME=value} lines, in name order. */
-    public String envLines() {
-        return String.join("\n", env.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + "=" + e.getValue()).toList());
     }
 
     /**
@@ -253,5 +206,56 @@ public record KitJob(String name, String description, List<String> days, String 
             out.put(eq < 0 ? l.strip() : l.substring(0, eq).strip(), eq < 0 ? "" : l.substring(eq + 1));
         }
         return out;
+    }
+
+    public boolean daily() {
+        return days.size() == WEEKDAYS.size();
+    }
+
+    /** When it runs, as the manifest writes it: {@code daily 07:15}, {@code MON-FRI 10:15}, {@code MON,THU 07:30}. */
+    public String when() {
+        if (service) {
+            return "service";
+        }
+        return (daily() ? "daily" : daysText(days)) + " " + paddedTime();
+    }
+
+    /** The time zero-padded, {@code 07:15}; as typed when it is no time. */
+    public String paddedTime() {
+        final var m = TIME.matcher(time.strip());
+        return m.matches() ? String.format(Locale.ROOT, "%02d:%s", Integer.parseInt(m.group(1)), m.group(2))
+                : time.strip();
+    }
+
+    /** The program, the command's first word; empty when there is none. */
+    public String program() {
+        return command.isEmpty() ? "" : command.getFirst();
+    }
+
+    public List<String> arguments() {
+        return command.size() <= 1 ? List.of() : command.subList(1, command.size());
+    }
+
+    /** The environment as {@code NAME=value} lines, in name order. */
+    public String envLines() {
+        return String.join("\n", env.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .map(e -> e.getKey() + "=" + e.getValue()).toList());
+    }
+
+    /**
+     * As {@code kit.py}'s {@code inside}: relative, with {@code /}, no empty part, no {@code ..}, no drive in the first
+     * part.
+     */
+    private static boolean insideRoot(final String rel) {
+        final String[] parts = rel.split("/", -1);
+        if (rel.startsWith("/") || rel.contains("\\") || parts[0].contains(":")) {
+            return false;
+        }
+        for (final String part : parts) {
+            if (part.isEmpty() || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
     }
 }

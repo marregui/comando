@@ -36,6 +36,9 @@ import dev.marregui.comando.core.model.KitRoot;
  */
 public final class RootLaunch {
 
+    /** The environment comando was started with, and no settings: tests, and tools started without a root. */
+    public static final RootLaunch INHERIT = new RootLaunch(null, Optional.empty(), false, Optional.empty(), "", false,
+            null);
     static final String CONFIG_DIR = "CLAUDE_CONFIG_DIR";
     static final String SETTINGS = "--settings";
     static final String MEMORY_SETTING = "autoMemoryDirectory";
@@ -44,9 +47,6 @@ public final class RootLaunch {
     static final String DATA_ROOT = "COMANDO_HOME";
     static final String BRAIN = KitRoot.BRAIN_ENV;
     static final String COMANDO = "comando";
-
-    /** The environment comando was started with, and no settings: tests, and tools started without a root. */
-    public static final RootLaunch INHERIT = new RootLaunch(null, Optional.empty(), false, Optional.empty(), "", false, null);
 
     /** The root sessions run on, when it is not the user's own folder; null for none. */
     private final Path configDir;
@@ -61,7 +61,8 @@ public final class RootLaunch {
     /** The instance's data root, passed as {@code COMANDO_HOME}; null to leave the variable as inherited. */
     private final Path dataRoot;
 
-    private RootLaunch(final Path configDir, final Optional<KitRoot> root, final boolean usersOwn, final Optional<Path> memory, final String createdBy,
+    private RootLaunch(final Path configDir, final Optional<KitRoot> root, final boolean usersOwn,
+            final Optional<Path> memory, final String createdBy,
                        final boolean checkpointByComando, final Path dataRoot) {
         this.configDir = configDir;
         this.root = root;
@@ -93,12 +94,14 @@ public final class RootLaunch {
     /** This launch for a session {@code createdBy} made, an agent's name; empty for a person's session. */
     public RootLaunch madeBy(final String createdBy) {
         final String by = createdBy == null ? "" : createdBy.strip();
-        return by.equals(this.createdBy) ? this : new RootLaunch(configDir, root, usersOwn, memory, by, checkpointByComando, dataRoot);
+        return by.equals(this.createdBy) ? this
+                : new RootLaunch(configDir, root, usersOwn, memory, by, checkpointByComando, dataRoot);
     }
 
     /** This launch for a session whose checkpoint comando runs at the context threshold, or not. */
     public RootLaunch checkpointBy(final boolean comando) {
-        return comando == checkpointByComando ? this : new RootLaunch(configDir, root, usersOwn, memory, createdBy, comando, dataRoot);
+        return comando == checkpointByComando ? this
+                : new RootLaunch(configDir, root, usersOwn, memory, createdBy, comando, dataRoot);
     }
 
     /**
@@ -118,23 +121,6 @@ public final class RootLaunch {
             out.add(Math.min(2, out.size()), merged(""));
         }
         return out;
-    }
-
-    /** The settings given, as JSON, with the kit's memory; a value that is no JSON object (a file) is replaced. */
-    private String merged(final String given) {
-        ObjectNode settings = Json.object();
-        if (given.strip().startsWith("{")) {
-            try {
-                final JsonNode read = Json.readTree(given);
-                if (read instanceof ObjectNode o) {
-                    settings = o;
-                }
-            } catch (final JsonException e) {
-                // not JSON: the kit's settings alone
-            }
-        }
-        settings.put(MEMORY_SETTING, memory.orElseThrow().toString());
-        return settings.toString();
     }
 
     /**
@@ -175,10 +161,28 @@ public final class RootLaunch {
      */
     @Override
     public String toString() {
-        final String config = usersOwn ? "-" + CONFIG_DIR : configDir != null ? CONFIG_DIR + '=' + configDir : "inherit";
+        final String config = usersOwn ? "-" + CONFIG_DIR : configDir != null ? CONFIG_DIR + '=' + configDir
+                : "inherit";
         final String home = dataRoot == null ? config : config + ' ' + DATA_ROOT + '=' + dataRoot;
         final String dir = root.flatMap(KitRoot::brain).map(b -> home + ' ' + BRAIN + '=' + b).orElse(home);
         final String by = createdBy.isEmpty() ? dir : dir + ' ' + CREATED_BY + '=' + createdBy;
         return checkpointByComando ? by + ' ' + CHECKPOINT_BY + '=' + COMANDO : by;
+    }
+
+    /** The settings given, as JSON, with the kit's memory; a value that is no JSON object (a file) is replaced. */
+    private String merged(final String given) {
+        ObjectNode settings = Json.object();
+        if (given.strip().startsWith("{")) {
+            try {
+                final JsonNode read = Json.readTree(given);
+                if (read instanceof ObjectNode o) {
+                    settings = o;
+                }
+            } catch (final JsonException _) {
+                // not JSON: the kit's settings alone
+            }
+        }
+        settings.put(MEMORY_SETTING, memory.orElseThrow().toString());
+        return settings.toString();
     }
 }

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
@@ -33,37 +34,13 @@ class FolderSearchTest {
     private static final int SCANNERS = 3;
     private static final int FILE_HITS = 50;
 
+    private final List<SearchHit> hits = new CopyOnWriteArrayList<>();
+
     @TempDir
     Path dir;
 
-    private final List<SearchHit> hits = new CopyOnWriteArrayList<>();
-
-    private Path write(final String name, final String text) throws IOException {
-        final Path file = dir.resolve(name);
-        Files.createDirectories(file.getParent());
-        return Files.writeString(file, text);
-    }
-
-    private FolderRoot folder() {
-        return new FolderRoot("Notes", dir.toString(), "", List.of());
-    }
-
-    private int scan(final String text) {
-        return scan(text, folder());
-    }
-
-    private int scan(final String text, final FolderRoot... folders) {
-        return new FolderSearch(SCANNERS, FILE_HITS).scan(new SearchQuery(text, List.of(folders), false), hits::add,
-                () -> false);
-    }
-
-    private static String marked(final SearchHit hit) {
-        return hit.snippet().substring(hit.matchStart(), hit.matchStart() + hit.matchLength());
-    }
-
     /// A line that holds the text is a hit with its line number from 1, the folder's name, the path and the match
-    /// marked,
-    /// in either case, with `\r\n` ends counted as lines and left out of the snippet.
+    /// marked, in either case, with `\r\n` ends counted as lines and left out of the snippet.
     @Test
     void aLineHitSaysWhereTheTextIs() throws IOException {
         final Path file = write("plan.md", "first\r\n\r\n  the Budget stands\r\nlast\r\n");
@@ -358,7 +335,9 @@ class FolderSearchTest {
         Files.createSymbolicLink(dir.resolve("real/loop"), real);
         final Path outside = write("outside/b.txt", "plan\n");
         Files.createSymbolicLink(real.resolve("linked.txt"), outside);
-        assertThat(new ProcessBuilder("mkfifo", real.resolve("pipe.txt").toString()).start().waitFor()).isZero();
+        final Process mkfifo = new ProcessBuilder("mkfifo", real.resolve("pipe.txt").toString()).start();
+        assertThat(mkfifo.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(mkfifo.exitValue()).isZero();
         final Path link = Files.createSymbolicLink(dir.resolve("link"), real);
 
         assertThat(scan("plan", new FolderRoot("Link", link.toString(), "", List.of()))).isZero();
@@ -390,7 +369,30 @@ class FolderSearchTest {
         assertThat(hits).extracting(SearchHit::line).containsExactly(chunk / head.length() + 1);
     }
 
+    private static String marked(final SearchHit hit) {
+        return hit.snippet().substring(hit.matchStart(), hit.matchStart() + hit.matchLength());
+    }
+
     private static List<Thread> forks() {
         return Threads.alive().stream().filter(t -> t.getName().startsWith("folder-search-")).toList();
+    }
+
+    private Path write(final String name, final String text) throws IOException {
+        final Path file = dir.resolve(name);
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, text);
+    }
+
+    private FolderRoot folder() {
+        return new FolderRoot("Notes", dir.toString(), "", List.of());
+    }
+
+    private int scan(final String text) {
+        return scan(text, folder());
+    }
+
+    private int scan(final String text, final FolderRoot... folders) {
+        return new FolderSearch(SCANNERS, FILE_HITS).scan(new SearchQuery(text, List.of(folders), false), hits::add,
+                () -> false);
     }
 }

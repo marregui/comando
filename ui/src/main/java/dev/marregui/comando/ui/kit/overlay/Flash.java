@@ -9,6 +9,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.Highlighter;
 
 import org.fife.ui.rtextarea.RTextArea;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.theme.Theme;
 
@@ -41,14 +42,14 @@ public final class Flash {
         if (owner.getClientProperty(RUNNING) instanceof Running before) {
             before.end();
         }
-        final long start = System.nanoTime();
+        final long startNanos = System.nanoTime();
         final Running running = new Running(owner, done);
-        running.timer = new Timer(STEP_MILLIS, e -> {
-            final long elapsed = (System.nanoTime() - start) / 1_000_000;
-            if (elapsed >= MILLIS) {
+        running.timer = new Timer(STEP_MILLIS, _ -> {
+            final long elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000;
+            if (elapsedMillis >= MILLIS) {
                 running.end();
             } else {
-                paint.accept(at(elapsed));
+                paint.accept(at(elapsedMillis));
             }
         });
         owner.putClientProperty(RUNNING, running);
@@ -67,26 +68,26 @@ public final class Flash {
             final int line = area.getLineOfOffset(offset);
             start = area.getLineStartOffset(line);
             end = Math.max(start + 1, area.getLineEndOffset(line));
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return;
         }
         final Color[] now = {at(0)};
         // a text highlight, not a line highlight: the caret's line paints its own over the line highlights
-        final Highlighter.HighlightPainter painter = (g, p0, p1, bounds, c) -> {
+        final Highlighter.HighlightPainter painter = (g, p0, _, _, c) -> {
             try {
                 final Rectangle2D r = c.modelToView2D(p0);
                 if (r != null) {
                     g.setColor(now[0]);
                     g.fillRect(0, (int) r.getY(), c.getWidth(), (int) Math.ceil(r.getHeight()));
                 }
-            } catch (final BadLocationException e) {
+            } catch (final BadLocationException _) {
                 // the text changed under the flash: nothing left to mark
             }
         };
         Object tag;
         try {
             tag = area.getHighlighter().addHighlight(start, Math.min(end, area.getDocument().getLength()), painter);
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return;
         }
         start(area, color -> {
@@ -98,6 +99,12 @@ public final class Flash {
         });
     }
 
+    /** Whether a flash runs on {@code owner} now; for tests. */
+    @TestOnly
+    static boolean running(final JComponent owner) {
+        return owner.getClientProperty(RUNNING) != null;
+    }
+
     private static void repaintLine(final RTextArea area, final int offset) {
         try {
             // null while the area is not laid out, when nothing of it is drawn yet
@@ -105,14 +112,9 @@ public final class Flash {
             if (r != null) {
                 area.repaint(0, (int) r.getY(), area.getWidth(), (int) Math.ceil(r.getHeight()));
             }
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             area.repaint();
         }
-    }
-
-    /** Whether a flash runs on {@code owner} now; for tests. */
-    static boolean running(final JComponent owner) {
-        return owner.getClientProperty(RUNNING) != null;
     }
 
     private static final class Running {

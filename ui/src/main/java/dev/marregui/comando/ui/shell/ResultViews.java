@@ -11,7 +11,9 @@ import dev.marregui.comando.core.view.ViewSpec;
 /** Views made from a result: a plot of its numeric columns, a table of its rows. */
 final class ResultViews {
 
+    /** The points a plot takes at most; a judgement, not a measurement. */
     static final int MAX_PLOT_POINTS = 2_000_000;
+    /** The rows a table takes at most; a judgement, not a measurement. */
     static final int MAX_TABLE_ROWS = 100_000;
 
     private ResultViews() {

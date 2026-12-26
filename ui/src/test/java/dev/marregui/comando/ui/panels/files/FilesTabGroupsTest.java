@@ -15,7 +15,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -45,32 +44,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class FilesTabGroupsTest {
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private static final FolderRoot SCRATCHPAD = new FolderRoot("Scratchpad", "/b/SCRATCHPAD", "", List.of(), "scratchpad", true, "INDEX.md", "Brain");
-    private static final FolderRoot KB = new FolderRoot("KB", "/b/KB", "00_START_HERE.md", List.of(), "knowledge", false, "", "Brain");
-    private static final FolderRoot MEMORY = new FolderRoot("Memory", "/b/MEMORY", "MEMORY.md", List.of(), "memory", false, "", "Brain");
+    private static final FolderRoot SCRATCHPAD = new FolderRoot("Scratchpad", "/b/SCRATCHPAD", "", List.of(),
+            "scratchpad", true, "INDEX.md", "Brain");
+    private static final FolderRoot KB = new FolderRoot("KB", "/b/KB", "00_START_HERE.md", List.of(), "knowledge",
+            false, "", "Brain");
+    private static final FolderRoot MEMORY = new FolderRoot("Memory", "/b/MEMORY", "MEMORY.md", List.of(), "memory",
+            false, "", "Brain");
     private static final FolderRoot KIT = new FolderRoot("Kit", "/k", "", List.of("BRAIN"), "folder", false, "", "Kit");
-    private static final FolderRoot BRAIN = new FolderRoot("BRAIN", "/b", "", List.of("SCRATCHPAD", "KB", "MEMORY"), "folder", false, "", "Brain");
+    private static final FolderRoot BRAIN = new FolderRoot("BRAIN", "/b", "", List.of("SCRATCHPAD", "KB", "MEMORY"),
+            "folder", false, "", "Brain");
 
     private final List<Intent> intents = new ArrayList<>();
     private final List<String> extras = new ArrayList<>();
-
-    private FilesTab tab() {
-        final FilesTab tab = new FilesTab(intents::add, p -> { }, p -> { }, (parent, text, title, options) -> 1);
-        tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
-                List.of(SCRATCHPAD, KB, MEMORY, KIT)));
-        tab.showing();
-        tab.onFolderMenu((f, menu) -> {
-            extras.add(f.name());
-            menu.add(new JMenuItem("backup " + f.name()));
-        });
-        tab.tree().component().setSize(260, 400);
-        return tab;
-    }
 
     /// Two shelves: the Kit tab holds KIT, the Brain tab two groups, BRAIN with KB and Memory, then the scratchpad as a
     /// group of its own named SCRATCHPAD, though configured first and in the group Brain; the open folders of the tabs
@@ -146,50 +131,6 @@ class FilesTabGroupsTest {
                 new ViewSpec.Changes("/b", "SCRATCHPAD", "SCRATCHPAD"), Placement.SIDE));
     }
 
-    private static ViewSpec.TreeNode file(final String path) {
-        return new ViewSpec.TreeNode(Path.of(path).getFileName().toString(), "", "comando-file:" + path + "#0", List.of());
-    }
-
-    private static ViewSpec.TreeNode folder(final String name, final ViewSpec.TreeNode... children) {
-        return new ViewSpec.TreeNode(name, children.length + " entries", List.of(children));
-    }
-
-    private static List<String> rows(final JTree tree) {
-        final List<String> out = new ArrayList<>();
-        for (int i = 0; i < tree.getRowCount(); i++) {
-            out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent()).getUserObject()).label());
-        }
-        return out;
-    }
-
-    private static int row(final JTree tree, final String label) {
-        final int i = rows(tree).indexOf(label);
-        assertThat(i).as("a row " + label).isNotNegative();
-        return i;
-    }
-
-    private static ViewSpec.TreeNode select(final JTree tree, final String label) {
-        final int i = row(tree, label);
-        tree.setSelectionRow(i);
-        return (ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent()).getUserObject();
-    }
-
-    private static List<String> items(final JPopupMenu menu) {
-        final List<String> out = new ArrayList<>();
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem m) {
-                out.add(m.getText());
-            }
-        }
-        return out;
-    }
-
-    private static void doubleClick(final JTree tree, final int row) {
-        final Rectangle r = tree.getRowBounds(row);
-        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, r.x + 4, r.y + r.height / 2, 2, false,
-                MouseEvent.BUTTON1));
-    }
-
     /// The Brain group's three folders share `/b`: one BRAIN row for `/b` holds them and nothing else, so a folder of
     /// `/b` configured for no group (EVAL) never shows (record 152); the Kit group's one folder is the KIT row. Opening
     /// BRAIN reads nothing, its folders show what they hold; opening a folder inside reads that folder.
@@ -206,16 +147,20 @@ class FilesTabGroupsTest {
         assertThat(rows(tree)).containsExactly("BRAIN", "Scratchpad", "KB", "Memory", "KIT");
         assertThat(intents).as("BRAIN itself is not read")
                 .noneMatch(i -> i instanceof Intent.WatchFolders w && w.names().contains("BRAIN"));
-        tab.show(BRAIN, folder("BRAIN", folder("EVAL", file("/b/EVAL/run.md")), folder(".cache", file("/b/.cache/x")), file("/b/README.md")));
+        tab.show(BRAIN, folder("BRAIN", folder("EVAL", file("/b/EVAL/run.md")), folder(".cache", file("/b/.cache/x")),
+                file("/b/README.md")));
         assertThat(rows(tree)).as("its configured folders alone, EVAL not")
                 .containsExactly("BRAIN", "Scratchpad", "KB", "Memory", "KIT");
 
         tree.expandRow(row(tree, "Memory"));
         assertThat(intents).last().isEqualTo(new Intent.WatchFolders(List.of("Memory"), Map.of("Memory", List.of())));
-        assertThat(tab.rowIcon((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "Memory")).getLastPathComponent()).getUserObject()))
+        assertThat(tab.rowIcon((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "Memory"))
+                .getLastPathComponent()).getUserObject()))
                 .as("a group's folder keeps its icon").contains("folder-memory");
-        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "KIT")).getLastPathComponent())).as("a hairline before KIT").isEmpty();
-        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "Memory")).getLastPathComponent())).isNull();
+        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "KIT")).getLastPathComponent()))
+                .as("a hairline before KIT").isEmpty();
+        assertThat(tab.header((DefaultMutableTreeNode) tree.getPathForRow(row(tree, "Memory")).getLastPathComponent()))
+                .isNull();
     }
 
     /// The BRAIN and KIT rows show their repository's changes on a double click and in their menu, which gains the
@@ -226,18 +171,23 @@ class FilesTabGroupsTest {
         final FilesTab tab = tab();
         final JTree tree = tab.tree().tree();
         tree.expandRow(0);
-        tab.show(SCRATCHPAD, folder("Scratchpad", folder("2026-10-28", file("/b/SCRATCHPAD/2026-10-28/a.md")), file("/b/SCRATCHPAD/INDEX.md")));
+        tab.show(SCRATCHPAD, folder("Scratchpad", folder("2026-10-28", file("/b/SCRATCHPAD/2026-10-28/a.md")),
+                file("/b/SCRATCHPAD/INDEX.md")));
         tab.showRepos(List.of(
-                new RepoStatus("/b", "main", List.of(new RepoStatus.FileChange("MEMORY/a.md", "", RepoStatus.Kind.MODIFIED)), false, ""),
-                new RepoStatus("/k", "master", List.of(new RepoStatus.FileChange("CLAUDE.md", "", RepoStatus.Kind.MODIFIED)), false, "")));
+                new RepoStatus("/b", "main",
+                        List.of(new RepoStatus.FileChange("MEMORY/a.md", "", RepoStatus.Kind.MODIFIED)), false, ""),
+                new RepoStatus("/k", "master",
+                        List.of(new RepoStatus.FileChange("CLAUDE.md", "", RepoStatus.Kind.MODIFIED)), false, "")));
 
         assertThat(items(tab.menuFor(select(tree, "BRAIN")))).containsExactly("Show changes in BRAIN", "backup BRAIN");
         assertThat(items(tab.menuFor(select(tree, "KIT")))).containsExactly("Show changes in KIT", "backup Kit");
-        assertThat(items(tab.menuFor(select(tree, "Memory")))).as("its index, no changes, no backup").containsExactly("Open MEMORY.md");
+        assertThat(items(tab.menuFor(select(tree, "Memory")))).as("its index, no changes, no backup")
+                .containsExactly("Open MEMORY.md");
         assertThat(extras).containsExactly("BRAIN", "Kit");
 
         tree.expandRow(row(tree, "Scratchpad"));
-        assertThat(items(tab.menuFor(select(tree, "2026-10-28")))).as("a subfolder: the Trash alone").containsExactly("Move 2026-10-28 to the Trash…");
+        assertThat(items(tab.menuFor(select(tree, "2026-10-28")))).as("a subfolder: the Trash alone")
+                .containsExactly("Move 2026-10-28 to the Trash…");
         assertThat(tab.trashable()).hasValueSatisfying(t -> {
             assertThat(t.getKey()).isEqualTo(SCRATCHPAD);
             assertThat(t.getValue()).containsExactly(Path.of("/b/SCRATCHPAD/2026-10-28"));
@@ -245,9 +195,11 @@ class FilesTabGroupsTest {
 
         intents.clear();
         doubleClick(tree, row(tree, "Memory"));
-        assertThat(intents).as("a folder inside BRAIN shows no changes of its own").noneMatch(i -> i instanceof Intent.ShowView);
+        assertThat(intents).as("a folder inside BRAIN shows no changes of its own")
+                .noneMatch(i -> i instanceof Intent.ShowView);
         doubleClick(tree, row(tree, "BRAIN"));
-        assertThat(intents).contains(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes("/b", "", "BRAIN"), Placement.SIDE));
+        assertThat(intents).contains(new Intent.ShowView("", ViewSpec.Changes.TITLE,
+                new ViewSpec.Changes("/b", "", "BRAIN"), Placement.SIDE));
     }
 
     /// BRAIN and KIT are drawn with no icon and say their repository's short commit; KIT adds the kit's newer release;
@@ -257,7 +209,8 @@ class FilesTabGroupsTest {
         final FilesTab tab = tab();
         final JTree tree = tab.tree().tree();
         tree.expandRow(0);
-        tab.showRepos(List.of(new RepoStatus("/b", "main", List.of(), false, "", "737f602aa11bb22cc33dd44ee55ff6677889900a"),
+        tab.showRepos(List.of(new RepoStatus("/b", "main", List.of(), false, "",
+                "737f602aa11bb22cc33dd44ee55ff6677889900a"),
                 new RepoStatus("/k", "master", List.of(), false, "", "c312e98ff00ee11dd22cc33bb44aa5566778899b")));
         tab.kitRelease(Path.of("/k"), "v2.19.0");
         assertThat(detail(tree, "BRAIN")).isEqualTo("737f602");
@@ -275,11 +228,13 @@ class FilesTabGroupsTest {
     /// shows again, and opening it watches its folder as a click would.
     @Test
     void aGroupsRowOpensEachTimeTheTabShows() {
-        final FilesTab unseen = new FilesTab(intents::add, p -> { }, p -> { }, (parent, text, title, options) -> 1);
-        unseen.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
+        final FilesTab unseen = new FilesTab(intents::add, _ -> { }, _ -> { }, (_, _, _, _) -> 1);
+        unseen.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(),
+                List.of(),
                 List.of(SCRATCHPAD, KB, MEMORY, KIT)));
         assertThat(rows(unseen.tree().tree())).as("a tab never shown").containsExactly("BRAIN", "KIT");
-        assertThat(intents).as("reads nothing").noneMatch(i -> i instanceof Intent.WatchFolders w && !w.names().isEmpty());
+        assertThat(intents).as("reads nothing")
+                .noneMatch(i -> i instanceof Intent.WatchFolders w && !w.names().isEmpty());
 
         final FilesTab tab = tab();
         final JTree tree = tab.tree().tree();
@@ -306,26 +261,78 @@ class FilesTabGroupsTest {
     void revealOpensTheWayAndSelectsTheFile() {
         final List<String> told = new ArrayList<>();
         final FilesTab tab = tab();
-        tab.tell((owner, at, text) -> told.add(text));
+        tab.tell((_, _, text) -> told.add(text));
         final JTree tree = tab.tree().tree();
         tree.collapseRow(row(tree, "KIT"));
         tree.collapseRow(0);
         tab.reveal(Path.of("/b/MEMORY/topic/notes.md"));
-        assertThat(rows(tree)).as("opened as far as read").containsExactly("BRAIN", "Scratchpad", "KB", "Memory", FilesTab.READING, "KIT");
+        assertThat(rows(tree)).as("opened as far as read")
+                .containsExactly("BRAIN", "Scratchpad", "KB", "Memory", FilesTab.READING, "KIT");
         assertThat(intents).last().isEqualTo(new Intent.WatchFolders(List.of("Memory"), Map.of("Memory", List.of())));
-        tab.show(MEMORY, folder("Memory", folder("topic", file("/b/MEMORY/topic/a.md"), file("/b/MEMORY/topic/notes.md")), file("/b/MEMORY/MEMORY.md")));
+        tab.show(MEMORY, folder("Memory", folder("topic", file("/b/MEMORY/topic/a.md"),
+                file("/b/MEMORY/topic/notes.md")), file("/b/MEMORY/MEMORY.md")));
         assertThat(tree.getSelectionPath()).isNotNull();
-        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent()).getUserObject()).label())
+        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath()
+                .getLastPathComponent()).getUserObject()).label())
                 .isEqualTo("notes.md");
         assertThat(tree.isExpanded(tree.getSelectionPath().getParentPath())).isTrue();
 
         tree.collapseRow(0);
         tab.reveal(Path.of("/b/MEMORY/MEMORY.md"));
-        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent()).getUserObject()).label())
+        assertThat(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getSelectionPath()
+                .getLastPathComponent()).getUserObject()).label())
                 .as("a row the user closed is opened again").isEqualTo("MEMORY.md");
 
         tab.reveal(Path.of("/elsewhere/x.md"));
         assertThat(told).containsExactly("Not in a folder the sidebar shows: /elsewhere/x.md");
+    }
+
+    private static ViewSpec.TreeNode file(final String path) {
+        return new ViewSpec.TreeNode(Path.of(path).getFileName().toString(), "", "comando-file:" + path + "#0",
+                List.of());
+    }
+
+    private static ViewSpec.TreeNode folder(final String name, final ViewSpec.TreeNode... children) {
+        return new ViewSpec.TreeNode(name, children.length + " entries", List.of(children));
+    }
+
+    private static List<String> rows(final JTree tree) {
+        final List<String> out = new ArrayList<>();
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i)
+                    .getLastPathComponent()).getUserObject()).label());
+        }
+        return out;
+    }
+
+    private static int row(final JTree tree, final String label) {
+        final int i = rows(tree).indexOf(label);
+        assertThat(i).as("a row " + label).isNotNegative();
+        return i;
+    }
+
+    private static ViewSpec.TreeNode select(final JTree tree, final String label) {
+        final int i = row(tree, label);
+        tree.setSelectionRow(i);
+        return (ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i)
+                .getLastPathComponent()).getUserObject();
+    }
+
+    private static List<String> items(final JPopupMenu menu) {
+        final List<String> out = new ArrayList<>();
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem m) {
+                out.add(m.getText());
+            }
+        }
+        return out;
+    }
+
+    private static void doubleClick(final JTree tree, final int row) {
+        final Rectangle r = tree.getRowBounds(row);
+        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, r.x + 4,
+                r.y + r.height / 2, 2, false,
+                MouseEvent.BUTTON1));
     }
 
     private static MouseEvent at(final JTree tree, final String label) {
@@ -335,11 +342,13 @@ class FilesTabGroupsTest {
 
     private static Component cell(final JTree tree, final String label) {
         final int i = row(tree, label);
-        return tree.getCellRenderer().getTreeCellRendererComponent(tree, tree.getPathForRow(i).getLastPathComponent(), false, false, false, i, false);
+        return tree.getCellRenderer().getTreeCellRendererComponent(tree, tree.getPathForRow(i).getLastPathComponent(),
+                false, false, false, i, false);
     }
 
     private static String detail(final JTree tree, final String label) {
-        return ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(row(tree, label)).getLastPathComponent()).getUserObject()).detail();
+        return ((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(row(tree, label))
+                .getLastPathComponent()).getUserObject()).detail();
     }
 
     /** The icon of the row's name: the first label in its cell, under a separator's space when it has one. */
@@ -360,5 +369,18 @@ class FilesTabGroupsTest {
             }
         }
         return null;
+    }
+
+    private FilesTab tab() {
+        final FilesTab tab = new FilesTab(intents::add, _ -> { }, _ -> { }, (_, _, _, _) -> 1);
+        tab.render(AppState.initial(List.of(new PanelState(new PanelId("p"), "scratch", "", "")), List.of(), List.of(),
+                List.of(SCRATCHPAD, KB, MEMORY, KIT)));
+        tab.showing();
+        tab.onFolderMenu((f, menu) -> {
+            extras.add(f.name());
+            menu.add(new JMenuItem("backup " + f.name()));
+        });
+        tab.tree().component().setSize(260, 400);
+        return tab;
     }
 }

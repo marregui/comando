@@ -29,7 +29,9 @@ final class Items {
 
     /** A tool card's status while its call waits for the user; read through {@code KeyText}. */
     static final String WAITING = "waiting for your approval · ⌃2";
+    /** The lines of a call's result a card shows. Chosen, not measured: a long read stays a card one can scroll by. */
     static final int MAX_RESULT_LINES = 400;
+    /** The lines of a call's input, or of its diff, a card shows. Chosen, not measured, as the result's are. */
     static final int MAX_INPUT_LINES = 300;
 
     private Items() {
@@ -176,6 +178,7 @@ final class Items {
         private static final String SESSION_PART = " · session ";
         private static final String OVERSEER_PART = " · overseer";
         private static final String PEER = "peer:";
+
         private TextBox origin;
         /** The prompt as one box, as typed: the user's own prompts and a subagent's task. */
         private TextBox text;
@@ -229,10 +232,6 @@ final class Items {
             return peer ? new Sender(origin.substring(PEER.length()), false, "", text) : null;
         }
 
-        private Block.UserPrompt prompt() {
-            return (Block.UserPrompt) block;
-        }
-
         /** True when the prompt came from another session or instance, its body drawn as Markdown. */
         @TestOnly
         boolean sent() {
@@ -255,13 +254,6 @@ final class Items {
         @TestOnly
         boolean parsed() {
             return views != null;
-        }
-
-        private List<Paras.View> views() {
-            if (views == null) {
-                views = Paras.reuse(MarkdownDoc.parse(sender.body()), List.of());
-            }
-            return views;
         }
 
         /** Over the line above the prompt, the whole time it was sent. */
@@ -311,10 +303,6 @@ final class Items {
             return head + stack(paras, tops, 0, inner, s) + IN_Y + BOTTOM;
         }
 
-        private int bodyTop(final int y) {
-            return y + TOP + IN_Y + origin.height() + 2;
-        }
-
         @Override
         void paint(final Graphics2D g, final int x, final int y, final Rectangle clip, final Marks marks) {
             fillRound(g, Theme.USER_BUBBLE, x, y + TOP, width(), height - TOP - BOTTOM);
@@ -359,6 +347,21 @@ final class Items {
             return "> " + prompt().text().replace("\n", "\n> ");
         }
 
+        private Block.UserPrompt prompt() {
+            return (Block.UserPrompt) block;
+        }
+
+        private List<Paras.View> views() {
+            if (views == null) {
+                views = Paras.reuse(MarkdownDoc.parse(sender.body()), List.of());
+            }
+            return views;
+        }
+
+        private int bodyTop(final int y) {
+            return y + TOP + IN_Y + origin.height() + 2;
+        }
+
         /**
          * Who sent a prompt on someone's behalf, and what they wrote: another session or instance, named on the
          * prompt's first line, its body Markdown.
@@ -383,6 +386,7 @@ final class Items {
         private static final int GUTTER = 14;
         /** A report's frame reaches this far above, below and right of its text. */
         private static final int FRAME = 10;
+
         /** Null until the first layout: a block far from the view is never parsed. */
         private List<Paras.View> views;
         private int[] tops = new int[0];
@@ -406,16 +410,12 @@ final class Items {
             }
         }
 
-        /** Whether the text has been parsed into paragraphs: at its first layout, until it lets its layout go; for tests. */
+        /**
+         * Whether the text has been parsed into paragraphs: at its first layout, until it lets its layout go; for
+         * tests.
+         */
         boolean parsed() {
             return views != null;
-        }
-
-        private List<Paras.View> views() {
-            if (views == null) {
-                views = Paras.reuse(MarkdownDoc.parse(text()), List.of());
-            }
-            return views;
         }
 
         /** Frames this text as its turn's report, or not; the next layout makes room for the frame. */
@@ -428,10 +428,6 @@ final class Items {
 
         boolean isReport() {
             return report;
-        }
-
-        private int inset() {
-            return report ? GUTTER : 0;
         }
 
         /** The paragraphs go too: parsed again from the block at the next layout. */
@@ -480,10 +476,22 @@ final class Items {
         int guess(final int w, final Style s) {
             return guessText(text(), w, s);
         }
+
+        private List<Paras.View> views() {
+            if (views == null) {
+                views = Paras.reuse(MarkdownDoc.parse(text()), List.of());
+            }
+            return views;
+        }
+
+        private int inset() {
+            return report ? GUTTER : 0;
+        }
     }
 
     static final class ThinkingItem extends Item {
         private final Fold fold;
+
         private TextBox header;
         /** One box per line of the text: while it streams, only the growing last line is laid out again. */
         private List<TextBox> body = List.of();
@@ -495,15 +503,6 @@ final class Items {
         ThinkingItem(final Block.Thinking b) {
             super(b);
             fold = new Fold(live(b));
-        }
-
-        /** Open while it streams, so the reasoning can be followed; closed once the final block arrives. */
-        private static boolean live(final Block.Thinking t) {
-            return t.streaming() && !t.text().isEmpty();
-        }
-
-        private Block.Thinking thinking() {
-            return (Block.Thinking) block;
         }
 
         @Override
@@ -541,12 +540,14 @@ final class Items {
                 final Block.Thinking t = thinking();
                 final String tokens = t.tokens() > 0 ? " · " + Labels.tokens(t.tokens()) + " tokens" : "";
                 final String arrow = t.text().isEmpty() ? "" : fold.isOpen() ? "  ▾" : "  ▸";
-                header = new TextBox(new Rich(s.body, s.outside).append((t.streaming() ? "Thinking…" : "Thought") + tokens + arrow));
+                header = new TextBox(new Rich(s.body, s.outside)
+                        .append((t.streaming() ? "Thinking…" : "Thought") + tokens + arrow));
                 final List<String> lines = List.of(t.text().split("\n", -1));
                 final List<TextBox> boxes = new ArrayList<>(lines.size());
                 for (int i = 0; i < lines.size(); i++) {
                     final boolean same = built == s && i < bodyLines.size() && bodyLines.get(i).equals(lines.get(i));
-                    boxes.add(same ? body.get(i) : new TextBox(new Rich(s.italic, s.outside).append(lines.get(i)).linked(s.link)));
+                    boxes.add(same ? body.get(i)
+                            : new TextBox(new Rich(s.italic, s.outside).append(lines.get(i)).linked(s.link)));
                 }
                 body = boxes;
                 bodyLines = lines;
@@ -564,10 +565,6 @@ final class Items {
                 h += 4;
             }
             return h;
-        }
-
-        private boolean shown() {
-            return fold.isOpen() && !thinking().text().isEmpty();
         }
 
         @Override
@@ -630,6 +627,19 @@ final class Items {
         String markdown() {
             return "";
         }
+
+        /** Open while it streams, so the reasoning can be followed; closed once the final block arrives. */
+        private static boolean live(final Block.Thinking t) {
+            return t.streaming() && !t.text().isEmpty();
+        }
+
+        private Block.Thinking thinking() {
+            return (Block.Thinking) block;
+        }
+
+        private boolean shown() {
+            return fold.isOpen() && !thinking().text().isEmpty();
+        }
     }
 
     static final class ToolItem extends ToolCallItem {
@@ -646,9 +656,11 @@ final class Items {
         private static final int TEXT_X = 18;
         private static final int ARROW = 16;
         private static final String COPY_DIAGNOSTICS = "Copy diagnostics";
+
         /** A hook inside a group shows its whole text and has no fold of its own. */
         private final boolean member;
         private final Fold fold;
+
         private TextBox line;
         private TextBox full;
         private TextLayout arrowOpen;
@@ -669,10 +681,6 @@ final class Items {
             super(b);
             this.member = member;
             fold = new Fold(member || b.kind() == Block.NoteKind.ERROR);
-        }
-
-        private Block.Note note() {
-            return (Block.Note) block;
         }
 
         /** A hook's output, shown inside a hook group. */
@@ -760,7 +768,8 @@ final class Items {
                 final String t = shown();
                 final int eol = t.indexOf('\n');
                 more = eol >= 0;
-                line = new TextBox(new Rich(s.small, color).append(more ? t.substring(0, eol) : t).linked(s.link)).noWrap();
+                line = new TextBox(new Rich(s.small, color).append(more ? t.substring(0, eol) : t).linked(s.link))
+                        .noWrap();
                 full = new TextBox(new Rich(s.small, color).append(clipLines(t, MAX_RESULT_LINES)).linked(s.link));
                 lineWidth = line.naturalWidth();
                 arrowOpen = new TextLayout("▾", s.small, Style.FRC);
@@ -785,23 +794,6 @@ final class Items {
 
         String diagnosticsText() {
             return note().diagnostics().text();
-        }
-
-        private int copyHeight() {
-            return (int) Math.ceil(copy.getAscent() + copy.getDescent() + copy.getLeading()) + 4;
-        }
-
-        /** A hook inside a group sits under the group's icon and draws none of its own. */
-        private int textX() {
-            return member ? 0 : TEXT_X;
-        }
-
-        private int textWidth(final int w) {
-            return Math.max(40, w - textX() - (member ? 0 : ARROW));
-        }
-
-        private int arrowX() {
-            return textX() + Math.round(Math.min(lineWidth, textWidth(width()))) + 4;
         }
 
         @Override
@@ -877,6 +869,27 @@ final class Items {
             final String t = shown();
             return t.indexOf('\n') < 0 ? "_" + t + "_" : fence("", t);
         }
+
+        private Block.Note note() {
+            return (Block.Note) block;
+        }
+
+        private int copyHeight() {
+            return (int) Math.ceil(copy.getAscent() + copy.getDescent() + copy.getLeading()) + 4;
+        }
+
+        /** A hook inside a group sits under the group's icon and draws none of its own. */
+        private int textX() {
+            return member ? 0 : TEXT_X;
+        }
+
+        private int textWidth(final int w) {
+            return Math.max(40, w - textX() - (member ? 0 : ARROW));
+        }
+
+        private int arrowX() {
+            return textX() + Math.round(Math.min(lineWidth, textWidth(width()))) + 4;
+        }
     }
 
     /**
@@ -938,7 +951,8 @@ final class Items {
 
         @Override
         int doLayout(final int w, final Style s) {
-            header = new TextBox(new Rich(s.small, s.outside).append(title() + (fold.isOpen() ? "  ▾" : "  ▸"))).noWrap();
+            header = new TextBox(new Rich(s.small, s.outside).append(title() + (fold.isOpen() ? "  ▾" : "  ▸")))
+                    .noWrap();
             final int inner = Math.max(40, w - TEXT_X);
             int h = 2 + Math.max(14, header.layout(inner, s)) + 2;
             if (fold.isOpen()) {
@@ -1021,9 +1035,11 @@ final class Items {
      */
     static final class StepsItem extends Item {
         private static final int TEXT_X = 18;
+
         private final List<Item> steps;
         private final long tookMillis;
         private final Fold fold = new Fold(false);
+
         private TextBox header;
         private int row;
         private int[] tops = new int[0];
@@ -1079,12 +1095,6 @@ final class Items {
                 step.discard();
             }
             dropPositions();
-        }
-
-        private void dropPositions() {
-            tops = new int[0];
-            partial = false;
-            outOfTime = false;
         }
 
         /**
@@ -1171,23 +1181,6 @@ final class Items {
             return calls(steps, true);
         }
 
-        /** {@code 40 s}, {@code 6 min}, {@code 1 h 05 min}: a row gives the size of a turn, not its seconds. */
-        private static String took(final long millis) {
-            return millis < 60_000 ? Labels.elapsed(millis) : Labels.uptime(millis);
-        }
-
-        private static int calls(final List<Item> items, final boolean failed) {
-            int n = 0;
-            for (int k = 0, size = items.size(); k < size; k++) {
-                final Item item = items.get(k);
-                if (item instanceof ToolItem card && (!failed || card.call().status() == Block.ToolStatus.ERROR)) {
-                    n++;
-                }
-                n += calls(item.children(), failed);
-            }
-            return n;
-        }
-
         @Override
         void dropLayout() {
             header = null;
@@ -1270,16 +1263,6 @@ final class Items {
             }
         }
 
-        /** The step shown at {@code py} (relative), -1 when none. */
-        private int stepAt(final int py) {
-            for (int i = 0; i < tops.length; i++) {
-                if (steps.get(i).laidOut() && py >= tops[i] && py < tops[i] + steps.get(i).height) {
-                    return i;
-                }
-            }
-            return -1;
-        }
-
         @Override
         Item toggleAt(final int px, final int py) {
             if (py < row) {
@@ -1320,6 +1303,39 @@ final class Items {
             }
             return sb.toString();
         }
+
+        /** {@code 40 s}, {@code 6 min}, {@code 1 h 05 min}: a row gives the size of a turn, not its seconds. */
+        private static String took(final long millis) {
+            return millis < 60_000 ? Labels.elapsed(millis) : Labels.uptime(millis);
+        }
+
+        private static int calls(final List<Item> items, final boolean failed) {
+            int n = 0;
+            for (int k = 0, size = items.size(); k < size; k++) {
+                final Item item = items.get(k);
+                if (item instanceof ToolItem card && (!failed || card.call().status() == Block.ToolStatus.ERROR)) {
+                    n++;
+                }
+                n += calls(item.children(), failed);
+            }
+            return n;
+        }
+
+        private void dropPositions() {
+            tops = new int[0];
+            partial = false;
+            outOfTime = false;
+        }
+
+        /** The step shown at {@code py} (relative), -1 when none. */
+        private int stepAt(final int py) {
+            for (int i = 0; i < tops.length; i++) {
+                if (steps.get(i).laidOut() && py >= tops[i] && py < tops[i] + steps.get(i).height) {
+                    return i;
+                }
+            }
+            return -1;
+        }
     }
 
     static final class TurnItem extends Item {
@@ -1328,10 +1344,6 @@ final class Items {
 
         TurnItem(final Block.TurnEnd b) {
             super(b);
-        }
-
-        private Block.TurnEnd turn() {
-            return (Block.TurnEnd) block;
         }
 
         /** The turn failed or the user stopped it: it got as far as it did, and its last text is no conclusion. */
@@ -1390,10 +1402,6 @@ final class Items {
             return 6 + label.height() + 8;
         }
 
-        private int labelX(final int x) {
-            return x + width() - Math.round(labelWidth);
-        }
-
         /** Over the summary, the whole time the turn ended. */
         @Override
         String hoverAt(final int px, final int py) {
@@ -1427,6 +1435,14 @@ final class Items {
         String markdown() {
             final String summary = summary();
             return summary.isEmpty() ? "" : "_" + summary + "_";
+        }
+
+        private Block.TurnEnd turn() {
+            return (Block.TurnEnd) block;
+        }
+
+        private int labelX(final int x) {
+            return x + width() - Math.round(labelWidth);
         }
     }
 }

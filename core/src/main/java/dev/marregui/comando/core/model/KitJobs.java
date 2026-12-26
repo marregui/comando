@@ -17,42 +17,6 @@ public record KitJobs(boolean read, List<Entry> jobs, String error) {
     /** No kit: no jobs, no row. */
     public static final KitJobs NONE = new KitJobs(false, List.of(), "");
 
-    /**
-     * One job and how the scheduler holds it.
-     *
-     * @param installed whether the scheduler's files are there
-     * @param current   whether they are what {@code kit.py apply} writes for the job now
-     * @param loaded    whether the scheduler has the job; null when {@code kit.py} could not tell (a dry scheduler)
-     * @param running   whether its runner runs now
-     * @param lastStart when its last run started, ISO; empty when it has not run since the runner kept a record
-     * @param lastExit  its last run's exit code; null when none
-     * @param next      when it runs next, ISO; empty when paused
-     * @param logPath   the file its output goes to, absolute
-     */
-    public record Entry(KitJob job, boolean installed, boolean current, Boolean loaded, boolean running, String lastStart,
-                        Integer lastExit, String next, String logPath) {
-
-        public Entry {
-            Objects.requireNonNull(job, "job");
-            lastStart = lastStart == null ? "" : lastStart;
-            next = next == null ? "" : next;
-            logPath = logPath == null ? "" : logPath;
-        }
-
-        /**
-         * The scheduler not as the manifest says: an enabled job's files missing, out of date or not loaded; a paused
-         * job still installed or loaded, as when it was paused while it ran.
-         */
-        public boolean pending() {
-            return job.enabled() ? !installed || !current || Boolean.FALSE.equals(loaded) : installed || Boolean.TRUE.equals(loaded);
-        }
-
-        /** An enabled job whose last run ended with an exit code other than 0. */
-        public boolean failed() {
-            return job.enabled() && lastExit != null && lastExit != 0;
-        }
-    }
-
     public KitJobs {
         jobs = List.copyOf(jobs);
         error = error == null ? "" : error;
@@ -85,6 +49,44 @@ public record KitJobs(boolean read, List<Entry> jobs, String error) {
 
     /** The enabled job that runs next, if any. */
     public Optional<Entry> nextUp() {
-        return jobs.stream().filter(e -> e.job().enabled() && !e.next().isEmpty()).min(Comparator.comparing(Entry::next));
+        return jobs.stream().filter(e -> e.job().enabled() && !e.next().isEmpty())
+                .min(Comparator.comparing(Entry::next));
+    }
+
+    /**
+     * One job and how the scheduler holds it.
+     *
+     * @param installed whether the scheduler's files are there
+     * @param current   whether they are what {@code kit.py apply} writes for the job now
+     * @param loaded    whether the scheduler has the job; null when {@code kit.py} could not tell (a dry scheduler)
+     * @param running   whether its runner runs now
+     * @param lastStart when its last run started, ISO; empty when it has not run since the runner kept a record
+     * @param lastExit  its last run's exit code; null when none
+     * @param next      when it runs next, ISO; empty when paused
+     * @param logPath   the file its output goes to, absolute
+     */
+    public record Entry(KitJob job, boolean installed, boolean current, Boolean loaded, boolean running,
+            String lastStart, Integer lastExit, String next, String logPath) {
+
+        public Entry {
+            Objects.requireNonNull(job, "job");
+            lastStart = lastStart == null ? "" : lastStart;
+            next = next == null ? "" : next;
+            logPath = logPath == null ? "" : logPath;
+        }
+
+        /**
+         * The scheduler not as the manifest says: an enabled job's files missing, out of date or not loaded; a paused
+         * job still installed or loaded, as when it was paused while it ran.
+         */
+        public boolean pending() {
+            return job.enabled() ? !installed || !current || Boolean.FALSE.equals(loaded) : installed
+                    || Boolean.TRUE.equals(loaded);
+        }
+
+        /** An enabled job whose last run ended with an exit code other than 0. */
+        public boolean failed() {
+            return job.enabled() && lastExit != null && lastExit != 0;
+        }
     }
 }

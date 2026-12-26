@@ -34,19 +34,6 @@ class TabStatusTest {
     private static final PanelState BOUND = new PanelState(P, "work", "", "s");
     private static final PanelState UNBOUND = new PanelState(P, "notes", "", "");
 
-    private static AppState state(final PanelState panel, final SessionState session) {
-        return AppState.initial(List.of(panel), List.of(), session == null ? List.of() : List.of(session));
-    }
-
-    private static SessionState open() {
-        return SessionState.closed(SessionSpec.fresh("s", "/tmp")).withStatus(Status.OPEN, "");
-    }
-
-    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
-    private static SessionState unread(final SessionState x) {
-        return x.withSpec(x.spec().withUnread(1L));
-    }
-
     /// An unbound panel and a panel bound to a session that no longer exists are `NONE`; one bound to an open, quiet
     /// session is `IDLE`.
     @Test
@@ -71,17 +58,15 @@ class TabStatusTest {
                 .isEqualTo(TabStatus.IDLE);
     }
 
-    private static BackgroundTask task(final String id, final String description) {
-        return new BackgroundTask(id, "local_agent", description, 0L);
-    }
-
     /// After a turn hands work off, the tab is `WAITING` with the task and its time; a running turn outranks waiting.
     /// When the work returns, its mark shows after [Attention#REPORT_GRACE_MILLIS], unless a turn reads the work first.
     @Test
     void backgroundWorkAfterTheTurnWaitsAndItsReturnIsNotYetAnOutcome() {
-        final SessionState waiting = open().withTurns(1, 1_000L).withTasks(List.of(task("a1", "review agent")), 1_000L).withTurns(0, 2_000L);
+        final SessionState waiting = open().withTurns(1, 1_000L).withTasks(List.of(task("a1", "review agent")), 1_000L)
+                .withTurns(0, 2_000L);
         assertThat(TabStatus.of(BOUND, state(BOUND, waiting), false, 2_000L)).isEqualTo(TabStatus.WAITING);
-        assertThat(TabStatus.describe(BOUND, state(BOUND, waiting), TabStatus.WAITING, 91_000L)).isEqualTo(" · waiting on review agent 1 min 30 s");
+        assertThat(TabStatus.describe(BOUND, state(BOUND, waiting), TabStatus.WAITING, 91_000L))
+                .isEqualTo(" · waiting on review agent 1 min 30 s");
         assertThat(TabStatus.of(BOUND, state(BOUND, waiting.withTurns(1, 3_000L)), false, 3_000L))
                 .as("a running turn outranks waiting")
                 .isEqualTo(TabStatus.WORKING);
@@ -102,7 +87,8 @@ class TabStatusTest {
     /// once looked at.
     @Test
     void aLaterTurnThatEndsWhileOlderWorkRunsOnIsAnOutcome() {
-        final SessionState handedOff = open().withTurns(1, 1_000L).withTasks(List.of(task("b1", "build")), 1_500L).withTurns(0, 2_000L);
+        final SessionState handedOff = open().withTurns(1, 1_000L).withTasks(List.of(task("b1", "build")), 1_500L)
+                .withTurns(0, 2_000L);
         final SessionState answered = handedOff.withTurns(1, 3_000L).withTurns(0, 4_000L);
         assertThat(TabStatus.of(BOUND, state(BOUND, unread(answered)), false, 4_000L)).isEqualTo(TabStatus.DONE);
         assertThat(TabStatus.of(BOUND, state(BOUND, answered), false, 4_000L)).as("looked at: the build still runs")
@@ -112,7 +98,8 @@ class TabStatusTest {
     /// A hand-off turn that fails is an outcome: `ERROR` unread, `WAITING` once looked at while its work runs on.
     @Test
     void aHandOffTurnThatFailsIsAnOutcomeWhileItsWorkRunsOn() {
-        final SessionState failed = open().withTurns(1, 1_000L).withTasks(List.of(task("a1", "review agent")), 1_500L).withTurns(0, 2_000L)
+        final SessionState failed = open().withTurns(1, 1_000L).withTasks(List.of(task("a1", "review agent")), 1_500L)
+                .withTurns(0, 2_000L)
                 .withLastTurnError("rate limited");
         assertThat(TabStatus.of(BOUND, state(BOUND, unread(failed)), false, 2_000L)).isEqualTo(TabStatus.ERROR);
         assertThat(TabStatus.of(BOUND, state(BOUND, failed), false, 2_000L)).as("looked at: the work still runs")
@@ -125,7 +112,8 @@ class TabStatusTest {
     void aFailedTurnOrADeadSessionUnseenIsAnError() {
         final SessionState failed = open().withTurns(1, 1L).withTurns(0, 2L).withLastTurnError("rate limited");
         assertThat(TabStatus.of(BOUND, state(BOUND, unread(failed)), false, 2L)).isEqualTo(TabStatus.ERROR);
-        assertThat(TabStatus.describe(BOUND, state(BOUND, failed), TabStatus.ERROR, 0L)).isEqualTo(" · failed: rate limited");
+        assertThat(TabStatus.describe(BOUND, state(BOUND, failed), TabStatus.ERROR, 0L))
+                .isEqualTo(" · failed: rate limited");
         assertThat(TabStatus.of(BOUND, state(BOUND, failed), false, 0L)).as("looked at: the header chip says the rest")
                 .isEqualTo(TabStatus.IDLE);
         final SessionState dead = open().withStatus(Status.FAILED, "exit 1");
@@ -144,7 +132,8 @@ class TabStatusTest {
         assertThat(TabStatus.of(BOUND, asked, false, 0L)).isEqualTo(TabStatus.NEEDS_YOU);
         assertThat(TabStatus.of(BOUND, asked.withSession(unread(busy)), false, 2L)).isEqualTo(TabStatus.NEEDS_YOU);
         assertThat(TabStatus.describe(BOUND, asked, TabStatus.NEEDS_YOU, 0L)).isEqualTo(" · needs you: 2 requests");
-        final AppState other = state(BOUND, busy).withApprovals(List.of(new Approval(3L, "t", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L)));
+        final AppState other = state(BOUND, busy)
+                .withApprovals(List.of(new Approval(3L, "t", ApprovalKind.TOOL, "Bash", "{}", "ls", 1L)));
         assertThat(TabStatus.of(BOUND, other, false, 0L)).as("another session's request is not this tab's")
                 .isEqualTo(TabStatus.WORKING);
     }
@@ -161,5 +150,22 @@ class TabStatusTest {
         assertThat(TabStatus.NEEDS_YOU.wantsAttention()).isTrue();
         assertThat(TabStatus.ERROR.wantsAttention()).isTrue();
         assertThat(TabStatus.DONE.wantsAttention()).as("a finished turn does not bounce the Dock").isFalse();
+    }
+
+    private static AppState state(final PanelState panel, final SessionState session) {
+        return AppState.initial(List.of(panel), List.of(), session == null ? List.of() : List.of(session));
+    }
+
+    private static SessionState open() {
+        return SessionState.closed(SessionSpec.fresh("s", "/tmp")).withStatus(Status.OPEN, "");
+    }
+
+    /** {@code x} as the reducer leaves it when its work ends with the user elsewhere. */
+    private static SessionState unread(final SessionState x) {
+        return x.withSpec(x.spec().withUnread(1L));
+    }
+
+    private static BackgroundTask task(final String id, final String description) {
+        return new BackgroundTask(id, "local_agent", description, 0L);
     }
 }

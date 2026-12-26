@@ -17,4 +17,3 @@ ui/src/main/java/dev/marregui/comando/ui/kit/text/MermaidDiagrams.java:shape:"Me
 ui/src/main/java/dev/marregui/comando/ui/kit/text/MermaidDiagrams.java:shape:"Mermaid diagram not shown [key=" + key + "]: " + why
 ui/src/main/java/dev/marregui/comando/ui/shell/ComandoUi.java:shape:"the EDT has not answered [millis=" + stall.millis() + ", " + fields(stall) + "]:\n" + stall.stack()
 ui/src/main/java/dev/marregui/comando/ui/shell/ComandoUi.java:shape:"the EDT was busy [millis=" + millis + ", " + fields(stall) + ']'
-ui/src/main/java/dev/marregui/comando/ui/widgets/terminal/Pty.java:shape:"pty4j preload skipped: " + e

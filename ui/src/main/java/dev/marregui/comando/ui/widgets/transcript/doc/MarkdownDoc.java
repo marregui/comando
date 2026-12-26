@@ -70,16 +70,24 @@ public final class MarkdownDoc {
         }
     }
 
-    private static void block(final Node n, final int depth, final String marker, final boolean links, final List<Para> out) {
+    private static void block(
+            final Node n,
+            final int depth,
+            final String marker,
+            final boolean links,
+            final List<Para> out
+    ) {
         switch (n) {
             case Heading h -> out.add(new Para.Text(Para.Kind.HEADING, h.getLevel(), depth, "", inlines(h, links)));
             case Paragraph p -> out.add(new Para.Text(Para.Kind.PARAGRAPH, 0, depth, marker, inlines(p, links)));
-            case FencedCodeBlock c -> out.add(new Para.Code(Fences.language(c.getInfo()), trimEnd(c.getLiteral()), depth));
+            case FencedCodeBlock c ->
+                    out.add(new Para.Code(Fences.language(c.getInfo()), trimEnd(c.getLiteral()), depth));
             case IndentedCodeBlock c -> out.add(new Para.Code("", trimEnd(c.getLiteral()), depth));
             case HtmlBlock h -> out.add(new Para.Code("", trimEnd(h.getLiteral()), depth));
             case ThematicBreak _ -> out.add(new Para.Rule(depth));
             case BulletList l -> items(l, depth, false, 0, links, out);
-            case OrderedList l -> items(l, depth, true, l.getMarkerStartNumber() == null ? 1 : l.getMarkerStartNumber(), links, out);
+            case OrderedList l -> items(l, depth, true, l.getMarkerStartNumber() == null ? 1 : l.getMarkerStartNumber(),
+                    links, out);
             case BlockQuote q -> {
                 for (Node c = q.getFirstChild(); c != null; c = c.getNext()) {
                     if (c instanceof Paragraph p) {
@@ -94,8 +102,14 @@ public final class MarkdownDoc {
         }
     }
 
-    private static void items(final Node list, final int depth, final boolean ordered, final int start, final boolean links,
-                              final List<Para> out) {
+    private static void items(
+            final Node list,
+            final int depth,
+            final boolean ordered,
+            final int start,
+            final boolean links,
+            final List<Para> out
+    ) {
         int number = start;
         for (Node item = list.getFirstChild(); item != null; item = item.getNext()) {
             if (!(item instanceof ListItem)) {
@@ -146,7 +160,13 @@ public final class MarkdownDoc {
         return merge(out);
     }
 
-    private static void inline(final Node parent, final int style, final String href, final boolean links, final List<Span> out) {
+    private static void inline(
+            final Node parent,
+            final int style,
+            final String href,
+            final boolean links,
+            final List<Span> out
+    ) {
         for (Node n = parent.getFirstChild(); n != null; n = n.getNext()) {
             switch (n) {
                 case Text t -> text(t.getLiteral(), style, href, links, out);
@@ -158,13 +178,9 @@ public final class MarkdownDoc {
                 case SoftLineBreak _ -> out.add(new Span("\n", style, href));
                 case HardLineBreak _ -> out.add(new Span("\n", style, href));
                 case HtmlInline h -> out.add(new Span(h.getLiteral(), style, href));
-                default -> inline(n, isStrike(n) ? style | Span.STRIKE : style, href, links, out);
+                default -> inline(n, style, href, links, out);
             }
         }
-    }
-
-    private static boolean isStrike(final Node n) {
-        return n.getClass().getSimpleName().equals("Strikethrough");
     }
 
     /**
@@ -172,7 +188,13 @@ public final class MarkdownDoc {
      * and {@code [[name]]} notes, shown as their labels ({@link TextLinks}). A code span is as written, as on the
      * rendered page: only its {@code path:line} references are links.
      */
-    private static void text(final String text, final int style, final String href, final boolean links, final List<Span> out) {
+    private static void text(
+            final String text,
+            final int style,
+            final String href,
+            final boolean links,
+            final List<Span> out
+    ) {
         if (!href.isEmpty() || (!links && ((style & Span.CODE) != 0 || !text.contains("[[")))) {
             // without links, only a [[name]] note outside code changes the text: it reads as its label
             out.add(new Span(text, style, href));

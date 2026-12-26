@@ -11,8 +11,6 @@ import java.util.Objects;
  */
 public record Notice(Level level, String text, long atMillis, String subject) {
 
-    public enum Level { INFO, WARN, ERROR }
-
     public static final Notice NONE = new Notice(Level.INFO, "", 0L, "");
 
     public Notice {
@@ -23,10 +21,6 @@ public record Notice(Level level, String text, long atMillis, String subject) {
 
     public Notice(final Level level, final String text, final long atMillis) {
         this(level, text, atMillis, "");
-    }
-
-    public boolean isEmpty() {
-        return text.isEmpty();
     }
 
     /** About a panel's run: refusals, SQL errors, its results. */
@@ -62,6 +56,10 @@ public record Notice(Level level, String text, long atMillis, String subject) {
         return "log:" + atMillis;
     }
 
+    public boolean isEmpty() {
+        return text.isEmpty();
+    }
+
     /** The kind of the subject, the part before its first {@code :}; empty for a general notice. */
     public String kind() {
         final int colon = subject.indexOf(':');
@@ -73,4 +71,6 @@ public record Notice(Level level, String text, long atMillis, String subject) {
         final int colon = subject.indexOf(':');
         return colon < 0 ? "" : subject.substring(colon + 1);
     }
+
+    public enum Level { INFO, WARN, ERROR }
 }

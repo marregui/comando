@@ -385,7 +385,7 @@ ask as usual.
 | Protocol versions | `2025-03-26`, `2025-06-18`, `2025-11-25`; `initialize` answers the client's when supported, else `2025-06-18` |
 | Methods | `initialize`, `tools/list`, `tools/call`, `ping`; a notification gets 202; anything else gets method-not-found. Over HTTP, `DELETE` is answered 200 and any method but `POST` 405 |
 | Capacity | a virtual thread per request; at most 256 requests at once and 16 per session token, one past either gets 503 and `Retry-After: 1` |
-| Bounds | a request has 5 s to arrive whole, else its connection is closed; at most 1 024 connections; a body over 64 MB gets 413, and one that is not a single JSON-RPC object 400 |
+| Bounds | a request has 5 s to arrive whole, else its connection is closed; at most 1 024 connections; a body over 64 MB gets 413, and one that is not a single JSON-RPC object 400; the bodies of the running requests share 128 MB, one past it gets 503 and `Retry-After: 1`; a client has 2 minutes to take its answer |
 | Implementation | JSON-RPC over the JDK's `HttpServer` and comando's own JSON; no MCP library ([mcp](modules/mcp.md)) |
 
 > **Learn: loopback and a bearer token.** `127.0.0.1` is the loopback address: it reaches only programs on the same
@@ -451,8 +451,9 @@ Tools marked \* are destructive. Notes on single tools:
   `prompt`, which starts the session. It takes no permission mode ([§1.1](#11-the-process)).
 - `session_eta` reports the step under way and the task's goal in minutes from now, the timebox you gave, and a
   percentage from 0 to 100. The [session bar](workbench.md#17-the-session-bar-and-the-status-bar) shows the timing.
-- `terminal_read` returns numbered lines of plain text, at most 64 kB, and can wait up to 120 s. `terminal_send`
-  raises a card ([§4.1](#41-approval-cards)).
+- `terminal_read` returns numbered lines of plain text, at most 64 kB, and can wait up to 120 s. Its `until`
+  expression has 1 s to match, else the tool answers an error that asks for a simpler one. `terminal_send` raises
+  a card ([§4.1](#41-approval-cards)).
 - `page_snapshot` draws the page a panel shows into a PNG and answers its path, for the Read tool; `page_read`
   answers its file, its title, the user's selection and its visible text: 65,536 characters unless asked for more, at
   most 256 kB.

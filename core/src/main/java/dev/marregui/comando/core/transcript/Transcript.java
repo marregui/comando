@@ -19,6 +19,7 @@ public final class Transcript {
     static final int MAX_BLOCKS = Integer.MAX_VALUE - 8;
 
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+    // the three below: written by the writer's thread only, read by any reader's; the class comment gives the order
     private volatile Block[] blocks = new Block[64];
     private volatile int size;
     private volatile long version;
@@ -46,7 +47,7 @@ public final class Transcript {
     /** Replaces block {@code index}. Writer thread only. */
     public void replace(final int index, final Block block) {
         if (index < 0 || index >= size) {
-            throw new IndexOutOfBoundsException("index " + index + ", size " + size);
+            throw new IndexOutOfBoundsException("block index out of range [index=" + index + ", size=" + size + ']');
         }
         blocks[index] = block;
         version++;
@@ -78,7 +79,7 @@ public final class Transcript {
      */
     public Block get(final int index) {
         if (index < 0) {
-            throw new IndexOutOfBoundsException("index " + index);
+            throw new IndexOutOfBoundsException("block index is negative [index=" + index + ']');
         }
         final int n = size;
         final Block[] a = blocks;

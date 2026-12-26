@@ -80,7 +80,8 @@ class SpinnerIconTest {
                 icon.paintIcon(null, g, 4, 4);
                 g.dispose();
                 assertThat(count(img, t.tint.body)).as("the head painted in " + t).isPositive();
-                assertThat(IntStream.range(0, 8).mapToObj(Theme::spinnerShade).filter(c -> c.getBlue() == 0xFF && c.getRed() < 0x40))
+                assertThat(IntStream.range(0, 8).mapToObj(Theme::spinnerShade)
+                        .filter(c -> c.getBlue() == 0xFF && c.getRed() < 0x40))
                         .as("no bar in the old blue, in " + t).isEmpty();
             }
         } finally {

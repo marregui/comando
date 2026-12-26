@@ -47,12 +47,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - Each run gets a [CdbCancel] of its own, and the adapter's cancel of a running request cancels it.
 class CdbAdapterTest {
 
+    /** The bound on each wait, which a passing test ends early; a choice, generous for a loaded CI runner. */
     private static final Duration WAIT = Duration.ofSeconds(30);
+
+    private final RecordingSink sink = new RecordingSink();
 
     @TempDir
     Path home;
-
-    private final RecordingSink sink = new RecordingSink();
     private CdbAdapter cdb;
 
     @BeforeEach
@@ -123,7 +124,7 @@ class CdbAdapterTest {
         final List<String> texts = List.of("0f8fad5b-d9cb-469f-a165-70867728950e", "{1.5,NULL,-2.0}", "{1,NULL,-3}",
                 "{}", "\\x01ff00", "\\x");
 
-        try (Cdb db = Cdb.open(home.resolve("rich"))) {
+        try (final Cdb db = Cdb.open(home.resolve("rich"))) {
             final CdbResultView view = new CdbResultView(1L, db.run(sql, 10));
             for (int c = 0; c < texts.size(); c++) {
                 assertThat(view.kind(c)).isEqualTo(ColumnKind.TEXT);
@@ -134,11 +135,11 @@ class CdbAdapterTest {
                 assertThat(view.getText(0, c)).isNull();
             }
         }
-        try (EmbeddedCdb server = new EmbeddedCdb(home.resolve("wire"));
-             Connection connection = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + server.pgPort()
-                     + "/cdb", "cdb", server.password());
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery(sql)) {
+        try (final EmbeddedCdb server = new EmbeddedCdb(home.resolve("wire"));
+             final Connection connection = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:"
+                     + server.pgPort() + "/cdb", "cdb", server.password());
+             final Statement statement = connection.createStatement();
+             final ResultSet rs = statement.executeQuery(sql)) {
             assertThat(rs.next()).isTrue();
             for (int c = 0; c < texts.size(); c++) {
                 assertThat(rs.getString(c + 1)).isEqualTo(texts.get(c));
@@ -150,7 +151,7 @@ class CdbAdapterTest {
     /// and shows all nine digits of its fraction; NULL stays NULL.
     @Test
     void aNanosecondTimestampReadsInMicrosAndShowsItsNanoseconds() {
-        try (Cdb db = Cdb.open(home.resolve("ns"))) {
+        try (final Cdb db = Cdb.open(home.resolve("ns"))) {
             final CdbResultView view = new CdbResultView(1L, db.run("select"
                     + " '1969-12-31T23:59:59.999999999Z'::timestamp_ns before,"
                     + " '2026-01-02T03:04:05.123456789Z'::timestamp_ns after,"
@@ -172,11 +173,12 @@ class CdbAdapterTest {
     /// values, the smaller the minimum.
     @Test
     void statisticsTellNanosecondsApart() {
-        try (Cdb db = Cdb.open(home.resolve("ns-stats"))) {
+        try (final Cdb db = Cdb.open(home.resolve("ns-stats"))) {
             final CdbResultView view = new CdbResultView(1L, db.run("select"
                     + " cast(x as timestamp_ns) t from long_sequence(2) order by t desc", 10));
 
-            final ResultStats.Column stats = ResultStats.of(view, 2, new int[] {0}, System.nanoTime()).columns().get(0);
+            final ResultStats.Column stats =
+                    ResultStats.of(view, 2, new int[] {0}, System.nanoTime()).columns().getFirst();
 
             assertThat(stats.distinct()).isEqualTo(2);
             assertThat(stats.min()).isEqualTo("1970-01-01T00:00:00.000000001Z");
@@ -259,7 +261,7 @@ class CdbAdapterTest {
         final CountDownLatch running = new CountDownLatch(1);
         final CountDownLatch go = new CountDownLatch(1);
         final AtomicReference<CdbCancel> seen = new AtomicReference<>();
-        final CdbAdapter.Runner runner = (db, sql, maxRows, cancel) -> {
+        final CdbAdapter.Runner runner = (_, _, _, cancel) -> {
             seen.set(cancel);
             running.countDown();
             await(go);
@@ -280,12 +282,79 @@ class CdbAdapterTest {
         }
     }
 
+    /// A request cancelled and then released while it waits (its panel closed) never runs, and says it was cancelled.
+    @Test
+    void aQueuedRequestCancelledAndReleasedNeverRuns() throws Exception {
+        final CountDownLatch running = new CountDownLatch(1);
+        final CountDownLatch go = new CountDownLatch(1);
+        final List<String> ran = new CopyOnWriteArrayList<>();
+        final CdbAdapter.Runner runner = (db, sql, maxRows, _) -> {
+            ran.add(sql);
+            running.countDown();
+            await(go);
+            return db.run(sql, maxRows);
+        };
+        try (final CdbAdapter own = new CdbAdapter(sink, new ResultRegistry(), new SchemaRegistry(),
+                DbSettings.DEFAULTS, home.resolve("own"), runner)) {
+            own.execute(1L, spec("cdb"), "SELECT 1");
+            assertThat(running.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            own.execute(2L, spec("cdb"), "SELECT 2");
+            own.cancel(2L);
+            own.release(2L);
+            own.execute(3L, spec("cdb"), "SELECT 3");
+            go.countDown();
+
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 3L, WAIT);
+            assertThat(ran).containsExactly("SELECT 1", "SELECT 3");
+            assertThat(sink.of(Intent.SqlCancelled.class)).extracting(Intent.SqlCancelled::requestId)
+                    .containsExactly(2L);
+        }
+    }
+
+    /// The result of a request released while its query runs is not kept: nobody is left to release it.
+    @Test
+    void aResultReleasedWhileItsQueryRunsIsNotKept() throws Exception {
+        final CountDownLatch running = new CountDownLatch(1);
+        final CountDownLatch go = new CountDownLatch(1);
+        final ResultRegistry results = new ResultRegistry();
+        final CdbAdapter.Runner runner = (db, sql, maxRows, _) -> {
+            running.countDown();
+            await(go);
+            return db.run(sql, maxRows);
+        };
+        try (final CdbAdapter own = new CdbAdapter(sink, results, new SchemaRegistry(), DbSettings.DEFAULTS,
+                home.resolve("own"), runner)) {
+            own.execute(1L, spec("cdb"), "SELECT 1");
+            assertThat(running.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+
+            own.release(1L);
+            go.countDown();
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+
+            assertThat(results.size()).isZero();
+        }
+    }
+
+    /// A query that ends in an error, not an exception, still ends its request, as failed.
+    @Test
+    void anErrorInsideARunFailsIt() {
+        final CdbAdapter.Runner runner = (_, _, _, _) -> {
+            throw new OutOfMemoryError("test");
+        };
+        try (final CdbAdapter own = new CdbAdapter(sink, new ResultRegistry(), new SchemaRegistry(),
+                DbSettings.DEFAULTS, home.resolve("own"), runner)) {
+            own.execute(1L, spec("cdb"), "SELECT 1");
+
+            assertThat(sink.await(Intent.SqlFailed.class, f -> f.requestId() == 1L, WAIT).message()).isEqualTo("test");
+        }
+    }
+
     /// Each run is given a [CdbCancel] of its own that is not cancelled; a cancel of a request that has ended
     /// reaches nothing.
     @Test
     void eachRunGetsItsOwnCancelAndAnEndedRunKeepsNone() {
         final List<CdbCancel> seen = new CopyOnWriteArrayList<>();
-        final CdbAdapter.Runner runner = (db, sql, maxRows, cancel) -> {
+        final CdbAdapter.Runner runner = (_, sql, _, cancel) -> {
             seen.add(cancel);
             throw new CdbException("not run [sql=" + sql + ']', -1);
         };

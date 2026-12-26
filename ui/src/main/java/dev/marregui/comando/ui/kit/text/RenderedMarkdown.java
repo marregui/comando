@@ -48,7 +48,12 @@ public final class RenderedMarkdown {
     /** As {@link #show(String, Path, MarkdownHtml.Marks)}, laid out for a comparison as {@code anchors} says. */
     public void show(final String markdown, final Path folder, final MarkdownHtml.Marks marks,
                      final MarkdownHtml.Anchors anchors) {
-        pane.setMarkdown(markdown, folder, marks, anchors);
+        show(MarkdownPage.render(markdown, folder, marks, anchors));
+    }
+
+    /** Shows {@code page}, rendered on any thread, from its top. EDT only. */
+    public void show(final MarkdownPage page) {
+        pane.showPage(page);
         pane.setCaretPosition(0);
     }
 }

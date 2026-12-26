@@ -20,10 +20,21 @@ public final class TopicSource {
      * 2 000 a median of 2.0 s; 1 200 was no faster.
      */
     public static final int MAX_CHARS = 2_000;
+    /** The most of {@link #MAX_CHARS} one prompt takes; this and the two below are chosen, not measured. */
     static final int MAX_PROMPT = 800;
+    /** The most one text of Claude's takes. */
     static final int MAX_TEXT = 600;
+    /** The most one tool call's input takes. */
     static final int MAX_TOOL_INPUT = 160;
+
+    /** The most recent paragraph of a session panel's text read whole up to this; a longer one keeps its start. */
+    static final int MAX_LAST = 600;
+    /** The session's last response read up to this, its start kept: a report puts its result first. */
+    static final int MAX_RESPONSE = 700;
+    /** How far back a conversation is searched for its last response. */
+    static final int RESPONSE_BLOCKS = 500;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern BLANK_LINE = Pattern.compile("\\n[ \\t]*\\n");
 
     private TopicSource() {
     }
@@ -34,7 +45,8 @@ public final class TopicSource {
      * known) so the summary can name the repository, and by its panel's title, {@code panel}, unless blank (a headless
      * session); empty when it has none.
      */
-    public static String ofSession(final String session, final String panel, final String workDir, final String branch, final Transcript t, final int maxChars) {
+    public static String ofSession(final String session, final String panel, final String workDir, final String branch,
+            final Transcript t, final int maxChars) {
         final int size = t.size();
         final Deque<String> lines = new ArrayDeque<>();
         int used = 0;
@@ -66,19 +78,13 @@ public final class TopicSource {
         if (lines.isEmpty()) {
             return "";
         }
-        final String where = workDir.isBlank() ? "" : ", working in " + workDir + (branch.isBlank() ? "" : " (git branch " + branch + ")");
+        final String where = workDir.isBlank() ? "" : ", working in " + workDir + (branch.isBlank() ? ""
+                : " (git branch " + branch + ")");
         final String in = panel.isBlank() ? "" : ", in a panel titled \"" + panel + "\"";
-        return "A coding session named \"" + session + "\"" + where + in + ". The end of its conversation, oldest first:\n"
+        return "A coding session named \"" + session + "\"" + where + in
+                + ". The end of its conversation, oldest first:\n"
                 + String.join("", lines);
     }
-
-    /** The most recent paragraph of a session panel's text read whole up to this; a longer one keeps its start. */
-    static final int MAX_LAST = 600;
-    /** The session's last response read up to this, its start kept: a report puts its result first. */
-    static final int MAX_RESPONSE = 700;
-    /** How far back a conversation is searched for its last response. */
-    static final int RESPONSE_BLOCKS = 500;
-    private static final Pattern BLANK_LINE = Pattern.compile("\\n[ \\t]*\\n");
 
     /**
      * A session panel's own text, where the user writes what the session is asked, at most {@code maxChars}: its last
@@ -87,7 +93,8 @@ public final class TopicSource {
      * ({@code workDir}, and {@code branch} when known) so the summary can name the repository. Empty when the text is
      * blank.
      */
-    public static String ofPanel(final String panel, final String session, final String workDir, final String branch, final String text, final String response, final int maxChars) {
+    public static String ofPanel(final String panel, final String session, final String workDir, final String branch,
+            final String text, final String response, final int maxChars) {
         final String t = text.strip();
         if (t.isEmpty()) {
             return "";
@@ -99,9 +106,12 @@ public final class TopicSource {
         }
         final String last = Clip.keepStart(t.substring(cut).strip(), Math.min(MAX_LAST, maxChars));
         final String before = t.substring(0, cut).strip();
-        final String where = workDir.isBlank() ? "" : ", working in " + workDir + (branch.isBlank() ? "" : " (git branch " + branch + ")");
-        final StringBuilder sb = new StringBuilder("The panel \"").append(panel).append("\", where the user writes the prompts of a coding session named \"")
-                .append(session).append('"').append(where).append(".\nIts most recent paragraph, the command being worked on now, which the summary is about:\n")
+        final String where = workDir.isBlank() ? "" : ", working in " + workDir + (branch.isBlank() ? ""
+                : " (git branch " + branch + ")");
+        final StringBuilder sb = new StringBuilder("The panel \"").append(panel)
+                .append("\", where the user writes the prompts of a coding session named \"")
+                .append(session).append('"').append(where)
+                .append(".\nIts most recent paragraph, the command being worked on now, which the summary is about:\n")
                 .append(last);
         int room = maxChars - last.length();
         final String answer = response.strip();
@@ -118,7 +128,9 @@ public final class TopicSource {
 
     /** The text of the main conversation's latest response from the session; empty when it has none. */
     public static String lastResponse(final Transcript t) {
-        for (int i = t.size() - 1, last = Math.max(0, t.size() - RESPONSE_BLOCKS); i >= last; i--) {
+        final int size = t.size();
+        final int last = Math.max(0, size - RESPONSE_BLOCKS);
+        for (int i = size - 1; i >= last; i--) {
             if (t.get(i) instanceof Block.AssistantText a && a.parent().isEmpty() && !a.text().isBlank()) {
                 return a.text();
             }
@@ -134,7 +146,8 @@ public final class TopicSource {
         if (text.isBlank()) {
             return "";
         }
-        return "A document" + (file.isBlank() ? "" : " " + file) + " in a panel titled \"" + panel + "\". Its text begins:\n"
+        return "A document" + (file.isBlank() ? "" : " " + file) + " in a panel titled \"" + panel
+                + "\". Its text begins:\n"
                 + Clip.keepStart(text.strip(), maxChars);
     }
 
@@ -143,9 +156,9 @@ public final class TopicSource {
             case Block.UserPrompt p -> p.text().isBlank() ? "" : "User: " + oneLine(p.text(), MAX_PROMPT) + '\n';
             case Block.AssistantText a -> a.text().isBlank() ? "" : "Assistant: " + oneLine(a.text(), MAX_TEXT) + '\n';
             case Block.ToolCall c -> "Tool " + c.name() + ": " + oneLine(c.inputJson(), MAX_TOOL_INPUT) + '\n';
-            case Block.Thinking ignored -> "";
-            case Block.Note ignored -> "";
-            case Block.TurnEnd ignored -> "";
+            case Block.Thinking _ -> "";
+            case Block.Note _ -> "";
+            case Block.TurnEnd _ -> "";
         };
     }
 

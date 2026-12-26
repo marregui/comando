@@ -29,7 +29,6 @@ import dev.marregui.comando.core.model.RepoStatus;
  */
 final class Git implements AutoCloseable {
 
-
     /** A run still going after this is killed. */
     static final long TIMEOUT_MILLIS = 10_000;
     /** Output kept per run at most; a status past it is cut, a file past it not compared. */
@@ -40,23 +39,11 @@ final class Git implements AutoCloseable {
     static final int MAX_REPOS = 20;
     /** The bytes looked at for a NUL, as git does, to tell a binary file. */
     private static final int BINARY_PROBE = 8_000;
-
-    /**
-     * What one status read gives: the status, and the ignored entries the folder tabs (Kit, Brain) leave
-     * out.
-     */
-    record Read(RepoStatus status, Set<Path> ignored) {
-        Read {
-            ignored = Set.copyOf(ignored);
-        }
-    }
-
-    /** What a run gave: its exit code, its output, the start of its errors; exit -1 when it did not end in time. */
-    record Run(int exit, byte[] out, String err, boolean cut) {
-    }
+    private static final String LFS_POINTER = "version https://git-lfs.github.com/spec/";
 
     private final String git;
     private final Set<Process> live = ConcurrentHashMap.newKeySet();
+    /** Written by the thread that closes the tools; read by every thread about to start a run. */
     private volatile boolean closed;
 
     Git() {
@@ -66,6 +53,16 @@ final class Git implements AutoCloseable {
     /** With the command to run; tests name a fake. */
     Git(final String git) {
         this.git = git;
+    }
+
+    /** Kills the runs still going; none starts after. */
+    @Override
+    public void close() {
+        closed = true;
+        for (final Process p : live) {
+            Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
+            p.destroyForcibly();
+        }
     }
 
     /**
@@ -88,7 +85,7 @@ final class Git implements AutoCloseable {
         try (final Stream<Path> list = Files.list(start)) {
             return list.filter(p -> Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) && Files.exists(p.resolve(".git")))
                     .sorted(Comparator.comparing(Path::toString)).limit(MAX_REPOS).toList();
-        } catch (final IOException | UncheckedIOException e) {
+        } catch (final IOException | UncheckedIOException _) {
             return List.of();
         }
     }
@@ -104,7 +101,8 @@ final class Git implements AutoCloseable {
             r = run(root, List.of("status", "--porcelain=v2", "-z", "--branch", "--ignored=matching",
                     "--untracked-files=normal"));
         } catch (final IOException e) {
-            return new Read(RepoStatus.failed(root.toString(), e.getMessage() == null ? "git cannot be run" : e.getMessage()), Set.of());
+            return new Read(RepoStatus.failed(root.toString(), e.getMessage() == null ? "git cannot be run"
+                    : e.getMessage()), Set.of());
         }
         if (r.exit() != 0) {
             final String why = r.exit() < 0 ? "git status took longer than " + TIMEOUT_MILLIS / 1000 + " s"
@@ -159,7 +157,8 @@ final class Git implements AutoCloseable {
                                 changes.add(new RepoStatus.FileChange(from, "", RepoStatus.Kind.DELETED));
                             }
                         } else {
-                            changes.add(new RepoStatus.FileChange(f[9], from, copied ? RepoStatus.Kind.COPIED : RepoStatus.Kind.RENAMED));
+                            changes.add(new RepoStatus.FileChange(f[9], from,
+                                    copied ? RepoStatus.Kind.COPIED : RepoStatus.Kind.RENAMED));
                         }
                     }
                 }
@@ -186,7 +185,8 @@ final class Git implements AutoCloseable {
         }
         changes.sort(Comparator.comparing(RepoStatus.FileChange::path));
         final boolean truncated = cut || changes.size() > RepoStatus.MAX_CHANGES;
-        final List<RepoStatus.FileChange> kept = changes.size() > RepoStatus.MAX_CHANGES ? changes.subList(0, RepoStatus.MAX_CHANGES) : changes;
+        final List<RepoStatus.FileChange> kept = changes.size() > RepoStatus.MAX_CHANGES
+                ? changes.subList(0, RepoStatus.MAX_CHANGES) : changes;
         return new Read(new RepoStatus(root.toString(), branch, kept, truncated, "", head), ignored);
     }
 
@@ -223,13 +223,16 @@ final class Git implements AutoCloseable {
                 return ChangeTexts.noted(rootName, change, "git cannot be run: " + e.getMessage());
             }
             if (r.cut() || r.out().length > MAX_FILE_BYTES) {
-                return ChangeTexts.noted(rootName, change, "larger than " + MAX_FILE_BYTES / (1024 * 1024) + " MB: not compared");
+                return ChangeTexts.noted(rootName, change, "larger than " + MAX_FILE_BYTES / (1024 * 1024)
+                        + " MB: not compared");
             }
             if (r.exit() < 0) {
-                return ChangeTexts.noted(rootName, change, "git took longer than " + TIMEOUT_MILLIS / 1000 + " s to read the HEAD version");
+                return ChangeTexts.noted(rootName, change, "git took longer than " + TIMEOUT_MILLIS / 1000
+                        + " s to read the HEAD version");
             }
             if (r.exit() != 0 && !notInHead(root, change.headPath())) {
-                return ChangeTexts.noted(rootName, change, submodule(root, change.headPath()) ? "a submodule: not compared"
+                return ChangeTexts.noted(rootName, change,
+                        submodule(root, change.headPath()) ? "a submodule: not compared"
                         : "the HEAD version cannot be read: " + r.err().strip());
             }
             // a file HEAD does not hold, as in a repository without commits: nothing before
@@ -247,7 +250,8 @@ final class Git implements AutoCloseable {
                             ? "a folder git does not track: not compared"
                             : "a folder, such as a submodule: not compared");
                 } else if (Files.size(file) > MAX_FILE_BYTES) {
-                    return ChangeTexts.noted(rootName, change, "larger than " + MAX_FILE_BYTES / (1024 * 1024) + " MB: not compared");
+                    return ChangeTexts.noted(rootName, change, "larger than " + MAX_FILE_BYTES / (1024 * 1024)
+                            + " MB: not compared");
                 } else {
                     after = Mapped.bytes(file);
                 }
@@ -268,45 +272,6 @@ final class Git implements AutoCloseable {
             a = a.replace("\r\n", "\n");
         }
         return new ChangeTexts(rootName, change, b, a, "");
-    }
-
-    private static final String LFS_POINTER = "version https://git-lfs.github.com/spec/";
-
-    /**
-     * Whether {@code HEAD} holds no {@code path}, or there is no {@code HEAD}, by the exit code of {@code git rev-parse
-     * --verify -q}: 1 when the name resolves to nothing. Any other failure (git refused the repository, or did not run)
-     * answers false, so the read that asked fails visibly.
-     */
-    private boolean notInHead(final Path root, final String path) {
-        try {
-            return run(root, List.of("rev-parse", "--verify", "-q", "HEAD:" + path)).exit() == 1;
-        } catch (final IOException e) {
-            return false;
-        }
-    }
-
-    /**
-     * Whether {@code path} is a submodule in {@code HEAD}: its entry there has mode 160000, a commit of another
-     * repository.
-     */
-    private boolean submodule(final Path root, final String path) {
-        try {
-            final Run r = run(root, List.of("ls-tree", "HEAD", "--", path));
-            return r.exit() == 0 && new String(r.out(), StandardCharsets.UTF_8).startsWith("160000 ");
-        } catch (final IOException e) {
-            return false;
-        }
-    }
-
-    /** Whether the repository commits the tree's CRLF line ends as LF ({@code core.autocrlf} true or input). */
-    private boolean convertsLineEnds(final Path root) {
-        try {
-            final Run r = run(root, List.of("config", "--get", "core.autocrlf"));
-            final String v = new String(r.out(), StandardCharsets.UTF_8).strip();
-            return r.exit() == 0 && (v.equalsIgnoreCase("true") || v.equalsIgnoreCase("input"));
-        } catch (final IOException e) {
-            return false;
-        }
     }
 
     static boolean binary(final byte[] b) {
@@ -349,7 +314,7 @@ final class Git implements AutoCloseable {
                 live.add(p);
             });
             return new Run(r.exitCode(), r.stdout(), r.stderr(), r.cut());
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return new Run(-1, new byte[0], "interrupted", false);
         } finally {
@@ -359,13 +324,54 @@ final class Git implements AutoCloseable {
         }
     }
 
-    /** Kills the runs still going; none starts after. */
-    @Override
-    public void close() {
-        closed = true;
-        for (final Process p : live) {
-            Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
-            p.destroyForcibly();
+    /**
+     * Whether {@code HEAD} holds no {@code path}, or there is no {@code HEAD}, by the exit code of {@code git rev-parse
+     * --verify -q}: 1 when the name resolves to nothing. Any other failure (git refused the repository, or did not run)
+     * answers false, so the read that asked fails visibly.
+     */
+    private boolean notInHead(final Path root, final String path) {
+        try {
+            return run(root, List.of("rev-parse", "--verify", "-q", "HEAD:" + path)).exit() == 1;
+        } catch (final IOException _) {
+            return false;
         }
+    }
+
+    /**
+     * Whether {@code path} is a submodule in {@code HEAD}: its entry there has mode 160000, a commit of another
+     * repository.
+     */
+    private boolean submodule(final Path root, final String path) {
+        try {
+            final Run r = run(root, List.of("ls-tree", "HEAD", "--", path));
+            return r.exit() == 0 && new String(r.out(), StandardCharsets.UTF_8).startsWith("160000 ");
+        } catch (final IOException _) {
+            return false;
+        }
+    }
+
+    /** Whether the repository commits the tree's CRLF line ends as LF ({@code core.autocrlf} true or input). */
+    private boolean convertsLineEnds(final Path root) {
+        try {
+            final Run r = run(root, List.of("config", "--get", "core.autocrlf"));
+            final String v = new String(r.out(), StandardCharsets.UTF_8).strip();
+            return r.exit() == 0 && (v.equalsIgnoreCase("true") || v.equalsIgnoreCase("input"));
+        } catch (final IOException _) {
+            return false;
+        }
+    }
+
+    /**
+     * What one status read gives: the status, and the ignored entries the folder tabs (Kit, Brain) leave
+     * out.
+     */
+    record Read(RepoStatus status, Set<Path> ignored) {
+        Read {
+            ignored = Set.copyOf(ignored);
+        }
+    }
+
+    /** What a run gave: its exit code, its output, the start of its errors; exit -1 when it did not end in time. */
+    record Run(int exit, byte[] out, String err, boolean cut) {
     }
 }

@@ -84,13 +84,15 @@ final class PanelRules {
     /** Removes a panel: an open one closes first; either leaves the lists, and its own file is deleted. */
     static Transition removePanel(final Clock clock, final AppState s, final PanelId id) {
         // a session's own panel and the session are one: removing either removes both (record 88)
-        final Optional<PanelState> own = s.panel(id).or(() -> s.closedPanel(id)).filter(p -> !p.document() && !p.session().isEmpty());
+        final Optional<PanelState> own = s.panel(id).or(() -> s.closedPanel(id))
+                .filter(p -> !p.document() && !p.session().isEmpty());
         if (own.isPresent() && s.session(own.get().session()).isPresent()) {
             return SessionRules.removeSession(clock, s, own.get().session());
         }
         final Optional<PanelState> closed = s.closedPanel(id);
         if (closed.isPresent()) {
-            final AppState next = notice(clock, s.withClosed(s.closed().stream().filter(p -> !p.id().equals(id)).toList()), Notice.Level.INFO,
+            final AppState next = notice(clock, s.withClosed(s.closed().stream().filter(p -> !p.id().equals(id))
+                    .toList()), Notice.Level.INFO,
                     "Removed " + closed.get().title());
             return new Transition(next, List.of(new Effect.DeletePanel(id), savePanels(next)));
         }
@@ -143,42 +145,6 @@ final class PanelRules {
         return new Transition(next, effects);
     }
 
-    /** The state without {@code id}'s SQL run: a run still going is cancelled, and its result let go. */
-    private static AppState withoutRun(final AppState s, final PanelId id, final List<Effect> effects) {
-        final Optional<SqlRun> run = s.runOf(id);
-        if (run.isEmpty()) {
-            return s;
-        }
-        if (run.get().status().isActive()) {
-            effects.add(new Effect.CancelSql(run.get().requestId()));
-        }
-        effects.add(new Effect.ReleaseResult(run.get().requestId()));
-        return s.withRuns(s.runs().stream().filter(r -> !r.panel().equals(id)).toList());
-    }
-
-    /**
-     * The panel to focus once the one at {@code idx} has gone: the nearest before it in the same tabs, else after it,
-     * else the one before it in the other tabs.
-     */
-    private static PanelState neighbour(final List<PanelState> panels, final int idx, final boolean side) {
-        for (int j = idx - 1; j >= 0; j--) {
-            if (panels.get(j).side() == side) {
-                return panels.get(j);
-            }
-        }
-        for (int j = idx; j < panels.size(); j++) {
-            if (panels.get(j).side() == side) {
-                return panels.get(j);
-            }
-        }
-        return panels.get(Math.max(0, idx - 1));
-    }
-
-    /** How many open panels the main tabs hold. */
-    private static long mainTabs(final AppState s) {
-        return s.panels().stream().filter(p -> !p.side()).count();
-    }
-
     /**
      * A closed panel of comando's own comes back after the focused one, with its title, bindings and text, in the tabs
      * it was closed in.
@@ -188,16 +154,6 @@ final class PanelRules {
             return Transition.of(s.withFocused(i.panel()));
         }
         return s.closedPanel(i.panel()).map(p -> reopen(s, p)).orElse(Transition.of(s));
-    }
-
-    private static Transition reopen(final AppState s, final PanelState p) {
-        final List<PanelState> panels = new ArrayList<>(s.panels());
-        // after the focused panel when both are in the same tabs, else at the end of its own
-        final PanelState focused = s.focusedPanel();
-        final int at = focused.side() == p.side() ? s.panels().indexOf(focused) + 1 : panels.size();
-        panels.add(Math.min(at, panels.size()), p);
-        final AppState next = s.withPanels(panels, p.id()).withClosed(s.closed().stream().filter(c -> !c.id().equals(p.id())).toList());
-        return new Transition(next, List.of(savePanels(next)));
     }
 
     /** An open panel moves among the open ones; saved, so a restart keeps the order. */
@@ -277,20 +233,26 @@ final class PanelRules {
             try {
                 spec = own.get().spec().withName(title);
             } catch (final IllegalArgumentException e) {
-                return Transition.of(notice(clock, s, Notice.Level.ERROR, e.getMessage(), Notice.panel(i.panel().value())));
+                return Transition.of(notice(clock, s, Notice.Level.ERROR, e.getMessage(),
+                        Notice.panel(i.panel().value())));
             }
             return SessionRules.saveSession(clock, s, new Intent.SaveSession(own.get().name(), spec));
         }
         // a title names a panel to the tools and keys its plots: two panels never share one
-        if (Stream.concat(s.panels().stream(), s.closed().stream()).anyMatch(p -> !p.id().equals(i.panel()) && p.title().equalsIgnoreCase(title))) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "A panel called " + title + " exists", Notice.panel(i.panel().value())));
+        if (Stream.concat(s.panels().stream(), s.closed().stream()).anyMatch(p -> !p.id().equals(i.panel()) && p.title()
+                .equalsIgnoreCase(title))) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "A panel called " + title + " exists",
+                    Notice.panel(i.panel().value())));
         }
-        if (renamed.filter(p -> !p.document()).isPresent() && s.sessions().stream().anyMatch(x -> x.name().equalsIgnoreCase(title))) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "A session called " + title + " exists; its panel is its own",
+        if (renamed.filter(p -> !p.document()).isPresent() && s.sessions().stream()
+                .anyMatch(x -> x.name().equalsIgnoreCase(title))) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "A session called " + title
+                    + " exists; its panel is its own",
                     Notice.panel(i.panel().value())));
         }
         if (s.closedPanel(i.panel()).isPresent()) {
-            final AppState next = s.withClosed(s.closed().stream().map(p -> p.id().equals(i.panel()) ? p.withTitle(i.title().strip()) : p).toList());
+            final AppState next = s.withClosed(s.closed().stream().map(p -> p.id().equals(i.panel())
+                    ? p.withTitle(i.title().strip()) : p).toList());
             return new Transition(next, List.of(savePanels(next)));
         }
         return s.panel(i.panel())
@@ -328,7 +290,8 @@ final class PanelRules {
             return new Transition(next, List.of(savePanels(next)));
         }
         if (i.session().isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.INFO, panel.title() + " is its session's own panel; removing the session removes both",
+            return Transition.of(notice(clock, s, Notice.Level.INFO,
+                    panel.title() + " is its session's own panel; removing the session removes both",
                     Notice.panel(panel.id().value())));
         }
         final Shared.Fresh fresh = freshPanel(s);
@@ -353,14 +316,16 @@ final class PanelRules {
             return reopen(s, closed.get());
         }
         final Optional<PanelState> named = Stream.concat(s.panels().stream(), s.closed().stream())
-                .filter(p -> !p.document() && p.session().isEmpty() && p.title().equalsIgnoreCase(i.session())).findFirst();
+                .filter(p -> !p.document() && p.session().isEmpty() && p.title().equalsIgnoreCase(i.session()))
+                .findFirst();
         if (named.isPresent()) {
             final PanelState adopted = named.get().withSession(i.session()).withTitle(i.session());
             if (s.panel(adopted.id()).isPresent()) {
                 final AppState next = s.withPanel(adopted).withFocused(adopted.id());
                 return new Transition(next, List.of(savePanels(next)));
             }
-            return reopen(s.withClosed(s.closed().stream().map(p -> p.id().equals(adopted.id()) ? adopted : p).toList()), adopted);
+            return reopen(s.withClosed(s.closed().stream().map(p -> p.id().equals(adopted.id()) ? adopted : p)
+                    .toList()), adopted);
         }
         if (s.panel(i.newPanel()).isPresent() || s.closedPanel(i.newPanel()).isPresent()) {
             return Transition.of(s);
@@ -371,6 +336,79 @@ final class PanelRules {
         final List<PanelState> panels = new ArrayList<>(s.panels());
         panels.add(new PanelState(i.newPanel(), title, target.connection(), i.session()));
         final AppState next = s.withPanels(panels, i.newPanel());
+        return new Transition(next, List.of(savePanels(next)));
+    }
+
+    static Transition focusPanel(final AppState s, final Intent.FocusPanel i) {
+        return s.panel(i.panel()).isPresent() ? Transition.of(s.withFocused(i.panel())) : Transition.of(s);
+    }
+
+    static Transition editPanel(final Clock clock, final AppState s, final Intent.EditPanel i) {
+        final PanelId target = i.panel() != null ? i.panel() : s.focused();
+        final Optional<PanelState> panel = s.panel(target);
+        if (panel.isEmpty()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No panel " + target));
+        }
+        AppState next = s;
+        if (!i.session().isEmpty()) {
+            // a session's write into the user's editor is announced, so it never goes unnoticed
+            final long lines = i.text().isEmpty() ? 0 : i.text().lines().count();
+            final String what = switch (i.mode()) {
+                case REPLACE -> "replaced the text of " + panel.get().title() + " (⌘Z undoes)";
+                case INSERT -> "inserted " + lines + (lines == 1 ? " line" : " lines") + " in " + panel.get().title();
+                case APPEND -> "added " + lines + (lines == 1 ? " line" : " lines") + " to " + panel.get().title();
+                case CARET -> "typed " + lines + (lines == 1 ? " line" : " lines") + " at the caret in " + panel.get()
+                        .title();
+            };
+            next = notice(clock, s, Notice.Level.INFO, i.session() + " " + what);
+        }
+        return new Transition(next, List.of(new Effect.EditPanelText(target, i.text(), i.mode())));
+    }
+
+    /** The state without {@code id}'s SQL run: a run still going is cancelled, and its result let go. */
+    private static AppState withoutRun(final AppState s, final PanelId id, final List<Effect> effects) {
+        final Optional<SqlRun> run = s.runOf(id);
+        if (run.isEmpty()) {
+            return s;
+        }
+        if (run.get().status().isActive()) {
+            effects.add(new Effect.CancelSql(run.get().requestId()));
+        }
+        effects.add(new Effect.ReleaseResult(run.get().requestId()));
+        return s.withRuns(s.runs().stream().filter(r -> !r.panel().equals(id)).toList());
+    }
+
+    /**
+     * The panel to focus once the one at {@code idx} has gone: the nearest before it in the same tabs, else after it,
+     * else the one before it in the other tabs.
+     */
+    private static PanelState neighbour(final List<PanelState> panels, final int idx, final boolean side) {
+        for (int j = idx - 1; j >= 0; j--) {
+            if (panels.get(j).side() == side) {
+                return panels.get(j);
+            }
+        }
+        for (int j = idx; j < panels.size(); j++) {
+            if (panels.get(j).side() == side) {
+                return panels.get(j);
+            }
+        }
+        return panels.get(Math.max(0, idx - 1));
+    }
+
+    /** How many open panels the main tabs hold. */
+    private static long mainTabs(final AppState s) {
+        return s.panels().stream().filter(p -> !p.side()).count();
+    }
+
+    private static Transition reopen(final AppState s, final PanelState p) {
+        final List<PanelState> panels = new ArrayList<>(s.panels());
+        // after the focused panel when both are in the same tabs, else at the end of its own
+        final PanelState focused = s.focusedPanel();
+        final int at = focused.side() == p.side() ? s.panels().indexOf(focused) + 1 : panels.size();
+        panels.add(Math.min(at, panels.size()), p);
+        final AppState next = s.withPanels(panels, p.id())
+                .withClosed(s.closed().stream().filter(c -> !c.id().equals(p.id())).toList());
         return new Transition(next, List.of(savePanels(next)));
     }
 
@@ -394,30 +432,5 @@ final class PanelRules {
     /** A panel has the title, or a session the name: a session's name is its own panel's title. */
     private static boolean taken(final AppState s, final String title) {
         return s.titleTaken(title) || s.sessions().stream().anyMatch(x -> x.name().equalsIgnoreCase(title));
-    }
-
-    static Transition focusPanel(final AppState s, final Intent.FocusPanel i) {
-        return s.panel(i.panel()).isPresent() ? Transition.of(s.withFocused(i.panel())) : Transition.of(s);
-    }
-
-    static Transition editPanel(final Clock clock, final AppState s, final Intent.EditPanel i) {
-        final PanelId target = i.panel() != null ? i.panel() : s.focused();
-        final Optional<PanelState> panel = s.panel(target);
-        if (panel.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No panel " + target));
-        }
-        AppState next = s;
-        if (!i.session().isEmpty()) {
-            // a session's write into the user's editor is announced, so it never goes unnoticed
-            final long lines = i.text().isEmpty() ? 0 : i.text().lines().count();
-            final String what = switch (i.mode()) {
-                case REPLACE -> "replaced the text of " + panel.get().title() + " (⌘Z undoes)";
-                case INSERT -> "inserted " + lines + (lines == 1 ? " line" : " lines") + " in " + panel.get().title();
-                case APPEND -> "added " + lines + (lines == 1 ? " line" : " lines") + " to " + panel.get().title();
-                case CARET -> "typed " + lines + (lines == 1 ? " line" : " lines") + " at the caret in " + panel.get().title();
-            };
-            next = notice(clock, s, Notice.Level.INFO, i.session() + " " + what);
-        }
-        return new Transition(next, List.of(new Effect.EditPanelText(target, i.text(), i.mode())));
     }
 }

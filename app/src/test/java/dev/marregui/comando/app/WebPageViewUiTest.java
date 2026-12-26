@@ -18,7 +18,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
@@ -37,6 +36,7 @@ import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.kit.web.PageView;
 import dev.marregui.comando.ui.kit.web.PageViews;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -65,11 +65,9 @@ class WebPageViewUiTest {
 
     private static final int HEIGHT = 400;
 
+    private final List<URI> links = new CopyOnWriteArrayList<>();
     @TempDir
     private Path dir;
-
-    private final List<URI> links = new CopyOnWriteArrayList<>();
-
     private PageView page;
 
     private JFrame frame;
@@ -304,22 +302,6 @@ class WebPageViewUiTest {
         }
     }
 
-    /** The colour of the page's top-left corner as the view draws it now. */
-    private Color corner() throws Exception {
-        return corner(4, 4);
-    }
-
-    /** The colour of the page at {@code (x, y)} as the view draws it now. */
-    private Color corner(final int x, final int y) throws Exception {
-        return new Color(page.snapshot().get(PAGE.toMillis(), TimeUnit.MILLISECONDS).getRGB(x, y));
-    }
-
-    /** Whether {@code a} and {@code b} differ by at most 2 in each channel: WebKit may round a colour it blends. */
-    private static boolean near(final Color a, final Color b) {
-        return Math.abs(a.getRed() - b.getRed()) <= 2 && Math.abs(a.getGreen() - b.getGreen()) <= 2
-                && Math.abs(a.getBlue() - b.getBlue()) <= 2;
-    }
-
     /// Once the page is clicked, the down arrow scrolls it: the keys reach the page through its Swing component.
     @Test
     void theDownArrowScrollsAClickedPage() throws Exception {
@@ -362,6 +344,12 @@ class WebPageViewUiTest {
                 .isInstanceOf(ExecutionException.class);
     }
 
+    /** Whether {@code a} and {@code b} differ by at most 2 in each channel: WebKit may round a colour it blends. */
+    private static boolean near(final Color a, final Color b) {
+        return Math.abs(a.getRed() - b.getRed()) <= 2 && Math.abs(a.getGreen() - b.getGreen()) <= 2
+                && Math.abs(a.getBlue() - b.getBlue()) <= 2;
+    }
+
     /** A page taller than the view with an anchor at its top to its foot; a scroll sets its title to the position. */
     private static String longPage(final String marker) {
         return """
@@ -376,6 +364,16 @@ class WebPageViewUiTest {
                 </script>
                 </body></html>
                 """.formatted(marker);
+    }
+
+    /** The colour of the page's top-left corner as the view draws it now. */
+    private Color corner() throws Exception {
+        return corner(4, 4);
+    }
+
+    /** The colour of the page at {@code (x, y)} as the view draws it now. */
+    private Color corner(final int x, final int y) throws Exception {
+        return new Color(page.snapshot().get(PAGE.toMillis(), TimeUnit.MILLISECONDS).getRGB(x, y));
     }
 
     private Path write(final String name, final String html) throws Exception {
@@ -422,11 +420,5 @@ class WebPageViewUiTest {
             c.dispatchEvent(new KeyEvent(c, KeyEvent.KEY_PRESSED, now, 0, key, KeyEvent.CHAR_UNDEFINED));
             c.dispatchEvent(new KeyEvent(c, KeyEvent.KEY_RELEASED, now, 0, key, KeyEvent.CHAR_UNDEFINED));
         });
-    }
-
-    private static <T> T onEdt(final Supplier<T> read) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> out.set(read.get()));
-        return out.get();
     }
 }

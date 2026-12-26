@@ -2,10 +2,7 @@ package dev.marregui.comando.app;
 
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Rectangle;
-import java.awt.Window;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
@@ -13,11 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JButton;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
@@ -38,12 +31,20 @@ import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.FakeClaude;
 import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.panels.theme.ThemeChooser;
 
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
+import static dev.marregui.comando.testkit.FakeClaude.text;
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
@@ -69,31 +70,9 @@ class OneIconSetUiTest {
     @Test
     void thePaletteSendsReflectCompactAndClearAndOffersNoIconSet() throws Exception {
         final Path stdin = home.resolve("stdin.jsonl");
-        final Path claude = home.resolve("fake-claude.sh");
-        final String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-1\",\"model\":\"fake\","
-                + "\"cwd\":\"/tmp\",\"claude_code_version\":\"0.0.1\",\"permissionMode\":\"default\","
-                + "\"capabilities\":[]}";
-        final String answer = "{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"m1\","
-                + "\"content\":[{\"type\":\"text\",\"text\":\"done\"}],\"usage\":{\"input_tokens\":10}}}";
-        final String result = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\","
-                + "\"total_cost_usd\":0,\"duration_ms\":1,\"num_turns\":1,\"usage\":{\"input_tokens\":10}}";
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p: every user line is kept and answered with one turn
-                while IFS= read -r line; do
-                  printf '%%s\\n' "$line" >> '%s'
-                  case "$line" in
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"type":"user"'*)
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '%s'
-                      ;;
-                  esac
-                done
-                """.formatted(stdin, init, answer, result));
-        claude.toFile().setExecutable(true);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh")).keepingInput(stdin)
+                .onAnyPrompt(init("fake-1"), text("m1", "done"), result("done"))
+                .write();
         try (final App app = new App(new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
                 false), "one-icon-set", () -> {
         })) {
@@ -151,7 +130,7 @@ class OneIconSetUiTest {
                 final JTabbedPane strip = await(JTabbedPane.class,
                         t -> "workspace".equals(t.getName()) && t.getTabCount() > 0);
                 rightClickFirstTab(strip);
-                final JPopupMenu menu = await(OneIconSetUiTest::openMenu);
+                final JPopupMenu menu = await("the tab's menu", OneIconSetUiTest::openMenu);
                 assertThat(onEdt(() -> items(menu))).as(mode + ": the tab menu's items").isNotEmpty()
                         .allSatisfy(i -> assertThat(i.getIcon()).as(mode + ": the icon of " + i.getText()).isNotNull());
                 assertThat(onEdt(() -> bright(menu.getBackground()))).as(mode + ": the tab menu's ground")
@@ -170,8 +149,8 @@ class OneIconSetUiTest {
                     return null;
                 });
                 final JPanel chooser = await(JPanel.class, p -> ThemeChooser.TITLE.equals(p.getName()));
-                assertThat(onEdt(() -> find(chooser, JLabel.class, l -> "Icons".equals(l.getText()))))
-                        .as(mode + ": the chooser's row of icon sets").isNull();
+                final JLabel icons = onEdt(() -> find(chooser, JLabel.class, l -> "Icons".equals(l.getText())));
+                assertThat(icons).as(mode + ": the chooser's row of icon sets").isNull();
                 assertThat(onEdt(() -> bright(chooser.getBackground())))
                         .as(mode + ": the chooser's ground").isEqualTo(light);
                 onEdt(() -> {
@@ -192,7 +171,7 @@ class OneIconSetUiTest {
 
     private static Command command(final List<Command> commands, final String id) {
         return commands.stream().filter(c -> c.id().equals(id)).findFirst()
-                .orElseThrow(() -> new AssertionError("no command " + id));
+                .orElseThrow(() -> new AssertionError("no command [id=" + id + ']'));
     }
 
     /// The text of every user line the stand-in received, in order.
@@ -237,70 +216,5 @@ class OneIconSetUiTest {
 
     private static boolean bright(final Color c) {
         return (c.getRed() + c.getGreen() + c.getBlue()) / 3 > MIDDLE;
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    /// The first showing `type` in any window that `which` accepts, once there is one.
-    private static <T extends Component> T await(final Class<T> type, final Predicate<T> which) {
-        return await(() -> {
-            for (final Window w : Window.getWindows()) {
-                final T found = find(w, type, c -> c.isShowing() && which.test(c));
-                if (found != null) {
-                    return found;
-                }
-            }
-            return null;
-        });
-    }
-
-    private static <T> T await(final Callable<T> lookup) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await("the component").atMost(WAIT).until(() -> {
-            out.set(onEdt(lookup));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
     }
 }

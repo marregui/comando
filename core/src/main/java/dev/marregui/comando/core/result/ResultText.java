@@ -23,23 +23,11 @@ public final class ResultText {
      */
     public static List<List<String>> rows(final ResultView r, final int maxRows) {
         final int n = Math.min(r.rowCount(), maxRows);
-        final int width = r.columnCount();
-        final List<List<String>> rows = new ArrayList<>(n);
-        final StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < n; i++) {
-            final List<String> row = new ArrayList<>(width);
-            for (int c = 0; c < width; c++) {
-                if (r.isNull(i, c)) {
-                    row.add(null);
-                    continue;
-                }
-                sb.setLength(0);
-                r.format(i, c, sb);
-                row.add(sb.toString());
-            }
-            rows.add(row);
+        final int[] columns = new int[r.columnCount()];
+        for (int c = 0; c < columns.length; c++) {
+            columns[c] = c;
         }
-        return rows;
+        return page(r, n, 0, n, columns);
     }
 
     /**

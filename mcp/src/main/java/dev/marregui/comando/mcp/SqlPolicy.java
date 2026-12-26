@@ -92,8 +92,8 @@ final class SqlPolicy {
                 final int eol = Statements.lineCommentEnd(sql, i);
                 i = eol < 0 ? sql.length() : eol;
             } else if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
-                final int end = sql.indexOf("*/", i + 2);
-                i = end < 0 ? sql.length() : end + 2;
+                final int end = Statements.blockCommentEnd(sql, i);
+                i = end < 0 ? sql.length() : end;
                 out.append(' ');
             } else {
                 out.append(c);

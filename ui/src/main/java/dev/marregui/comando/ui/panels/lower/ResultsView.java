@@ -29,8 +29,6 @@ import dev.marregui.comando.ui.kit.tree.TreeView;
 import dev.marregui.comando.ui.widgets.table.GridTable;
 import dev.marregui.comando.ui.widgets.table.TableSource;
 
-
-
 /**
  * The Results tab: the focused panel's last SQL run, its rows and its timings. The tab copies as a whole: the
  * error when the run failed, else the rows; the grid copies its own selection while it has the keyboard.
@@ -61,13 +59,14 @@ public final class ResultsView {
         planToggle.putClientProperty("JButton.buttonType", "toolBarButton");
         planToggle.setToolTipText("Show the EXPLAIN output as a tree or as rows");
         planToggle.setVisible(false);
-        planToggle.addActionListener(e -> cards.show(center, planToggle.isSelected() ? "plan" : "rows"));
+        planToggle.addActionListener(_ -> cards.show(center, planToggle.isSelected() ? "plan" : "rows"));
         final JPanel south = new JPanel(new BorderLayout());
         south.add(status, BorderLayout.CENTER);
         south.add(planToggle, BorderLayout.EAST);
         root.add(center, BorderLayout.CENTER);
         root.add(south, BorderLayout.SOUTH);
-        overlay.showEmpty(KeyText.of("Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎."));
+        overlay.showEmpty(KeyText.of(
+                "Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎."));
         Capabilities.mark(root, new Copyable() {
             @Override
             public String copyText() {
@@ -102,7 +101,8 @@ public final class ResultsView {
             shownResult = null;
             grid.setSource(null, "result.csv");
             status.setText(" ");
-            overlay.showEmpty(KeyText.of("Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎."));
+            overlay.showEmpty(KeyText.of(
+                    "Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎."));
             return;
         }
         final SqlRun run = maybeRun.get();
@@ -162,7 +162,8 @@ public final class ResultsView {
     }
 
     static String runningText(final SqlRun run, final long nowMillis) {
-        return "Running on " + run.connection() + (run.startedMillis() > 0 ? " · " + Labels.elapsed(nowMillis - run.startedMillis()) : "");
+        return "Running on " + run.connection()
+                + (run.startedMillis() > 0 ? " · " + Labels.elapsed(nowMillis - run.startedMillis()) : "");
     }
 
     /** What a statement without rows did: rows changed for DML; "Done" for DDL, which changes no rows. */

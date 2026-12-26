@@ -11,7 +11,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.RepaintManager;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -36,30 +35,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class AgentStripTest {
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private static void layoutTree(final Component c) {
-        if (c instanceof Container k) {
-            k.doLayout();
-            for (final Component child : k.getComponents()) {
-                layoutTree(child);
-            }
-        }
-    }
-
-    private static Block.ToolCall agent(final String id, final String description) {
-        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
-                Block.ToolStatus.RUNNING, "");
-    }
-
     /// Four running calls and two background tasks make six chips; at 1 200 px three to five fit on one line and the
     /// rest are counted as `+N`; at 2 400 px all fit and the count is empty.
     @Test
     void chipsThatDoNotFitOnTheLineAreCountedInALastChip() {
-        final TranscriptWidget widget = new TranscriptWidget(new WidgetContext(intent -> { }, new ActionRegistry()));
+        final TranscriptWidget widget = new TranscriptWidget(new WidgetContext(_ -> { }, new ActionRegistry()));
         final Transcript t = new Transcript();
         t.append(new Block.UserPrompt("review", "main", ""));
         t.append(agent("a1", "Check the adapter's tail"));
@@ -67,10 +47,10 @@ class AgentStripTest {
         t.append(agent("a3", "Verify the transcript gate"));
         t.append(agent("a4", "Probe the file parser inputs"));
         widget.render(new TranscriptView("s", t));
-        final long started = System.currentTimeMillis() - 724_000L; // 12 min 04 s ago
+        final long startedMillis = System.currentTimeMillis() - 724_000L; // 12 min 04 s ago
         widget.setBackgroundTasks(List.of(
-                new BackgroundTask("t1", "local_agent", "Watch the build and report", started),
-                new BackgroundTask("t2", "local_agent", "Summarise the review findings", started)));
+                new BackgroundTask("t1", "local_agent", "Watch the build and report", startedMillis),
+                new BackgroundTask("t2", "local_agent", "Summarise the review findings", startedMillis)));
 
         final Component root = widget.component();
         root.setSize(1200, 600);
@@ -80,7 +60,8 @@ class AgentStripTest {
         assertThat(strip.chips()).hasSize(6);
         final List<JLabel> shown = strip.shownChips();
         for (final JLabel chip : shown) {
-            assertThat(chip.getY() + chip.getHeight()).as("on the strip's one line").isLessThanOrEqualTo(strip.getHeight());
+            assertThat(chip.getY() + chip.getHeight()).as("on the strip's one line")
+                    .isLessThanOrEqualTo(strip.getHeight());
             assertThat(chip.getX() + chip.getWidth()).isLessThanOrEqualTo(strip.getWidth());
         }
         assertThat(shown.size()).as("most fit at 1 200 px").isBetween(3, 5);
@@ -141,6 +122,20 @@ class AgentStripTest {
         assertThat(asked).hasSize(1);
         assertThat(asked.getFirst().width).as("the icon's width").isEqualTo(chip.getIcon().getIconWidth());
         assertThat(asked.getFirst().width).as("not the whole chip").isLessThan(chip.getWidth() / 2);
+    }
+
+    private static void layoutTree(final Component c) {
+        if (c instanceof Container k) {
+            k.doLayout();
+            for (final Component child : k.getComponents()) {
+                layoutTree(child);
+            }
+        }
+    }
+
+    private static Block.ToolCall agent(final String id, final String description) {
+        return new Block.ToolCall(id, "Agent", "{\"description\":\"" + description + "\",\"prompt\":\"Do it.\"}", "",
+                Block.ToolStatus.RUNNING, "");
     }
 
     private static BufferedImage painted(final JLabel chip) {

@@ -6,6 +6,8 @@ import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.Test;
 
+import dev.marregui.comando.testkit.Await;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
@@ -29,7 +31,7 @@ class DebouncerTest {
         assertThat(runs).as("nothing before the delay after the last request").hasValue(0);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(runs).hasValue(1));
         assertThat(onEdt(d)).as("not pending once run").isFalse();
-        Thread.sleep(600);
+        awaitARequestMadeNow(500);
         assertThat(runs).as("one run for the whole burst").hasValue(1);
     }
 
@@ -44,8 +46,17 @@ class DebouncerTest {
             d.stop();
         });
         assertThat(onEdt(d)).isFalse();
-        Thread.sleep(200);
+        awaitARequestMadeNow(50);
         assertThat(runs).hasValue(0);
+    }
+
+    /// Returns once a request made now on another debouncer of `delayMillis` has run: a run an earlier request with
+    /// the same delay still had to come would have come before it.
+    private static void awaitARequestMadeNow(final int delayMillis) throws Exception {
+        final AtomicInteger later = new AtomicInteger();
+        final Debouncer d = new Debouncer(delayMillis, later::incrementAndGet);
+        SwingUtilities.invokeAndWait(d::request);
+        Await.until("the later request's run", () -> later.get() == 1);
     }
 
     private static boolean onEdt(final Debouncer d) throws Exception {

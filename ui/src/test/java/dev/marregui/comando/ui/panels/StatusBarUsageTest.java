@@ -110,7 +110,7 @@ class StatusBarUsageTest {
         assertThat(StatusBar.usageText(pro, ZoneId.of("America/Los_Angeles")))
                 .isEqualTo("Codex Pro · Week 3% (resets Thu 20:00 UTC)");
         SwingUtilities.invokeAndWait(() -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(pro);
             assertThat(bar.codexUsageLabel().getToolTipText())
@@ -139,7 +139,7 @@ class StatusBarUsageTest {
         assertThat(StatusBar.usageText(new PlanUsage(List.of(new PlanUsage.Window("Week", 43, "")), OCT_14_2026, "")))
                 .isEqualTo("Claude Week 43%");
         SwingUtilities.invokeAndWait(() -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(soon);
             assertThat(bar.usageLabel().getToolTipText()).contains("Week: 43% used, resets soon at 1:59pm");
@@ -154,7 +154,7 @@ class StatusBarUsageTest {
         final List<PlanUsage.Window> weeks = List.of(new PlanUsage.Window("Week", 25, "Nov 12 at 1pm (Europe/Madrid)"),
                 new PlanUsage.Window("Fable", 0, "Nov 12 at 1pm (Europe/Madrid)"));
         SwingUtilities.invokeAndWait(() -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(new PlanUsage(weeks, OCT_14_2026, ""));
             assertThat(bar.usageLabel().getText())
@@ -173,7 +173,7 @@ class StatusBarUsageTest {
     /// the failure, HTML-escaped, to the tooltip.
     @Test
     void aFailedReadKeepsTheLastNumbersMutedAndSaysWhy() throws Exception {
-        final StatusBar bar = new StatusBar(intent -> {
+        final StatusBar bar = new StatusBar(_ -> {
         });
         final JLabel label = bar.usageLabel();
         SwingUtilities.invokeAndWait(() -> bar.planUsage(PlanUsage.failed("not logged in", 2L)));
@@ -196,9 +196,10 @@ class StatusBarUsageTest {
     /// its source in the tooltip; its later failure keeps its last text muted and adds no failure to the first label.
     @Test
     void codexHasALabelOfItsOwnAfterClaudes() throws Exception {
-        final StatusBar bar = new StatusBar(intent -> {
+        final StatusBar bar = new StatusBar(_ -> {
         });
-        final PlanUsage codex = new PlanUsage(PlanUsage.CODEX, List.of(new PlanUsage.Window("Session", 4, "Oct 27 at 12:06"),
+        final PlanUsage codex = new PlanUsage(PlanUsage.CODEX,
+                List.of(new PlanUsage.Window("Session", 4, "Oct 27 at 12:06"),
                 new PlanUsage.Window("Week", 92, "Nov 2 at 14:15")), OCT_14_2026, "");
         final String codexText = "Codex Session 4% (resets " + localUtc(2026, 10, 27, 12, 6, "HH:mm")
                 + " UTC) · Week 92% (resets " + localUtc(2026, 11, 2, 14, 15, "EEE HH:mm") + " UTC)";
@@ -229,7 +230,7 @@ class StatusBarUsageTest {
     /// A first read of the second plan that fails because its CLI cannot run leaves its label hidden.
     @Test
     void withoutCodexItsLabelNeverShows() throws Exception {
-        final StatusBar bar = new StatusBar(intent -> {
+        final StatusBar bar = new StatusBar(_ -> {
         });
         SwingUtilities.invokeAndWait(() -> bar.planUsage(PlanUsage.failed(PlanUsage.CODEX, "cannot run 'codex'", 2L)));
         assertThat(bar.codexUsageLabel().isVisible()).isFalse();
@@ -238,21 +239,23 @@ class StatusBarUsageTest {
     /// A window at 80% turns the label to [Theme#ATTENTION], one at 95% to [Theme#DANGER].
     @Test
     void aWindowNearItsLimitTurnsTheLabelToAWarningThenADanger() throws Exception {
-        final StatusBar bar = new StatusBar(intent -> {
+        final StatusBar bar = new StatusBar(_ -> {
         });
-        SwingUtilities.invokeAndWait(() -> bar.planUsage(new PlanUsage(List.of(new PlanUsage.Window("Week", 80, "")), 1L, "")));
+        SwingUtilities.invokeAndWait(() ->
+                bar.planUsage(new PlanUsage(List.of(new PlanUsage.Window("Week", 80, "")), 1L, "")));
         assertThat(bar.usageLabel().getForeground()).isEqualTo(Theme.ATTENTION);
-        SwingUtilities.invokeAndWait(() -> bar.planUsage(new PlanUsage(List.of(new PlanUsage.Window("Session", 95, "")), 1L, "")));
+        SwingUtilities.invokeAndWait(() ->
+                bar.planUsage(new PlanUsage(List.of(new PlanUsage.Window("Session", 95, "")), 1L, "")));
         assertThat(bar.usageLabel().getForeground()).isEqualTo(Theme.DANGER);
     }
 
-    /// Under the console style a read shows a gauge per window, captioned with the plan's initial and the window's name,
-    /// filled to its percent and carrying the label's tooltip; the label hides and keeps its text.
+    /// Under the console style a read shows a gauge per window, captioned with the plan's initial and the window's
+    /// name, filled to its percent and carrying the label's tooltip; the label hides and keeps its text.
     @Test
     @ExtendWith(OnEdt.class)
     void underTheConsoleStyleEachWindowIsAGauge() {
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(READ);
             final List<Gauge> gauges = showing(bar.component());
@@ -271,7 +274,7 @@ class StatusBarUsageTest {
     @ExtendWith(OnEdt.class)
     void aGaugeNearItsLimitTurnsToAWarningThenADanger() {
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(new PlanUsage(List.of(new PlanUsage.Window("Session", 40, ""),
                     new PlanUsage.Window("Week", 96, "")), 1L, ""));
@@ -288,7 +291,7 @@ class StatusBarUsageTest {
     @ExtendWith(OnEdt.class)
     void aFailedReadKeepsTheGaugesMutedAndSaysWhy() {
         ConsoleChecks.inTheme(NamedTheme.CONSOLE_AMBER, () -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(new PlanUsage(PlanUsage.CODEX, List.of(new PlanUsage.Window("Week", 92, "")), 1L, ""));
             assertThat(showing(bar.component())).extracting(Gauge::caption, Gauge::fill)
@@ -307,7 +310,7 @@ class StatusBarUsageTest {
     @ExtendWith(OnEdt.class)
     void underAPlainThemeNoGaugeShows() {
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             bar.planUsage(READ);
             assertThat(showing(bar.component())).isEmpty();
@@ -323,7 +326,7 @@ class StatusBarUsageTest {
     @ExtendWith(OnEdt.class)
     void aThemeChangeSwapsTheLabelAndTheGaugesKeepingTheRead() {
         ConsoleChecks.inTheme(NamedTheme.GRAPHITE_GOLD, () -> {
-            final StatusBar bar = new StatusBar(intent -> {
+            final StatusBar bar = new StatusBar(_ -> {
             });
             final JComponent root = bar.component();
             root.addNotify();
@@ -342,7 +345,6 @@ class StatusBarUsageTest {
             assertThat(bar.usageLabel().isVisible()).as("out of its window it stopped listening").isTrue();
         });
     }
-
 
     /// Noon on the given day in the system zone, as epoch milliseconds: the zone [StatusBar] reads a reset's year in.
     private static long at(final int year, final int month, final int day) {

@@ -6,6 +6,8 @@ public enum ColumnKind {
     LONG,
     /** Floating point types, stored as {@code double}. */
     DOUBLE,
+    /** Exact decimal types, stored as the database's text, which a {@code double} could not hold. */
+    DECIMAL,
     BOOLEAN,
     /** Date and time types, stored as epoch microseconds UTC. */
     TIMESTAMP,

@@ -36,9 +36,9 @@ public interface PanelTexts {
     }
 
     /**
-     * The title a file elsewhere gives the panel opened on it: its name with its extension, so it never reads as a panel
-     * of comando's own or a session's; when {@code taken} says that is some panel's title already, the name and its
-     * folder, {@code README.md · docs}.
+     * The title a file elsewhere gives the panel opened on it: its name with its extension, so it never reads as a
+     * panel of comando's own or a session's; when {@code taken} says that is some panel's title already, the name and
+     * its folder, {@code README.md · docs}.
      */
     static String documentTitle(final Path file, final Predicate<String> taken) {
         final String name = file.getFileName().toString().strip();
@@ -72,7 +72,8 @@ public interface PanelTexts {
 
     /**
      * Replaces {@code file}'s text, written whole or not at all, off the caller's thread; completes with null once
-     * written, or with the reason it was not. A panel open on the file takes the new text as any change made outside it.
+     * written, or with the reason it was not. A panel open on the file takes the new text as any change made outside
+     * it. Writes of one file reach it in the order they were handed over.
      */
     default CompletableFuture<String> write(final Path file, final String text) {
         return CompletableFuture.completedFuture("files are not written here");
@@ -105,31 +106,6 @@ public interface PanelTexts {
         return CompletableFuture.completedFuture(Opened.refused("panel text is not kept in files"));
     }
 
-    /** What came of {@link #open}: the panel bound to the file, the file already open in another panel, or a refusal. */
-    record Opened(Kind kind, String reason) {
-
-        public enum Kind { BOUND, ALREADY_OPEN, REFUSED }
-
-        public static final Opened BOUND = new Opened(Kind.BOUND, "");
-
-        public static Opened alreadyOpen(final String name) {
-            return new Opened(Kind.ALREADY_OPEN, name + " is already open");
-        }
-
-        /** {@code reason} empty: bound. */
-        public static Opened refused(final String reason) {
-            return reason.isEmpty() ? BOUND : new Opened(Kind.REFUSED, reason);
-        }
-    }
-
-    /**
-     * A panel's file got new text from outside comando. {@code take}, called on the EDT, makes it the panel's
-     * text and answers true; it answers false while the panel has edits not yet saved, whose save then keeps the
-     * outside version next to the file.
-     */
-    record Outside(PanelId panel, String file, String text, BooleanSupplier take) {
-    }
-
     /**
      * Looks at the panels' files for outside changes now, off the caller's thread; completes once each change was
      * reported to {@link #onOutsideChange}, or taken by a closed panel.
@@ -143,17 +119,44 @@ public interface PanelTexts {
     }
 
     /**
+     * Where deleted panel files are reported, from the store's thread: a document's file or a panel's own, deleted
+     * outside comando while the panel had no unsaved edits; the window then removes the panel.
+     */
+    default void onDeleted(final Consumer<Deleted> listener) {
+    }
+
+    /**
+     * What came of {@link #open}: the panel bound to the file, the file already open in another panel, or a refusal.
+     */
+    record Opened(Kind kind, String reason) {
+
+        public static final Opened BOUND = new Opened(Kind.BOUND, "");
+
+        public static Opened alreadyOpen(final String name) {
+            return new Opened(Kind.ALREADY_OPEN, name + " is already open");
+        }
+
+        /** {@code reason} empty: bound. */
+        public static Opened refused(final String reason) {
+            return reason.isEmpty() ? BOUND : new Opened(Kind.REFUSED, reason);
+        }
+
+        public enum Kind { BOUND, ALREADY_OPEN, REFUSED }
+    }
+
+    /**
+     * A panel's file got new text from outside comando. {@code take}, called on the EDT, makes it the panel's
+     * text and answers true; it answers false while the panel has edits not yet saved, whose save then keeps the
+     * outside version next to the file.
+     */
+    record Outside(PanelId panel, String file, String text, BooleanSupplier take) {
+    }
+
+    /**
      * A panel's file, {@code file} by name, was deleted outside comando while the panel had no unsaved edits.
      * {@code remove}, called on the EDT, answers false when edits were typed since: the panel stays, and their save
      * writes the file again.
      */
     record Deleted(PanelId panel, String file, BooleanSupplier remove) {
-    }
-
-    /**
-     * Where deleted panel files are reported, from the store's thread: a document's file or a panel's own, deleted
-     * outside comando while the panel had no unsaved edits; the window then removes the panel.
-     */
-    default void onDeleted(final Consumer<Deleted> listener) {
     }
 }

@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.json.ArrayNode;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.json.ObjectNode;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
@@ -36,11 +38,12 @@ class McpToolsAuditTest {
         final RecordingSink sink = new RecordingSink();
         final AtomicReference<AppState> state = new AtomicReference<>(States.twoPanels());
         final QueryPort db = null;
-        final McpTools tools = new McpTools(sink, state::get, new TranscriptRegistry(), db, new AuditLog(auditDir), new FakeClock(),
-                Duration.ofMinutes(1));
+        final McpTools tools = new McpTools(sink, state::get, new TranscriptRegistry(), db, new AuditLog(auditDir),
+                new FakeClock(), Duration.ofMinutes(1));
 
         final McpTools.Outcome out = tools.call("work", "connection_save", Json.readTree(
-                "{\"name\":\"quest\",\"host\":\"localhost\",\"database\":\"qdb\",\"user\":\"admin\",\"password\":\"hunter2-s3cret\"}"));
+                "{\"name\":\"quest\",\"host\":\"localhost\",\"database\":\"qdb\","
+                        + "\"user\":\"admin\",\"password\":\"hunter2-s3cret\"}"));
 
         assertThat(out.error()).as(out.text()).isFalse();
         assertThat(sink.of(Intent.SaveConnection.class).getFirst().spec().password()).isEqualTo("hunter2-s3cret");
@@ -61,7 +64,9 @@ class McpToolsAuditTest {
     /// match ignoring case; other fields keep their values and the node passed in is not changed.
     @Test
     void secretBearingFieldsAreRedactedAtAnyDepthAndTheInputIsLeftAsItWas() throws Exception {
-        final JsonNode args = Json.readTree("{\"Password\":\"p\",\"nested\":{\"client_secret\":\"s\",\"list\":[{\"accessToken\":\"t\"},"
+        final JsonNode args =
+                Json.readTree("{\"Password\":\"p\",\"nested\":{\"client_secret\":\"s\","
+                        + "\"list\":[{\"accessToken\":\"t\"},"
                 + "{\"api-key\":\"k\",\"apiKey\":\"k2\",\"api_key\":\"k3\"}]},\"name\":\"n\"}");
 
         final JsonNode out = Json.readTree(McpTools.redacted(args));
@@ -74,5 +79,24 @@ class McpToolsAuditTest {
         assertThat(out.path("nested").path("list").path(1).path("api_key").asString()).isEqualTo("***");
         assertThat(out.path("name").asString()).isEqualTo("n");
         assertThat(args.path("Password").asString()).as("the caller's node").isEqualTo("p");
+    }
+
+    /// Of arguments far larger than the log keeps, only about what it keeps is written out, one long text or many small
+    /// values alike, and what the log keeps is the start of the whole arguments' text with a mark that it was cut.
+    @Test
+    void largeArgumentsAreCutBeforeTheyAreWrittenOut() throws Exception {
+        final ObjectNode text = Json.object();
+        text.put("title", "t").put("sql", "x\"".repeat(500_000)).put("tail", "end");
+        final ObjectNode rows = Json.object();
+        final ArrayNode values = rows.putArray("rows");
+        for (int i = 0; i < 100_000; i++) {
+            values.addObject().put("v", i);
+        }
+        for (final ObjectNode args : List.of(text, rows)) {
+            final String cut = McpTools.redacted(args);
+            assertThat(cut.length()).isLessThan(20 * AuditLog.MAX_FIELD);
+            assertThat(McpTools.clip(cut, AuditLog.MAX_FIELD)).endsWith("…")
+                    .isEqualTo(McpTools.clip(args.toString(), AuditLog.MAX_FIELD));
+        }
     }
 }

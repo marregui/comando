@@ -23,28 +23,6 @@ public final class Delegation {
     /** The sub-agents an outline shows, the latest. */
     static final int SHOWN = 8;
 
-    /**
-     * One sub-agent: its Agent call's id, what the call says it does, its state, whether it runs in the background, and
-     * the tool calls inside it.
-     */
-    public record Line(String toolUseId, String description, Block.ToolStatus status, boolean background, int tools) {
-
-        /** The card's line: a mark for the state, the description, and the tool count once there is any. */
-        String text() {
-            final String mark = switch (status) {
-                case RUNNING -> "▸ ";
-                case DONE -> "✓ ";
-                case ERROR -> "✗ ";
-            };
-            final String state = switch (status) {
-                case RUNNING -> "running";
-                case DONE -> "done";
-                case ERROR -> "failed";
-            };
-            return mark + description + " · " + state + (background && status == Block.ToolStatus.RUNNING ? " in background" : "") + (tools > 0 ? " · " + tools + (tools == 1 ? " tool" : " tools") : "");
-        }
-    }
-
     private Delegation() {
     }
 
@@ -82,14 +60,40 @@ public final class Delegation {
             }
         }
         final List<Line> out = new ArrayList<>();
-        for (final Block.ToolCall a : agents.values()) {
+        // only the agents shown have their input read: it holds the whole prompt
+        for (final Block.ToolCall a : agents.values().stream().skip(Math.max(0, agents.size() - SHOWN)).toList()) {
             final String description = ToolText.summary(a.name(), Json.parse(a.inputJson()));
-            final String launched = a.status() == Block.ToolStatus.DONE ? Block.ToolCall.launchedAgent(a.resultText()) : "";
+            final String launched = a.status() == Block.ToolStatus.DONE
+                    ? Block.ToolCall.launchedAgent(a.resultText()) : "";
             final boolean background = !launched.isEmpty();
-            final Block.ToolStatus status = background && running.contains(launched) ? Block.ToolStatus.RUNNING : a.status();
+            final Block.ToolStatus status = background && running.contains(launched) ? Block.ToolStatus.RUNNING
+                    : a.status();
             out.add(new Line(a.toolUseId(), description.isEmpty() ? a.toolUseId() : description, status, background,
                     tools.getOrDefault(a.toolUseId(), 0)));
         }
-        return out.size() <= SHOWN ? out : List.copyOf(out.subList(out.size() - SHOWN, out.size()));
+        return out;
+    }
+
+    /**
+     * One sub-agent: its Agent call's id, what the call says it does, its state, whether it runs in the background, and
+     * the tool calls inside it.
+     */
+    public record Line(String toolUseId, String description, Block.ToolStatus status, boolean background, int tools) {
+
+        /** The card's line: a mark for the state, the description, and the tool count once there is any. */
+        String text() {
+            final String mark = switch (status) {
+                case RUNNING -> "▸ ";
+                case DONE -> "✓ ";
+                case ERROR -> "✗ ";
+            };
+            final String state = switch (status) {
+                case RUNNING -> "running";
+                case DONE -> "done";
+                case ERROR -> "failed";
+            };
+            return mark + description + " · " + state + (background && status == Block.ToolStatus.RUNNING
+                    ? " in background" : "") + (tools > 0 ? " · " + tools + (tools == 1 ? " tool" : " tools") : "");
+        }
     }
 }

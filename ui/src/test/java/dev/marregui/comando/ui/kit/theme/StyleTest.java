@@ -30,8 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StyleTest {
 
     /// The defaults the style sets.
-    private static final List<String> KEYS = List.of("Component.arc", "Button.arc", "TextComponent.arc", "ScrollBar.thumbArc",
-            "TabbedPane.font");
+    private static final List<String> KEYS = List.of("Component.arc", "Button.arc", "TextComponent.arc",
+            "ScrollBar.thumbArc", "TabbedPane.font");
 
     /// Plain is the default; a console theme chosen makes it console, a ground and tint that make no theme plain, the
     /// other console theme console again, and graphite and gold plain.
@@ -90,7 +90,8 @@ class StyleTest {
         for (final Font f : List.of(both, none)) {
             assertThat(f.isBold()).as(f.getName()).isTrue();
             assertThat(f.getSize2D()).as(f.getName()).isEqualTo(Theme.size(13, Theme.TextSize.CAPTION));
-            assertThat(f.getAttributes().get(TextAttribute.TRACKING)).as(f.getName()).isEqualTo(Theme.TECHNICAL_TRACKING);
+            assertThat(f.getAttributes().get(TextAttribute.TRACKING)).as(f.getName())
+                    .isEqualTo(Theme.TECHNICAL_TRACKING);
         }
         assertThat(Theme.TECHNICAL_TRACKING).isEqualTo(0.08f);
         assertThat(Theme.pickTechnical(Set.of(), ui.deriveFont(12f)).getSize2D()).as("the caption step of a 12 pt look")

@@ -12,7 +12,6 @@ import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.marregui.comando.ui.kit.theme.ContentPalette;
@@ -44,11 +43,6 @@ class ContentSheetTest {
     private static final int HEIGHT = CODE_HEIGHT + 96;
     private static final int LABEL = 22;
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
     @AfterEach
     void defaults() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -66,7 +60,8 @@ class ContentSheetTest {
         final int panels = tints.length + grounds.length;
         final int cols = 3;
         final int rows = (panels + cols - 1) / cols;
-        final BufferedImage sheet = new BufferedImage(cols * WIDTH, rows * (HEIGHT + LABEL), BufferedImage.TYPE_INT_RGB);
+        final BufferedImage sheet = new BufferedImage(cols * WIDTH, rows * (HEIGHT + LABEL),
+                BufferedImage.TYPE_INT_RGB);
         SwingUtilities.invokeAndWait(() -> {
             final Graphics2D g = sheet.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);

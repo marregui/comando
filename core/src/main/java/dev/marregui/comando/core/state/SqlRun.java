@@ -47,31 +47,40 @@ public record SqlRun(
         return queued(requestId, panel, connection, sql, false);
     }
 
-    public static SqlRun queued(final long requestId, final PanelId panel, final String connection, final String sql, final boolean background) {
-        return new SqlRun(requestId, panel, connection, sql, RunStatus.QUEUED, 0, -1L, false, 0L, 0L, 0L, "", 0L, "", false, background);
+    public static SqlRun queued(final long requestId, final PanelId panel, final String connection, final String sql,
+            final boolean background) {
+        return new SqlRun(requestId, panel, connection, sql, RunStatus.QUEUED, 0, -1L, false, 0L, 0L, 0L, "", 0L, "",
+                false, background);
     }
 
     public SqlRun withStatus(final RunStatus newStatus) {
-        return new SqlRun(requestId, panel, connection, sql, newStatus, rowCount, updateCount, truncated, execMillis, fetchMillis, totalMillis, error, startedMillis, note, noteFailed, background);
+        return new SqlRun(requestId, panel, connection, sql, newStatus, rowCount, updateCount, truncated, execMillis,
+                fetchMillis, totalMillis, error, startedMillis, note, noteFailed, background);
     }
 
     public SqlRun withProgress(final int rows, final long exec, final long fetch, final long total) {
-        return new SqlRun(requestId, panel, connection, sql, RunStatus.RUNNING, rows, updateCount, truncated, exec, fetch, total, error, startedMillis, note, noteFailed, background);
+        return new SqlRun(requestId, panel, connection, sql, RunStatus.RUNNING, rows, updateCount, truncated, exec,
+                fetch, total, error, startedMillis, note, noteFailed, background);
     }
 
-    public SqlRun completed(final int rows, final long updates, final boolean wasTruncated, final long exec, final long fetch, final long total) {
-        return new SqlRun(requestId, panel, connection, sql, RunStatus.DONE, rows, updates, wasTruncated, exec, fetch, total, error, startedMillis, note, noteFailed, background);
+    public SqlRun completed(final int rows, final long updates, final boolean wasTruncated, final long exec,
+            final long fetch, final long total) {
+        return new SqlRun(requestId, panel, connection, sql, RunStatus.DONE, rows, updates, wasTruncated, exec, fetch,
+                total, error, startedMillis, note, noteFailed, background);
     }
 
     public SqlRun started(final long at) {
-        return new SqlRun(requestId, panel, connection, sql, RunStatus.RUNNING, rowCount, updateCount, truncated, execMillis, fetchMillis, totalMillis, error, at, note, noteFailed, background);
+        return new SqlRun(requestId, panel, connection, sql, RunStatus.RUNNING, rowCount, updateCount, truncated,
+                execMillis, fetchMillis, totalMillis, error, at, note, noteFailed, background);
     }
 
     public SqlRun withNote(final String text, final boolean failed) {
-        return new SqlRun(requestId, panel, connection, sql, status, rowCount, updateCount, truncated, execMillis, fetchMillis, totalMillis, error, startedMillis, text, failed, background);
+        return new SqlRun(requestId, panel, connection, sql, status, rowCount, updateCount, truncated, execMillis,
+                fetchMillis, totalMillis, error, startedMillis, text, failed, background);
     }
 
     public SqlRun failed(final String message, final long total) {
-        return new SqlRun(requestId, panel, connection, sql, RunStatus.FAILED, rowCount, updateCount, truncated, execMillis, fetchMillis, total, message, startedMillis, note, noteFailed, background);
+        return new SqlRun(requestId, panel, connection, sql, RunStatus.FAILED, rowCount, updateCount, truncated,
+                execMillis, fetchMillis, total, message, startedMillis, note, noteFailed, background);
     }
 }

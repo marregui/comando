@@ -32,10 +32,10 @@ class PageToolsTest {
 
     private final RecordingSink sink = new RecordingSink();
     private final AtomicReference<AppState> state = new AtomicReference<>(States.twoPanels());
-    private FakePages pages;
-    private McpTools tools;
     @TempDir
     Path home;
+    private FakePages pages;
+    private McpTools tools;
 
     @BeforeEach
     void start() {
@@ -173,6 +173,10 @@ class PageToolsTest {
         }
     }
 
+    private static String closing(final McpTools.Outcome out) {
+        return out.text().substring(out.text().lastIndexOf('\n') + 1);
+    }
+
     private McpTools tools() {
         final QueryPort db = null;
         final McpTools t = new McpTools(sink, state::get, new TranscriptRegistry(), db, AuditLog.none(),
@@ -183,10 +187,6 @@ class PageToolsTest {
 
     private McpTools.Outcome call(final String tool, final String args) throws Exception {
         return tools.call("foreman", tool, Json.readTree(args));
-    }
-
-    private static String closing(final McpTools.Outcome out) {
-        return out.text().substring(out.text().lastIndexOf('\n') + 1);
     }
 
     /// A port with two pages: panel one's rendered, panel two's shown as text, which it refuses to draw or read. It

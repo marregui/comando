@@ -36,8 +36,20 @@ import dev.marregui.comando.core.transcript.Transcript;
  */
 final class StreamMapper {
 
-    private static final System.Logger LOG = System.getLogger(StreamMapper.class.getName());
+    /** The most of a tool's result a card keeps: a choice, to bound what a long session holds in memory. */
     static final int MAX_RESULT_CHARS = 64 * 1024;
+    /** How long a message's model and effort wait between reads of the transcript: a choice. */
+    static final long RAN_RETRY_MILLIS = 100;
+    /** How long they wait in all before the stream's model is shown alone: a choice. */
+    static final long RAN_GIVE_UP_MILLIS = 2_000;
+    /**
+     * The message id of the summary a checkpoint carried into the next prompt (record 86), shown as the transcript's
+     * answer; a session saved before record 129 may still carry one.
+     */
+    static final String CARRIED_ID = "carried";
+    /** The result a tool call gets when its process ended, or its stored conversation stopped, before it returned. */
+    static final String NO_RESULT = "no result: the session ended before the tool returned";
+    private static final System.Logger LOG = System.getLogger(StreamMapper.class.getName());
     private static final String COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation";
 
     private final String session;
@@ -45,18 +57,27 @@ final class StreamMapper {
     private final IntentSink sink;
     private final Map<String, Integer> toolIndex = new HashMap<>();
     private final Map<String, Integer> streamIndex = new HashMap<>();
-    private final Map<String, Integer> closedBlocks = new HashMap<>();
+    /**
+     * The blocks closed so far of each conversation's latest message, by parent call: the main one and every sub-agent
+     * write one message after another, so an earlier message's count is never read again.
+     */
+    private final Map<String, Closed> closedBlocks = new HashMap<>();
+    /** When each live Agent call started, by its id; gone at its end. */
+    private final Map<String, Long> agentStarted = new ConcurrentHashMap<>();
+    /**
+     * The Agent calls whose sub-agent ended: a foreground one by its call's result, a background one by its task's
+     * notification. Written on the strand, read by the sub-agent thread.
+     */
+    private final Set<String> endedAgents = ConcurrentHashMap.newKeySet();
     private String lastModel = "";
     /** The conversation's id, from its {@code system/init}: what a metric names. */
     private String conversation = "";
     /** Where the turns' and sub-agents' metrics go (record 110); nothing by default. */
     private MetricsLog metrics = MetricsLog.NONE;
     /** Hears a sub-agent's end, live: the adapter adds what its file says it spent, and keeps it. */
-    private Consumer<ObjectNode> agentEnds = e -> { };
+    private Consumer<ObjectNode> agentEnds = _ -> { };
     /** Told the conversation's id at each init of the process; none until {@link #conversations}. */
     private Consumer<String> onConversation = _ -> { };
-    /** When each live Agent call started, by its id; gone at its end. */
-    private final Map<String, Long> agentStarted = new ConcurrentHashMap<>();
     /** While a stored conversation is read: nothing it says is a metric. */
     private boolean replaying;
     /** The context size: input tokens of the last main-thread API call; -1 until one is seen. */
@@ -75,27 +96,20 @@ final class StreamMapper {
     /** While a stored conversation is read: the timestamps of the turn's first and last lines so far; else empty. */
     private String turnFirstLine = "";
     private String turnLastLine = "";
-    /**
-     * The Agent calls whose sub-agent ended: a foreground one by its call's result, a background one by its task's
-     * notification. Written on the strand, read by the sub-agent thread.
-     */
-    private final Set<String> endedAgents = ConcurrentHashMap.newKeySet();
-    /** How long a message's model and effort wait between reads of the transcript, and how long in all. */
-    static final long RAN_RETRY_MILLIS = 100;
-    static final long RAN_GIVE_UP_MILLIS = 2_000;
     /** The base effort Claude Code's settings give a model id; read at each {@code system/init}. */
-    private Function<String, String> effortOf = model -> "";
+    private Function<String, String> effortOf = _ -> "";
     /** What a message of a conversation ran at, from its transcript; none until {@link #ranFrom} names a reader. */
-    private BiFunction<String, String, Optional<RunSettings.Ran>> ranOf = (conversationId, messageId) -> Optional.empty();
+    private BiFunction<String, String, Optional<RunSettings.Ran>> ranOf = (_, _) ->
+            Optional.empty();
     /** Runs a read again on the mapper's thread {@link #RAN_RETRY_MILLIS} ms later; none until {@link #ranFrom}. */
-    private Consumer<Runnable> ranLater = retry -> { };
+    private Consumer<Runnable> ranLater = _ -> { };
     private boolean ranRetryArmed;
     /** The running turn's latest top-level message whose model and effort are still to be read, null when none is. */
     private String ranPending;
     private String ranModel = "";
     private boolean ranFirst;
-    private long ranPendingSince;
-    private long ranTriedAt;
+    private long ranPendingNanos;
+    private long ranTriedNanos;
     /** The latest top-level message whose model and effort were asked for, so a message's later blocks ask no more. */
     private String ranLast = "";
     /** Whether the running turn has had a top-level message: its first runs at the session's own setting. */
@@ -140,7 +154,8 @@ final class StreamMapper {
                 // the clear's turn makes no model call to report the new one
                 contextTokens = 0L;
                 contextEstimated = false;
-                note(Block.NoteKind.INFO, "Conversation cleared (" + e.path("trigger").asString("clear") + "); a new one starts");
+                note(Block.NoteKind.INFO, "Conversation cleared (" + e.path("trigger").asString("clear")
+                        + "); a new one starts");
             }
             default -> LOG.log(System.Logger.Level.DEBUG, "event ignored [session=" + session + ", type=" + type + ']');
         }
@@ -160,6 +175,193 @@ final class StreamMapper {
         } finally {
             replaying = false;
         }
+    }
+
+    /**
+     * The stored conversation's context, sent once it is loaded (record 120): the tokens its last model call read, else
+     * {@code kept}'s, the context and window the metrics log kept of its last turn; nothing when neither is known.
+     */
+    void reportContext(final Optional<long[]> kept) {
+        long tokens = contextTokens;
+        if (kept.isPresent()) {
+            contextWindow = Math.max(contextWindow, kept.get()[1]);
+            if (tokens <= 0) {
+                tokens = kept.get()[0];
+                contextTokens = tokens;
+                contextEstimated = false;
+            }
+        }
+        if (tokens > 0) {
+            sink.dispatch(new Intent.SessionContext(session, tokens, contextWindow));
+        }
+    }
+
+    /** The stored conversation is read: the turn its last message ended, if it did, ends now. */
+    void endHistory() {
+        if (turnEndingMessage != null) {
+            endHistoryTurn();
+        }
+    }
+
+    /**
+     * Appends the prompt comando sent, {@code delivered} when another session or instance sent it; called on the strand
+     * before the line goes to the process.
+     */
+    void prompt(final String text, final String origin, final boolean delivered) {
+        transcript.append(new Block.UserPrompt(text, origin, "", System.currentTimeMillis(), delivered));
+    }
+
+    void note(final Block.NoteKind kind, final String text) {
+        transcript.append(new Block.Note(kind, text, ""));
+    }
+
+    /**
+     * Shows {@code summary}, which a checkpoint carried out of the conversation it cleared, as the answer of a turn
+     * that ended: it is what the next prompt takes with it.
+     */
+    void carried(final String summary) {
+        note(Block.NoteKind.INFO,
+                "Conversation cleared after the checkpoint; its summary below goes in front of the next prompt");
+        transcript.append(new Block.AssistantText(CARRIED_ID, 0, summary, false, ""));
+        transcript.append(Block.TurnEnd.stored());
+    }
+
+    /**
+     * Where the model and effort a message ran at are read from: the conversation's transcript ({@link RunSettings}),
+     * which Claude Code writes a message's line to some 25 to 150 ms after the stream's event (measured on 2.1.310);
+     * {@code later} runs a read again on this mapper's thread {@link #RAN_RETRY_MILLIS} ms on, so a message is read in
+     * time even when the stream falls silent while a tool runs.
+     */
+    void ranFrom(final BiFunction<String, String, Optional<RunSettings.Ran>> reader, final Consumer<Runnable> later) {
+        ranOf = reader;
+        ranLater = later;
+    }
+
+    /** Who is told the conversation's id at each {@code system/init}. */
+    void conversations(final Consumer<String> onInit) {
+        onConversation = onInit;
+    }
+
+    /** Where the base effort of the model a {@code system/init} names is read from. */
+    void effortFrom(final Function<String, String> effort) {
+        effortOf = effort;
+    }
+
+    /** The stored prompts read from now on are delivered as {@code matcher} says: one per read of a conversation. */
+    void deliveries(final DeliveredPrompts.Matcher matcher) {
+        deliveries = matcher;
+    }
+
+    /**
+     * Ends every tool call still running with an error result and returns how many it ended: the process that ran it
+     * is gone (or a stored conversation stopped there), so no result will come and the call must not read "running"
+     * for ever.
+     */
+    int endRunningTools() {
+        int ended = 0;
+        for (int i = 0; i < transcript.size(); i++) {
+            if (transcript.get(i) instanceof Block.ToolCall call && call.status() == Block.ToolStatus.RUNNING) {
+                transcript.replace(i, call.withResult(NO_RESULT, true));
+                ended++;
+            }
+        }
+        return ended;
+    }
+
+    /** Clears the per-process maps after a restart; the transcript keeps its blocks. */
+    void resetStreams() {
+        streamIndex.clear();
+        closedBlocks.clear();
+    }
+
+    /**
+     * The transcript was emptied: every index into it is gone. A delta or a result for a block written before arrives
+     * to no block and is dropped, or, for a finished message, appended as a block of its own.
+     */
+    void forgetBlocks() {
+        resetStreams();
+        toolIndex.clear();
+    }
+
+    /** Where the metrics go, and who hears a sub-agent's end to add its spend (record 110). */
+    void metrics(final MetricsLog log, final Consumer<ObjectNode> onAgentEnd) {
+        metrics = log;
+        agentEnds = onAgentEnd;
+    }
+
+    /** True when the sub-agent the Agent call {@code toolUseId} started has ended, as the stream told; any thread. */
+    boolean agentEnded(final String toolUseId) {
+        return endedAgents.contains(toolUseId);
+    }
+
+    static String clip(final String s, final int max) {
+        return s.length() <= max ? s : s.substring(0, max) + "… [" + (s.length() - max) + " more characters]";
+    }
+
+    /**
+     * Whether {@code e} is a prompt, which starts a turn: a user line of the main conversation with no tool's result.
+     */
+    private static boolean typed(final JsonNode e) {
+        if (!e.path("type").asString("").equals("user") || e.path("isSidechain").asBoolean(false)) {
+            return false;
+        }
+        for (final JsonNode block : e.path("message").path("content")) {
+            if (block.path("type").asString("").equals("tool_result")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code timestamp}, an ISO instant, in epoch milliseconds; {@link Block#UNKNOWN_TIME} when empty or unreadable.
+     */
+    private static long epochMillis(final String timestamp) {
+        if (timestamp.isEmpty()) {
+            return Block.UNKNOWN_TIME;
+        }
+        try {
+            return Instant.parse(timestamp).toEpochMilli();
+        } catch (final DateTimeParseException _) {
+            return Block.UNKNOWN_TIME;
+        }
+    }
+
+    /**
+     * What a failed turn says. Claude Code marks an interrupt by its {@code terminal_reason} ({@code
+     * aborted_streaming},
+     * {@code aborted_tools}); an {@code error_during_execution} without one is a crash or a startup failure, told by
+     * its subtype and {@code errors}.
+     */
+    private static String errorText(final JsonNode e) {
+        final String reason = e.path("terminal_reason").asString("");
+        if (reason.equals("aborted_streaming") || reason.equals("aborted_tools")) {
+            return "interrupted";
+        }
+        final String r = e.path("result").asString("");
+        if (!r.isEmpty()) {
+            return clip(r, 500);
+        }
+        final StringBuilder sb = new StringBuilder(e.path("subtype").asString("error"));
+        for (final JsonNode x : e.path("errors")) {
+            sb.append("; ").append(x.asString(""));
+        }
+        return clip(sb.toString(), 500);
+    }
+
+    private static String parent(final JsonNode e) {
+        final JsonNode p = e.path("parent_tool_use_id");
+        return p.isString() ? p.asString("") : "";
+    }
+
+    private static String commandName(final String t) {
+        final int a = t.indexOf("<command-name>") + "<command-name>".length();
+        final int b = t.indexOf("</command-name>");
+        final String name = b > a ? t.substring(a, b) : "command";
+        final int c = t.indexOf("<command-args>");
+        final int d = t.indexOf("</command-args>");
+        final String args = c >= 0 && d > c ? t.substring(c + "<command-args>".length(), d).strip() : "";
+        return args.isEmpty() ? name : name + ' ' + args;
     }
 
     private void history(final String line) {
@@ -224,32 +426,6 @@ final class StreamMapper {
         }
     }
 
-    /**
-     * The stored conversation's context, sent once it is loaded (record 120): the tokens its last model call read, else
-     * {@code kept}'s, the context and window the metrics log kept of its last turn; nothing when neither is known.
-     */
-    void reportContext(final Optional<long[]> kept) {
-        long tokens = contextTokens;
-        if (kept.isPresent()) {
-            contextWindow = Math.max(contextWindow, kept.get()[1]);
-            if (tokens <= 0) {
-                tokens = kept.get()[0];
-                contextTokens = tokens;
-                contextEstimated = false;
-            }
-        }
-        if (tokens > 0) {
-            sink.dispatch(new Intent.SessionContext(session, tokens, contextWindow));
-        }
-    }
-
-    /** The stored conversation is read: the turn its last message ended, if it did, ends now. */
-    void endHistory() {
-        if (turnEndingMessage != null) {
-            endHistoryTurn();
-        }
-    }
-
     private void endHistoryTurn() {
         transcript.append(Block.TurnEnd.stored(storedSpan(turnFirstLine, turnLastLine)).at(epochMillis(turnLastLine)));
         turnEndingMessage = null;
@@ -257,38 +433,11 @@ final class StreamMapper {
         turnLastLine = "";
     }
 
-    /**
-     * Whether {@code e} is a prompt, which starts a turn: a user line of the main conversation with no tool's result.
-     */
-    private static boolean typed(final JsonNode e) {
-        if (!e.path("type").asString("").equals("user") || e.path("isSidechain").asBoolean(false)) {
-            return false;
-        }
-        for (final JsonNode block : e.path("message").path("content")) {
-            if (block.path("type").asString("").equals("tool_result")) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /** A line of the turn being read, by its timestamp: kept as text, as only the turn's two ends are parsed. */
     private void turnLine(final String timestamp) {
         if (!timestamp.isEmpty()) {
             turnFirstLine = turnFirstLine.isEmpty() ? timestamp : turnFirstLine;
             turnLastLine = timestamp;
-        }
-    }
-
-    /** {@code timestamp}, an ISO instant, in epoch milliseconds; {@link Block#UNKNOWN_TIME} when empty or unreadable. */
-    private static long epochMillis(final String timestamp) {
-        if (timestamp.isEmpty()) {
-            return Block.UNKNOWN_TIME;
-        }
-        try {
-            return Instant.parse(timestamp).toEpochMilli();
-        } catch (final DateTimeParseException _) {
-            return Block.UNKNOWN_TIME;
         }
     }
 
@@ -307,94 +456,6 @@ final class StreamMapper {
                     "stored turn's time unread [session=" + session + ", timestamp=" + ex.getParsedString() + ']');
             return Block.TurnEnd.UNTIMED;
         }
-    }
-
-    /**
-     * Appends the prompt comando sent, {@code delivered} when another session or instance sent it; called on the strand
-     * before the line goes to the process.
-     */
-    void prompt(final String text, final String origin, final boolean delivered) {
-        transcript.append(new Block.UserPrompt(text, origin, "", System.currentTimeMillis(), delivered));
-    }
-
-    void note(final Block.NoteKind kind, final String text) {
-        transcript.append(new Block.Note(kind, text, ""));
-    }
-
-    /**
-     * The message id of the summary a checkpoint carried into the next prompt (record 86), shown as the transcript's
-     * answer; a session saved before record 129 may still carry one.
-     */
-    static final String CARRIED_ID = "carried";
-
-    /**
-     * Shows {@code summary}, which a checkpoint carried out of the conversation it cleared, as the answer of a turn
-     * that ended: it is what the next prompt takes with it.
-     */
-    void carried(final String summary) {
-        note(Block.NoteKind.INFO, "Conversation cleared after the checkpoint; its summary below goes in front of the next prompt");
-        transcript.append(new Block.AssistantText(CARRIED_ID, 0, summary, false, ""));
-        transcript.append(Block.TurnEnd.stored());
-    }
-
-    /**
-     * Where the model and effort a message ran at are read from: the conversation's transcript ({@link RunSettings}),
-     * which Claude Code writes a message's line to some 25 to 150 ms after the stream's event (measured on 2.1.310);
-     * {@code later} runs a read again on this mapper's thread {@link #RAN_RETRY_MILLIS} ms on, so a message is read in
-     * time even when the stream falls silent while a tool runs.
-     */
-    void ranFrom(final BiFunction<String, String, Optional<RunSettings.Ran>> reader, final Consumer<Runnable> later) {
-        ranOf = reader;
-        ranLater = later;
-    }
-
-    /** Who is told the conversation's id at each {@code system/init}. */
-    void conversations(final Consumer<String> onInit) {
-        onConversation = onInit;
-    }
-
-    /** Where the base effort of the model a {@code system/init} names is read from. */
-    void effortFrom(final Function<String, String> effort) {
-        effortOf = effort;
-    }
-
-    /** The stored prompts read from now on are delivered as {@code matcher} says: one per read of a conversation. */
-    void deliveries(final DeliveredPrompts.Matcher matcher) {
-        deliveries = matcher;
-    }
-
-    /** The result a tool call gets when its process ended, or its stored conversation stopped, before it returned. */
-    static final String NO_RESULT = "no result: the session ended before the tool returned";
-
-    /**
-     * Ends every tool call still running with an error result and returns how many it ended: the process that ran it
-     * is gone (or a stored conversation stopped there), so no result will come and the call must not read "running"
-     * for ever.
-     */
-    int endRunningTools() {
-        int ended = 0;
-        for (int i = 0; i < transcript.size(); i++) {
-            if (transcript.get(i) instanceof Block.ToolCall call && call.status() == Block.ToolStatus.RUNNING) {
-                transcript.replace(i, call.withResult(NO_RESULT, true));
-                ended++;
-            }
-        }
-        return ended;
-    }
-
-    /** Clears the per-process maps after a restart; the transcript keeps its blocks. */
-    void resetStreams() {
-        streamIndex.clear();
-        closedBlocks.clear();
-    }
-
-    /**
-     * The transcript was emptied: every index into it is gone. A delta or a result for a block written before arrives
-     * to no block and is dropped, or, for a finished message, appended as a block of its own.
-     */
-    void forgetBlocks() {
-        resetStreams();
-        toolIndex.clear();
     }
 
     private void system(final JsonNode e) {
@@ -422,19 +483,23 @@ final class StreamMapper {
             case "hook_response" -> {
                 final String out = e.path("output").asString("").strip();
                 if (!out.isEmpty()) {
-                    transcript.append(new Block.Note(Block.NoteKind.HOOK, e.path("hook_name").asString("") + ": " + clip(out, 2_000),
+                    transcript.append(new Block.Note(Block.NoteKind.HOOK, e.path("hook_name").asString("") + ": "
+                            + clip(out, 2_000),
                             parent(e)));
                 }
             }
-            case "api_retry" -> note(Block.NoteKind.RETRY, "API retry " + e.path("attempt").asInt(0) + "/" + e.path("max_retries").asInt(0)
+            case "api_retry" -> note(Block.NoteKind.RETRY, "API retry " + e.path("attempt").asInt(0) + "/"
+                    + e.path("max_retries").asInt(0)
                     + " after " + e.path("error_status").asString(e.path("error").asString("error")));
-            case "task_started" -> sink.dispatch(new Intent.SessionActivity(session, e.path("description").asString("task")));
+            case "task_started" -> sink.dispatch(
+                    new Intent.SessionActivity(session, e.path("description").asString("task")));
             case "task_notification" -> {
                 // a background task's end, named by the call that started it (2.1.302: status "completed")
                 final String call = e.path("tool_use_id").asString("");
                 if (!call.isEmpty() && !e.path("status").asString("").equals("running")) {
                     endedAgents.add(call);
-                    agentEnded(call, e.path("status").asString("completed").equals("completed") ? "done" : "error", true);
+                    agentEnded(call, e.path("status").asString("completed").equals("completed") ? "done" : "error",
+                            true);
                 }
                 sink.dispatch(new Intent.SessionActivity(session, "calling the model"));
             }
@@ -444,10 +509,12 @@ final class StreamMapper {
                 // a plain-text banner of the loop (2.1.316: a model the organisation restricts replaced by another)
                 final String text = e.path("content").asString("").strip();
                 if (!text.isEmpty()) {
-                    note(Block.NoteKind.INFO, (e.path("level").asString("").equals("warning") ? "Warning: " : "") + clip(text, 2_000));
+                    note(Block.NoteKind.INFO, (e.path("level").asString("").equals("warning") ? "Warning: " : "")
+                            + clip(text, 2_000));
                 }
             }
-            default -> LOG.log(System.Logger.Level.DEBUG, "system event ignored [session=" + session + ", subtype=" + subtype + ']');
+            default -> LOG.log(System.Logger.Level.DEBUG, "system event ignored [session=" + session + ", subtype="
+                    + subtype + ']');
         }
     }
 
@@ -461,7 +528,8 @@ final class StreamMapper {
         for (final JsonNode t : tasks) {
             final String id = t.path("task_id").asString("");
             if (!id.isEmpty() && !t.path("ambient").asBoolean(false)) {
-                open.add(new BackgroundTask(id, t.path("task_type").asString(""), t.path("description").asString(""), 0L));
+                open.add(new BackgroundTask(id, t.path("task_type").asString(""), t.path("description").asString(""),
+                        0L));
             }
         }
         sink.dispatch(new Intent.SessionTasksChanged(session, open));
@@ -481,7 +549,8 @@ final class StreamMapper {
                 caps,
                 effortOf.apply(e.path("model").asString("")));
         if (!info.model().equals(lastModel)) {
-            note(Block.NoteKind.INIT, "Model " + info.model() + " · Claude Code " + info.cliVersion() + " · " + info.permissionMode());
+            note(Block.NoteKind.INIT, "Model " + info.model() + " · Claude Code " + info.cliVersion() + " · "
+                    + info.permissionMode());
             lastModel = info.model();
         }
         conversation = info.claudeSessionId();
@@ -507,11 +576,14 @@ final class StreamMapper {
                 final JsonNode block = ev.path("content_block");
                 final String parent = parent(e);
                 switch (block.path("type").asString("")) {
-                    case "text" -> streamIndex.put(key, transcript.append(new Block.AssistantText(messageId, index, "", true, parent)));
-                    case "thinking" -> streamIndex.put(key, transcript.append(new Block.Thinking(messageId, index, "", 0L, true, parent)));
+                    case "text" -> streamIndex.put(key,
+                            transcript.append(new Block.AssistantText(messageId, index, "", true, parent)));
+                    case "thinking" -> streamIndex.put(key,
+                            transcript.append(new Block.Thinking(messageId, index, "", 0L, true, parent)));
                     case "tool_use" -> {
                         final String id = block.path("id").asString("");
-                        final int at = transcript.append(new Block.ToolCall(id, block.path("name").asString(""), "{}", "", Block.ToolStatus.RUNNING, parent));
+                        final int at = transcript.append(new Block.ToolCall(id, block.path("name").asString(""), "{}",
+                                "", Block.ToolStatus.RUNNING, parent));
                         streamIndex.put(key, at);
                         toolIndex.put(id, at);
                         agentStarts(id, block.path("name").asString(""));
@@ -536,8 +608,8 @@ final class StreamMapper {
                     }
                     case "thinking_delta" -> {
                         if (current instanceof Block.Thinking t) {
-                            transcript.replace(at, new Block.Thinking(t.messageId(), t.index(), t.text() + delta.path("thinking").asString(""),
-                                    Math.max(t.tokens(), delta.path("estimated_tokens").asLong(0)), true, t.parent()));
+                            transcript.replace(at, t.appended(delta.path("thinking").asString(""),
+                                    Math.max(t.tokens(), delta.path("estimated_tokens").asLong(0))));
                         }
                     }
                     default -> {
@@ -561,12 +633,13 @@ final class StreamMapper {
             ranModel = message.path("model").asString("");
             ranFirst = !turnHadMessage;
             turnHadMessage = true;
-            ranPendingSince = ranTriedAt = 0L;
+            ranPendingNanos = ranTriedNanos = 0L;
             readRan(false);
         }
         final JsonNode usage = message.path("usage");
         if (!usage.isMissingNode() && parent.isEmpty()) {
-            final long tokens = usage.path("input_tokens").asLong(0) + usage.path("cache_creation_input_tokens").asLong(0)
+            final long tokens = usage.path("input_tokens").asLong(0)
+                    + usage.path("cache_creation_input_tokens").asLong(0)
                     + usage.path("cache_read_input_tokens").asLong(0);
             if (tokens > 0) {
                 contextTokens = tokens;
@@ -578,16 +651,18 @@ final class StreamMapper {
             }
         }
         for (final JsonNode block : message.path("content")) {
-            final int index = closedBlocks.merge(messageId, 1, Integer::sum) - 1;
+            final int index = nextClosed(parent, messageId);
             final Integer at = streamIndex.remove(messageId + ':' + index);
             switch (block.path("type").asString("")) {
                 case "text" -> {
-                    final Block.AssistantText text = new Block.AssistantText(messageId, index, block.path("text").asString(""), false, parent);
+                    final Block.AssistantText text = new Block.AssistantText(messageId, index, block.path("text")
+                            .asString(""), false, parent);
                     put(at, text);
                 }
                 case "thinking", "redacted_thinking" -> {
                     final long tokens = at != null && transcript.get(at) instanceof Block.Thinking t ? t.tokens() : 0L;
-                    put(at, new Block.Thinking(messageId, index, block.path("thinking").asString(""), tokens, false, parent));
+                    put(at, new Block.Thinking(messageId, index, block.path("thinking").asString(""), tokens, false,
+                            parent));
                 }
                 case "tool_use", "server_tool_use" -> {
                     final String id = block.path("id").asString("");
@@ -596,7 +671,8 @@ final class StreamMapper {
                     if (known != null && transcript.get(known) instanceof Block.ToolCall call) {
                         transcript.replace(known, call.withInput(input));
                     } else {
-                        toolIndex.put(id, transcript.append(new Block.ToolCall(id, block.path("name").asString(""), input, "",
+                        toolIndex.put(id, transcript.append(
+                                new Block.ToolCall(id, block.path("name").asString(""), input, "",
                                 Block.ToolStatus.RUNNING, parent)));
                         agentStarts(id, block.path("name").asString(""));
                     }
@@ -606,6 +682,14 @@ final class StreamMapper {
                 }
             }
         }
+    }
+
+    /** The index of the block of {@code messageId} that an {@code assistant} event closes now. */
+    private int nextClosed(final String parent, final String messageId) {
+        final Closed last = closedBlocks.get(parent);
+        final int index = last != null && last.messageId().equals(messageId) ? last.blocks() : 0;
+        closedBlocks.put(parent, new Closed(messageId, index + 1));
+        return index;
     }
 
     private void put(final Integer at, final Block block) {
@@ -643,10 +727,12 @@ final class StreamMapper {
             transcript.append(new Block.Note(Block.NoteKind.COMPACT, "Conversation continued from a summary", parent));
         } else if (t.startsWith("<local-command-stdout>")) {
             final String out = t.replace("<local-command-stdout>", "").replace("</local-command-stdout>", "").strip();
-            transcript.append(new Block.Note(Block.NoteKind.COMMAND, out.isEmpty() ? "command done" : clip(out, 2_000), parent));
+            transcript.append(new Block.Note(Block.NoteKind.COMMAND, out.isEmpty() ? "command done" : clip(out, 2_000),
+                    parent));
         } else if (t.startsWith("[Request interrupted")) {
             transcript.append(new Block.Note(Block.NoteKind.INTERRUPT, "Interrupted", parent));
-        } else if (t.startsWith("<command-name>") || t.startsWith("<local-command-caveat>") || t.startsWith("<system-reminder>")) {
+        } else if (t.startsWith("<command-name>") || t.startsWith("<local-command-caveat>")
+                || t.startsWith("<system-reminder>")) {
             if (history && t.startsWith("<command-name>")) {
                 transcript.append(new Block.Note(Block.NoteKind.COMMAND, commandName(t), parent));
             }
@@ -699,12 +785,6 @@ final class StreamMapper {
         }
     }
 
-    /** Where the metrics go, and who hears a sub-agent's end to add its spend (record 110). */
-    void metrics(final MetricsLog log, final Consumer<ObjectNode> onAgentEnd) {
-        metrics = log;
-        agentEnds = onAgentEnd;
-    }
-
     private void agentStarts(final String id, final String tool) {
         if (!replaying && (tool.equals("Agent") || tool.equals("Task"))) {
             agentStarted.putIfAbsent(id, metrics.now());
@@ -717,9 +797,10 @@ final class StreamMapper {
      * spend.
      */
     private void agentEnded(final String id, final String status, final boolean background) {
-        final Long started = agentStarted.remove(id);
+        final Long startedMillis = agentStarted.remove(id);
         final Integer at = toolIndex.get(id);
-        if (replaying || started == null || at == null || !(transcript.get(at) instanceof Block.ToolCall call)) {
+        if (replaying || startedMillis == null || at == null
+                || !(transcript.get(at) instanceof Block.ToolCall call)) {
             return;
         }
         final JsonNode in = parse(call.inputJson());
@@ -733,8 +814,8 @@ final class StreamMapper {
         e.put("parent_model", lastModel);
         e.put("background", background || in != null && in.path("run_in_background").asBoolean(false));
         e.put("status", status);
-        e.put("started", Instant.ofEpochMilli(started).toString());
-        e.put("duration_ms", metrics.now() - started);
+        e.put("started", Instant.ofEpochMilli(startedMillis).toString());
+        e.put("duration_ms", metrics.now() - startedMillis);
         e.put("tools", nestedTools(id));
         agentEnds.accept(e);
     }
@@ -763,27 +844,22 @@ final class StreamMapper {
         return n;
     }
 
-    /** True when the sub-agent the Agent call {@code toolUseId} started has ended, as the stream told; any thread. */
-    boolean agentEnded(final String toolUseId) {
-        return endedAgents.contains(toolUseId);
-    }
-
     /**
      * Reads what the pending message ran at and tells the window: at once when its line is in the transcript; else
      * again {@value #RAN_RETRY_MILLIS} ms later, or on a later line of the stream, and for the last time at the turn's
      * end or {@value #RAN_GIVE_UP_MILLIS} ms after the message, with the stream's model alone.
      */
     private void readRan(final boolean last) {
-        final long now = System.nanoTime();
-        if (ranPendingSince == 0L) {
-            ranPendingSince = now;
-        } else if (!last && now - ranTriedAt < RAN_RETRY_MILLIS * 1_000_000L) {
+        final long nowNanos = System.nanoTime();
+        if (ranPendingNanos == 0L) {
+            ranPendingNanos = nowNanos;
+        } else if (!last && nowNanos - ranTriedNanos < RAN_RETRY_MILLIS * 1_000_000L) {
             armRanRetry();
             return;
         }
-        ranTriedAt = now;
+        ranTriedNanos = nowNanos;
         final Optional<RunSettings.Ran> ran = ranOf.apply(conversation, ranPending);
-        final boolean giveUp = last || now - ranPendingSince >= RAN_GIVE_UP_MILLIS * 1_000_000L;
+        final boolean giveUp = last || nowNanos - ranPendingNanos >= RAN_GIVE_UP_MILLIS * 1_000_000L;
         if (ran.isEmpty() && !giveUp) {
             armRanRetry();
             return;
@@ -805,7 +881,7 @@ final class StreamMapper {
         ranLater.accept(() -> {
             ranRetryArmed = false;
             if (ranPending != null) {
-                ranTriedAt = 0L; // the retry's own delay was the wait
+                ranTriedNanos = 0L; // the retry's own delay was the wait
                 readRan(false);
             }
         });
@@ -830,7 +906,8 @@ final class StreamMapper {
         if (window > 0) {
             contextWindow = window;
         }
-        sink.dispatch(new Intent.SessionTurnEnded(session, e.path("queued_turn_count").asInt(0), e.path("total_cost_usd").asDouble(0),
+        sink.dispatch(new Intent.SessionTurnEnded(session, e.path("queued_turn_count").asInt(0),
+                e.path("total_cost_usd").asDouble(0),
                 tokens, window, error, message, error ? "" : e.path("result").asString(""), contextEstimated));
         turnMetric(e, tokens, window, error, subtype);
     }
@@ -840,7 +917,8 @@ final class StreamMapper {
      * API, how many model calls, the tokens it used, by model as Claude Code sums them, the context it ended with, and
      * how it ended. The money field is kept as it arrives.
      */
-    private void turnMetric(final JsonNode e, final long context, final long window, final boolean error, final String subtype) {
+    private void turnMetric(final JsonNode e, final long context, final long window, final boolean error,
+            final String subtype) {
         final ObjectNode m = metrics.event("turn");
         m.put("session", session);
         m.put("conversation", conversation);
@@ -860,27 +938,6 @@ final class StreamMapper {
         metrics.write(m);
     }
 
-    /**
-     * What a failed turn says. Claude Code marks an interrupt by its {@code terminal_reason} ({@code aborted_streaming},
-     * {@code aborted_tools}); an {@code error_during_execution} without one is a crash or a startup failure, told by its
-     * subtype and {@code errors}.
-     */
-    private static String errorText(final JsonNode e) {
-        final String reason = e.path("terminal_reason").asString("");
-        if (reason.equals("aborted_streaming") || reason.equals("aborted_tools")) {
-            return "interrupted";
-        }
-        final String r = e.path("result").asString("");
-        if (!r.isEmpty()) {
-            return clip(r, 500);
-        }
-        final StringBuilder sb = new StringBuilder(e.path("subtype").asString("error"));
-        for (final JsonNode x : e.path("errors")) {
-            sb.append("; ").append(x.asString(""));
-        }
-        return clip(sb.toString(), 500);
-    }
-
     private void rateLimit(final JsonNode e) {
         final JsonNode info = e.path("rate_limit_info");
         final String status = info.path("status").asString("allowed");
@@ -892,28 +949,14 @@ final class StreamMapper {
     private JsonNode parse(final String line) {
         try {
             return Json.readTree(line);
-        } catch (final JsonException ex) {
-            LOG.log(System.Logger.Level.WARNING, "not JSON, ignored [session=" + session + ", line=" + clip(line, 200) + ']');
+        } catch (final JsonException _) {
+            LOG.log(System.Logger.Level.WARNING, "not JSON, ignored [session=" + session + ", line=" + clip(line, 200)
+                    + ']');
             return null;
         }
     }
 
-    private static String parent(final JsonNode e) {
-        final JsonNode p = e.path("parent_tool_use_id");
-        return p.isString() ? p.asString("") : "";
-    }
-
-    private static String commandName(final String t) {
-        final int a = t.indexOf("<command-name>") + "<command-name>".length();
-        final int b = t.indexOf("</command-name>");
-        final String name = b > a ? t.substring(a, b) : "command";
-        final int c = t.indexOf("<command-args>");
-        final int d = t.indexOf("</command-args>");
-        final String args = c >= 0 && d > c ? t.substring(c + "<command-args>".length(), d).strip() : "";
-        return args.isEmpty() ? name : name + ' ' + args;
-    }
-
-    static String clip(final String s, final int max) {
-        return s.length() <= max ? s : s.substring(0, max) + "… [" + (s.length() - max) + " more characters]";
+    /** How many blocks of a message are closed. */
+    private record Closed(String messageId, int blocks) {
     }
 }

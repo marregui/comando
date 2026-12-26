@@ -26,8 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SqlCompletionTest {
 
     private static final Schema SCHEMA = new Schema(List.of(
-            new Schema.Table("trades", List.of(new Schema.Column("ts", "TIMESTAMP"), new Schema.Column("price", "DOUBLE"))),
-            new Schema.Table("quotes", List.of(new Schema.Column("ts", "TIMESTAMP"), new Schema.Column("bid", "DOUBLE")))));
+            new Schema.Table("trades",
+                    List.of(new Schema.Column("ts", "TIMESTAMP"), new Schema.Column("price", "DOUBLE"))),
+            new Schema.Table("quotes",
+                    List.of(new Schema.Column("ts", "TIMESTAMP"), new Schema.Column("bid", "DOUBLE")))));
 
     /// A table, a column shared by two tables and a keyword each give one completion; the column's description names
     /// its type and both tables.
@@ -38,14 +40,18 @@ class SqlCompletionTest {
         assertThat(c.words().named("trades")).hasSize(1);
         assertThat(c.words().named("ts")).hasSize(1);
         assertThat(c.words().named("SELECT")).hasSize(1);
-        assertThat(SqlCompletion.columns(SCHEMA)).containsEntry("ts", "TIMESTAMP in trades, quotes").containsEntry("bid", "DOUBLE in quotes");
+        assertThat(SqlCompletion.columns(SCHEMA)).containsEntry("ts", "TIMESTAMP in trades, quotes")
+                .containsEntry("bid", "DOUBLE in quotes");
     }
 
     /// A table and a column named with HTML tags are shown escaped in the completion list.
     @Test
     void aTableNamedLikeHtmlIsListedAsText() {
         final SqlCompletion c = new SqlCompletion();
-        c.setSchema(new Schema(List.of(new Schema.Table("<img src=http://h/x.png>", List.of(new Schema.Column("<u>c", "INT"))))));
+        c.setSchema(
+                new Schema(
+                        List.of(new Schema.Table("<img src=http://h/x.png>",
+                                List.of(new Schema.Column("<u>c", "INT"))))));
         final JList<Completion> list = c.popup().list();
         final String[] shown = {
             text(list.getCellRenderer().getListCellRendererComponent(
@@ -55,10 +61,6 @@ class SqlCompletionTest {
         };
         assertThat(shown[0]).contains("&lt;img src=http://h/x.png&gt;").doesNotContain("<img");
         assertThat(shown[1]).contains("&lt;u&gt;c").doesNotContain("<u>");
-    }
-
-    private static String text(final Component c) {
-        return ((JLabel) c).getText();
     }
 
     /// A schema of 1,000 tables of 20 columns each, all names distinct, gives every table and column one completion and
@@ -121,13 +123,20 @@ class SqlCompletionTest {
         assertThat(SqlCompletion.startsAStatement("select sym from trad")).isTrue();
         // lower-case prose with a mark of SQL in it: the word after the keyword is not the one its grammar requires
         for (final String prose : new String[]{"drop old rows from trades", "delete rows from trades older than a week",
-                "update dependencies, rerun tests", "create 3 tests for Lane", "update readme.md and commit", "update tests for ENG-1234"}) {
+                "update dependencies, rerun tests", "create 3 tests for Lane", "update readme.md and commit",
+                "update tests for ENG-1234"}) {
             assertThat(SqlCompletion.startsAStatement(prose)).as(prose).isFalse();
         }
-        for (final String sql : new String[]{"create table t", "create ta", "drop table trades", "drop all tables", "truncate table x",
-                "insert into trades", "insert int", "delete from trades where", "update trades set price = 1", "update trades t set",
+        for (final String sql : new String[]{"create table t", "create ta", "drop table trades", "drop all tables",
+                "truncate table x",
+                "insert into trades", "insert int", "delete from trades where", "update trades set price = 1",
+                "update trades t set",
                 "update trades s", "create materialized view v", "alter table trades add column"}) {
             assertThat(SqlCompletion.startsAStatement(sql)).as(sql).isTrue();
         }
+    }
+
+    private static String text(final Component c) {
+        return ((JLabel) c).getText();
     }
 }

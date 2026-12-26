@@ -124,19 +124,6 @@ final class WebPageView implements PageView {
     private WebPageView() {
     }
 
-    /**
-     * A new view, its toolkit started on the first call. EDT.
-     *
-     * @throws UnsupportedOperationException when this process has no display, or JavaFX cannot start
-     */
-    static WebPageView create() {
-        FxToolkit.start();
-        final WebPageView v = new WebPageView();
-        v.panel.ground();
-        Platform.runLater(v::build);
-        return v;
-    }
-
     @Override
     public JComponent component() {
         return panel;
@@ -198,6 +185,19 @@ final class WebPageView implements PageView {
         } catch (final IllegalStateException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot release the page, the JavaFX toolkit has ended", e);
         }
+    }
+
+    /**
+     * A new view, its toolkit started on the first call. EDT.
+     *
+     * @throws UnsupportedOperationException when this process has no display, or JavaFX cannot start
+     */
+    static WebPageView create() {
+        FxToolkit.start();
+        final WebPageView v = new WebPageView();
+        v.panel.ground();
+        Platform.runLater(v::build);
+        return v;
     }
 
     /** Makes the view, on the JavaFX thread. */
@@ -292,7 +292,7 @@ final class WebPageView implements PageView {
         try {
             final String[] xy = script(SCROLL).split(",", -1);
             return new int[] {Integer.parseInt(xy[0]), Integer.parseInt(xy[1])};
-        } catch (final RuntimeException e) {
+        } catch (final RuntimeException _) {
             return null;
         }
     }

@@ -4,6 +4,8 @@ import java.awt.Color;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * The theme's fourth tier (records 100, 101): the colours of content, derived from the tint and the ground instead of
  * chosen, so that the editors, the terminal, diffs, plots and code in answers change with them. {@link Theme#content()}
@@ -26,7 +28,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ContentPalette {
 
-    /** The lightness and chroma of the syntax categories; on a light ground, the ones that read and stay apart there. */
+    /**
+     * The lightness and chroma of the syntax categories; on a light ground, the ones that read and stay apart there.
+     */
     private static final double SYNTAX_L = 0.76;
     private static final double SYNTAX_L_LIGHT = 0.4;
     private static final double SYNTAX_C_LIGHT = 0.14;
@@ -38,9 +42,6 @@ public final class ContentPalette {
     private static final double[] CUSTOM = {0, 60, 120, 180, 240, 300};
     /** One palette per tint and ground, which compare by identity. */
     private static final Map<Pair, ContentPalette> CACHE = new ConcurrentHashMap<>();
-
-    private record Pair(Tint tint, Ground ground) {
-    }
 
     // syntax
     public final Color ink;
@@ -74,16 +75,16 @@ public final class ContentPalette {
     public final Color removed;
     public final Color addedWord;
     public final Color removedWord;
-
-    /** The terminal's sixteen colours: black, red, green, yellow, blue, magenta, cyan, white, then the bright ones. */
-    private final Color[] ansi;
-    /** Plot series, the tint's body first. */
-    private final Color[] series;
     /** Inline code in answers and rendered pages, and its ground. */
     public final Color code;
     public final Color codeInlineGround;
     /** A code block's ground: a step above the panels'. */
     public final Color codeGround;
+
+    /** The terminal's sixteen colours: black, red, green, yellow, blue, magenta, cyan, white, then the bright ones. */
+    private final Color[] ansi;
+    /** Plot series, the tint's body first. */
+    private final Color[] series;
 
     private ContentPalette(final Tint tint, final Ground ground) {
         final Color g = ground.color;
@@ -161,16 +162,7 @@ public final class ContentPalette {
 
     /** The palette of {@code tint} on {@code ground}, made once per pair. */
     public static ContentPalette of(final Tint tint, final Ground ground) {
-        return CACHE.computeIfAbsent(new Pair(tint, ground), k -> new ContentPalette(tint, ground));
-    }
-
-    /**
-     * How far the wheel turns, −30° to 30°, so that {@code tintHue} lies midway between two of its hues: the
-     * nearest midpoint of the customary wheel (30°, 90°, … 330°) is moved onto the tint.
-     */
-    static double turn(final double tintHue) {
-        final double off = (((tintHue - 30) % 60) + 60) % 60;
-        return off <= 30 ? off : off - 60;
+        return CACHE.computeIfAbsent(new Pair(tint, ground), _ -> new ContentPalette(tint, ground));
     }
 
     /** The terminal's colour {@code i}, 0 to 15. */
@@ -184,12 +176,25 @@ public final class ContentPalette {
     }
 
     /** How many series differ before they repeat. */
+    @TestOnly
     public int seriesCount() {
         return series.length;
+    }
+
+    /**
+     * How far the wheel turns, −30° to 30°, so that {@code tintHue} lies midway between two of its hues: the
+     * nearest midpoint of the customary wheel (30°, 90°, … 330°) is moved onto the tint.
+     */
+    static double turn(final double tintHue) {
+        final double off = (((tintHue - 30) % 60) + 60) % 60;
+        return off <= 30 ? off : off - 60;
     }
 
     /** The six syntax categories' colours, in the order of their customary hues. */
     Color[] categories() {
         return new Color[]{annotation, number, string, regex, type, variable};
+    }
+
+    private record Pair(Tint tint, Ground ground) {
     }
 }

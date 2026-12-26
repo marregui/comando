@@ -25,8 +25,6 @@ public record Layout(
         Toggle transcript
 ) {
 
-    public enum Toggle { KEEP, SHOW, HIDE }
-
     public static final Layout KEEP = new Layout(Toggle.KEEP, Toggle.KEEP, Double.NaN);
 
     public Layout(final Toggle sidebar, final Toggle sidePane, final double lowerShare) {
@@ -69,4 +67,6 @@ public record Layout(
                 && tab == null
                 && transcript == Toggle.KEEP;
     }
+
+    public enum Toggle { KEEP, SHOW, HIDE }
 }

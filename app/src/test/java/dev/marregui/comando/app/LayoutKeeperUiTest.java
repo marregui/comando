@@ -2,13 +2,11 @@ package dev.marregui.comando.app;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
-import javax.swing.JFrame;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 
@@ -21,6 +19,8 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.view.Layout;
 
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The window's panes as the layout keeper lays them out and keeps them, in the real window. Opens the window, so this
@@ -46,12 +46,14 @@ class LayoutKeeperUiTest {
         try (final App app = start("layout")) {
             final StateLoop loop = app.loop();
             final JSplitPane outer = outer();
-            Awaitility.await("restored at its kept width").atMost(WAIT).until(() -> onEdt(outer::getDividerLocation) == 333);
+            Awaitility.await("restored at its kept width").atMost(WAIT)
+                    .until(() -> onEdt(outer::getDividerLocation) == 333);
 
             loop.dispatch(new Intent.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, Double.NaN)));
             Awaitility.await("hidden to its rail").atMost(WAIT).until(() -> onEdt(outer::getDividerLocation) < 100);
             loop.dispatch(new Intent.Arrange(new Layout(Layout.Toggle.SHOW, Layout.Toggle.KEEP, Double.NaN)));
-            Awaitility.await("shown at its kept width").atMost(WAIT).until(() -> onEdt(outer::getDividerLocation) == 333);
+            Awaitility.await("shown at its kept width").atMost(WAIT)
+                    .until(() -> onEdt(outer::getDividerLocation) == 333);
 
             onEdt(() -> {
                 outer.setDividerLocation(300);
@@ -63,11 +65,13 @@ class LayoutKeeperUiTest {
                 return null;
             });
             Awaitility.await("saved a second after the resize").atMost(WAIT)
-                    .until(() -> Files.readString(data.resolve("settings.json")).matches("(?s).*\"divider\\.sidebar\"\\s*:\\s*300\\b.*"));
+                    .until(() -> Files.readString(data.resolve("settings.json"))
+                            .matches("(?s).*\"divider\\.sidebar\"\\s*:\\s*300\\b.*"));
         }
         try (final App _ = start("layout-again")) {
             final JSplitPane outer = outer();
-            Awaitility.await("the width left kept for the next window").atMost(WAIT).until(() -> onEdt(outer::getDividerLocation) == 300);
+            Awaitility.await("the width left kept for the next window").atMost(WAIT)
+                    .until(() -> onEdt(outer::getDividerLocation) == 300);
         }
     }
 
@@ -104,22 +108,6 @@ class LayoutKeeperUiTest {
                 .matches("(?s).*\"divider\\.sidebar\"\\s*:\\s*310\\b.*");
     }
 
-    private App start(final String name) {
-        final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(), home.resolve("projects"), false),
-                name, () -> {
-        });
-        try {
-            app.start();
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
-                    -> app.loop().state().focused() != null && onEdt(() -> frame() != null));
-        } catch (final RuntimeException | AssertionError e) {
-            // the caller's try-with-resources holds the window only once it is returned
-            app.close();
-            throw e;
-        }
-        return app;
-    }
-
     /// The split between the sidebar and the rest: the window's horizontal split whose left side is the sidebar.
     private static JSplitPane outer() throws Exception {
         final AtomicReference<JSplitPane> out = new AtomicReference<>();
@@ -129,15 +117,6 @@ class LayoutKeeperUiTest {
             return out.get() != null;
         });
         return out.get();
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
     }
 
     private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
@@ -155,23 +134,20 @@ class LayoutKeeperUiTest {
         return null;
     }
 
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
+    private App start(final String name) {
+        final App app = new App(new AppConfig(home.resolve("data"), home.resolve("no-claude").toString(),
+                home.resolve("projects"), false),
+                name, () -> {
         });
-        if (err.get() != null) {
-            throw err.get();
+        try {
+            app.start();
+            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
+                    -> app.loop().state().focused() != null && onEdt(() -> frame() != null));
+        } catch (final RuntimeException | AssertionError e) {
+            // the caller's try-with-resources holds the window only once it is returned
+            app.close();
+            throw e;
         }
-        return out.get();
+        return app;
     }
 }

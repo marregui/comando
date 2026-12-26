@@ -25,17 +25,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// every other by the [DbAdapter], and the calls that name no spec find the adapter that holds the name or the
 /// request.
 /// - A run and a test of a cdb connection reach the cdb adapter and leave the JDBC adapter without a lane.
-/// - A JDBC connection is run by the JDBC adapter, which fails its open here, and leaves the cdb adapter without a strand.
+/// - A JDBC connection is run by the JDBC adapter, which fails its open here, and leaves the cdb adapter without a
+///   strand.
 /// - A close reaches the adapter that holds the name; a name whose host changes kind is closed on the old adapter.
 /// - A cancel of a running cdb request cancels the query's [CdbCancel].
 class CdbRoutingTest {
 
+    /** The bound on each wait, which a passing test ends early; a choice, generous for a loaded CI runner. */
     private static final Duration WAIT = Duration.ofSeconds(30);
+
+    private final RecordingSink sink = new RecordingSink();
 
     @TempDir
     Path home;
-
-    private final RecordingSink sink = new RecordingSink();
     private CdbAdapter cdb;
     private DbAdapter jdbc;
     private DbRouter router;
@@ -115,7 +117,7 @@ class CdbRoutingTest {
         final CountDownLatch running = new CountDownLatch(1);
         final CountDownLatch go = new CountDownLatch(1);
         final AtomicReference<CdbCancel> seen = new AtomicReference<>();
-        final CdbAdapter.Runner runner = (db, sql, maxRows, cancel) -> {
+        final CdbAdapter.Runner runner = (_, _, _, cancel) -> {
             seen.set(cancel);
             running.countDown();
             try {

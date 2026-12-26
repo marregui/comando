@@ -41,7 +41,12 @@ each connection name and each request id, so a cancel always finds the right one
 2. The lane creates the statement and announces `SqlStarted`.
 3. Rows arrive. The lane appends them to a `ColumnarResult` and reports progress with `SqlRows`: first after 100
    rows, then less and less often, at most every 50 000.
-4. The lane ends with exactly one of `SqlCompleted`, `SqlFailed` or `SqlCancelled`.
+4. The lane ends with exactly one of `SqlCompleted`, `SqlFailed` or `SqlCancelled`, whatever goes wrong.
+
+In autocommit the PostgreSQL driver reads a whole result into memory before it answers the first row. So a run of one
+`SELECT`, with no transaction open, gets a transaction of its own, in which the driver fetches 5 000 rows at a time;
+the lane ends it before it says `SqlCompleted`. Every other text runs in autocommit: some statements refuse a
+transaction, and one you began is yours. That includes a `SELECT` behind a comment or a `WITH`.
 
 The result itself does not travel inside an intent. It sits in core's `ResultRegistry` under its request id, and the
 intents carry only the id and the count.
@@ -62,30 +67,35 @@ runs one `information_schema.columns` query, capped at 50 000 rows.
 | Setting | Default | Meaning |
 |---|---|---|
 | `queryTimeoutSeconds` | 0 | No time limit on your own statements |
-| `maxRows` | 5 000 000 | Rows kept from one statement |
-| `fetchSize` | 5 000 | Rows the driver fetches per round trip |
+| `maxRows` | 5 000 000 | Rows kept from one statement; the driver is asked for one more, to tell there were more |
+| `maxBytes` | 1 GB | About the bytes of rows kept from one statement, for a server behind JDBC |
+| `fetchSize` | 5 000 | Rows the driver fetches per round trip of a `SELECT` that streams |
 | `healthPeriodSeconds` | 60 | Time between health checks |
 | `abortAfterMillis` | 2 000 | How long a cancel may be ignored before the connection is dropped |
 
 Claude's queries through `QueryPort` are bounded harder: 60 s per statement, and text rows up to the cap the tool
 asks for.
 
-## 3. Cancel: two threads, one handshake
-
-![The caller and the lane each write their own mark first and read the other's second, so one of them always sees the other](../images/mod-db-cancel.svg)
+## 3. Cancel: two threads, one lock
 
 Cancel is the hard part, because it comes from another thread while the lane is busy. The danger is a gap: you
-press Cancel in the instant after the lane checked for cancels and before the statement is running. If both sides
-look first and write second, both see nothing, and the query runs on.
+press Cancel in the instant after the lane checked for cancels and before the statement is running. If neither
+side sees the other, the query runs on.
 
-`Lane` closes the gap with an ordering rule. Each side **writes its own mark first, then reads the other's**.
+`Requests` closes the gap with one lock. It knows every request from the call that queues it to its last intent, and
+each side looks and writes in one step, under the lock.
 
-| Side | Writes first | Then reads |
+| Side | Under the lock | Then |
 |---|---|---|
-| The caller of cancel | "request 7 is cancelled" | Is a statement running? If so, cancel it |
-| The lane | "this statement is running" | Is request 7 cancelled? If so, stop before it starts |
+| The caller of cancel | Marks request 7 cancelled, and takes the way to stop it if it has started | Stops the statement, if there is one |
+| The lane | Asks whether request 7 is cancelled, and if not leaves the way to stop it | Runs the statement, or ends as `SqlCancelled` |
 
-Whichever side is second must see the first one's mark. So at least one of them acts, in every interleaving.
+One of the two is second, and it sees what the first one wrote. So one of them acts, in every order. The same lock
+orders a result against its release: a result released while it loads does not come back.
+
+A cancel that arrives late would stop the wrong statement, the next one. While a `SELECT` streams, the cancel goes to
+the server through the connection, so the lane first shuts that way, and waits for a cancel under way, and only then
+ends the transaction.
 
 A server can still ignore a cancel. The lane does not wait for good manners. The timer checks again after
 `abortAfterMillis`, 2 000 ms. If the statement is still running, `connection.abort()` drops the connection, the
@@ -94,10 +104,10 @@ a separate virtual thread, because it can block on the network.
 
 > **Learn: a race condition.** Two threads *race* when the result depends on which one gets there first, and one
 > of the orders is wrong. Races hide well: the bad order may happen once in a million runs, and never while you
-> watch. You do not fix a race by testing harder. You fix it by making every order correct. The trick used here is
-> old and has a name, a *store-then-load handshake*: each side announces itself before it looks around. Two people
-> entering a dark room who both shout "I'm here" before listening cannot miss each other. In comando the two marks
-> are a concurrent set of cancelled ids and a `volatile` field for the running statement.
+> watch. You do not fix a race by testing harder. You fix it by making every order correct. The simplest way is a
+> *lock* around the look and the write, so nobody can act between them. Two people who share one diary cannot book the
+> same hour if each holds the diary while reading the page and writing on it. In comando the diary is `Requests`, and
+> the lock is held for the look and the write only, never while a statement runs.
 
 ## 4. Results: kept as columns
 
@@ -171,13 +181,14 @@ before it reaches `QueryPort`; see [ADR 0023](../adr/0023-sql-from-claude-lexica
 
 ## 7. Tests
 
-Run them with `./gradlew :db:test`. They use real databases, not mocks of JDBC.
+Run them with `./gradlew :db:test`. All but `LaneFailuresTest` use real databases, not mocks of JDBC.
 
 | Test | Against | What it pins down |
 |---|---|---|
 | `DbAdapterTest` | cdb, embedded in the test and served on the Postgres wire | Open, run, cancel, schema, Claude's queries, no lane left behind |
-| `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | Cancel ends a running statement; a withdrawn query never runs |
+| `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | A `SELECT` streams and leaves your transaction alone; cancel ends a running statement and never the next one; a withdrawn query never runs |
 | `LaneTest` | A server that stops answering | Claude's queries and schema loads are bounded in time |
+| `LaneFailuresTest` | A driver that fails on purpose | Every call is answered, whatever the credentials or the driver throw |
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
 | `CdbAdapterTest`, `CdbAdapterIntegrationTest` | cdb in a temporary folder | Types, failures, sharing a folder, no strand left behind |
 | `CdbRoutingTest` | Both adapters behind `DbRouter` | Each connection reaches its own adapter, and so does its cancel |

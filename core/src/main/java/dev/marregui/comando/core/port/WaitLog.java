@@ -10,7 +10,7 @@ import dev.marregui.comando.core.model.Approval;
 public interface WaitLog {
 
     /** Keeps nothing: tests, and the cards that close before the application wires its metrics log. */
-    WaitLog NONE = (card, outcome, waitMs) -> {
+    WaitLog NONE = (_, _, _) -> {
     };
 
     /**

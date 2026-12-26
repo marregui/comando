@@ -1,6 +1,7 @@
 package dev.marregui.comando.ui.dialogs;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -23,7 +24,6 @@ import java.util.function.Predicate;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
-import javax.swing.DefaultListModel;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -31,13 +31,13 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
-import javax.swing.ListSelectionModel;
 import javax.swing.WindowConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
+
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Plain;
@@ -45,29 +45,29 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.panels.sessions.TabCard;
 
 /**
- * The form the folder tabs' folders window and the kit jobs window share: a list beside labelled fields, each field
- * with its label, accessible name and tooltip, outlined in red while it fails, and a message line under the fields
- * naming the first that fails. A row may also carry, as the session form's do, a muted hint line under its field
- * and an ⓘ after its label that opens the sidebar's card with the longer explanation. An instance holds one
- * window's fields and lays them out as rows; the static parts build the list beside them, the window around them and
- * its buttons, alike in both windows. EDT only.
+ * The form the folder tabs' folders window and the kit jobs window show beside their list ({@link ListEditor}), and
+ * the rows and message line of the connection and session dialog: labelled fields, each with its label, accessible
+ * name and tooltip, outlined in red while it fails, and a message line under the fields naming the first that fails.
+ * A row may also carry a muted hint line under its field and an ⓘ after its label that opens the sidebar's card with
+ * the longer explanation. An instance holds one window's fields, or a part of them, and lays them out as rows; the
+ * static parts build the list's cells, the window around the form and its buttons, alike in the folders and jobs
+ * windows. EDT only.
  */
 public final class FormRows {
 
-    /** Styles a list's cell for {@code value}, its place {@code index}, selected or not. */
-    @FunctionalInterface
-    public interface Look<T> {
-        void style(JLabel cell, T value, int index, boolean selected);
-    }
-
-    /** The ⓘ after a label that explains more; the session form and the sidebar's rows use the same mark. */
+    /** The ⓘ after a label that explains more; the sidebar's rows use the same mark. */
     private static final Icon INFO = Icons.get("info", 12);
 
-    private final JPanel panel = new JPanel(new GridBagLayout());
+    /** The space around a caption and its field in a dialog's own panel, in pixels. */
+    private static final int PAD = 3;
+
+    private final JPanel panel;
     /** The explanation behind a label's ⓘ: the sidebar's card, in its explaining form. */
-    private final TabCard explainer = new TabCard();
+    private final TabCard explainer;
+    /** Whether each row keeps {@link #PAD} around it; else the rows fill the panel to its edges. */
+    private final boolean padded;
     /** One line under the fields: what was refused or the first problem in red, else a note in grey. */
-    private final JLabel message = new JLabel(" ");
+    private final JLabel message = Plain.only(new JLabel(" "));
     /** The inputs by key, outlined in red while they fail. */
     private final Map<String, JComponent> inputs = new HashMap<>();
     /** The labels by key, naming each input in the message line. */
@@ -75,124 +75,22 @@ public final class FormRows {
     /** The next free grid row. */
     private int y;
 
-    /** The rows laid out so far. */
-    public JPanel panel() {
-        return panel;
+    public FormRows() {
+        this(new JPanel(new GridBagLayout()), new TabCard(), false);
     }
 
     /**
-     * Adds a row: {@code label}, then {@code field}, which holds {@code input}, the component editing {@code key}; the
-     * input explains it under the mouse with {@code tip}, takes the label as its accessible name, and the label points
-     * at it. {@code hint}, when not empty, is a muted line under the field; {@code about}, when not empty, sits behind
-     * an ⓘ after the label, which a click opens in the sidebar's card under the label, as the session form does;
-     * without it the label explains with {@code tip} too.
+     * Rows padded in {@code panel}, laid out by a {@link GridBagLayout}, that explain themselves in {@code explainer},
+     * which the other rows of the same window may share.
      */
-    public void row(final String label, final JComponent field, final JComponent input, final String key,
-                    final String tip, final String hint, final String about) {
-        final JLabel caption = caption(label, field);
-        input.setToolTipText(tip);
-        input.getAccessibleContext().setAccessibleName(label);
-        if (!about.isEmpty()) {
-            input.getAccessibleContext().setAccessibleDescription(about);
-            explains(caption, key, label, about);
-        } else {
-            caption.setToolTipText(tip);
-        }
-        caption.setLabelFor(input);
-        input(key, input, label);
-        hint(key, hint);
+    public FormRows(final JPanel panel, final TabCard explainer) {
+        this(panel, explainer, true);
     }
 
-    /** Adds a read-only row: {@code label}, then {@code value}, named {@code label}; nothing to edit or outline. */
-    public void fact(final String label, final JComponent value, final String tip) {
-        caption(label, value).setToolTipText(tip);
-        value.getAccessibleContext().setAccessibleName(label);
-    }
-
-    /** Takes {@code input}, editing {@code key}, among the outlined inputs, named {@code label} in the message line. */
-    public void input(final String key, final JComponent input, final String label) {
-        inputs.put(key, input);
-        labels.put(key, label);
-    }
-
-    /**
-     * Adds, under the rows, the message line, then {@code facts}, a muted line named {@code factsName}, and below them
-     * the space that keeps the rows at the top.
-     */
-    public void footer(final JLabel facts, final String factsName) {
-        final GridBagConstraints g = new GridBagConstraints();
-        g.gridx = 1;
-        g.gridy = y;
-        g.anchor = GridBagConstraints.LINE_START;
-        g.insets = new Insets(Theme.GAP, 0, 0, 0);
-        message.getAccessibleContext().setAccessibleName("Problem");
-        panel.add(message, g);
-        g.gridy = y + 1;
-        g.insets = new Insets(2, 0, 0, 0);
-        facts.setForeground(Theme.MUTED_STRONG);
-        facts.getAccessibleContext().setAccessibleName(factsName);
-        panel.add(facts, g);
-        g.gridy = y + 2;
-        g.weighty = 1;
-        panel.add(new JPanel(), g);
-    }
-
-    /**
-     * Shows {@code problems} (by key): outlines in red the input of each whose text {@code marks} accepts, clearing the
-     * others, and says in the message line {@code refused} when it is not empty, else the first problem as "Label:
-     * why", else {@code note}; the line is red for what was refused or a problem {@code marks} accepts, grey otherwise.
-     */
-    public void show(final Map<String, String> problems, final Predicate<String> marks, final String refused,
-                     final String note) {
-        inputs.forEach((key, field) -> field.putClientProperty("JComponent.outline",
-                problems.containsKey(key) && marks.test(problems.get(key)) ? "error" : null));
-        final Map.Entry<String, String> first = problems.entrySet().stream().findFirst().orElse(null);
-        final String text = !refused.isEmpty() ? refused
-                : first != null ? labels.getOrDefault(first.getKey(), first.getKey()) + ": " + first.getValue() : note;
-        message.setText(text.isEmpty() ? " " : Plain.text(text));
-        final boolean red = !refused.isEmpty() || first != null && marks.test(first.getValue());
-        message.setForeground(red ? Theme.DANGER : Theme.MUTED_STRONG);
-    }
-
-    /** The message line's text, for tests. */
-    public String messageShown() {
-        return message.getText().strip();
-    }
-
-    // ---- the parts around the rows
-
-    /**
-     * The list's side: {@code list}, single selection, each of its {@code type} cells styled by {@code look}, named
-     * {@code name}, running {@code load} when the selection settles, in a {@code size} square scroll pane over
-     * {@code buttons}.
-     */
-    public static <T> JPanel listSide(final JList<T> list, final Class<T> type, final Look<T> look, final String name,
-                                      final int size, final Runnable load, final JButton... buttons) {
-        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer(cells(type, look));
-        list.getAccessibleContext().setAccessibleName(name);
-        list.addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) {
-                load.run();
-            }
-        });
-        final JScrollPane scroll = new JScrollPane(list);
-        scroll.setPreferredSize(new Dimension(size, size));
-        final JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEADING, 2, 0));
-        for (final JButton b : buttons) {
-            bar.add(b);
-        }
-        final JPanel side = new JPanel(new BorderLayout(0, Theme.GAP));
-        side.add(scroll, BorderLayout.CENTER);
-        side.add(bar, BorderLayout.SOUTH);
-        return side;
-    }
-
-    /** Lays {@code side}, the list's, beside {@code form} in {@code body}, padded. */
-    public static void lay(final JPanel body, final JComponent side, final JComponent form) {
-        body.setBorder(BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD));
-        body.add(side, BorderLayout.WEST);
-        body.add(form, BorderLayout.CENTER);
+    private FormRows(final JPanel panel, final TabCard explainer, final boolean padded) {
+        this.panel = panel;
+        this.explainer = explainer;
+        this.padded = padded;
     }
 
     /** A cell renderer that lets {@code look} style each cell holding a {@code type}, and leaves the others plain. */
@@ -231,46 +129,6 @@ public final class FormRows {
         for (final JTextComponent f : fields) {
             f.getDocument().addDocumentListener(listener);
         }
-    }
-
-    /** Removes the selected element of {@code rows}, shown by {@code list}, selecting the next; false with none. */
-    public static <T> boolean removeSelected(final JList<T> list, final DefaultListModel<T> rows) {
-        final int i = list.getSelectedIndex();
-        if (i < 0) {
-            return false;
-        }
-        rows.remove(i);
-        if (!rows.isEmpty()) {
-            list.setSelectedIndex(Math.min(i, rows.size() - 1));
-        }
-        return true;
-    }
-
-    /** Selects the first element of {@code rows}, shown by {@code list}, that {@code which} accepts, if any. */
-    public static <T> void select(final JList<T> list, final DefaultListModel<T> rows, final Predicate<T> which) {
-        for (int i = 0; i < rows.size(); i++) {
-            if (which.test(rows.get(i))) {
-                list.setSelectedIndex(i);
-                return;
-            }
-        }
-    }
-
-    /** Selects {@code list}'s first element, when it has one. */
-    public static void selectFirst(final JList<?> list) {
-        if (list.getModel().getSize() > 0) {
-            list.setSelectedIndex(0);
-        }
-    }
-
-    /** Whether some element of {@code rows} is accepted by {@code which}. */
-    public static <T> boolean any(final DefaultListModel<T> rows, final Predicate<T> which) {
-        for (int i = 0; i < rows.size(); i++) {
-            if (which.test(rows.get(i))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** {@code field} with {@code buttons} at its end, in that order. */
@@ -344,22 +202,152 @@ public final class FormRows {
         dialog.setLocationRelativeTo(owner);
     }
 
+    /** The rows laid out so far. */
+    public JPanel panel() {
+        return panel;
+    }
+
+    /**
+     * Adds a row: {@code label}, then {@code field}, which holds {@code input}, the component editing {@code key}; the
+     * input explains it under the mouse with {@code tip}, takes the label as its accessible name, and the label points
+     * at it. {@code hint}, when not empty, is a muted line under the field; {@code about}, when not empty, sits behind
+     * an ⓘ after the label, which a click opens in the sidebar's card under the label, as the session form does;
+     * without it the label explains with {@code tip} too.
+     */
+    public void row(final String label, final JComponent field, final JComponent input, final String key,
+                    final String tip, final String hint, final String about) {
+        final JLabel caption = labelled(label, field, key, hint, about);
+        input.setToolTipText(tip);
+        input.getAccessibleContext().setAccessibleName(label);
+        if (!about.isEmpty()) {
+            input.getAccessibleContext().setAccessibleDescription(about);
+        } else {
+            caption.setToolTipText(tip);
+        }
+        caption.setLabelFor(input);
+        input(key, input, label);
+    }
+
+    /**
+     * Adds a row as {@link #row(String, JComponent, JComponent, String, String, String, String)} does, for a
+     * {@code field} that already has its tooltip and accessible name and is never outlined.
+     */
+    public void row(final String label, final JComponent field, final String key, final String hint,
+                    final String about) {
+        labelled(label, field, key, hint, about).setLabelFor(field);
+    }
+
+    /** The grid row after the last one, for a window that lays more under the rows. */
+    public int nextRow() {
+        return y;
+    }
+
+    /** Adds a read-only row: {@code label}, then {@code value}, named {@code label}; nothing to edit or outline. */
+    public void fact(final String label, final JComponent value, final String tip) {
+        caption(label, value).setToolTipText(tip);
+        value.getAccessibleContext().setAccessibleName(label);
+    }
+
+    /** Takes {@code input}, editing {@code key}, among the outlined inputs, named {@code label} in the message line. */
+    public void input(final String key, final JComponent input, final String label) {
+        inputs.put(key, input);
+        labels.put(key, label);
+    }
+
+    /**
+     * Adds, under the rows, the message line, then {@code facts}, a muted line named {@code factsName}, and below them
+     * the space that keeps the rows at the top.
+     */
+    public void footer(final JLabel facts, final String factsName) {
+        final GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 1;
+        g.gridy = y;
+        g.anchor = GridBagConstraints.LINE_START;
+        g.insets = new Insets(Theme.GAP, 0, 0, 0);
+        message.getAccessibleContext().setAccessibleName("Problem");
+        panel.add(message, g);
+        g.gridy = y + 1;
+        g.insets = new Insets(2, 0, 0, 0);
+        facts.setForeground(Theme.MUTED_STRONG);
+        facts.getAccessibleContext().setAccessibleName(factsName);
+        panel.add(facts, g);
+        g.gridy = y + 2;
+        g.weighty = 1;
+        panel.add(new JPanel(), g);
+    }
+
+    /**
+     * Shows {@code problems} (by key): outlines in red the input of each whose text {@code marks} accepts, clearing the
+     * others, and says in the message line {@code refused} when it is not empty, else the first problem as "Label:
+     * why", else {@code note}; the line is red for what was refused or a problem {@code marks} accepts, grey otherwise.
+     */
+    public void show(final Map<String, String> problems, final Predicate<String> marks, final String refused,
+                     final String note) {
+        inputs.forEach((key, field) -> field.putClientProperty("JComponent.outline",
+                problems.containsKey(key) && marks.test(problems.get(key)) ? "error" : null));
+        final Map.Entry<String, String> first = problems.entrySet().stream().findFirst().orElse(null);
+        final String text = !refused.isEmpty() ? refused
+                : first != null ? labels.getOrDefault(first.getKey(), first.getKey()) + ": " + first.getValue() : note;
+        message.setText(text.isEmpty() ? " " : Plain.text(text));
+        final boolean red = !refused.isEmpty() || first != null && marks.test(first.getValue());
+        message.setForeground(red ? Theme.DANGER : Theme.MUTED_STRONG);
+    }
+
+    /** The message line, for a window that places it itself instead of in {@link #footer}. */
+    public JLabel message() {
+        return message;
+    }
+
+    /** Says {@code text} in the message line, whole in its tooltip when the line cuts it; empty clears the line. */
+    public void say(final Color color, final String text) {
+        message.setForeground(color);
+        message.setText(text.isEmpty() ? " " : text);
+        message.setToolTipText(text.isEmpty() ? null : Plain.text(text));
+    }
+
+    /** Shows {@code about} under {@code caption}, or closes the card when it shows {@code key}'s already. */
+    public void explain(final JLabel caption, final String key, final String label, final String about) {
+        if (key.equals(explainer.shown())) {
+            explainer.hide();
+        } else {
+            explainer.explain(key, caption, new Rectangle(0, 0, caption.getWidth(), caption.getHeight()), label, about);
+        }
+    }
+
+    /** The message line's text, for tests. */
+    @TestOnly
+    public String messageShown() {
+        return message.getText().strip();
+    }
+
     // ---- the rows' parts
+
+    /** The next row with its hint, and the ⓘ after its label when {@code about} says more; returns the label. */
+    private JLabel labelled(final String label, final JComponent field, final String key, final String hint,
+                            final String about) {
+        final JLabel caption = caption(label, field);
+        if (!about.isEmpty()) {
+            explains(caption, key, label, about);
+        }
+        hint(key, hint);
+        return caption;
+    }
 
     /** The label of the next row and its {@code field} beside it, laid out; returns the label. */
     private JLabel caption(final String label, final JComponent field) {
+        final int above = y == 0 ? 0 : 2;
         final GridBagConstraints g = new GridBagConstraints();
         g.gridx = 0;
         g.gridy = y;
         g.anchor = GridBagConstraints.LINE_END;
-        g.insets = new Insets(y == 0 ? 0 : 2, 0, 0, Theme.GAP);
+        g.insets = padded ? new Insets(PAD, PAD, 0, PAD) : new Insets(above, 0, 0, Theme.GAP);
         final JLabel caption = new JLabel(label);
         panel.add(caption, g);
         g.gridx = 1;
         g.anchor = GridBagConstraints.LINE_START;
         g.fill = GridBagConstraints.HORIZONTAL;
         g.weightx = 1;
-        g.insets = new Insets(y == 0 ? 0 : 2, 0, 0, 0);
+        g.insets = padded ? new Insets(PAD, PAD, 0, PAD) : new Insets(above, 0, 0, 0);
         panel.add(field, g);
         y++;
         return caption;
@@ -386,7 +374,7 @@ public final class FormRows {
         g.gridy = y;
         g.anchor = GridBagConstraints.LINE_START;
         g.fill = GridBagConstraints.HORIZONTAL;
-        g.insets = new Insets(0, 6, 2, 0);
+        g.insets = new Insets(0, Theme.SPACE_XS, 2, padded ? PAD : 0);
         panel.add(line, g);
         y++;
     }
@@ -422,12 +410,9 @@ public final class FormRows {
         });
     }
 
-    /** Shows {@code about} under {@code caption}, or closes the card when it shows {@code key}'s already. */
-    private void explain(final JLabel caption, final String key, final String label, final String about) {
-        if (key.equals(explainer.shown())) {
-            explainer.hide();
-        } else {
-            explainer.explain(key, caption, new Rectangle(0, 0, caption.getWidth(), caption.getHeight()), label, about);
-        }
+    /** Styles a list's cell for {@code value}, its place {@code index}, selected or not. */
+    @FunctionalInterface
+    public interface Look<T> {
+        void style(JLabel cell, T value, int index, boolean selected);
     }
 }

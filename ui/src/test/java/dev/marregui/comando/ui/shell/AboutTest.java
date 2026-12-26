@@ -26,11 +26,13 @@ class AboutTest {
     /// folder shortened to `~`, the three links, and a footer with the current year.
     @Test
     void theFileWordsTheCardAndThisRunFillsItsFacts() {
-        final Map<String, String> facts = About.facts("2.0.0", Path.of(System.getProperty("user.home"), ".comando"), "2.1.302");
+        final Map<String, String> facts = About.facts("2.0.0", Path.of(System.getProperty("user.home"), ".comando"),
+                "2.1.302");
         final About.Content c = About.load(facts);
         assertThat(c.name()).isEqualTo("comando");
         assertThat(c.tagline()).isEqualTo("One editor for SQL and Claude Code.");
-        assertThat(c.rows()).extracting(About.Row::label).containsExactly("Version", "Java", "Claude Code", "System", "Data");
+        assertThat(c.rows()).extracting(About.Row::label)
+                .containsExactly("Version", "Java", "Claude Code", "System", "Data");
         assertThat(c.rows()).contains(new About.Row("Version", "2.0.0"), new About.Row("Claude Code", "2.1.302"),
                 new About.Row("Data", "~/.comando"));
         assertThat(c.rows().get(1).value()).as("the runtime this runs on").startsWith(Runtime.version().toString());
@@ -59,7 +61,8 @@ class AboutTest {
         assertThat(c.rows()).containsExactly(new About.Row("Edition", "{edition}"), new About.Row("Built", "today"));
         assertThat(c.links()).isEmpty();
         assertThat(c.footer()).isEqualTo("Made here.");
-        assertThat(About.parse("# x\n\nOnly a tagline.\n", Map.of()).footer()).as("one paragraph is the tagline alone").isEmpty();
+        assertThat(About.parse("# x\n\nOnly a tagline.\n", Map.of()).footer()).as("one paragraph is the tagline alone")
+                .isEmpty();
     }
 
     /// Painted at scale 2, the card is opaque inside and transparent at its rounded corner; it has three link bounds, a
@@ -71,12 +74,14 @@ class AboutTest {
         final About.Card card = new About.Card(c, followed::add);
         card.setSize(card.getPreferredSize());
         assertThat(card.getPreferredSize().width).isEqualTo(About.Card.WIDTH);
-        final BufferedImage img = new BufferedImage(card.getWidth() * 2, card.getHeight() * 2, BufferedImage.TYPE_INT_ARGB);
+        final BufferedImage img = new BufferedImage(card.getWidth() * 2, card.getHeight() * 2,
+                BufferedImage.TYPE_INT_ARGB);
         final Graphics2D g = img.createGraphics();
         g.scale(2, 2);
         card.paint(g);
         g.dispose();
-        assertThat(img.getRGB(img.getWidth() / 2, img.getHeight() / 2) >>> 24).as("the card is opaque inside").isEqualTo(255);
+        assertThat(img.getRGB(img.getWidth() / 2, img.getHeight() / 2) >>> 24).as("the card is opaque inside")
+                .isEqualTo(255);
         assertThat(img.getRGB(1, 1) >>> 24).as("its rounded corner is not").isZero();
 
         final List<Rectangle> links = card.linkBounds();
@@ -85,7 +90,8 @@ class AboutTest {
         final Point inside = new Point((int) tutorial.getCenterX(), (int) tutorial.getCenterY());
         assertThat(card.linkAt(inside)).isEqualTo(1);
         assertThat(card.linkAt(new Point(5, 5))).isEqualTo(-1);
-        card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, inside.x, inside.y, 1, false,
+        card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, inside.x,
+                inside.y, 1, false,
                 MouseEvent.BUTTON1));
         assertThat(followed).containsExactly("comando:tutorial");
     }

@@ -33,8 +33,9 @@ import dev.marregui.comando.core.view.Clip;
  */
 public final class CodexUsageReader {
 
-    private static final System.Logger LOG = System.getLogger(CodexUsageReader.class.getName());
+    /** How long one read may take: a choice, well past the second or so a read needs. */
     static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final System.Logger LOG = System.getLogger(CodexUsageReader.class.getName());
     private static final int WEEK_MINUTES = 10_080;
     private static final int MONTH_MINUTES = 43_200;
     /** Worded as Claude Code words its resets, so the status bar reads both alike: "Oct 27 at 12:06". */
@@ -61,26 +62,13 @@ public final class CodexUsageReader {
             return env;
         }
         final String home = System.getProperty("user.home");
-        for (final String candidate : List.of(home + "/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex")) {
+        for (final String candidate : List.of(home + "/.local/bin/codex", "/opt/homebrew/bin/codex",
+                "/usr/local/bin/codex")) {
             if (Files.isExecutable(Path.of(candidate))) {
                 return candidate;
             }
         }
         return "codex";
-    }
-
-    private static PlanUsage exitedWithoutAnswering(final Process p) {
-        return PlanUsage.failed(PlanUsage.CODEX, "'codex app-server' exited with code " + p.exitValue() + " without answering",
-                System.currentTimeMillis());
-    }
-
-    /** Closes the server's input; a server that already exited makes the close fail, which changes nothing. */
-    private static void closeQuietly(final OutputStream in) {
-        try {
-            in.close();
-        } catch (final IOException e) {
-            LOG.log(System.Logger.Level.DEBUG, "closing the 'codex app-server' input failed [cause=" + e.getMessage() + ']');
-        }
     }
 
     /** Runs the read; blocks up to {@code timeout}. Call it off the EDT and the reducer. */
@@ -101,12 +89,12 @@ public final class CodexUsageReader {
                 throw e;
             }
             try {
-                final long deadline = System.nanoTime() + timeout.toNanos();
+                final long deadlineNanos = System.nanoTime() + timeout.toNanos();
                 final InputStream out = p.getInputStream();
                 final ByteArrayOutputStream line = new ByteArrayOutputStream();
                 final byte[] buf = new byte[8192];
                 // polled, not a blocking read: a read blocked on the pipe would outlive the timeout
-                while (deadline - System.nanoTime() > 0) {
+                while (deadlineNanos - System.nanoTime() > 0) {
                     final int ready = out.available();
                     if (ready == 0) {
                         if (!p.isAlive() && out.available() == 0) {
@@ -133,45 +121,20 @@ public final class CodexUsageReader {
                 closeQuietly(in);
             }
             return p.isAlive()
-                    ? PlanUsage.failed(PlanUsage.CODEX, "'codex app-server' did not answer within " + timeout.toMillis() + " ms",
+                    ? PlanUsage.failed(PlanUsage.CODEX, "'codex app-server' did not answer within " + timeout.toMillis()
+                    + " ms",
                     System.currentTimeMillis())
                     : exitedWithoutAnswering(p);
         } catch (final IOException e) {
-            return PlanUsage.failed(PlanUsage.CODEX, "cannot run '" + executable + "': " + e.getMessage(), System.currentTimeMillis());
-        } catch (final InterruptedException e) {
+            return PlanUsage.failed(PlanUsage.CODEX, "cannot run '" + executable + "': " + e.getMessage(),
+                    System.currentTimeMillis());
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return PlanUsage.failed(PlanUsage.CODEX, "interrupted", System.currentTimeMillis());
         } finally {
             if (p != null) {
                 stop(p);
             }
-        }
-    }
-
-    /**
-     * Gives the server 1 s to exit on its closed input, then SIGTERM, then SIGKILL 2 s later, to it and to the processes
-     * it started. Those are read while it lives (the JDK finds descendants by pid, and an ended process's pid may be
-     * another's); a handle keeps its process's start time, so a later signal reaches no other.
-     */
-    private static void stop(final Process p) {
-        List<ProcessHandle> children = List.of();
-        try {
-            if (!p.waitFor(1, TimeUnit.SECONDS)) {
-                children = Processes.descendants(p.toHandle());
-                children.forEach(ProcessHandle::destroy);
-                p.destroy();
-                if (!p.waitFor(2, TimeUnit.SECONDS)) {
-                    children.forEach(ProcessHandle::destroyForcibly);
-                    p.destroyForcibly();
-                }
-            }
-        } catch (final InterruptedException e) {
-            if (children.isEmpty()) {
-                children = Processes.descendants(p.toHandle());
-            }
-            children.forEach(ProcessHandle::destroyForcibly);
-            p.destroyForcibly();
-            Thread.currentThread().interrupt();
         }
     }
 
@@ -183,7 +146,7 @@ public final class CodexUsageReader {
         JsonNode msg;
         try {
             msg = Json.readTree(line.strip());
-        } catch (final JsonException e) {
+        } catch (final JsonException _) {
             return null;
         }
         if (msg == null || !msg.isObject() || msg.path("id").asInt(-1) != 2) {
@@ -191,7 +154,8 @@ public final class CodexUsageReader {
         }
         if (msg.has("error")) {
             final String why = msg.path("error").path("message").asString("");
-            return PlanUsage.failed(PlanUsage.CODEX, Clip.keepStart(why.isBlank() ? "the rate-limit read failed" : why, 200), readAtMillis);
+            return PlanUsage.failed(PlanUsage.CODEX,
+                    Clip.keepStart(why.isBlank() ? "the rate-limit read failed" : why, 200), readAtMillis);
         }
         JsonNode limits = msg.path("result").path("rateLimits");
         // the account's bucket: limit id absent or "codex"; a model bucket does not describe the session or the week
@@ -204,11 +168,12 @@ public final class CodexUsageReader {
             if (!w.path("usedPercent").isNumber()) {
                 continue;
             }
-            final long resetsAt = w.path("resetsAt").asLong(0);
-            final boolean reset = resetsAt > 0 && resetsAt * 1000 <= readAtMillis;
-            final int percent = reset ? 0 : (int) Math.round(w.path("usedPercent").asDouble(0));
+            final long resetsAtSeconds = w.path("resetsAt").asLong(0);
+            final boolean reset = resetsAtSeconds > 0 && resetsAtSeconds * 1000 <= readAtMillis;
+            final int percent = reset ? 0 : Math.clamp(Math.round(w.path("usedPercent").asDouble(0)),
+                    Integer.MIN_VALUE, Integer.MAX_VALUE);
             windows.add(new PlanUsage.Window(name(w.path("windowDurationMins").asInt(0)), percent,
-                    resetsAt > 0 ? RESETS.format(Instant.ofEpochSecond(resetsAt).atZone(zone)) : ""));
+                    resetsAtSeconds > 0 ? RESETS.format(Instant.ofEpochSecond(resetsAtSeconds).atZone(zone)) : ""));
         }
         if (windows.isEmpty()) {
             return PlanUsage.failed(PlanUsage.CODEX, "no rate limits in Codex's answer", readAtMillis);
@@ -231,6 +196,49 @@ public final class CodexUsageReader {
             return "";
         }
         return Character.toUpperCase(type.charAt(0)) + type.substring(1).replace('_', ' ');
+    }
+
+    private static PlanUsage exitedWithoutAnswering(final Process p) {
+        return PlanUsage.failed(PlanUsage.CODEX, "'codex app-server' exited with code " + p.exitValue()
+                + " without answering",
+                System.currentTimeMillis());
+    }
+
+    /** Closes the server's input; a server that already exited makes the close fail, which changes nothing. */
+    private static void closeQuietly(final OutputStream in) {
+        try {
+            in.close();
+        } catch (final IOException e) {
+            LOG.log(System.Logger.Level.DEBUG, "closing the 'codex app-server' input failed [cause=" + e.getMessage()
+                    + ']');
+        }
+    }
+
+    /**
+     * Gives the server 1 s to exit on its closed input, then SIGTERM, then SIGKILL 2 s later, to it and to the
+     * processes it started. Those are read while it lives (the JDK finds descendants by pid, and an ended process's pid
+     * may be another's); a handle keeps its process's start time, so a later signal reaches no other.
+     */
+    private static void stop(final Process p) {
+        List<ProcessHandle> children = List.of();
+        try {
+            if (!p.waitFor(1, TimeUnit.SECONDS)) {
+                children = Processes.descendants(p.toHandle());
+                children.forEach(ProcessHandle::destroy);
+                p.destroy();
+                if (!p.waitFor(2, TimeUnit.SECONDS)) {
+                    children.forEach(ProcessHandle::destroyForcibly);
+                    p.destroyForcibly();
+                }
+            }
+        } catch (final InterruptedException _) {
+            if (children.isEmpty()) {
+                children = Processes.descendants(p.toHandle());
+            }
+            children.forEach(ProcessHandle::destroyForcibly);
+            p.destroyForcibly();
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static boolean isAccount(final JsonNode limits) {

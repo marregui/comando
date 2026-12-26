@@ -22,8 +22,6 @@ import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
-
-
 /**
  * The session rows' groups ({@link Attention}, record 136) and their order: each session in the group it belongs to,
  * running first, then by name, or as a drag left them, held as shown while the pointer is on the list; and the
@@ -76,20 +74,20 @@ final class SessionGroups {
                 .toList();
     }
 
-    /** {@code s}'s sessions as the list shows them, each put in the group it belongs to at {@code now}. */
-    List<SessionState> grouped(final AppState s, final boolean manual, final long now) {
+    /** {@code s}'s sessions as the list shows them, each put in the group it belongs to at {@code nowMillis}. */
+    List<SessionState> grouped(final AppState s, final boolean manual, final long nowMillis) {
         groups.clear();
-        s.sessions().forEach(x -> groups.put(x.name(), Attention.of(s, x, now)));
+        s.sessions().forEach(x -> groups.put(x.name(), Attention.of(s, x, nowMillis)));
         return grouped(ordered(s.sessions(), manual), groups);
     }
 
     /**
      * {@code s}'s sessions in the rows {@code shown}, held under the pointer: each in its group as shown, a new one in
-     * the group it belongs to at {@code now}.
+     * the group it belongs to at {@code nowMillis}.
      */
-    List<SessionState> held(final AppState s, final List<SessionState> shown, final long now) {
+    List<SessionState> held(final AppState s, final List<SessionState> shown, final long nowMillis) {
         groups.keySet().retainAll(s.sessions().stream().map(SessionState::name).toList());
-        s.sessions().forEach(x -> groups.computeIfAbsent(x.name(), _ -> Attention.of(s, x, now)));
+        s.sessions().forEach(x -> groups.computeIfAbsent(x.name(), _ -> Attention.of(s, x, nowMillis)));
         return held(shown, s.sessions());
     }
 

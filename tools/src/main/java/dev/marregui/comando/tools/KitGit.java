@@ -20,11 +20,15 @@ import dev.marregui.comando.core.model.KitVersion;
  */
 public final class KitGit implements AutoCloseable {
 
-    private static final System.Logger LOG = System.getLogger(KitGit.class.getName());
     /** {@code ls-remote} and {@code push} talk to a remote: they may take this long. */
     static final long REMOTE_MILLIS = 120_000;
     /** A commit of the whole brain may take this long. */
     static final long COMMIT_MILLIS = 60_000;
+    /** The most files a backup's message lists, one a line; the rest are counted. */
+    static final int LISTED = 200;
+    /** The longest a backup's first line grows before its last areas are counted instead. */
+    static final int SUBJECT = 120;
+    private static final System.Logger LOG = System.getLogger(KitGit.class.getName());
 
     private final Git git;
     /** Guards {@link #writing} and {@link #closing}; notified when a write ends. */
@@ -51,7 +55,7 @@ public final class KitGit implements AutoCloseable {
         Git.Run describe;
         try {
             describe = git.run(root, List.of("describe", "--tags", "--always"));
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return KitVersion.UNKNOWN;
         }
         if (describe.exit() != 0) {
@@ -69,11 +73,6 @@ public final class KitGit implements AutoCloseable {
         }
     }
 
-    /** The most files a backup's message lists, one a line; the rest are counted. */
-    static final int LISTED = 200;
-    /** The longest a backup's first line grows before its last areas are counted instead. */
-    static final int SUBJECT = 120;
-
     /** Whether {@code repo} is the top folder of a git repository that has a remote, so it can be backed up. */
     public boolean canBackUp(final Path repo) {
         try {
@@ -83,7 +82,7 @@ public final class KitGit implements AutoCloseable {
             }
             final Git.Run remotes = git.run(repo, List.of("remote"));
             return remotes.exit() == 0 && !text(remotes).isEmpty();
-        } catch (final IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException _) {
             return false;
         }
     }
@@ -111,19 +110,45 @@ public final class KitGit implements AutoCloseable {
         }
         String subject = "";
         if (changed) {
-            final Git.Run names = step(repo, List.of("-c", "core.quotePath=false", "diff", "--cached", "--name-status", "-M"), COMMIT_MILLIS,
-                    "git diff --cached --name-status");
+            final Git.Run names = step(repo, List.of("-c", "core.quotePath=false", "diff", "--cached", "--name-status",
+                    "-M"), COMMIT_MILLIS, "git diff --cached --name-status");
             final List<Change> list = changes(text(names));
             subject = subject(what, today, list);
             write(repo, List.of("commit", "-m", subject, "-m", body(list)), "git commit");
         }
-        final String head = text(step(repo, List.of("rev-parse", "--short", "HEAD"), Git.TIMEOUT_MILLIS, "git rev-parse"));
+        final String head = text(step(repo, List.of("rev-parse", "--short", "HEAD"), Git.TIMEOUT_MILLIS,
+                "git rev-parse"));
         step(repo, List.of("push"), REMOTE_MILLIS, "git push");
-        return changed ? "committed " + head + " \"" + subject + "\" and pushed it" : "nothing to commit; pushed " + head;
+        return changed ? "committed " + head + " \"" + subject + "\" and pushed it"
+                : "nothing to commit; pushed " + head;
     }
 
-    /** One file a backup commits: added, changed, removed or renamed (from {@code from}). */
-    record Change(String verb, String path, String from) {
+    /**
+     * Lets a step writing a repository finish, at most {@link #COMMIT_MILLIS}, its own bound; then kills every git run
+     * left, a push or a read, which do not write the index.
+     */
+    @Override
+    public void close() {
+        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(COMMIT_MILLIS);
+        final int cut;
+        synchronized (writes) {
+            closing = true;
+            try {
+                for (long leftNanos = deadlineNanos - System.nanoTime(); writing > 0 && leftNanos > 0;
+                     leftNanos = deadlineNanos - System.nanoTime()) {
+                    TimeUnit.NANOSECONDS.timedWait(writes, leftNanos);
+                }
+            } catch (final InterruptedException _) {
+                // the closing thread was told to stop: what is still writing is killed below
+                Thread.currentThread().interrupt();
+            }
+            cut = writing;
+        }
+        if (cut > 0) {
+            LOG.log(System.Logger.Level.WARNING, "git write still running at close, killed [owner=kit-git, writing="
+                    + cut + ", waitMillis=" + COMMIT_MILLIS + ']');
+        }
+        git.close();
     }
 
     /** {@code git diff --name-status -M}'s lines as changes; a line git adds that is none of these is skipped. */
@@ -154,7 +179,7 @@ public final class KitGit implements AutoCloseable {
         final Map<String, Map<String, Integer>> areas = new LinkedHashMap<>();
         for (final Change c : list) {
             final String area = c.path().contains("/") ? c.path().substring(0, c.path().indexOf('/')) : c.path();
-            areas.computeIfAbsent(area, a -> new LinkedHashMap<>()).merge(c.verb(), 1, Integer::sum);
+            areas.computeIfAbsent(area, _ -> new LinkedHashMap<>()).merge(c.verb(), 1, Integer::sum);
         }
         final StringBuilder out = new StringBuilder(what + " backup " + today + ":");
         int shown = 0;
@@ -193,7 +218,26 @@ public final class KitGit implements AutoCloseable {
         return String.join("\n", lines);
     }
 
-    private Git.Run step(final Path dir, final List<String> args, final long millis, final String what) throws IOException {
+    private static String why(final String what, final Git.Run r, final long millis) {
+        if (r.exit() < 0) {
+            return what + " took longer than " + millis / 1000 + " s";
+        }
+        final String err = r.err().strip();
+        if (err.isEmpty()) {
+            return what + " failed with exit code " + r.exit();
+        }
+        // git's own verdict line, else its first: a push begins with the remote's address
+        final String line = err.lines().filter(l -> l.startsWith("fatal:") || l.startsWith("error:")).findFirst()
+                .orElse(err.lines().findFirst().orElse(err));
+        return what + " failed: " + line.strip();
+    }
+
+    private static String text(final Git.Run r) {
+        return new String(r.out(), StandardCharsets.UTF_8).strip();
+    }
+
+    private Git.Run step(final Path dir, final List<String> args, final long millis, final String what)
+            throws IOException {
         final Git.Run r = git.run(dir, args, millis);
         if (r.exit() != 0) {
             throw new IOException(why(what, r, millis));
@@ -222,49 +266,7 @@ public final class KitGit implements AutoCloseable {
         }
     }
 
-    private static String why(final String what, final Git.Run r, final long millis) {
-        if (r.exit() < 0) {
-            return what + " took longer than " + millis / 1000 + " s";
-        }
-        final String err = r.err().strip();
-        if (err.isEmpty()) {
-            return what + " failed with exit code " + r.exit();
-        }
-        // git's own verdict line, else its first: a push begins with the remote's address
-        final String line = err.lines().filter(l -> l.startsWith("fatal:") || l.startsWith("error:")).findFirst()
-                .orElse(err.lines().findFirst().orElse(err));
-        return what + " failed: " + line.strip();
-    }
-
-    private static String text(final Git.Run r) {
-        return new String(r.out(), StandardCharsets.UTF_8).strip();
-    }
-
-    /**
-     * Lets a step writing a repository finish, at most {@link #COMMIT_MILLIS}, its own bound; then kills every git run
-     * left, a push or a read, which do not write the index.
-     */
-    @Override
-    public void close() {
-        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(COMMIT_MILLIS);
-        final int cut;
-        synchronized (writes) {
-            closing = true;
-            try {
-                for (long leftNanos = deadlineNanos - System.nanoTime(); writing > 0 && leftNanos > 0;
-                     leftNanos = deadlineNanos - System.nanoTime()) {
-                    TimeUnit.NANOSECONDS.timedWait(writes, leftNanos);
-                }
-            } catch (final InterruptedException e) {
-                // the closing thread was told to stop: what is still writing is killed below
-                Thread.currentThread().interrupt();
-            }
-            cut = writing;
-        }
-        if (cut > 0) {
-            LOG.log(System.Logger.Level.WARNING, "git write still running at close, killed [owner=kit-git, writing=" + cut
-                    + ", waitMillis=" + COMMIT_MILLIS + ']');
-        }
-        git.close();
+    /** One file a backup commits: added, changed, removed or renamed (from {@code from}). */
+    record Change(String verb, String path, String from) {
     }
 }

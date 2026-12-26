@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collection;
@@ -34,18 +33,10 @@ import dev.marregui.comando.ui.PanelTexts;
  */
 final class PanelFiles {
 
-    private static final System.Logger LOG = System.getLogger(PanelFiles.class.getName());
     static final String EXTENSION = ".md";
     static final int NAME_CHARS = 80;
+    private static final System.Logger LOG = System.getLogger(PanelFiles.class.getName());
     private static final DateTimeFormatter ASIDE = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss", Locale.ROOT);
-
-    /** A file as comando last wrote or read it; another stamp on disk means someone else wrote it. */
-    record Stamp(long modifiedMillis, long size) {
-    }
-
-    /** A file's text written outside comando, with the stamp to {@link #accept} once a panel took it. */
-    record Outside(String text, Stamp stamp) {
-    }
 
     private final Path dir;
     private final Consumer<String> notices;
@@ -56,9 +47,9 @@ final class PanelFiles {
     private final Map<String, String> names = new ConcurrentHashMap<>();
     /** Panel id to the title its file is named after. */
     private final Map<String, String> titles = new ConcurrentHashMap<>();
-    private final Map<String, Stamp> stamps = new ConcurrentHashMap<>();
+    private final Map<String, FileStamp> stamps = new ConcurrentHashMap<>();
     /** Outside versions already reported and not yet taken or overwritten, so each is reported once. */
-    private final Map<String, Stamp> reported = new ConcurrentHashMap<>();
+    private final Map<String, FileStamp> reported = new ConcurrentHashMap<>();
     /** Panels whose file was deleted outside comando and reported: never written again until the panel is removed. */
     private final Set<String> gone = ConcurrentHashMap.newKeySet();
 
@@ -86,30 +77,13 @@ final class PanelFiles {
         return name != null && !owned(name);
     }
 
-    private Path path(final String name) {
-        final Path p = Path.of(name);
-        if (p.isAbsolute() || owned(name)) {
-            return dir.resolve(p);
-        }
-        return dir.resolve(p).toAbsolutePath().normalize();
-    }
-
-    /**
-     * A file of the folder, which comando names, renames and deletes when its panel is removed; not a file elsewhere.
-     * Only a plain file name is one: a stored name with a folder in it, {@code ../} included, is a file elsewhere.
-     */
-    private static boolean owned(final String name) {
-        final Path p = Path.of(name);
-        return !p.isAbsolute() && p.getNameCount() == 1 && !name.equals(".") && !name.equals("..");
-    }
-
     /** Binds a stored panel to its file and returns the file's text; empty when the file is missing. */
     String read(final String id, final String title, final String name) throws IOException {
         final Path f = path(name);
         final boolean exists = Files.isRegularFile(f);
         // the stamp from before the read: an editor writing the file while it is read leaves another stamp, so the
         // next check reads the whole file again rather than the panel keeping a part of it
-        final Stamp before = exists ? stamp(f) : null;
+        final FileStamp before = exists ? FileStamp.of(f) : null;
         if (!owned(name)) {
             // a document stays bound to its path even when it cannot be read: its text is never moved into the folder
             names.put(id, name);
@@ -136,7 +110,8 @@ final class PanelFiles {
         if (!Files.isRegularFile(f)) {
             return Result.refused(f.getFileName() + " no longer exists");
         }
-        final String name = f.getParent().equals(dir.toAbsolutePath().normalize()) ? f.getFileName().toString() : f.toString();
+        final String name = f.getParent().equals(dir.toAbsolutePath().normalize()) ? f.getFileName().toString()
+                : f.toString();
         try {
             final String text = read(id, title(f), name);
             return new Result(text, "");
@@ -148,13 +123,6 @@ final class PanelFiles {
     /** The title a file gives a panel opened on it: its name without the extension. */
     static String title(final Path file) {
         return PanelTexts.titleOf(file);
-    }
-
-    /** Text read for a panel, or the reason it could not be. */
-    record Result(String text, String error) {
-        static Result refused(final String error) {
-            return new Result("", error);
-        }
     }
 
     /**
@@ -194,13 +162,13 @@ final class PanelFiles {
         if (!Files.isRegularFile(f)) {
             return Optional.empty();
         }
-        final Stamp now = stamp(f);
+        final FileStamp now = FileStamp.of(f);
         if (now.equals(stamps.get(id)) || now.equals(reported.get(id))) {
             return Optional.empty();
         }
         final String text = Mapped.text(f);
         // an editor still writing changes the stamp under the read: the next look gets the whole text
-        if (!stamp(f).equals(now)) {
+        if (!FileStamp.of(f).equals(now)) {
             return Optional.empty();
         }
         reported.put(id, now);
@@ -208,7 +176,7 @@ final class PanelFiles {
     }
 
     /** A panel took the outside text: its file is as comando knows it again. */
-    void accept(final String id, final Stamp stamp) {
+    void accept(final String id, final FileStamp stamp) {
         stamps.put(id, stamp);
         reported.remove(id);
     }
@@ -231,7 +199,8 @@ final class PanelFiles {
     /** A panel's own file named and never written or read: a new panel's, written at once, empty or not. */
     boolean unwritten(final String id) {
         final String name = names.get(id);
-        return name != null && owned(name) && !stamps.containsKey(id) && !gone.contains(id) && !Files.exists(path(name));
+        return name != null && owned(name) && !stamps.containsKey(id) && !gone.contains(id)
+                && !Files.exists(path(name));
     }
 
     /** The panel was removed: its own file is deleted, a file elsewhere stays; comando forgets both. */
@@ -250,42 +219,123 @@ final class PanelFiles {
      * Writes a panel's text; an edit made outside comando that no panel took is kept aside first. The text goes to a
      * temporary file before the check, so only the instant between the check and the replacing move is left for an
      * outside write to land in unseen: without a lock every editor shares, no check can close it.
+     *
+     * @throws IOException when the file cannot be written, or {@code text} has no UTF-8 form ({@link #utf8})
      */
     void write(final String id, final String text) throws IOException {
         final String name = names.get(id);
         if (name == null) {
-            throw new IllegalStateException("panel " + id + " has no file");
+            throw new IllegalStateException("the panel has no file [panel=" + id + ']');
         }
         final Path f = path(name);
         if (!Files.isDirectory(f.getParent())) {
             Files.createDirectories(f.getParent()); // on a folder that exists it throws and catches inside the JDK
         }
-        final Path tmp = Files.createTempFile(f.getParent(), "." + f.getFileName(), ".tmp");
-        try {
-            Files.writeString(tmp, text, StandardCharsets.UTF_8);
-            if (Files.exists(f) && !stamp(f).equals(stamps.get(id))) {
-                final Path aside = f.resolveSibling(stem(f.getFileName().toString()) + " (outside comando " + LocalDateTime.now().format(ASIDE) + ")"
-                        + extension(f.getFileName().toString()));
-                Files.move(f, aside);
-                LOG.log(System.Logger.Level.WARNING, "panel file changed outside comando, kept aside [file=" + f + ", aside=" + aside + "]");
-                notices.accept(f.getFileName() + " changed outside comando; that version is kept as " + aside.getFileName());
-            }
-            AtomicFiles.move(tmp, f);
-        } catch (final IOException | RuntimeException e) {
-            AtomicFiles.deleteAfter(e, tmp); // only a failure leaves it, and the delete must not hide the failure
-            throw e;
-        }
-        stamps.put(id, stamp(f));
+        AtomicFiles.write(f, utf8(text), (from, to, options) -> {
+            keepAside(id, to);
+            Files.move(from, to, options);
+        });
+        stamps.put(id, FileStamp.of(f));
         reported.remove(id);
         gone.remove(id);
     }
 
-    /** Replaces {@code f}'s text, or writes it with its folders, through a temporary file: whole or not at all. */
+    /**
+     * Replaces {@code f}'s text, or writes it with its folders, through a temporary file: whole or not at all.
+     *
+     * @throws IOException when the file cannot be written, or {@code text} has no UTF-8 form ({@link #utf8})
+     */
     static void replace(final Path f, final String text) throws IOException {
         if (!Files.isDirectory(f.getParent())) {
             Files.createDirectories(f.getParent());
         }
-        AtomicFiles.writeString(f, text);
+        AtomicFiles.write(f, utf8(text));
+    }
+
+    /** A title as a file name: no path separators, colons, control characters or leading dot; at most 80 characters. */
+    static String safe(final String title) {
+        final StringBuilder sb = new StringBuilder(title.length());
+        for (int i = 0; i < title.length(); i++) {
+            final char c = title.charAt(i);
+            sb.append(c == '/' || c == '\\' || c == ':' || Character.isISOControl(c) ? '-' : c);
+        }
+        String s = sb.toString().strip().replaceAll("\\s+", " ");
+        while (s.startsWith(".")) {
+            s = s.substring(1).strip();
+        }
+        if (s.length() > NAME_CHARS) {
+            // a character of two chars that the cap would split goes whole: half of one is no name on the disk
+            final boolean split = Character.isSurrogatePair(s.charAt(NAME_CHARS - 1), s.charAt(NAME_CHARS));
+            s = s.substring(0, split ? NAME_CHARS - 1 : NAME_CHARS).strip();
+        }
+        return s.isEmpty() ? "panel" : s;
+    }
+
+    /**
+     * A file of the folder, which comando names, renames and deletes when its panel is removed; not a file elsewhere.
+     * Only a plain file name is one: a stored name with a folder in it, {@code ../} included, is a file elsewhere.
+     */
+    private static boolean owned(final String name) {
+        final Path p = Path.of(name);
+        return !p.isAbsolute() && p.getNameCount() == 1 && !name.equals(".") && !name.equals("..");
+    }
+
+    /**
+     * {@code text} as the bytes of a file. A text holding half of a surrogate pair has none: it is refused, saying
+     * which character and where, rather than written with a question mark in its place.
+     */
+    private static byte[] utf8(final String text) throws IOException {
+        int line = 1;
+        int lineStart = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c == '\n') {
+                line++;
+                lineStart = i + 1;
+            } else if (Character.isHighSurrogate(c) && i + 1 < text.length()
+                    && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                throw new IOException("the text holds half of a character pair (U+%04X) at line %d, column %d,"
+                        .formatted((int) c, line, i - lineStart + 1) + " which no UTF-8 file can hold");
+            }
+        }
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String stem(final String name) {
+        final int dot = name.lastIndexOf('.');
+        return dot <= 0 ? name : name.substring(0, dot);
+    }
+
+    private static String extension(final String name) {
+        final int dot = name.lastIndexOf('.');
+        return dot <= 0 ? "" : name.substring(dot);
+    }
+
+    private Path path(final String name) {
+        final Path p = Path.of(name);
+        if (p.isAbsolute() || owned(name)) {
+            return dir.resolve(p);
+        }
+        return dir.resolve(p).toAbsolutePath().normalize();
+    }
+
+    /**
+     * Moves aside a version of panel {@code id}'s file that comando neither wrote nor read; {@code file} is where the
+     * panel's text goes next, the file itself when the panel is bound to a link.
+     */
+    private void keepAside(final String id, final Path file) throws IOException {
+        if (!Files.exists(file) || FileStamp.of(file).equals(stamps.get(id))) {
+            return;
+        }
+        final String name = file.getFileName().toString();
+        final Path aside = file.resolveSibling(
+                stem(name) + " (outside comando " + LocalDateTime.now().format(ASIDE) + ")" + extension(name));
+        Files.move(file, aside);
+        LOG.log(System.Logger.Level.WARNING,
+                "panel file changed outside comando, kept aside [file=" + file + ", aside=" + aside + "]");
+        notices.accept(name + " changed outside comando; that version is kept as " + aside.getFileName());
     }
 
     /**
@@ -315,35 +365,14 @@ final class PanelFiles {
         return candidate;
     }
 
-    /** A title as a file name: no path separators, colons, control characters or leading dot; at most 80 characters. */
-    static String safe(final String title) {
-        final StringBuilder sb = new StringBuilder(title.length());
-        for (int i = 0; i < title.length(); i++) {
-            final char c = title.charAt(i);
-            sb.append(c == '/' || c == '\\' || c == ':' || Character.isISOControl(c) ? '-' : c);
-        }
-        String s = sb.toString().strip().replaceAll("\\s+", " ");
-        while (s.startsWith(".")) {
-            s = s.substring(1).strip();
-        }
-        if (s.length() > NAME_CHARS) {
-            s = s.substring(0, NAME_CHARS).strip();
-        }
-        return s.isEmpty() ? "panel" : s;
+    /** A file's text written outside comando, with the stamp to {@link #accept} once a panel took it. */
+    record Outside(String text, FileStamp stamp) {
     }
 
-    private static String stem(final String name) {
-        final int dot = name.lastIndexOf('.');
-        return dot <= 0 ? name : name.substring(0, dot);
-    }
-
-    private static String extension(final String name) {
-        final int dot = name.lastIndexOf('.');
-        return dot <= 0 ? "" : name.substring(dot);
-    }
-
-    private static Stamp stamp(final Path f) throws IOException {
-        final BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class);
-        return new Stamp(a.lastModifiedTime().toMillis(), a.size());
+    /** Text read for a panel, or the reason it could not be. */
+    record Result(String text, String error) {
+        static Result refused(final String error) {
+            return new Result("", error);
+        }
     }
 }

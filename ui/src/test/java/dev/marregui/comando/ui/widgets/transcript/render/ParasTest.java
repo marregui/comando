@@ -29,11 +29,14 @@ class ParasTest {
 
             final List<TextBox.Line> old = box(first.getFirst()).lines();
             final List<TextBox.Line> now = box(grown.getFirst()).lines();
-            assertThat(now.get(0).layout()).as("a whole line of the old text: its layout kept").isSameAs(old.get(0).layout());
+            assertThat(now.get(0).layout()).as("a whole line of the old text: its layout kept")
+                    .isSameAs(old.get(0).layout());
             assertThat(now.get(1).layout()).isSameAs(old.get(1).layout());
-            assertThat(now.get(2).layout()).as("the line that was still arriving: laid out again").isNotSameAs(old.get(2).layout());
+            assertThat(now.get(2).layout()).as("the line that was still arriving: laid out again")
+                    .isNotSameAs(old.get(2).layout());
             assertThat(now).hasSize(4);
-            assertThat(box(grown.getFirst()).rich().text().substring(now.get(3).start(), now.get(3).end())).isEqualTo("int d = 4;");
+            assertThat(box(grown.getFirst()).rich().text().substring(now.get(3).start(), now.get(3).end()))
+                    .isEqualTo("int d = 4;");
         });
     }
 

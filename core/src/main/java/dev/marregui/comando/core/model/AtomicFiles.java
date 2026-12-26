@@ -9,20 +9,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 
+import dev.marregui.comando.core.files.Mapped;
+
 /**
  * Files written whole or not at all: the bytes go to a temporary file of a unique name in the target's folder, which
  * is then moved over the target, atomically where the file system can, else by a plain replacing move. A reader sees
  * the old content or the new, never half of it, and two writers of one file never share a temporary file. On any
  * failure the temporary file is deleted, the target is left as it was, and the exception reaches the caller. A
- * replaced target keeps its permissions.
+ * replaced target keeps its permissions, and a target that is a link stays one: the file it leads to is replaced.
+ * <p>
+ * The bytes are forced to the disk before the move, so a power cut after it cannot leave an empty file under the
+ * target's name.
  */
 public final class AtomicFiles {
-
-    /** How a file is moved into place: {@link Files#move}, or a stand-in in tests. */
-    @FunctionalInterface
-    public interface Mover {
-        void move(Path from, Path to, CopyOption... options) throws IOException;
-    }
 
     private AtomicFiles() {
     }
@@ -39,12 +38,14 @@ public final class AtomicFiles {
 
     /** As {@link #write(Path, byte[])}, the temporary file moved into place by {@code mover}. */
     public static void write(final Path target, final byte[] bytes, final Mover mover) throws IOException {
-        final Path dir = target.toAbsolutePath().getParent();
-        final Path tmp = Files.createTempFile(dir, "." + target.getFileName() + ".", ".tmp");
+        final Path file = linked(target);
+        final Path dir = file.toAbsolutePath().getParent();
+        final Path tmp = Files.createTempFile(dir, "." + file.getFileName() + ".", ".tmp");
         try {
-            keepMode(target, tmp);
+            // before the bytes, so a target its owner made read-only refuses the write
+            keepMode(file, tmp);
             Files.write(tmp, bytes);
-            move(tmp, target, mover);
+            forceAndMove(tmp, file, mover);
         } catch (final IOException | RuntimeException e) {
             // only a failure leaves the temporary file (a moved one is gone, and deleting it would throw and catch
             // inside the JDK); a failed delete must not hide why the write failed
@@ -64,10 +65,18 @@ public final class AtomicFiles {
 
     /**
      * Moves {@code source} over {@code target}, atomically where the file system can, else by a plain replacing move;
-     * for a file another program wrote in the target's folder. {@code source} stays where it was on failure.
+     * for a file another program wrote in the target's folder. {@code source} stays where it was on failure, though it
+     * may have the target's permissions by then.
      */
     public static void move(final Path source, final Path target) throws IOException {
-        move(source, target, Files::move);
+        final Path file = linked(target);
+        keepMode(file, source);
+        forceAndMove(source, file, Files::move);
+    }
+
+    /** The file {@code target} leads to; {@code target} itself when it is no link, or one that leads nowhere. */
+    private static Path linked(final Path target) throws IOException {
+        return Files.isSymbolicLink(target) && Files.exists(target) ? target.toRealPath() : target;
     }
 
     /**
@@ -81,11 +90,18 @@ public final class AtomicFiles {
         }
     }
 
-    private static void move(final Path source, final Path target, final Mover mover) throws IOException {
+    private static void forceAndMove(final Path source, final Path target, final Mover mover) throws IOException {
+        Mapped.force(source);
         try {
             mover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (final AtomicMoveNotSupportedException e) {
+        } catch (final AtomicMoveNotSupportedException _) {
             mover.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    /** How a file is moved into place: {@link Files#move}, or a stand-in in tests. */
+    @FunctionalInterface
+    public interface Mover {
+        void move(Path from, Path to, CopyOption... options) throws IOException;
     }
 }

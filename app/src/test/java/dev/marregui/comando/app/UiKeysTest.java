@@ -141,49 +141,12 @@ class UiKeysTest {
             "view.approvals", KeyStroke.getKeyStroke(KeyEvent.VK_2, ALT),
             "view.terminal", KeyStroke.getKeyStroke(KeyEvent.VK_3, ALT),
             "view.results", KeyStroke.getKeyStroke(KeyEvent.VK_4, ALT));
-
-    private static final class Texts implements PanelTexts {
-        private final Map<String, String> map = new ConcurrentHashMap<>();
-
-        @Override
-        public String load(final PanelId panel) {
-            return map.getOrDefault(panel.value(), "");
-        }
-
-        @Override
-        public void changed(final PanelId panel, final String text) {
-            map.put(panel.value(), text);
-        }
-
-        @Override
-        public void forget(final PanelId panel) {
-            map.remove(panel.value());
-        }
-    }
-
-    /** Effects go to the router once the shell exists, as in the app. */
-    private static final class Deferred implements StateLoop.EffectHandler {
-        volatile StateLoop.EffectHandler target;
-
-        @Override
-        public void handle(final Effect effect) {
-            if (target != null) {
-                target.handle(effect);
-            }
-        }
-    }
-
-    /** A started window with one panel, and the intents it sent. */
-    private record Window(StateLoop loop, ComandoUi ui, List<Intent> intents, JFrame frame, TranscriptRegistry transcripts) implements AutoCloseable {
-        @Override
-        public void close() {
-            ui.close();
-            loop.close();
-        }
-    }
-
     /** Window layouts saved here, apart from the replay test's node, whose window expects the default layout. */
     private static final String PREFS = "dev/marregui/comando-test-keys";
+    /** Ctrl with these letters is a command's key on the other desktops (⌘'s), and a shell's in a terminal. */
+    private static final int[] SHELL_LETTERS = {KeyEvent.VK_W, KeyEvent.VK_E, KeyEvent.VK_B, KeyEvent.VK_T,
+            KeyEvent.VK_J,
+            KeyEvent.VK_O, KeyEvent.VK_A, KeyEvent.VK_F, KeyEvent.VK_K, KeyEvent.VK_U, KeyEvent.VK_L, KeyEvent.VK_C};
 
     private final List<AutoCloseable> open = new ArrayList<>();
     private final String keys = System.getProperty(Platform.KEYS_PROPERTY);
@@ -202,64 +165,9 @@ class UiKeysTest {
         Theme.tint(Tint.TREASURE);
     }
 
-    /** A key's value in a window's {@code settings.json}, as text; null when it has none. */
-    private static String setting(final Path settings, final String key) throws IOException {
-        final JsonNode v = Json.readTree(Files.readString(settings)).get(key);
-        return v == null ? null : v.asString();
-    }
-
-    private static void restore(final String property, final String value) {
-        if (value == null) {
-            System.clearProperty(property);
-        } else {
-            System.setProperty(property, value);
-        }
-    }
-
-    private Window open(final String keys) throws Exception {
-        return open(keys, null);
-    }
-
-    /** A window whose embedded server is {@code server}, or none when null. */
-    private Window open(final String keys, final ServerToggle server) throws Exception {
-        return open(keys, server, TopicPort.NONE);
-    }
-
-    /** A window whose tabs' topics {@code topics} reads. */
-    private Window open(final String keys, final ServerToggle server, final TopicPort topics) throws Exception {
-        System.setProperty(Platform.KEYS_PROPERTY, keys);
-        System.setProperty("comando.prefsNode", PREFS);
-        final IntentLog.Replay replay = IntentLog.read(Path.of(getClass().getResource("/replay/snapshot.jsonl").toURI()));
-        final RecordingPorts ports = new RecordingPorts();
-        final Deferred effects = new Deferred();
-        final StateLoop loop = replay.loop(Clock.SYSTEM, effects);
-        final List<Intent> sent = new CopyOnWriteArrayList<>();
-        final IntentSink recording = i -> {
-            sent.add(i);
-            loop.dispatch(i);
-        };
-        final TranscriptRegistry transcripts = new TranscriptRegistry();
-        final ComandoUi ui = new ComandoUi(new ComandoUi.Dependencies(recording, loop::state, loop, transcripts, new ResultRegistry(),
-                new ConsoleRegistry(), new SchemaRegistry(), new Texts(), List::of, server, Setup.NONE,
-                "keys", windowHome, null, () -> { }));
-        effects.target = new EffectRouter(ports, ports, ports, ui, ports, ports);
-        open.add(() -> {
-            ui.close();
-            loop.close();
-        });
-        final List<Frame> before = List.of(Frame.getFrames());
-        loop.start();
-        ui.topics(topics);
-        ui.start();
-        // the frame this start opened; an earlier test's may not be gone yet
-        final JFrame frame = onEdt(() -> (JFrame) Stream.of(Frame.getFrames())
-                .filter(f -> f instanceof JFrame && f.isShowing() && !before.contains(f)).findFirst().orElseThrow());
-        return new Window(loop, ui, sent, frame, transcripts);
-    }
-
     /// A document no session works in, a file opened to read, takes the whole height: the lower area and its divider
-    /// hide. A lower tab asked for while it is in front (⌃1–⌃4) shows the lower area for that document from then on; a session's panel shows it at the height it had; another document
-    /// opened later hides it again.
+    /// hide. A lower tab asked for while it is in front (⌃1–⌃4) shows the lower area for that document from then on; a
+    /// session's panel shows it at the height it had; another document opened later hides it again.
     @Test
     void aDocumentToReadTakesTheWholeHeightUntilTheLowerAreaIsAskedFor() throws Exception {
         final Window w = open("mac");
@@ -281,7 +189,8 @@ class UiKeysTest {
         w.loop().dispatch(new Intent.SelectLowerTab(LowerTab.APPROVALS));
         await("asked for: the lower area shows", () -> onEdtUnchecked(lowerArea::isVisible), WAIT_MILLIS);
         assertThat(onEdt(split::getDividerSize)).isPositive();
-        assertThat(onEdt(() -> split.getHeight() - split.getDividerLocation())).as("at a height that shows it").isGreaterThan(60);
+        assertThat(onEdt(() -> split.getHeight() - split.getDividerLocation())).as("at a height that shows it")
+                .isGreaterThan(60);
 
         w.loop().dispatch(new Intent.FocusPanel(first));
         await("the session's panel", () -> first.equals(w.loop().state().focused()), WAIT_MILLIS);
@@ -295,7 +204,8 @@ class UiKeysTest {
         final PanelId plan = new PanelId("doc-plan");
         w.loop().dispatch(new Intent.AddPanel(plan, "plan.md", true));
         w.loop().dispatch(new Intent.FocusPanel(plan));
-        await("another document hides it", () -> plan.equals(w.loop().state().focused()) && !onEdtUnchecked(lowerArea::isVisible), WAIT_MILLIS);
+        await("another document hides it",
+                () -> plan.equals(w.loop().state().focused()) && !onEdtUnchecked(lowerArea::isVisible), WAIT_MILLIS);
         w.loop().dispatch(new Intent.FocusPanel(first));
         await("back to the session's panel: shown", () -> onEdtUnchecked(lowerArea::isVisible), WAIT_MILLIS);
         assertThat(onEdt(() -> split.getHeight() - split.getDividerLocation())).isGreaterThan(60);
@@ -313,7 +223,8 @@ class UiKeysTest {
         final Component lowerArea = onEdt(split::getBottomComponent);
         final String session = "asker";
         w.loop().dispatch(new Intent.SaveSession("", SessionSpec.fresh(session, "/tmp")));
-        final PanelId asking = await("the session's own panel", () -> w.loop().state().panelsBoundToSession(session).stream()
+        final PanelId asking = await("the session's own panel",
+                () -> w.loop().state().panelsBoundToSession(session).stream()
                 .map(PanelState::id).findFirst().orElse(null), WAIT_MILLIS);
 
         final PanelId doc = new PanelId("doc-read");
@@ -351,7 +262,8 @@ class UiKeysTest {
         final Component lowerArea = onEdt(split::getBottomComponent);
         final String session = "beside";
         w.loop().dispatch(new Intent.SaveSession("", SessionSpec.fresh(session, "/tmp")));
-        final PanelId asking = await("the session's own panel", () -> w.loop().state().panelsBoundToSession(session).stream()
+        final PanelId asking = await("the session's own panel",
+                () -> w.loop().state().panelsBoundToSession(session).stream()
                 .map(PanelState::id).findFirst().orElse(null), WAIT_MILLIS);
         // moved to the side first: a panel placed there takes the focus
         w.loop().dispatch(new Intent.PlacePanel(asking, true));
@@ -379,16 +291,6 @@ class UiKeysTest {
         final List<String> ids = onEdt(() -> w.ui().commands().stream().map(Command::id).toList());
         assertThat(ids).contains("session.copyDetails", "session.clone", "session.remove", "connection.test",
                 "connection.copyDetails", "connection.clone", "connection.remove", "connection.dialog");
-    }
-
-    private static Map<String, KeyStroke> keys(final Window w) {
-        final Map<String, KeyStroke> keys = new LinkedHashMap<>();
-        for (final Command c : w.ui().commands()) {
-            if (c.key() != null) {
-                keys.put(c.id(), c.key());
-            }
-        }
-        return keys;
     }
 
     /// Neither key map gives two commands one key, both bind the same commands, Quit is Ctrl+Q off macOS, and every
@@ -419,20 +321,14 @@ class UiKeysTest {
         for (final Map.Entry<String, KeyStroke> e : mac.entrySet()) {
             final KeyStroke expected = MOVED.getOrDefault(e.getKey(), withCtrlForCmd(e.getValue()));
             if (!expected.equals(other.get(e.getKey()))) {
-                differ.add(e.getKey() + ": macOS " + e.getValue() + ", expected " + expected + ", is " + other.get(e.getKey()));
+                differ.add(e.getKey() + ": macOS " + e.getValue() + ", expected " + expected + ", is "
+                        + other.get(e.getKey()));
             }
         }
         assertThat(differ).isEmpty();
         for (final String id : MOVED.keySet()) {
             assertThat(mac.get(id).getModifiers() & CTRL).as(id + " is a ⌃ key on macOS").isNotZero();
         }
-    }
-
-    /** The commands that share a key with another, grouped by key. */
-    private static List<List<String>> sharedKeys(final Map<String, KeyStroke> keys) {
-        final Map<KeyStroke, List<String>> byKey = keys.entrySet().stream()
-                .collect(Collectors.groupingBy(Map.Entry::getValue, LinkedHashMap::new, Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
-        return byKey.values().stream().filter(ids -> ids.size() > 1).toList();
     }
 
     /// Every menu path the first panel's welcome text names on a fresh data root starts with an item the menu bar has.
@@ -461,7 +357,8 @@ class UiKeysTest {
             }
             return names;
         });
-        final List<String> items = w.ui().commands().stream().filter(c -> c.group() != null && menus.contains(c.group().split(" ▸ ")[0]))
+        final List<String> items = w.ui().commands().stream()
+                .filter(c -> c.group() != null && menus.contains(c.group().split(" ▸ ")[0]))
                 .map(c -> c.group() + " ▸ " + c.label()).toList();
         final List<String> named = new ArrayList<>();
         final Matcher m = Pattern.compile("\\b\\p{Lu}\\p{L}+ ▸ ").matcher(Welcome.TEXT);
@@ -470,7 +367,8 @@ class UiKeysTest {
         }
         assertThat(named).as("the welcome names menu items").isNotEmpty();
         for (final String path : named) {
-            assertThat(items).as("a menu item at the start of: " + path.lines().findFirst().orElse(path)).anyMatch(path::startsWith);
+            assertThat(items).as("a menu item at the start of: " + path.lines().findFirst().orElse(path))
+                    .anyMatch(path::startsWith);
         }
     }
 
@@ -486,10 +384,6 @@ class UiKeysTest {
         assertThat(onEdt(w.frame()::isShowing)).as("a real window, painted and given keys").isTrue();
     }
 
-    /** Ctrl with these letters is a command's key on the other desktops (⌘'s), and a shell's in a terminal. */
-    private static final int[] SHELL_LETTERS = {KeyEvent.VK_W, KeyEvent.VK_E, KeyEvent.VK_B, KeyEvent.VK_T, KeyEvent.VK_J,
-            KeyEvent.VK_O, KeyEvent.VK_A, KeyEvent.VK_F, KeyEvent.VK_K, KeyEvent.VK_U, KeyEvent.VK_L, KeyEvent.VK_C};
-
     /// With either key set, Ctrl with each shell letter reaches the terminal, not comando: ^W and ^T change no panel,
     /// ^B leaves the sidebar, ^E and ^F keep the keyboard in the terminal; the tab keys still switch tabs from there.
     @ParameterizedTest
@@ -499,7 +393,8 @@ class UiKeysTest {
         final boolean mac = keys.equals("mac");
         focusEditor(w);
         press(w, KeyEvent.VK_3, mac ? CTRL : ALT); // the Terminal tab
-        final Component shell = await("the terminal has the keyboard", () -> inTerminal(focusOwner(w)) ? focusOwner(w) : null, WAIT_MILLIS);
+        final Component shell = await("the terminal has the keyboard",
+                () -> inTerminal(focusOwner(w)) ? focusOwner(w) : null, WAIT_MILLIS);
         final int panels = onEdt(() -> w.loop().state().panels().size());
         final boolean sidebar = onEdt(() -> sidebarShown(w.frame()));
         // a dispatcher added after comando's sees a key only when comando's claimed none, so the terminal gets it
@@ -521,7 +416,8 @@ class UiKeysTest {
         }
 
         assertThat(reached).as("Ctrl with a letter reached the shell").containsExactlyElementsOf(boxed(SHELL_LETTERS));
-        assertThat(onEdt(() -> w.loop().state().panels().size())).as("^W and ^T closed or opened no panel").isEqualTo(panels);
+        assertThat(onEdt(() -> w.loop().state().panels().size())).as("^W and ^T closed or opened no panel")
+                .isEqualTo(panels);
         assertThat(onEdt(() -> sidebarShown(w.frame()))).as("^B left the sidebar").isEqualTo(sidebar);
         assertThat(inTerminal(focusOwner(w))).as("^E and ^F left the keyboard in the terminal").isTrue();
 
@@ -545,14 +441,17 @@ class UiKeysTest {
         });
 
         press(w, KeyEvent.VK_ENTER, mac ? META : CTRL); // Run
-        await("Run sent the block", () -> w.intents().stream().anyMatch(i -> i instanceof Intent.RunText r && r.text().contains(marker)), WAIT_MILLIS);
+        await("Run sent the block", () -> w.intents().stream()
+                .anyMatch(i -> i instanceof Intent.RunText r && r.text().contains(marker)), WAIT_MILLIS);
         final long runs = w.intents().stream().filter(i -> i instanceof Intent.RunText).count();
 
         focusEditor(w);
         press(w, KeyEvent.VK_ENTER, mac ? CTRL : CTRL | ALT); // Run in the terminal
-        final JediTermWidget term = await("a terminal", () -> find(w.frame(), JediTermWidget.class).orElse(null), WAIT_MILLIS);
+        final JediTermWidget term = await("a terminal", () -> find(w.frame(), JediTermWidget.class).orElse(null),
+                WAIT_MILLIS);
         await("the line reached the shell", () -> screen(term).contains(marker), WAIT_MILLIS);
-        assertThat(w.intents().stream().filter(i -> i instanceof Intent.RunText).count()).as("no second run").isEqualTo(runs);
+        assertThat(w.intents().stream().filter(i -> i instanceof Intent.RunText).count()).as("no second run")
+                .isEqualTo(runs);
     }
 
     /// A click on a block's mark in the gutter runs as ⌘⏎ does: the selection when it lies inside that block, the whole
@@ -568,39 +467,23 @@ class UiKeysTest {
             final int at = editor.getText().indexOf("beta-mark");
             editor.select(at, at + "beta-mark".length());
         });
-        final Component row = onEdt(() -> find(SwingUtilities.getAncestorOfClass(RTextScrollPane.class, editor), IconRowHeader.class).orElseThrow());
+        final Component row = onEdt(() -> find(SwingUtilities.getAncestorOfClass(RTextScrollPane.class, editor),
+                IconRowHeader.class).orElseThrow());
         final long before = runs(w);
 
         clickMark(row, editor, 2);
-        await("the selection inside the block ran", () -> w.intents().stream().anyMatch(i -> i instanceof Intent.RunText r && r.text().equals("beta-mark")), WAIT_MILLIS);
+        await("the selection inside the block ran", () -> w.intents().stream()
+                .anyMatch(i -> i instanceof Intent.RunText r && r.text().equals("beta-mark")), WAIT_MILLIS);
 
         SwingUtilities.invokeAndWait(() -> editor.select(0, 5));
         clickMark(row, editor, 2);
-        await("the whole block ran", () -> w.intents().stream().anyMatch(i -> i instanceof Intent.RunText r && r.text().equals(second)), WAIT_MILLIS);
+        await("the whole block ran", () -> w.intents().stream()
+                .anyMatch(i -> i instanceof Intent.RunText r && r.text().equals(second)), WAIT_MILLIS);
 
         clickMark(row, editor, 1); // the blank line between the blocks has no mark
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(runs(w) - before).as("one run per click on a mark").isEqualTo(2);
         assertThat(onEdt(editor::getSelectedText)).as("a selection elsewhere stays").isEqualTo("First");
-    }
-
-    private static long runs(final Window w) {
-        return w.intents().stream().filter(i -> i instanceof Intent.RunText).count();
-    }
-
-    /// A left click in the gutter's icon row on {@code line}.
-    private static void clickMark(final Component row, final RSyntaxTextArea editor, final int line) throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                final int y = (int) editor.modelToView2D(editor.getLineStartOffset(line)).getCenterY();
-                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(), InputEvent.BUTTON1_DOWN_MASK, 4, y, 1, false,
-                        MouseEvent.BUTTON1));
-                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, 4, y, 1, false, MouseEvent.BUTTON1));
-                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 4, y, 1, false, MouseEvent.BUTTON1));
-            } catch (final BadLocationException e) {
-                throw new IllegalStateException(e);
-            }
-        });
     }
 
     /// The shortcuts table lists macOS glyphs such as `⌘⏎` and `⇧⌘P` with Mac keys, and names such as `Ctrl+Enter` and
@@ -619,7 +502,8 @@ class UiKeysTest {
         if (mac) {
             assertThat(table).contains("| ⌘⏎ |", "| ⌃⏎ |", "| ⌃1 |", "| ⌘1 |", "| ⇧⌘P |").doesNotContain("Ctrl+");
         } else {
-            assertThat(table).contains("| Ctrl+Enter |", "| Ctrl+Alt+Enter |", "| Alt+1 |", "| Ctrl+1 |", "| Ctrl+Shift+P |")
+            assertThat(table).contains("| Ctrl+Enter |", "| Ctrl+Alt+Enter |", "| Alt+1 |", "| Ctrl+1 |",
+                    "| Ctrl+Shift+P |")
                     .doesNotContain("⌘", "⌃", "⌥");
         }
     }
@@ -639,10 +523,12 @@ class UiKeysTest {
             }
             return out;
         });
-        final List<String> named = texts.stream().filter(t -> t.contains("⌘") || t.contains("⌃") || t.contains("Ctrl+")).toList();
+        final List<String> named = texts.stream().filter(t -> t.contains("⌘") || t.contains("⌃") || t.contains("Ctrl+"))
+                .toList();
         assertThat(named).as("texts that name a key").isNotEmpty();
         if (keys.equals("linux")) {
-            assertThat(named).as("macOS's glyphs on another desktop").noneMatch(t -> t.contains("⌘") || t.contains("⌃") || t.contains("⌥"));
+            assertThat(named).as("macOS's glyphs on another desktop")
+                    .noneMatch(t -> t.contains("⌘") || t.contains("⌃") || t.contains("⌥"));
         } else {
             assertThat(named).as("another desktop's names on macOS").noneMatch(t -> t.contains("Ctrl+"));
         }
@@ -653,69 +539,80 @@ class UiKeysTest {
     @Test
     void restingOnATabShowsItsCardWithTheTopicWhichClosesWhenThePointerLeavesIt() throws Exception {
         final List<String> sources = new CopyOnWriteArrayList<>();
-        final Window w = open("mac", null, (key, source, urgent, done) -> {
+        final Window w = open("mac", null, (_, source, _, done) -> {
             sources.add(source);
             done.accept(new Topic("Replaying the snapshot session", 1L, ""));
         });
         settle(w);
-        final JTabbedPane tabs = await("the panel tabs", () -> find(w.frame(), JTabbedPane.class, t -> "workspace".equals(t.getName())).orElse(null),
+        final JTabbedPane tabs = await("the panel tabs",
+                () -> find(w.frame(), JTabbedPane.class, t -> "workspace".equals(t.getName())).orElse(null),
                 WAIT_MILLIS);
         // the first tab's panel holds a text to read its topic from
         onEdt(() -> {
-            find((Container) tabs.getComponentAt(0), RSyntaxTextArea.class).orElseThrow().setText("-- the snapshot's queries\nSELECT 1;");
+            find((Container) tabs.getComponentAt(0), RSyntaxTextArea.class).orElseThrow()
+                    .setText("-- the snapshot's queries\nSELECT 1;");
             return null;
         });
         final Rectangle tab = onEdt(() -> tabs.getUI().getTabBounds(tabs, 0));
         onEdt(() -> {
-            tabs.dispatchEvent(new MouseEvent(tabs, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, tab.x + 8, tab.y + tab.height / 2, 0, false));
+            tabs.dispatchEvent(new MouseEvent(tabs, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, tab.x + 8,
+                    tab.y + tab.height / 2, 0, false));
             return null;
         });
-        final JComponent card = await("the tab's card", () -> find(w.frame(), JComponent.class, c -> "tab-card".equals(c.getName()) && c.isShowing())
+        final JComponent card = await("the tab's card",
+                () -> find(w.frame(), JComponent.class, c -> "tab-card".equals(c.getName()) && c.isShowing())
                 .orElse(null), WAIT_MILLIS);
-        final JTextArea topic = onEdt(() -> find(card, JTextArea.class, l -> "tab-card-topic".equals(l.getName())).orElseThrow());
+        final JTextArea topic = onEdt(() -> find(card, JTextArea.class, l -> "tab-card-topic".equals(l.getName()))
+                .orElseThrow());
         await("the topic", () -> "Replaying the snapshot session".equals(topic.getText()), WAIT_MILLIS);
         assertThat(sources).singleElement().asString().contains("SELECT 1;");
         assertThat(onEdt(() -> tabs.getToolTipTextAt(0))).as("the card, not a tooltip").isNull();
 
         // the pointer goes on from the tab into the card: it stays past the grace
         onEdt(() -> {
-            tabs.dispatchEvent(new MouseEvent(tabs, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -5, -5, 0, false));
-            card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_ENTERED, System.currentTimeMillis(), 0, 5, 5, 0, false));
+            tabs.dispatchEvent(new MouseEvent(tabs, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -5, -5, 0,
+                    false));
+            card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_ENTERED, System.currentTimeMillis(), 0, 5, 5, 0,
+                    false));
             return null;
         });
-        Awaitility.await("the card staying").during(Duration.ofMillis(800)).atMost(Duration.ofSeconds(5)).until(() -> onEdt(card::isShowing));
+        Awaitility.await("the card staying").during(Duration.ofMillis(800)).atMost(Duration.ofSeconds(5))
+                .until(() -> onEdt(card::isShowing));
         // and leaving the card closes it
         onEdt(() -> {
-            card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -5, 5, 0, false));
+            card.dispatchEvent(new MouseEvent(card, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -5, 5, 0,
+                    false));
             return null;
         });
         assertThat(onEdt(card::isShowing)).as("off the card, it closes").isFalse();
-    }
-
-    private static Optional<JPanel> themeChooser(final JFrame frame) {
-        return find(frame, JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
     }
 
     /// The theme swatch sits left of New panel with Graphite gold ticked by default; choosing Midnight blue sets the
     /// ground and Electric blue tint, keeps them in `settings.json`, repaints the report, sidebar, editor and panels at
     /// once with the editor's zoom kept, and the next window opens with it.
     @Test
-    void theThemeIsChosenBesideNewPanelEveryPanelTakesItAndTheNextWindowKeepsIt(@TempDir final Path home) throws Exception {
+    void theThemeIsChosenBesideNewPanelEveryPanelTakesItAndTheNextWindowKeepsIt(@TempDir final Path home)
+            throws Exception {
         windowHome = home;
         final Path settings = home.resolve("settings.json");
         try {
             final Window w = open("mac");
             settle(w);
             final AbstractButton swatch = await("the theme button", () -> find(w.frame(), AbstractButton.class,
-                    b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName())).orElse(null), WAIT_MILLIS);
+                    b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName())).orElse(null),
+                            WAIT_MILLIS);
             final List<String> row = onEdt(() -> Stream.of(swatch.getParent().getComponents())
-                    .map(c -> ((JComponent) c).getAccessibleContext().getAccessibleName()).filter(Objects::nonNull).toList());
-            assertThat(row).as("at the top right, left of New panel (record 104), the plots' button before it and no shell button")
+                    .map(c -> ((JComponent) c).getAccessibleContext().getAccessibleName()).filter(Objects::nonNull)
+                    .toList());
+            assertThat(row).as(
+                    "at the top right, left of New panel (record 104), the plots' button before it and no shell button")
                     .startsWith("Stop refreshing plots").endsWith("Choose the theme", "New panel")
                     .doesNotContain("Start the shell", "Stop the shell");
-            assertThat(hoverTip(swatch)).as("hovered, the tooltip shows and names the theme").contains("Theme: " + NamedTheme.GRAPHITE_GOLD.label + ";");
+            assertThat(hoverTip(swatch)).as("hovered, the tooltip shows and names the theme")
+                    .contains("Theme: " + NamedTheme.GRAPHITE_GOLD.label + ";");
             assertThat(onEdt(() -> find(w.frame(), AbstractButton.class,
-                    b -> "Clear the Session tab".equals(b.getAccessibleContext().getAccessibleName())))).as("no Clear button").isEmpty();
+                    b -> "Clear the Session tab".equals(b.getAccessibleContext().getAccessibleName()))))
+                            .as("no Clear button").isEmpty();
             final List<String> help = onEdt(() -> {
                 final JMenuBar bar = w.frame().getJMenuBar();
                 final List<String> titles = new ArrayList<>();
@@ -734,9 +631,9 @@ class UiKeysTest {
                 swatch.doClick();
                 return null;
             });
-            // the chooser opens under the swatch, right-aligned with it, on the dark themes, the mode of the theme chosen;
-            // the toggle turns the window to the twin of the theme chosen and each card into its twin in the same place
-            // (record 128)
+            // the chooser opens under the swatch, right-aligned with it, on the dark themes, the mode of the theme
+            // chosen; the toggle turns the window to the twin of the theme chosen and each card into its twin in the
+            // same place (record 128)
             final JPanel chooser = await("the theme chooser", () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
             assertThat(onEdt(() -> {
                 final Point s = swatch.getLocationOnScreen();
@@ -744,15 +641,18 @@ class UiKeysTest {
                 return List.of(at.x + chooser.getWidth() - (s.x + swatch.getWidth()),
                         at.y - (s.y + swatch.getHeight()));
             })).as("under the swatch, its right edge on the swatch's").containsExactly(0, Theme.SPACE_XS);
-            final List<JButton> cards = onEdt(() -> all(chooser, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
+            final List<JButton> cards = onEdt(() -> all(chooser, JButton.class).stream()
+                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
             final List<NamedTheme> darkOnes = NamedTheme.builtIn().stream().filter(t -> !t.ground.light).toList();
             assertThat(onEdt(() -> cards.stream().map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the dark themes").containsExactlyElementsOf(darkOnes.stream().map(t -> t.label).toList());
             assertThat(onEdt(() -> cards.stream().filter(b -> b.getToolTipText().contains("; the theme chosen"))
                     .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the theme chosen is marked").containsExactly(NamedTheme.GRAPHITE_GOLD.label);
-            final JComponent modeSwitch = find(chooser, JComponent.class, c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName())).orElseThrow();
-            assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription())).as("the switch starts at the theme chosen's mode")
+            final JComponent modeSwitch = find(chooser, JComponent.class,
+                    c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName())).orElseThrow();
+            assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription()))
+                    .as("the switch starts at the theme chosen's mode")
                     .isEqualTo("Dark");
             // L, as a click on the switch: the knob slides, then the window turns to the twin
             onEdt(() -> {
@@ -762,22 +662,28 @@ class UiKeysTest {
             assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription())).isEqualTo("Light");
             await("the window turned light", () -> Theme.light() ? Boolean.TRUE : null, WAIT_MILLIS);
             // a dark theme without a twin, as the console's two, has no card under Light
-            final List<String> twins = darkOnes.stream().flatMap(d -> NamedTheme.builtIn().stream().filter(t -> t.twin.map(d.id::equals).orElse(false))
+            final List<String> twins = darkOnes.stream()
+                    .flatMap(d -> NamedTheme.builtIn().stream().filter(t -> t.twin.map(d.id::equals).orElse(false))
                     .findFirst().stream()).map(t -> t.label).toList();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card"))
-                    .map(b -> b.getAccessibleContext().getAccessibleName()).toList())).as("each slot's twin").containsExactlyElementsOf(twins);
+            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
+                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card"))
+                    .map(b -> b.getAccessibleContext().getAccessibleName()).toList())).as("each slot's twin")
+                    .containsExactlyElementsOf(twins);
             // the toggle turns the whole window to the twin of the theme chosen, the chooser open on it
             assertThat(onEdt(Theme::groundChosen)).as("the twin of graphite and gold, chosen").isEqualTo(Ground.PAPER);
             assertThat(onEdt(() -> UIManager.getColor("Panel.background"))).isEqualTo(Ground.PAPER.color);
             assertThat(onEdt(chooser::isShowing)).as("the chooser stays open").isTrue();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
-                            && b.getToolTipText().contains("; the theme chosen")).map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
+            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
+                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
+                            && b.getToolTipText().contains("; the theme chosen"))
+                            .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the twin marked").containsExactly(NamedTheme.PAPER_OCHRE.label);
             onEdt(() -> {
                 chooser.getActionMap().get("dark").actionPerformed(null);
                 return null;
             });
-            await("back to graphite and gold", () -> Theme.groundChosen() == Ground.GRAPHITE ? Boolean.TRUE : null, WAIT_MILLIS);
+            await("back to graphite and gold", () -> Theme.groundChosen() == Ground.GRAPHITE ? Boolean.TRUE : null,
+                    WAIT_MILLIS);
             assertThat(NamedTheme.chosen()).as("by default").contains(NamedTheme.GRAPHITE_GOLD);
 
             // a session bound to the panel, with a turn whose answer is its report, in the Session tab
@@ -793,10 +699,12 @@ class UiKeysTest {
             });
             w.loop().dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
             settle(w);
-            final TranscriptCanvas canvas = await("the transcript", () -> find(w.frame(), TranscriptCanvas.class).orElse(null), WAIT_MILLIS);
+            final TranscriptCanvas canvas = await("the transcript",
+                    () -> find(w.frame(), TranscriptCanvas.class).orElse(null), WAIT_MILLIS);
             await("the turn on the canvas", () -> canvas.contentHeight() > 100, WAIT_MILLIS);
             assertThat(tintPixels(canvas, Tint.TREASURE)).as("the report's bar").isPositive();
-            final RSyntaxTextArea editor = await("an editor shown", () -> find(w.frame(), RSyntaxTextArea.class, Component::isShowing).orElse(null),
+            final RSyntaxTextArea editor = await("an editor shown",
+                    () -> find(w.frame(), RSyntaxTextArea.class, Component::isShowing).orElse(null),
                     WAIT_MILLIS);
             final Font zoomed = onEdt(() -> {
                 editor.setFont(editor.getFont().deriveFont(editor.getFont().getSize2D() + 4f));
@@ -804,15 +712,18 @@ class UiKeysTest {
             });
 
             final JButton midnight = onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> NamedTheme.MIDNIGHT_BLUE.label.equals(b.getAccessibleContext().getAccessibleName())).findFirst().orElseThrow());
+                    .filter(b -> NamedTheme.MIDNIGHT_BLUE.label.equals(b.getAccessibleContext().getAccessibleName()))
+                    .findFirst().orElseThrow());
             onEdt(() -> {
                 midnight.doClick();
                 return null;
             });
             // the theme is the window's at once, and the chooser stays open to try the next, the ring on it
             assertThat(onEdt(chooser::isShowing)).as("the chooser stays open on a choice").isTrue();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream().filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
-                            && b.getToolTipText().contains("; the theme chosen")).map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
+            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
+                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
+                            && b.getToolTipText().contains("; the theme chosen"))
+                            .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the theme just chosen marked").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
             onEdt(() -> {
                 chooser.getActionMap().get("close").actionPerformed(null);
@@ -821,24 +732,30 @@ class UiKeysTest {
             assertThat(onEdt(chooser::isShowing)).as("Esc closes it, the last choice kept").isFalse();
             assertThat(Theme.groundChosen()).isEqualTo(Ground.MIDNIGHT);
             assertThat(Theme.tint()).isEqualTo(Tint.ELECTRIC_BLUE);
-            assertThat(hoverTip(swatch)).as("the tooltip follows").contains("Theme: " + NamedTheme.MIDNIGHT_BLUE.label + ";");
-            assertThat(setting(settings, "theme.ground")).as("kept in settings.json (record 106)").isEqualTo("MIDNIGHT");
+            assertThat(hoverTip(swatch)).as("the tooltip follows")
+                    .contains("Theme: " + NamedTheme.MIDNIGHT_BLUE.label + ";");
+            assertThat(setting(settings, "theme.ground")).as("kept in settings.json (record 106)")
+                    .isEqualTo("MIDNIGHT");
             assertThat(setting(settings, "theme.tint")).as("kept").isEqualTo("ELECTRIC_BLUE");
-            assertThat(tintPixels(canvas, Tint.ELECTRIC_BLUE)).as("the answer laid out again in the tint, at once").isPositive();
+            assertThat(tintPixels(canvas, Tint.ELECTRIC_BLUE)).as("the answer laid out again in the tint, at once")
+                    .isPositive();
             assertThat(tintPixels(canvas, Tint.TREASURE)).isZero();
             final Color ground = Ground.MIDNIGHT.color;
             assertThat(UIManager.getColor("Panel.background")).as("the look's ground").isEqualTo(ground);
-            assertThat(onEdt(() -> find(w.frame(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()))
+            assertThat(onEdt(() -> find(w.frame(), JList.class,
+                    l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()))
                     .map(Component::getBackground).orElse(null))).as("the sidebar's list").isEqualTo(ground);
             assertThat(onEdt(editor::getBackground)).as("an editor").isEqualTo(ground);
             assertThat(onEdt(() -> find(w.frame(), JPanel.class, p -> p.isShowing() && p.isOpaque())
                     .map(Component::getBackground).orElse(null))).as("a panel").isEqualTo(ground);
             // the editor takes the theme's content palette, keeping its zoom (record 101)
-            assertThat(onEdt(editor::getSelectionColor)).as("the editor's selection").isEqualTo(Theme.content().selection);
+            assertThat(onEdt(editor::getSelectionColor)).as("the editor's selection")
+                    .isEqualTo(Theme.content().selection);
             assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.RESERVED_WORD).foreground))
                     .as("keywords in the tint").isEqualTo(Tint.ELECTRIC_BLUE.body);
             assertThat(onEdt(editor::getFont)).as("the editor's zoom").isEqualTo(zoomed);
-            assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.COMMENT_DOCUMENTATION).font.getSize2D()))
+            assertThat(onEdt(() -> editor.getSyntaxScheme()
+                    .getStyle(TokenTypes.COMMENT_DOCUMENTATION).font.getSize2D()))
                     .as("its scheme at the zoomed size").isEqualTo(zoomed.getSize2D());
 
             // the chooser again: it marks the theme chosen
@@ -853,7 +770,8 @@ class UiKeysTest {
             assertThat(onEdt(() -> again.stream().filter(b -> b.getToolTipText().contains("; the theme chosen"))
                     .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
                     .as("the chooser marks the theme chosen").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
-            final JButton slate = again.stream().filter(b -> NamedTheme.SLATE_SILVER.label.equals(b.getAccessibleContext().getAccessibleName()))
+            final JButton slate = again.stream()
+                    .filter(b -> NamedTheme.SLATE_SILVER.label.equals(b.getAccessibleContext().getAccessibleName()))
                     .findFirst().orElseThrow();
             onEdt(() -> {
                 slate.doClick();
@@ -872,7 +790,8 @@ class UiKeysTest {
             }, Path.of("build/snapshots/themes.png"));
 
             // Clear, from the palette alone: it empties the Session tab once the turn has ended
-            final Command clear = w.ui().commands().stream().filter(c -> "transcript.clear".equals(c.id())).findFirst().orElseThrow();
+            final Command clear = w.ui().commands().stream().filter(c -> "transcript.clear".equals(c.id())).findFirst()
+                    .orElseThrow();
             assertThat(onEdt(() -> clear.enabled().getAsBoolean())).as("Clear offered for the ended turn").isTrue();
             onEdt(() -> {
                 clear.run().run();
@@ -900,16 +819,96 @@ class UiKeysTest {
         }
     }
 
+    /// More than 20 tooltips are found in the window, each one line of at most 80 characters with no line break and no
+    /// closing period (ui.md §1).
+    @Test
+    void everyTooltipInTheWindowIsOneShortLine() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final List<String> tips = onEdt(() -> {
+            final List<String> out = new ArrayList<>();
+            tips(w.frame().getContentPane(), out);
+            for (int i = 0; i < w.frame().getJMenuBar().getMenuCount(); i++) {
+                tips(w.frame().getJMenuBar().getMenu(i), out);
+            }
+            return out;
+        });
+        assertThat(tips).as("tooltips found").hasSizeGreaterThan(20);
+        assertThat(tips).as("one line of at most 80 characters")
+                .allSatisfy(t -> assertThat(t).doesNotContain("\n", "<br>").hasSizeLessThanOrEqualTo(80));
+        assertThat(tips).as("no closing period").noneSatisfy(t -> assertThat(t.strip()).endsWith("."));
+    }
+
+    /** A key's value in a window's {@code settings.json}, as text; null when it has none. */
+    private static String setting(final Path settings, final String key) throws IOException {
+        final JsonNode v = Json.readTree(Files.readString(settings)).get(key);
+        return v == null ? null : v.asString();
+    }
+
+    private static void restore(final String property, final String value) {
+        if (value == null) {
+            System.clearProperty(property);
+        } else {
+            System.setProperty(property, value);
+        }
+    }
+
+    private static Map<String, KeyStroke> keys(final Window w) {
+        final Map<String, KeyStroke> keys = new LinkedHashMap<>();
+        for (final Command c : w.ui().commands()) {
+            if (c.key() != null) {
+                keys.put(c.id(), c.key());
+            }
+        }
+        return keys;
+    }
+
+    /** The commands that share a key with another, grouped by key. */
+    private static List<List<String>> sharedKeys(final Map<String, KeyStroke> keys) {
+        final Map<KeyStroke, List<String>> byKey = keys.entrySet().stream()
+                .collect(Collectors.groupingBy(Map.Entry::getValue, LinkedHashMap::new,
+                        Collectors.mapping(Map.Entry::getKey, Collectors.toList())));
+        return byKey.values().stream().filter(ids -> ids.size() > 1).toList();
+    }
+
+    private static long runs(final Window w) {
+        return w.intents().stream().filter(i -> i instanceof Intent.RunText).count();
+    }
+
+    /// A left click in the gutter's icon row on {@code line}.
+    private static void clickMark(final Component row, final RSyntaxTextArea editor, final int line) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                final int y = (int) editor.modelToView2D(editor.getLineStartOffset(line)).getCenterY();
+                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(),
+                        InputEvent.BUTTON1_DOWN_MASK, 4, y, 1, false,
+                        MouseEvent.BUTTON1));
+                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, 4, y, 1,
+                        false, MouseEvent.BUTTON1));
+                row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 4, y, 1,
+                        false, MouseEvent.BUTTON1));
+            } catch (final BadLocationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private static Optional<JPanel> themeChooser(final JFrame frame) {
+        return find(frame, JPanel.class, p -> p.isShowing() && ThemeChooser.TITLE.equals(p.getName()));
+    }
+
     /**
      * The window painted once per label, half size, {@code cols} a row, each named: {@code choose} sets the window up
      * for the label at its index, on the EDT (records 99, 103).
      */
-    private static void paintSheet(final Window w, final int cols, final String[] labels, final IntConsumer choose, final Path out) throws Exception {
+    private static void paintSheet(final Window w, final int cols, final String[] labels, final IntConsumer choose,
+            final Path out) throws Exception {
         final BufferedImage sheet = onEdt(() -> {
             final Container pane = w.frame().getContentPane();
             final int cw = pane.getWidth() / 2;
             final int ch = pane.getHeight() / 2;
-            final BufferedImage img = new BufferedImage(cols * cw, (labels.length + cols - 1) / cols * (ch + 22), BufferedImage.TYPE_INT_RGB);
+            final BufferedImage img = new BufferedImage(cols * cw, (labels.length + cols - 1) / cols * (ch + 22),
+                    BufferedImage.TYPE_INT_RGB);
             final Graphics2D g = img.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             for (int i = 0; i < labels.length; i++) {
@@ -955,26 +954,6 @@ class UiKeysTest {
             }
             return n;
         });
-    }
-
-    /// More than 20 tooltips are found in the window, each one line of at most 80 characters with no line break and no
-    /// closing period (ui.md §1).
-    @Test
-    void everyTooltipInTheWindowIsOneShortLine() throws Exception {
-        final Window w = open("mac");
-        settle(w);
-        final List<String> tips = onEdt(() -> {
-            final List<String> out = new ArrayList<>();
-            tips(w.frame().getContentPane(), out);
-            for (int i = 0; i < w.frame().getJMenuBar().getMenuCount(); i++) {
-                tips(w.frame().getJMenuBar().getMenu(i), out);
-            }
-            return out;
-        });
-        assertThat(tips).as("tooltips found").hasSizeGreaterThan(20);
-        assertThat(tips).as("one line of at most 80 characters")
-                .allSatisfy(t -> assertThat(t).doesNotContain("\n", "<br>").hasSizeLessThanOrEqualTo(80));
-        assertThat(tips).as("no closing period").noneSatisfy(t -> assertThat(t.strip()).endsWith("."));
     }
 
     private static void tips(final Component c, final List<String> out) {
@@ -1036,7 +1015,8 @@ class UiKeysTest {
 
     /** Gives the focused panel's editor the window's keyboard, as a click in it would. */
     private static RSyntaxTextArea focusEditor(final Window w) throws Exception {
-        final RSyntaxTextArea editor = await("an editor", () -> find(w.frame(), RSyntaxTextArea.class).orElse(null), WAIT_MILLIS);
+        final RSyntaxTextArea editor = await("an editor", () -> find(w.frame(), RSyntaxTextArea.class).orElse(null),
+                WAIT_MILLIS);
         SwingUtilities.invokeAndWait(editor::requestFocusInWindow);
         return await("the editor has the keyboard", () -> focusOwner(w) == editor ? editor : null, WAIT_MILLIS);
     }
@@ -1047,8 +1027,10 @@ class UiKeysTest {
             final Component target = focusOwner(w);
             assertThat(target).as("a component has the keyboard").isNotNull();
             final long now = System.currentTimeMillis();
-            target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_PRESSED, now, modifiers, code, KeyEvent.CHAR_UNDEFINED));
-            target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_RELEASED, now, modifiers, code, KeyEvent.CHAR_UNDEFINED));
+            target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_PRESSED, now, modifiers, code,
+                    KeyEvent.CHAR_UNDEFINED));
+            target.dispatchEvent(new KeyEvent(target, KeyEvent.KEY_RELEASED, now, modifiers, code,
+                    KeyEvent.CHAR_UNDEFINED));
         });
         settle(w);
     }
@@ -1065,12 +1047,14 @@ class UiKeysTest {
     }
 
     private static boolean inTerminal(final Component c) {
-        return c != null && (c instanceof JediTermWidget || SwingUtilities.getAncestorOfClass(JediTermWidget.class, c) != null);
+        return c != null && (c instanceof JediTermWidget
+                || SwingUtilities.getAncestorOfClass(JediTermWidget.class, c) != null);
     }
 
     /** The sidebar's own hide button shows only while the sidebar does; the rail has a show button instead. */
     private static boolean sidebarShown(final JFrame frame) {
-        return find(frame, AbstractButton.class, b -> b.getToolTipText() != null && b.getToolTipText().startsWith("Hide the sidebar")).isPresent();
+        return find(frame, AbstractButton.class,
+                b -> b.getToolTipText() != null && b.getToolTipText().startsWith("Hide the sidebar")).isPresent();
     }
 
     private static String screen(final JediTermWidget term) {
@@ -1098,10 +1082,11 @@ class UiKeysTest {
     }
 
     private static <T extends Component> Optional<T> find(final Container root, final Class<T> type) {
-        return find(root, type, c -> true);
+        return find(root, type, _ -> true);
     }
 
-    private static <T extends Component> Optional<T> find(final Container root, final Class<T> type, final Predicate<T> match) {
+    private static <T extends Component> Optional<T> find(final Container root, final Class<T> type,
+            final Predicate<T> match) {
         final AtomicReference<T> found = new AtomicReference<>();
         onEdtUnchecked(() -> {
             walk(root, type, match, found);
@@ -1110,7 +1095,8 @@ class UiKeysTest {
         return Optional.ofNullable(found.get());
     }
 
-    private static <T extends Component> void walk(final Component c, final Class<T> type, final Predicate<T> match, final AtomicReference<T> found) {
+    private static <T extends Component> void walk(final Component c, final Class<T> type, final Predicate<T> match,
+            final AtomicReference<T> found) {
         if (found.get() != null) {
             return;
         }
@@ -1128,7 +1114,8 @@ class UiKeysTest {
     /** Waits until the state loop's state holds still for 150 ms and the EDT has run what it was given. */
     private static void settle(final Window w) {
         final AtomicReference<AppState> last = new AtomicReference<>(w.loop().state());
-        Awaitility.await().atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(50)).pollDelay(Duration.ofMillis(150))
+        Awaitility.await().atMost(Duration.ofSeconds(5)).pollInterval(Duration.ofMillis(50))
+                .pollDelay(Duration.ofMillis(150))
                 .until(() -> {
                     SwingUtilities.invokeAndWait(() -> { });
                     return last.getAndSet(w.loop().state()) == w.loop().state();
@@ -1165,7 +1152,7 @@ class UiKeysTest {
      */
     private static String hoverTip(final AbstractButton b) throws Exception {
         final Object mode = UIManager.get("ToolTipManager.enableToolTipMode");
-        final int delay = ToolTipManager.sharedInstance().getInitialDelay();
+        final int delayMillis = ToolTipManager.sharedInstance().getInitialDelay();
         try {
             onEdt(() -> {
                 UIManager.put("ToolTipManager.enableToolTipMode", "allWindows");
@@ -1178,21 +1165,108 @@ class UiKeysTest {
             final AtomicReference<String> shown = new AtomicReference<>("");
             try {
                 Awaitility.await("the tooltip").atMost(Duration.ofSeconds(2)).until(() -> {
-                    shown.set(onEdt(() -> Stream.of(java.awt.Window.getWindows()).map(w -> find(w, JToolTip.class, Component::isShowing))
+                    shown.set(onEdt(() -> Stream.of(java.awt.Window.getWindows())
+                            .map(w -> find(w, JToolTip.class, Component::isShowing))
                             .flatMap(Optional::stream).map(JToolTip::getTipText).findFirst().orElse("")));
                     return !shown.get().isEmpty();
                 });
-            } catch (final ConditionTimeoutException e) {
+            } catch (final ConditionTimeoutException _) {
                 // none shows: the caller's assertion says so
             }
             return shown.get();
         } finally {
             onEdt(() -> {
-                b.dispatchEvent(new MouseEvent(b, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -1, -1, 0, false));
+                b.dispatchEvent(new MouseEvent(b, MouseEvent.MOUSE_EXITED, System.currentTimeMillis(), 0, -1, -1, 0,
+                        false));
                 UIManager.put("ToolTipManager.enableToolTipMode", mode);
-                ToolTipManager.sharedInstance().setInitialDelay(delay);
+                ToolTipManager.sharedInstance().setInitialDelay(delayMillis);
                 return null;
             });
+        }
+    }
+
+    private Window open(final String keys) throws Exception {
+        return open(keys, null);
+    }
+
+    /** A window whose embedded server is {@code server}, or none when null. */
+    private Window open(final String keys, final ServerToggle server) throws Exception {
+        return open(keys, server, TopicPort.NONE);
+    }
+
+    /** A window whose tabs' topics {@code topics} reads. */
+    private Window open(final String keys, final ServerToggle server, final TopicPort topics) throws Exception {
+        System.setProperty(Platform.KEYS_PROPERTY, keys);
+        System.setProperty("comando.prefsNode", PREFS);
+        final IntentLog.Replay replay =
+                IntentLog.read(Path.of(getClass().getResource("/replay/snapshot.jsonl").toURI()));
+        final RecordingPorts ports = new RecordingPorts();
+        final Deferred effects = new Deferred();
+        final StateLoop loop = replay.loop(Clock.SYSTEM, effects);
+        final List<Intent> sent = new CopyOnWriteArrayList<>();
+        final IntentSink recording = i -> {
+            sent.add(i);
+            loop.dispatch(i);
+        };
+        final TranscriptRegistry transcripts = new TranscriptRegistry();
+        final ComandoUi ui = new ComandoUi(new ComandoUi.Dependencies(recording, loop::state, loop, transcripts,
+                new ResultRegistry(),
+                new ConsoleRegistry(), new SchemaRegistry(), new Texts(), List::of, server, Setup.NONE,
+                "keys", windowHome, null, () -> { }));
+        effects.target = new EffectRouter(ports, ports, ports, ui, ports, ports);
+        open.add(() -> {
+            ui.close();
+            loop.close();
+        });
+        final List<Frame> before = List.of(Frame.getFrames());
+        loop.start();
+        ui.topics(topics);
+        ui.start();
+        // the frame this start opened; an earlier test's may not be gone yet
+        final JFrame frame = onEdt(() -> (JFrame) Stream.of(Frame.getFrames())
+                .filter(f -> f instanceof JFrame && f.isShowing() && !before.contains(f)).findFirst().orElseThrow());
+        return new Window(loop, ui, sent, frame, transcripts);
+    }
+
+    private static final class Texts implements PanelTexts {
+        private final Map<String, String> map = new ConcurrentHashMap<>();
+
+        @Override
+        public String load(final PanelId panel) {
+            return map.getOrDefault(panel.value(), "");
+        }
+
+        @Override
+        public void changed(final PanelId panel, final String text) {
+            map.put(panel.value(), text);
+        }
+
+        @Override
+        public void forget(final PanelId panel) {
+            map.remove(panel.value());
+        }
+    }
+
+    /** Effects go to the router once the shell exists, as in the app. */
+    private static final class Deferred implements StateLoop.EffectHandler {
+        /** Written by the test's thread once the shell exists; read by the loop's thread. */
+        volatile StateLoop.EffectHandler target;
+
+        @Override
+        public void handle(final Effect effect) {
+            if (target != null) {
+                target.handle(effect);
+            }
+        }
+    }
+
+    /** A started window with one panel, and the intents it sent. */
+    private record Window(StateLoop loop, ComandoUi ui, List<Intent> intents, JFrame frame,
+            TranscriptRegistry transcripts) implements AutoCloseable {
+        @Override
+        public void close() {
+            ui.close();
+            loop.close();
         }
     }
 }

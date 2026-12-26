@@ -39,31 +39,6 @@ class PageAccessTest {
     private final FakePageView page = new FakePageView(picture, new PageView.Text("Report", "sel", "0123456789"));
     private final FakePageView textPage = new FakePageView();
 
-    /// Three panels: `page` shows `report.html` rendered, `notes` holds a Markdown file, `text` shows `old.html` as its
-    /// text.
-    private PageAccess access() throws Exception {
-        final AppState s = AppState.initial(List.of(new PanelState(PAGE, "Report", "", ""),
-                new PanelState(NOTES, "Notes", "", ""), new PanelState(TEXT, "Old", "", "")), List.of(), List.of());
-        final EditorPanel[] views = new EditorPanel[3];
-        SwingUtilities.invokeAndWait(() -> {
-            views[0] = view(s.panels().get(0), page, Path.of("/r/report.html"));
-            views[1] = view(s.panels().get(1), new FakePageView(), Path.of("/r/notes.md"));
-            views[2] = view(s.panels().get(2), textPage, Path.of("/r/old.html"));
-            views[2].togglePreview();
-        });
-        final Map<PanelId, EditorPanel> byId = Map.of(PAGE, views[0], NOTES, views[1], TEXT, views[2]);
-        return new PageAccess(() -> byId::get, () -> s);
-    }
-
-    /// The panel `p` showing `file`, its page drawn by `view`; on the EDT.
-    private static EditorPanel view(final PanelState p, final FakePageView view, final Path file) {
-        final EditorPanel v = new EditorPanel(p, intent -> {
-        }, new SchemaRegistry(), () -> view);
-        v.editor().load("<html></html>");
-        v.file(file, true);
-        return v;
-    }
-
     /// The list names the two HTML panels in the panels' order, the one showing its text as not rendered; the
     /// Markdown panel is not among them.
     @Test
@@ -100,7 +75,7 @@ class PageAccessTest {
             last = access.snapshot(PAGE);
         }
         final Path folder = Path.of(last).getParent();
-        try (Stream<Path> held = Files.list(folder)) {
+        try (final Stream<Path> held = Files.list(folder)) {
             final List<Path> pictures = held.toList();
             assertThat(pictures).hasSize(PageAccess.KEPT_PICTURES).contains(Path.of(last));
         }
@@ -142,5 +117,30 @@ class PageAccessTest {
         assertThat(access.list()).isEmpty();
         assertThat(access.snapshot(PAGE)).startsWith("refused").contains("panel=page");
         assertThat(access.read(PAGE, 10)).isEqualTo(Optional.empty());
+    }
+
+    /// The panel `p` showing `file`, its page drawn by `view`; on the EDT.
+    private static EditorPanel view(final PanelState p, final FakePageView view, final Path file) {
+        final EditorPanel v = new EditorPanel(p, _ -> {
+        }, new SchemaRegistry(), () -> view);
+        v.editor().load("<html></html>");
+        v.file(file, true);
+        return v;
+    }
+
+    /// Three panels: `page` shows `report.html` rendered, `notes` holds a Markdown file, `text` shows `old.html` as its
+    /// text.
+    private PageAccess access() throws Exception {
+        final AppState s = AppState.initial(List.of(new PanelState(PAGE, "Report", "", ""),
+                new PanelState(NOTES, "Notes", "", ""), new PanelState(TEXT, "Old", "", "")), List.of(), List.of());
+        final EditorPanel[] views = new EditorPanel[3];
+        SwingUtilities.invokeAndWait(() -> {
+            views[0] = view(s.panels().get(0), page, Path.of("/r/report.html"));
+            views[1] = view(s.panels().get(1), new FakePageView(), Path.of("/r/notes.md"));
+            views[2] = view(s.panels().get(2), textPage, Path.of("/r/old.html"));
+            views[2].togglePreview();
+        });
+        final Map<PanelId, EditorPanel> byId = Map.of(PAGE, views[0], NOTES, views[1], TEXT, views[2]);
+        return new PageAccess(() -> byId::get, () -> s);
     }
 }

@@ -41,7 +41,8 @@ class KeyPriorityTest {
     @Test
     void theEditorBindsTheRunKeyItself() {
         Object bound = null;
-        for (var map = editor.getInputMap(JComponent.WHEN_FOCUSED); map != null && bound == null; map = map.getParent()) {
+        for (var map = editor.getInputMap(JComponent.WHEN_FOCUSED); map != null && bound == null;
+                map = map.getParent()) {
             bound = map.get(RUN);
         }
         assertThat(bound).as("why the priority exists").isNotNull();
@@ -51,7 +52,7 @@ class KeyPriorityTest {
     /// consumes the event.
     @Test
     void aCommandKeyRunsTheCommandBeforeTheFocusedEditor() {
-        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (c, k) -> false);
+        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (_, _) -> false);
         final KeyEvent press = pressed(editor, KeyEvent.VK_ENTER, CMD);
 
         assertThat(p.dispatchKeyEvent(press)).isTrue();
@@ -63,7 +64,7 @@ class KeyPriorityTest {
     /// pass through.
     @Test
     void theCharacterTypedByAClaimedPressIsSwallowedOnce() {
-        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (c, k) -> false);
+        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (_, _) -> false);
         p.dispatchKeyEvent(pressed(editor, KeyEvent.VK_ENTER, CMD));
 
         assertThat(p.dispatchKeyEvent(typed(editor, '\n'))).isTrue();
@@ -76,7 +77,7 @@ class KeyPriorityTest {
     @Test
     void otherKeysAndOtherWindowsAreLeftAlone() {
         final JPanel elsewhere = new JPanel();
-        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (c, k) -> false);
+        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (_, _) -> false);
 
         assertThat(p.dispatchKeyEvent(pressed(editor, KeyEvent.VK_J, InputEvent.ALT_DOWN_MASK))).isFalse();
         assertThat(p.dispatchKeyEvent(pressed(elsewhere, KeyEvent.VK_ENTER, CMD))).isFalse();
@@ -88,7 +89,7 @@ class KeyPriorityTest {
     @Test
     void aDisabledCommandLeavesTheKeyToTheComponent() {
         enabled.set(false);
-        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (c, k) -> false);
+        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor, (_, _) -> false);
 
         assertThat(p.dispatchKeyEvent(pressed(editor, KeyEvent.VK_ENTER, CMD))).isFalse();
         assertThat(runs).hasValue(0);
@@ -103,11 +104,14 @@ class KeyPriorityTest {
         final AtomicInteger closes = new AtomicInteger();
         registry.register(new Command("close", "Close", null, close, "Panels", closes::incrementAndGet, () -> true));
         final JPanel shell = new JPanel();
-        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor || c == shell, (c, k) -> c == shell && k.equals(close));
+        final KeyPriority p = KeyPriority.detached(registry, c -> c == editor || c == shell,
+                (c, k) -> c == shell && k.equals(close));
 
-        assertThat(p.dispatchKeyEvent(pressed(shell, KeyEvent.VK_W, InputEvent.CTRL_DOWN_MASK))).as("the shell's ^W").isFalse();
+        assertThat(p.dispatchKeyEvent(pressed(shell, KeyEvent.VK_W, InputEvent.CTRL_DOWN_MASK)))
+                .as("the shell's ^W").isFalse();
         assertThat(closes).hasValue(0);
-        assertThat(p.dispatchKeyEvent(pressed(editor, KeyEvent.VK_W, InputEvent.CTRL_DOWN_MASK))).as("elsewhere a command").isTrue();
+        assertThat(p.dispatchKeyEvent(pressed(editor, KeyEvent.VK_W, InputEvent.CTRL_DOWN_MASK)))
+                .as("elsewhere a command").isTrue();
         assertThat(closes).hasValue(1);
     }
 

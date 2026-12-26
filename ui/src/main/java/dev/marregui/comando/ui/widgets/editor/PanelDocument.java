@@ -22,13 +22,28 @@ import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
  */
 final class PanelDocument extends RSyntaxDocument {
 
+    private final Segment probe = new Segment();
+
     private long version;
     private boolean sqlLive;
-    private final Segment probe = new Segment();
 
     PanelDocument() {
         super(SyntaxConstants.SYNTAX_STYLE_NONE);
         setTokenMakerFactory(new Factory(this));
+    }
+
+    @Override
+    protected void fireInsertUpdate(final DocumentEvent e) {
+        version++;
+        super.fireInsertUpdate(e);
+        repaintBlocks(e.getOffset(), e.getOffset() + e.getLength());
+    }
+
+    @Override
+    protected void fireRemoveUpdate(final DocumentEvent e) {
+        version++;
+        super.fireRemoveUpdate(e);
+        repaintBlocks(e.getOffset(), e.getOffset());
     }
 
     /** Changes with every edit and with {@link #sqlLive(boolean)}. */
@@ -53,35 +68,6 @@ final class PanelDocument extends RSyntaxDocument {
         if (CommandEditor.PANEL_STYLE.equals(getSyntaxStyle())) {
             // a fresh token maker: the document drops the token list it keeps for the last line asked, and repaints
             setSyntaxStyle(CommandEditor.PANEL_STYLE);
-        }
-    }
-
-    @Override
-    protected void fireInsertUpdate(final DocumentEvent e) {
-        version++;
-        super.fireInsertUpdate(e);
-        repaintBlocks(e.getOffset(), e.getOffset() + e.getLength());
-    }
-
-    @Override
-    protected void fireRemoveUpdate(final DocumentEvent e) {
-        version++;
-        super.fireRemoveUpdate(e);
-        repaintBlocks(e.getOffset(), e.getOffset());
-    }
-
-    /** Repaints every line of the blocks holding {@code from} to {@code to}: a change of kind recolours all of them. */
-    private void repaintBlocks(final int from, final int to) {
-        if (!CommandEditor.PANEL_STYLE.equals(getSyntaxStyle())) {
-            return;
-        }
-        final Element root = getDefaultRootElement();
-        final int first = firstLineOfBlock(root.getElementIndex(from));
-        final int last = lastLineOfBlock(root.getElementIndex(Math.min(to, getLength())));
-        final int start = root.getElement(first).getStartOffset();
-        final int end = Math.min(getLength(), root.getElement(last).getEndOffset());
-        if (end > start) {
-            fireChangedUpdate(new DefaultDocumentEvent(start, end - start, DocumentEvent.EventType.CHANGE));
         }
     }
 
@@ -125,7 +111,7 @@ final class PanelDocument extends RSyntaxDocument {
         final int end = Math.min(e.getEndOffset() - 1, getLength());
         try {
             getText(start, Math.max(0, end - start), into);
-        } catch (final BadLocationException ex) {
+        } catch (final BadLocationException _) {
             into.array = new char[0];
             into.offset = 0;
             into.count = 0;
@@ -139,8 +125,23 @@ final class PanelDocument extends RSyntaxDocument {
         final int end = Math.min(root.getElement(last).getEndOffset() - 1, getLength());
         try {
             return getText(start, Math.max(0, end - start));
-        } catch (final BadLocationException ex) {
+        } catch (final BadLocationException _) {
             return "";
+        }
+    }
+
+    /** Repaints every line of the blocks holding {@code from} to {@code to}: a change of kind recolours all of them. */
+    private void repaintBlocks(final int from, final int to) {
+        if (!CommandEditor.PANEL_STYLE.equals(getSyntaxStyle())) {
+            return;
+        }
+        final Element root = getDefaultRootElement();
+        final int first = firstLineOfBlock(root.getElementIndex(from));
+        final int last = lastLineOfBlock(root.getElementIndex(Math.min(to, getLength())));
+        final int start = root.getElement(first).getStartOffset();
+        final int end = Math.min(getLength(), root.getElement(last).getEndOffset());
+        if (end > start) {
+            fireChangedUpdate(new DefaultDocumentEvent(start, end - start, DocumentEvent.EventType.CHANGE));
         }
     }
 
@@ -153,15 +154,16 @@ final class PanelDocument extends RSyntaxDocument {
         }
 
         @Override
-        protected TokenMaker getTokenMakerImpl(final String key) {
-            return CommandEditor.PANEL_STYLE.equals(key) ? new PanelTokenMaker(doc) : TokenMakerFactory.getDefaultInstance().getTokenMaker(key);
-        }
-
-        @Override
         public Set<String> keySet() {
             final Set<String> keys = new HashSet<>(TokenMakerFactory.getDefaultInstance().keySet());
             keys.add(CommandEditor.PANEL_STYLE);
             return keys;
+        }
+
+        @Override
+        protected TokenMaker getTokenMakerImpl(final String key) {
+            return CommandEditor.PANEL_STYLE.equals(key) ? new PanelTokenMaker(doc)
+                    : TokenMakerFactory.getDefaultInstance().getTokenMaker(key);
         }
     }
 }

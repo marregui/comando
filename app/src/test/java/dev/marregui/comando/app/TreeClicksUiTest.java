@@ -1,8 +1,5 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
@@ -13,9 +10,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.imageio.ImageIO;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -39,6 +33,8 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A tree that opens a folder on one click, as the folder tabs' (Kit, Brain, Scratchpad), and the Kit tab of a window
@@ -49,10 +45,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a window started on a kit's root lists the kit's folders first and names the kit in the status bar
 @EnabledIfSystemProperty(named = "comando.uiTests", matches = "true")
 class TreeClicksUiTest {
-
-    private static ViewSpec.TreeNode node(final String label, final ViewSpec.TreeNode... children) {
-        return new ViewSpec.TreeNode(label, "", List.of(children));
-    }
 
     /// One click opens a folder; the second click of a double click leaves it, and the double click puts it back as
     /// before, once only; two single clicks open and close it; a tree without one-click folders keeps a toggle click
@@ -141,10 +133,16 @@ class TreeClicksUiTest {
                     .containsExactly("Brain", "Brain", "", "");
             paintSidebar();
             Awaitility.await("folders.json saved").atMost(Duration.ofSeconds(10))
-                    .until(() -> Files.readString(data.resolve("folders.json")).contains(root.resolve("BRAIN/MEMORY").toString()));
-            assertThat(onEdt(() -> first(JLabel.class, l -> "Kit".equals(l.getAccessibleContext().getAccessibleName()))))
+                    .until(() -> Files.readString(data.resolve("folders.json"))
+                            .contains(root.resolve("BRAIN/MEMORY").toString()));
+            assertThat(
+                    onEdt(() -> first(JLabel.class, l -> "Kit".equals(l.getAccessibleContext().getAccessibleName()))))
                     .as("the kit is no longer in the status bar (record 119)").isNull();
         }
+    }
+
+    private static ViewSpec.TreeNode node(final String label, final ViewSpec.TreeNode... children) {
+        return new ViewSpec.TreeNode(label, "", List.of(children));
     }
 
     /**
@@ -155,7 +153,8 @@ class TreeClicksUiTest {
     private static void paintSidebar() throws Exception {
         final Tint[] tints = {Tint.TREASURE, Tint.SILVER, Tint.ELECTRIC_BLUE};
         final BufferedImage sheet = onEdt(() -> {
-            final JComponent sidebar = first(JComponent.class, c -> c.getAccessibleContext() != null && "Sidebar".equals(c.getAccessibleContext().getAccessibleName()) && c.isShowing());
+            final JComponent sidebar = first(JComponent.class, c -> c.getAccessibleContext() != null
+                    && "Sidebar".equals(c.getAccessibleContext().getAccessibleName()) && c.isShowing());
             final JTree tree = first(JTree.class,
                     t -> "Brain".equals(t.getAccessibleContext().getAccessibleName()) && t.isShowing());
             tree.setSelectionRow(1);
@@ -194,7 +193,8 @@ class TreeClicksUiTest {
             if (tree != null) {
                 for (int i = 0; i < tree.getRowCount(); i++) {
                     if (tree.getPathForRow(i).getPathCount() == 2) {
-                        out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i).getLastPathComponent()).getUserObject()).label());
+                        out.add(((ViewSpec.TreeNode) ((DefaultMutableTreeNode) tree.getPathForRow(i)
+                                .getLastPathComponent()).getUserObject()).label());
                     }
                 }
             }
@@ -205,7 +205,8 @@ class TreeClicksUiTest {
     /** Brings sidebar tab {@code tab} to the front; false while the window is not up. */
     private static boolean front(final String tab) throws Exception {
         return onEdt(() -> {
-            final JToggleButton header = first(JToggleButton.class, b -> tab.equals(b.getAccessibleContext().getAccessibleName()) && b.isShowing());
+            final JToggleButton header = first(JToggleButton.class,
+                    b -> tab.equals(b.getAccessibleContext().getAccessibleName()) && b.isShowing());
             if (header != null) {
                 header.doClick();
             }
@@ -213,49 +214,14 @@ class TreeClicksUiTest {
         });
     }
 
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which, final List<T> out) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
-    }
-
     /** A left press and release of {@code count} on row {@code row}. */
     private static void press(final JTree tree, final int row, final int count) {
         final Rectangle r = tree.getRowBounds(row);
         final int x = r.x + r.width / 2;
         final int y = r.y + r.height / 2;
-        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(), InputEvent.BUTTON1_DOWN_MASK, x, y, count, false, MouseEvent.BUTTON1));
-        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, x, y, count, false, MouseEvent.BUTTON1));
+        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(),
+                InputEvent.BUTTON1_DOWN_MASK, x, y, count, false, MouseEvent.BUTTON1));
+        tree.dispatchEvent(new MouseEvent(tree, MouseEvent.MOUSE_RELEASED, System.currentTimeMillis(), 0, x, y, count,
+                false, MouseEvent.BUTTON1));
     }
 }

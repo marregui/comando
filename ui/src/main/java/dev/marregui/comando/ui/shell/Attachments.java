@@ -21,15 +21,19 @@ final class Attachments {
     static String error(final String sql, final String error) {
         final List<String> lines = error.strip().lines().filter(l -> !l.isBlank()).toList();
         // an error without text would leave the fence empty: a blank line, which ends the block
-        return "Error from `" + oneLine(sql) + "`:\n```\n" + (lines.isEmpty() ? "(no message)" : String.join("\n", lines)) + "\n```\n";
+        return "Error from `" + oneLine(sql) + "`:\n```\n"
+                + (lines.isEmpty() ? "(no message)" : String.join("\n", lines)) + "\n```\n";
     }
 
     /** The selected rows, or the first {@link #DEFAULT_ROWS} when {@code selected} is empty. */
     static String rows(final String sql, final ResultView r, final int[] selected) {
-        final String which = selected.length == 0 ? "first " + Math.min(r.rowCount(), DEFAULT_ROWS) : "selected " + selected.length;
-        final int[] rows = selected.length == 0 ? IntStream.range(0, Math.min(r.rowCount(), DEFAULT_ROWS)).toArray() : selected;
+        final String which = selected.length == 0 ? "first " + Math.min(r.rowCount(), DEFAULT_ROWS)
+                : "selected " + selected.length;
+        final int[] rows = selected.length == 0 ? IntStream.range(0, Math.min(r.rowCount(), DEFAULT_ROWS)).toArray()
+                : selected;
         final StringBuilder sb = new StringBuilder();
-        sb.append("Result of `").append(oneLine(sql)).append("` (").append(which).append(" of ").append(r.rowCount()).append(" rows):\n```\n");
+        sb.append("Result of `").append(oneLine(sql)).append("` (").append(which).append(" of ").append(r.rowCount())
+                .append(" rows):\n```\n");
         final StringBuilder line = new StringBuilder();
         for (int c = 0; c < r.columnCount(); c++) {
             line.append(c == 0 ? "" : "\t").append(r.columnName(c));

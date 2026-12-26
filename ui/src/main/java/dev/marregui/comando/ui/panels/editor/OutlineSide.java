@@ -46,7 +46,7 @@ final class OutlineSide {
     /** Whether the user wants the outline in this panel; it shows only where the text renders as a page. */
     private boolean outlineWanted;
     /** Hears the user show or hide the outline, so the next panel opens the same way. */
-    private Consumer<Boolean> outlineKept = on -> { };
+    private Consumer<Boolean> outlineKept = _ -> { };
     /** The text read for the outline last, so a read already under way for older text is not shown. */
     private String outlineText;
 
@@ -62,7 +62,7 @@ final class OutlineSide {
         button.setIcon(Icons.get("outline"));
         button.getAccessibleContext().setAccessibleName("Outline");
         showButton();
-        button.addActionListener(e -> {
+        button.addActionListener(_ -> {
             outlineWanted = !outlineWanted;
             outlineKept.accept(outlineWanted);
             layOut();

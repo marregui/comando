@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 import dev.marregui.comando.core.dispatch.Target;
+import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ChangeAsk;
@@ -146,8 +147,8 @@ public sealed interface Intent {
     /**
      * Runs text from a panel: SQL to its connection, anything else to its session; a null panel means the focused one.
      *
-     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
-     *             the user stopped is started again only for the user or a creator of it (record 44)
+     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A
+     *             session the user stopped is started again only for the user or a creator of it (record 44)
      */
     record RunText(PanelId panel, String text, Target target, String from) implements FromAgent {
         public RunText {
@@ -187,7 +188,8 @@ public sealed interface Intent {
     record SqlRows(long requestId, int rows, long execMillis, long fetchMillis, long totalMillis) implements Intent {
     }
 
-    record SqlCompleted(long requestId, int rows, long updateCount, boolean truncated, long execMillis, long fetchMillis, long totalMillis) implements Intent {
+    record SqlCompleted(long requestId, int rows, long updateCount, boolean truncated, long execMillis,
+            long fetchMillis, long totalMillis) implements Intent {
     }
 
     record SqlFailed(long requestId, String message, long totalMillis) implements Intent {
@@ -206,8 +208,8 @@ public sealed interface Intent {
      * Adds a connection, or replaces the one called {@code previousName} (empty for a new one).
      *
      * @param passwordGiven the save gives its password itself (an agent's {@code password} argument), so a password
-     *                      equal to the stored one is kept when the connection is pointed elsewhere; false when the spec
-     *                      may carry the stored one along (record 20)
+     *                      equal to the stored one is kept when the connection is pointed elsewhere; false when the
+     *                      spec may carry the stored one along (record 20)
      */
     record SaveConnection(String previousName, ConnectionSpec spec, boolean passwordGiven) implements Intent {
         /** A save whose spec may carry the stored password along. */
@@ -348,8 +350,8 @@ public sealed interface Intent {
      * sends the session's checkpoint command as a prompt from its panel; when that turn has
      * finished, {@code /compact} (record 129).
      *
-     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
-     *             the user stopped is started again only for the user or a creator of it (record 44)
+     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A
+     *             session the user stopped is started again only for the user or a creator of it (record 44)
      */
     record Checkpoint(String name, String from) implements FromAgent {
         public Checkpoint {
@@ -365,8 +367,8 @@ public sealed interface Intent {
     /**
      * Sends a Claude Code command ({@code /compact}) as a prompt from the session's panel.
      *
-     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A session
-     *             the user stopped is started again only for the user or a creator of it (record 44)
+     * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A
+     *             session the user stopped is started again only for the user or a creator of it (record 44)
      */
     record SessionCommand(String name, String command, String from) implements FromAgent {
         public SessionCommand {
@@ -491,7 +493,8 @@ public sealed interface Intent {
      *                      compaction ({@code post_tokens}), which leaves out the system prompt and the tools: shown,
      *                      never taken as the context falling below the checkpoint threshold
      */
-    record SessionTurnEnded(String name, int queued, double costUsd, long contextTokens, long contextWindow, boolean error, String message,
+    record SessionTurnEnded(String name, int queued, double costUsd, long contextTokens, long contextWindow,
+            boolean error, String message,
                             String result, boolean estimated) implements Intent {
 
         public SessionTurnEnded {
@@ -499,13 +502,15 @@ public sealed interface Intent {
         }
 
         /** A turn whose context, when known, is what its last model call read. */
-        public SessionTurnEnded(final String name, final int queued, final double costUsd, final long contextTokens, final long contextWindow, final boolean error,
+        public SessionTurnEnded(final String name, final int queued, final double costUsd, final long contextTokens,
+                final long contextWindow, final boolean error,
                                 final String message, final String result) {
             this(name, queued, costUsd, contextTokens, contextWindow, error, message, result, false);
         }
 
         /** A turn that ended without an answer to read: it failed before one, or nothing ran. */
-        public SessionTurnEnded(final String name, final int queued, final double costUsd, final long contextTokens, final long contextWindow, final boolean error, final String message) {
+        public SessionTurnEnded(final String name, final int queued, final double costUsd, final long contextTokens,
+                final long contextWindow, final boolean error, final String message) {
             this(name, queued, costUsd, contextTokens, contextWindow, error, message, "");
         }
     }
@@ -754,6 +759,19 @@ public sealed interface Intent {
     record PlanUsageRead(PlanUsage usage) implements Intent {
     }
 
+    // ---- a port that failed
+
+    /**
+     * The port given {@code effect} threw, so no event of its own follows: what the effect was to start ends here.
+     * Sent by the state loop alone.
+     */
+    record EffectFailed(Effect effect, String message) implements Intent {
+        public EffectFailed {
+            Objects.requireNonNull(effect, "effect");
+            message = message == null || message.isBlank() ? "no reason given" : message;
+        }
+    }
+
     // ---- notices
 
     /** A notice; {@code subject} is one of {@link Notice}'s subjects, or empty. */
@@ -771,9 +789,11 @@ public sealed interface Intent {
          * {@code cause} when there is one; and as the notice {@code text}, a click on which opens the log at that
          * entry. The time is read before the entry is written, as {@link Notice#log} needs.
          */
-        public static Notify logged(final System.Logger log, final Notice.Level level, final String text, final Throwable cause) {
+        public static Notify logged(final System.Logger log, final Notice.Level level, final String text,
+                final Throwable cause) {
             final long at = System.currentTimeMillis();
-            final System.Logger.Level as = level == Notice.Level.ERROR ? System.Logger.Level.ERROR : System.Logger.Level.WARNING;
+            final System.Logger.Level as = level == Notice.Level.ERROR ? System.Logger.Level.ERROR
+                    : System.Logger.Level.WARNING;
             if (cause == null) {
                 log.log(as, text);
             } else {

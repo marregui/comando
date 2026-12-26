@@ -32,44 +32,28 @@ import dev.marregui.comando.ui.kit.text.Plain;
  */
 final class KitActions {
 
-    private static final System.Logger LOG = System.getLogger(KitActions.class.getName());
     static final String UPGRADE = "Upgrade the kit…";
     static final String BACK_UP = "Back up the brain";
     static final String BACK_UP_KIT = "Back up the kit";
     static final String REPAIR = "Repair comando-kit.json…";
+    private static final System.Logger LOG = System.getLogger(KitActions.class.getName());
 
     private final ComandoUi.Dependencies deps;
     private final Supplier<JFrame> frame;
+    /** Sessions stopped to start again on the new kit, started once they have stopped. */
+    private final Set<String> restarting = new LinkedHashSet<>();
     private BiConsumer<Path, String> release;
     private Setup.Status shown = Setup.Status.NONE;
     /** The newest release a notice said is out, so each is said once. */
     private String announced = "";
     /** The upgrade sent to the kit's session, until the session has reported; null when none. */
     private Upgrade upgrade;
-    /** Sessions stopped to start again on the new kit, started once they have stopped. */
-    private final Set<String> restarting = new LinkedHashSet<>();
     /**
-     * A repair of {@code comando-kit.json} is under way or has rewritten it: the entries read at the start are no longer
-     * the file's, so Repair is not offered again until the next start reads it; a repair that failed offers it again.
+     * A repair of {@code comando-kit.json} is under way or has rewritten it: the entries read at the start are no
+     * longer the file's, so Repair is not offered again until the next start reads it; a repair that failed offers it
+     * again.
      */
     private boolean repaired;
-
-    /** An upgrade under way: the release asked for, and whether the kit's session has taken the prompt. */
-    record Upgrade(String tag, boolean running) {
-
-        /**
-         * Where the upgrade is once the kit's session is in {@code session}'s state: waiting until the session takes
-         * the prompt (a state rendered before the prompt was sent says nothing), then until its turn and the work it
-         * left running have ended; empty once it has reported, or stopped.
-         */
-        Optional<Upgrade> next(final SessionState session) {
-            final boolean working = session != null && (session.isBusy() || session.isWaiting());
-            if (!running) {
-                return Optional.of(working ? new Upgrade(tag, true) : this);
-            }
-            return working ? Optional.of(this) : Optional.empty();
-        }
-    }
 
     KitActions(final ComandoUi.Dependencies deps, final Supplier<JFrame> frame) {
         this.deps = deps;
@@ -95,14 +79,6 @@ final class KitActions {
                         + ": " + UPGRADE + " in the KIT row's menu of the Kit tab or the palette", false));
             }
         });
-    }
-
-    private void paint() {
-        if (release == null) {
-            return;
-        }
-        final KitRoot root = deps.setup().root();
-        release.accept(root.kit().isEmpty() ? null : root.dir(), root.kit().isEmpty() ? "" : shown.version().newest().orElse(""));
     }
 
     /** Whether a newer release of the kit is out. */
@@ -141,8 +117,10 @@ final class KitActions {
         }
         final Path file = root.dir().resolve(KitRoot.FILE);
         final String where = HomeDir.shorten(file.toString());
-        final int answer = JOptionPane.showConfirmDialog(frame.get(), Plain.text("comando left these entries of " + where + " out:\n\n- "
-                        + String.join("\n- ", root.problems()) + "\n\nRewrite the file without them? The old file stays beside it as "
+        final int answer = JOptionPane.showConfirmDialog(frame.get(),
+                Plain.text("comando left these entries of " + where + " out:\n\n- "
+                        + String.join("\n- ", root.problems())
+                        + "\n\nRewrite the file without them? The old file stays beside it as "
                         + KitRoot.FILE + ".bak-<time>; the change shows at the next start."),
                 REPAIR.replace("…", ""), JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer != JOptionPane.OK_OPTION) {
@@ -159,10 +137,12 @@ final class KitActions {
         repaired = true;
         UiErrands.start("kit-repair", () -> {
             try {
-                deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, repaired(where, deps.setup().repairKit()), false));
+                deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, repaired(where, deps.setup().repairKit()),
+                        false));
             } catch (final IOException | RuntimeException e) {
                 Edt.later(() -> repaired = false);
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, where + " was left as it is: " + e.getMessage(), e));
+                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                        where + " was left as it is: " + e.getMessage(), e));
             }
         });
     }
@@ -170,13 +150,15 @@ final class KitActions {
     /** What a repair of the manifest at {@code where} says: each entry it took out, as the question named them. */
     static String repaired(final String where, final List<String> out) {
         return out.isEmpty() ? where + " needed no repair"
-                : where + " rewritten without " + (out.size() == 1 ? "this entry" : "these " + out.size() + " entries") + ": "
+                : where + " rewritten without " + (out.size() == 1 ? "this entry" : "these " + out.size() + " entries")
+                        + ": "
                 + String.join("; ", out) + "; restart comando to read it";
     }
 
     /** The prompt the kit's session is sent. */
     static String prompt(final Path root, final String tag) {
-        return "Upgrade the kit at " + root + " to " + tag + ", following " + root.resolve("INSTALL.md") + " section Upgrade. Report what changed.";
+        return "Upgrade the kit at " + root + " to " + tag + ", following " + root.resolve("INSTALL.md")
+                + " section Upgrade. Report what changed.";
     }
 
     /**
@@ -188,11 +170,14 @@ final class KitActions {
         final KitRoot root = deps.setup().root();
         final List<String> tags = shown.version().newer();
         if (root.kit().isEmpty() || tags.isEmpty()) {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "The kit has no newer release to upgrade to", false));
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "The kit has no newer release to upgrade to",
+                    false));
             return;
         }
-        final Object pick = JOptionPane.showInputDialog(frame.get(), "Upgrade the kit " + root.name() + " " + shown.version().shown() + " at "
-                        + HomeDir.shorten(root.dir().toString()) + " to:", "Upgrade the kit", JOptionPane.QUESTION_MESSAGE, null,
+        final Object pick = JOptionPane.showInputDialog(frame.get(),
+                "Upgrade the kit " + root.name() + " " + shown.version().shown() + " at "
+                        + HomeDir.shorten(root.dir().toString()) + " to:",
+                "Upgrade the kit", JOptionPane.QUESTION_MESSAGE, null,
                 tags.toArray(), tags.getFirst());
         if (pick == null) {
             return;
@@ -205,8 +190,10 @@ final class KitActions {
         final String name = KitRoot.UPGRADE_SESSION;
         final Optional<SessionState> session = s.session(name);
         if (session.isPresent() && !root.isRoot(session.get().spec().workDir())) {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR, "The session " + name + " works in " + session.get().spec().workDir()
-                    + "; the kit's upgrade runs in " + HomeDir.shorten(root.dir().toString()) + ": rename or remove that session", false,
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR,
+                    "The session " + name + " works in " + session.get().spec().workDir()
+                    + "; the kit's upgrade runs in " + HomeDir.shorten(root.dir().toString())
+                    + ": rename or remove that session", false,
                     Notice.session(name)));
             return;
         }
@@ -252,51 +239,9 @@ final class KitActions {
 
     /** The sessions running on the old kit: every open one but the kit's own; busy ones are left to the user. */
     static List<String> toRestart(final AppState s) {
-        return s.sessions().stream().filter(x -> x.status() == Status.OPEN && !x.isBusy() && !x.name().equals(KitRoot.UPGRADE_SESSION))
+        return s.sessions().stream()
+                .filter(x -> x.status() == Status.OPEN && !x.isBusy() && !x.name().equals(KitRoot.UPGRADE_SESSION))
                 .map(SessionState::name).toList();
-    }
-
-    /**
-     * The kit's session has reported on the upgrade to {@code tag}: stopped first, or its turn failed with
-     * {@code error}, it is told and nothing restarts; else the kit's version is read again, and only a kit now at
-     * {@code tag} offers to restart the sessions running on the old one.
-     */
-    private void reported(final String tag, final boolean answered, final String error) {
-        if (!answered || !error.isEmpty()) {
-            refresh();
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, !answered
-                    ? "The kit's session stopped before it reported on the upgrade to " + tag
-                    : "The kit's session reported an error on the upgrade to " + tag + ": " + error + "; no session was restarted",
-                    false, Notice.session(KitRoot.UPGRADE_SESSION)));
-            return;
-        }
-        UiErrands.start("kit-status", () -> {
-            final Setup.Status now = deps.setup().status();
-            show(now);
-            Edt.later(() -> offerRestarts(tag, now.version().shown()));
-        });
-    }
-
-    /** Offers the restarts once the kit reads {@code version}, the release asked for; else says what it reads. */
-    private void offerRestarts(final String tag, final String version) {
-        if (!version.equals(tag)) {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "The kit's session has reported on the upgrade to " + tag
-                    + ", but the kit reads " + (version.isEmpty() ? "no version" : version) + "; no session was restarted",
-                    false, Notice.session(KitRoot.UPGRADE_SESSION)));
-            return;
-        }
-        final List<String> names = toRestart(deps.state().get());
-        if (names.isEmpty() || frame.get() == null) {
-            return;
-        }
-        final Object[] options = {"Restart them", "Not now"};
-        final int pick = JOptionPane.showOptionDialog(frame.get(), "The kit is at " + tag + ".\nRestart the "
-                        + (names.size() == 1 ? "session" : names.size() + " sessions") + " running on the old kit (" + String.join(", ", names)
-                        + ")? Each resumes its conversation on the new kit; a session busy now is left as it is.",
-                "Kit upgraded to " + tag, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-        if (pick == 0) {
-            restart(names);
-        }
     }
 
     /** Stops each session; each starts again once it has stopped, resuming its conversation. */
@@ -314,7 +259,8 @@ final class KitActions {
 
     /** Commits and pushes the brain, off the EDT; the notice names the commit, or why it failed. Never on its own. */
     void backUp() {
-        deps.setup().root().brain().ifPresent(brain -> backUp("Brain", brain, "brain-backup", () -> deps.setup().backUpBrain()));
+        deps.setup().root().brain()
+                .ifPresent(brain -> backUp("Brain", brain, "brain-backup", () -> deps.setup().backUpBrain()));
     }
 
     /** Commits and pushes the kit's root, off the EDT, as {@link #backUp()} does the brain. */
@@ -325,9 +271,61 @@ final class KitActions {
         }
     }
 
-    /** What a backup does: {@code IOException} when a step of git fails. */
-    private interface Backup {
-        String run() throws IOException;
+    private void paint() {
+        if (release == null) {
+            return;
+        }
+        final KitRoot root = deps.setup().root();
+        release.accept(root.kit().isEmpty() ? null : root.dir(),
+                root.kit().isEmpty() ? "" : shown.version().newest().orElse(""));
+    }
+
+    /**
+     * The kit's session has reported on the upgrade to {@code tag}: stopped first, or its turn failed with
+     * {@code error}, it is told and nothing restarts; else the kit's version is read again, and only a kit now at
+     * {@code tag} offers to restart the sessions running on the old one.
+     */
+    private void reported(final String tag, final boolean answered, final String error) {
+        if (!answered || !error.isEmpty()) {
+            refresh();
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, !answered
+                    ? "The kit's session stopped before it reported on the upgrade to " + tag
+                    : "The kit's session reported an error on the upgrade to " + tag + ": " + error
+                            + "; no session was restarted",
+                    false, Notice.session(KitRoot.UPGRADE_SESSION)));
+            return;
+        }
+        UiErrands.start("kit-status", () -> {
+            final Setup.Status now = deps.setup().status();
+            show(now);
+            Edt.later(() -> offerRestarts(tag, now.version().shown()));
+        });
+    }
+
+    /** Offers the restarts once the kit reads {@code version}, the release asked for; else says what it reads. */
+    private void offerRestarts(final String tag, final String version) {
+        if (!version.equals(tag)) {
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN,
+                    "The kit's session has reported on the upgrade to " + tag
+                    + ", but the kit reads " + (version.isEmpty() ? "no version" : version)
+                    + "; no session was restarted",
+                    false, Notice.session(KitRoot.UPGRADE_SESSION)));
+            return;
+        }
+        final List<String> names = toRestart(deps.state().get());
+        if (names.isEmpty() || frame.get() == null) {
+            return;
+        }
+        final Object[] options = {"Restart them", "Not now"};
+        final int pick = JOptionPane.showOptionDialog(frame.get(), "The kit is at " + tag + ".\nRestart the "
+                        + (names.size() == 1 ? "session" : names.size() + " sessions") + " running on the old kit ("
+                        + String.join(", ", names)
+                        + ")? Each resumes its conversation on the new kit; a session busy now is left as it is.",
+                "Kit upgraded to " + tag, JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options,
+                options[0]);
+        if (pick == 0) {
+            restart(names);
+        }
     }
 
     private void backUp(final String what, final Path dir, final String thread, final Backup backup) {
@@ -335,11 +333,35 @@ final class KitActions {
         UiErrands.start(thread, () -> {
             try {
                 final String done = backup.run();
-                deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, what + " at " + where + ": " + done, false));
+                deps.intents()
+                        .dispatch(new Intent.Notify(Notice.Level.INFO, what + " at " + where + ": " + done, false));
             } catch (final IOException | RuntimeException e) {
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "The " + what.toLowerCase(Locale.ROOT) + " at " + where
+                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                        "The " + what.toLowerCase(Locale.ROOT) + " at " + where
                         + " was not backed up: " + e.getMessage(), e));
             }
         });
+    }
+
+    /** An upgrade under way: the release asked for, and whether the kit's session has taken the prompt. */
+    record Upgrade(String tag, boolean running) {
+
+        /**
+         * Where the upgrade is once the kit's session is in {@code session}'s state: waiting until the session takes
+         * the prompt (a state rendered before the prompt was sent says nothing), then until its turn and the work it
+         * left running have ended; empty once it has reported, or stopped.
+         */
+        Optional<Upgrade> next(final SessionState session) {
+            final boolean working = session != null && (session.isBusy() || session.isWaiting());
+            if (!running) {
+                return Optional.of(working ? new Upgrade(tag, true) : this);
+            }
+            return working ? Optional.of(this) : Optional.empty();
+        }
+    }
+
+    /** What a backup does: {@code IOException} when a step of git fails. */
+    private interface Backup {
+        String run() throws IOException;
     }
 }

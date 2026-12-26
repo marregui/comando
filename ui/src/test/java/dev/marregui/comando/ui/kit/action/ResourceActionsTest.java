@@ -33,17 +33,6 @@ class ResourceActionsTest {
 
     private static LookAndFeel previous;
 
-    @BeforeAll
-    static void flatLaf() throws Exception {
-        previous = UIManager.getLookAndFeel();
-        UIManager.setLookAndFeel(new FlatDarkLaf());
-    }
-
-    @AfterAll
-    static void restore() throws Exception {
-        UIManager.setLookAndFeel(previous);
-    }
-
     private final List<String> opened = new CopyOnWriteArrayList<>();
     private final List<String> removed = new CopyOnWriteArrayList<>();
     private final List<String> asked = new CopyOnWriteArrayList<>();
@@ -65,10 +54,22 @@ class ResourceActionsTest {
         }
     };
 
+    @BeforeAll
+    static void flatLaf() throws Exception {
+        previous = UIManager.getLookAndFeel();
+        UIManager.setLookAndFeel(new FlatDarkLaf());
+    }
+
+    @AfterAll
+    static void restore() throws Exception {
+        UIManager.setLookAndFeel(previous);
+    }
+
     /// [ResourceActions#addNew] calls the editor's add once.
     @Test
     void addOpensTheEditorOnANewResource() throws Exception {
-        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")), List.of(), List.of());
+        final AppState state = AppState.initial(List.of(new PanelState(new PanelId("p"), "main", "", "")),
+                List.of(), List.of());
         actions(new JList<>(), state).addNew();
         assertThat(opened).containsExactly("new");
     }
@@ -96,7 +97,9 @@ class ResourceActionsTest {
         answer.set(1);
         actions.remove(work);
         assertThat(asked.getLast()).as("a resource in use is stopped first, or left as it is")
-                .isEqualTo("Remove work: Remove session work? This stops it and removes its panel main with its text. [Stop and remove, Leave it]");
+                .isEqualTo(
+                        "Remove work: Remove session work? This stops it and removes its panel main with its text. "
+                        + "[Stop and remove, Leave it]");
         assertThat(removed).isEmpty();
         answer.set(-1);
         actions.remove(work);
@@ -106,20 +109,22 @@ class ResourceActionsTest {
         assertThat(removed).containsExactly("work");
     }
 
-    private ResourceActions<SessionState> actions(final JList<SessionState> list, final AppState state) throws Exception {
-        final AtomicReference<ResourceActions<SessionState>> a = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> a.set(new ResourceActions<>(list,
-                ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop", () -> state),
-                editor, removed::add, (parent, text, title, options) -> {
-                    asked.add(title + ": " + text + " " + List.of(options));
-                    return answer.get();
-                })));
-        return a.get();
-    }
-
     private static DefaultListModel<SessionState> model(final SessionState... items) {
         final DefaultListModel<SessionState> m = new DefaultListModel<>();
         m.addAll(List.of(items));
         return m;
+    }
+
+    private ResourceActions<SessionState> actions(final JList<SessionState> list,
+                                                  final AppState state) throws Exception {
+        final AtomicReference<ResourceActions<SessionState>> a = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> a.set(new ResourceActions<>(list,
+                ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop",
+                        () -> state),
+                editor, removed::add, (_, text, title, options) -> {
+                    asked.add(title + ": " + text + " " + List.of(options));
+                    return answer.get();
+                })));
+        return a.get();
     }
 }

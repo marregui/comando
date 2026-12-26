@@ -31,11 +31,6 @@ import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
  */
 final class WindowLayout {
 
-    /** What a window shows that is kept: the sidebar and the splits around it. */
-    record Saved(boolean sidebarShown, int sidebarDivider, int sidebarTab, boolean manualOrder, boolean sidePaneHidden,
-                 int lowerDivider, int sideDivider) {
-    }
-
     /**
      * True opens the window on no screen and never takes the desktop's focus, for tests that need a real window while
      * the desktop is in use: {@code ./gradlew :app:uiTest} sets it.
@@ -95,29 +90,14 @@ final class WindowLayout {
         final Rectangle screen = onScreen(saved);
         if (x != Integer.MIN_VALUE && screen != null) {
             final Rectangle fit = saved.intersection(screen);
-            frame.setBounds(fit.width < 400 || fit.height < 300 ? new Rectangle(screen.x, screen.y, Math.min(w, screen.width),
+            frame.setBounds(fit.width < 400 || fit.height < 300
+                    ? new Rectangle(screen.x, screen.y, Math.min(w, screen.width),
                     Math.min(h, screen.height)) : fit);
         } else {
             frame.setSize(w, h);
             frame.setLocationRelativeTo(null);
         }
         return h;
-    }
-
-    /** The bounds of the screen {@code r} overlaps most, or null when it is on none. */
-    private static Rectangle onScreen(final Rectangle r) {
-        Rectangle best = null;
-        long bestArea = 0;
-        for (final GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
-            final Rectangle b = d.getDefaultConfiguration().getBounds();
-            final Rectangle i = b.intersection(r);
-            final long area = i.isEmpty() ? 0 : (long) i.width * i.height;
-            if (area > bestArea) {
-                best = b;
-                bestArea = area;
-            }
-        }
-        return best;
     }
 
     /** Whether the window was maximised; never off screen, where maximising would put it on one. */
@@ -188,7 +168,8 @@ final class WindowLayout {
     /** Linear's workspace and team keys as learnt from its links, which make a tab card's tickets links. */
     LinearTickets.Site linearSite() {
         final String teams = prefs.get("linear.teams", "");
-        return new LinearTickets.Site(prefs.get("linear.workspace", ""), teams.isEmpty() ? Set.of() : Set.of(teams.split(",")));
+        return new LinearTickets.Site(prefs.get("linear.workspace", ""),
+                teams.isEmpty() ? Set.of() : Set.of(teams.split(",")));
     }
 
     void linearSite(final LinearTickets.Site site) {
@@ -238,8 +219,8 @@ final class WindowLayout {
     }
 
     /**
-     * The theme chosen, by the id it keeps (record 126), while a theme with that id is offered; else from the ground and
-     * tint it keeps (record 103): a pair that makes no theme maps to the closest one, and the older key
+     * The theme chosen, by the id it keeps (record 126), while a theme with that id is offered; else from the ground
+     * and tint it keeps (record 103): a pair that makes no theme maps to the closest one, and the older key
      * {@code theme.gold} is read as the tint (record 96). Graphite and gold until one is chosen.
      */
     NamedTheme theme() {
@@ -369,5 +350,26 @@ final class WindowLayout {
             prefs.putInt("divider.side", s.sideDivider());
         }
         prefs.flush();
+    }
+
+    /** The bounds of the screen {@code r} overlaps most, or null when it is on none. */
+    private static Rectangle onScreen(final Rectangle r) {
+        Rectangle best = null;
+        long bestArea = 0;
+        for (final GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            final Rectangle b = d.getDefaultConfiguration().getBounds();
+            final Rectangle i = b.intersection(r);
+            final long area = i.isEmpty() ? 0 : (long) i.width * i.height;
+            if (area > bestArea) {
+                best = b;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+
+    /** What a window shows that is kept: the sidebar and the splits around it. */
+    record Saved(boolean sidebarShown, int sidebarDivider, int sidebarTab, boolean manualOrder, boolean sidePaneHidden,
+                 int lowerDivider, int sideDivider) {
     }
 }

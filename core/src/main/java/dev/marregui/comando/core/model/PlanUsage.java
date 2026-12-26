@@ -29,21 +29,6 @@ public record PlanUsage(
     /** {@link #resets} when the tool does not say how many the account has. */
     public static final int UNKNOWN = -1;
 
-    /**
-     * One limit window.
-     *
-     * @param name    "Session", "Week", or the model a weekly window is for, such as "Fable"
-     * @param percent how much of the window is used, 0 to 100
-     * @param resets  when it resets, worded as Claude Code words it ("Oct 14 at 7:19pm (Europe/Madrid)"); empty when
-     *                not said
-     */
-    public record Window(String name, int percent, String resets) {
-        public Window {
-            Objects.requireNonNull(name, "name");
-            resets = resets == null ? "" : resets;
-        }
-    }
-
     public PlanUsage {
         Objects.requireNonNull(provider, "provider");
         windows = List.copyOf(windows);
@@ -68,5 +53,20 @@ public record PlanUsage(
 
     public static PlanUsage failed(final String provider, final String problem, final long readAtMillis) {
         return new PlanUsage(provider, List.of(), readAtMillis, problem);
+    }
+
+    /**
+     * One limit window.
+     *
+     * @param name    "Session", "Week", or the model a weekly window is for, such as "Fable"
+     * @param percent how much of the window is used, 0 to 100
+     * @param resets  when it resets, worded as Claude Code words it ("Oct 14 at 7:19pm (Europe/Madrid)"); empty when
+     *                not said
+     */
+    public record Window(String name, int percent, String resets) {
+        public Window {
+            Objects.requireNonNull(name, "name");
+            resets = resets == null ? "" : resets;
+        }
     }
 }

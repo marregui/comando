@@ -20,15 +20,19 @@ class McpToolsFormatTest {
     @Test
     void oneHugeCellIsCutToTheBudgetNotPassedWhole() {
         final String huge = "x".repeat(10 * 1024 * 1024);
-        final String text = McpTools.format(new QueryPort.Rows(List.of("id", "body"), List.of(List.of("1", huge), List.of("2", "short")), -1L, false));
-        assertThat(text.length()).as("64 kB of text to Claude, and a footer").isLessThan(McpTools.MAX_RESULT_CHARS + 200);
-        assertThat(text).endsWith("(1 row, the last cut at 64 kB, more rows exist; refine the query or raise max_rows)");
+        final String text = McpTools.format(new QueryPort.Rows(List.of("id", "body"),
+                List.of(List.of("1", huge), List.of("2", "short")), -1L, false));
+        assertThat(text.length()).as("64 kB of text to Claude, and a footer").isLessThan(McpTools.MAX_RESULT_CHARS
+                + 200);
+        assertThat(text)
+                .endsWith("(1 row, the last cut at 64 kB, more rows exist; refine the query or raise max_rows)");
     }
 
     /// [McpTools#format] writes the header and both short rows unchanged when their combined text is below 64 kB.
     @Test
     void rowsWithinTheBudgetArePassedWhole() {
-        final String text = McpTools.format(new QueryPort.Rows(List.of("n"), List.of(List.of("1"), List.of("2")), -1L, false));
+        final String text = McpTools.format(new QueryPort.Rows(List.of("n"), List.of(List.of("1"), List.of("2")), -1L,
+                false));
         assertThat(text).isEqualTo("n\n1\n2\n(2 rows)");
     }
 
@@ -41,8 +45,8 @@ class McpToolsFormatTest {
         assertThat(text).isEqualTo("a\\tb\tc\n\\N\tnull\nx\\ty\\nz\tC:\\\\dir\\r\n(2 rows)");
     }
 
-    /// A cut never splits an escape: `\N` cut after its backslash loses the backslash, so the line does not end in `\…`,
-    /// which a COPY reader would take for the text `…`; an escaped backslash, `\\`, is kept whole.
+    /// A cut never splits an escape: `\N` cut after its backslash loses the backslash, so the line does not end in
+    /// `\…`, which a COPY reader would take for the text `…`; an escaped backslash, `\\`, is kept whole.
     @Test
     void aCutLineNeverEndsInsideAnEscape() {
         assertThat(McpTools.copyClip("x\t\\N\ty", 4)).isEqualTo("x\t…");

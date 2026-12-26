@@ -24,32 +24,16 @@ import dev.marregui.comando.core.files.Mapped;
  */
 public final class Processes {
 
-    private static final System.Logger LOG = System.getLogger(Processes.class.getName());
     /** How long an ended program is given to be gone. */
     static final long END_MILLIS = 1_000;
-
-    /**
-     * What a run gave.
-     *
-     * @param exitCode the program's exit code; -1 when it was ended for its time limit
-     * @param stdout   standard output, at most {@code maxOut} bytes
-     * @param stderr   standard error as UTF-8 text, at most its limit of bytes; a longer one loses its end silently
-     * @param timedOut true when the program was ended for its time limit
-     * @param cut      true when standard output was longer than {@code maxOut} and its end dropped
-     */
-    public record Result(int exitCode, byte[] stdout, String stderr, boolean timedOut, boolean cut) {
-
-        /** Standard output as UTF-8 text. */
-        public String out() {
-            return new String(stdout, StandardCharsets.UTF_8);
-        }
-    }
+    private static final System.Logger LOG = System.getLogger(Processes.class.getName());
 
     private Processes() {
     }
 
     /** Runs {@code argv} in the current folder with comando's environment and no input. */
-    public static Result run(final List<String> argv, final Duration timeout, final int maxOut) throws IOException, InterruptedException {
+    public static Result run(final List<String> argv, final Duration timeout, final int maxOut) throws IOException,
+            InterruptedException {
         return run(argv, null, null, null, timeout, maxOut);
     }
 
@@ -62,7 +46,8 @@ public final class Processes {
      * @throws IOException          when the program cannot be started
      * @throws InterruptedException when the caller is interrupted; the program has been ended by then
      */
-    public static Result run(final List<String> argv, final Consumer<Map<String, String>> environment, final Path folder, final byte[] stdin,
+    public static Result run(final List<String> argv, final Consumer<Map<String, String>> environment,
+            final Path folder, final byte[] stdin,
                              final Duration timeout, final int maxOut) throws IOException, InterruptedException {
         return run(argv, environment, folder, stdin, timeout, maxOut, maxOut, null);
     }
@@ -71,8 +56,10 @@ public final class Processes {
      * As {@link #run(List, Consumer, Path, byte[], Duration, int)}, standard error kept up to {@code maxErr} bytes, and
      * {@code started}, when not null, told the process once it runs, so that its owner can end it on closing.
      */
-    public static Result run(final List<String> argv, final Consumer<Map<String, String>> environment, final Path folder, final byte[] stdin,
-                             final Duration timeout, final int maxOut, final int maxErr, final Consumer<Process> started)
+    public static Result run(final List<String> argv, final Consumer<Map<String, String>> environment,
+            final Path folder, final byte[] stdin,
+                             final Duration timeout, final int maxOut, final int maxErr,
+                             final Consumer<Process> started)
             throws IOException, InterruptedException {
         final ProcessBuilder pb = new ProcessBuilder(argv);
         if (environment != null) {
@@ -112,7 +99,8 @@ public final class Processes {
             }
             final byte[] stdout = head(out, maxOut);
             final boolean cut = Files.size(out) > maxOut;
-            return new Result(ended ? p.exitValue() : -1, stdout, new String(head(err, maxErr), StandardCharsets.UTF_8), !ended, cut);
+            return new Result(ended ? p.exitValue() : -1, stdout, new String(head(err, maxErr), StandardCharsets.UTF_8),
+                    !ended, cut);
         } finally {
             deleteQuietly(out);
             deleteQuietly(err);
@@ -161,8 +149,25 @@ public final class Processes {
         }
         try {
             Files.deleteIfExists(file);
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             // a temporary file left behind; the system cleans its temporary folder
+        }
+    }
+
+    /**
+     * What a run gave.
+     *
+     * @param exitCode the program's exit code; -1 when it was ended for its time limit
+     * @param stdout   standard output, at most {@code maxOut} bytes
+     * @param stderr   standard error as UTF-8 text, at most its limit of bytes; a longer one loses its end silently
+     * @param timedOut true when the program was ended for its time limit
+     * @param cut      true when standard output was longer than {@code maxOut} and its end dropped
+     */
+    public record Result(int exitCode, byte[] stdout, String stderr, boolean timedOut, boolean cut) {
+
+        /** Standard output as UTF-8 text. */
+        public String out() {
+            return new String(stdout, StandardCharsets.UTF_8);
         }
     }
 }

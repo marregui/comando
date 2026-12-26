@@ -34,7 +34,8 @@ public final class Main {
         // several instances on one machine tell themselves apart: the Dock's and menu bar's name, the window's title
         // and badge, and a preferences node of its own (record 122)
         final String given = System.getProperty("comando.name", System.getenv("COMANDO_NAME"));
-        final String name = InstanceName.of(config.home(), given == null || given.isBlank() ? nameFile(config.home()) : given);
+        final String name = InstanceName.of(config.home(),
+                given == null || given.isBlank() ? nameFile(config.home()) : given);
         final Optional<String> refused = InstanceName.refusal(name);
         if (refused.isPresent()) {
             final String message = "comando cannot start: " + refused.get();
@@ -58,7 +59,8 @@ public final class Main {
             final String message = lockedMessage(config.home());
             System.err.println(message);
             if (!GraphicsEnvironment.isHeadless()) {
-                JOptionPane.showMessageDialog(null, message, InstanceName.display(name), JOptionPane.INFORMATION_MESSAGE);
+                JOptionPane.showMessageDialog(null, message, InstanceName.display(name),
+                        JOptionPane.INFORMATION_MESSAGE);
             }
             System.exit(1);
         }
@@ -91,14 +93,16 @@ public final class Main {
 
     /** What a second instance says: the first may be closing, its window already gone, while it holds the lock. */
     static String lockedMessage(final Path home) {
-        return "comando is already running on " + home + ", or still closing; switch to its window, or try again in a few seconds.";
+        return "comando is already running on " + home
+                + ", or still closing; switch to its window, or try again in a few seconds.";
     }
 
     /** Takes the data root's lock file; false when another process holds it. */
     static boolean lock(final Path home) {
         try {
             Files.createDirectories(home);
-            final FileChannel channel = FileChannel.open(home.resolve("comando.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            final FileChannel channel = FileChannel.open(home.resolve("comando.lock"), StandardOpenOption.CREATE,
+                    StandardOpenOption.WRITE);
             try {
                 held = channel.tryLock();
             } catch (final IOException | OverlappingFileLockException e) {
@@ -115,7 +119,7 @@ public final class Main {
                 return false;
             }
             return true;
-        } catch (final IOException | OverlappingFileLockException e) {
+        } catch (final IOException | OverlappingFileLockException _) {
             // a data root that cannot hold a lock file still runs; the lock is a guard, not a requirement
             return true;
         }

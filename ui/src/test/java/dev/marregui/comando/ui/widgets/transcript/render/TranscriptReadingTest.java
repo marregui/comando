@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -36,40 +35,12 @@ class TranscriptReadingTest {
             + "\"additionalContext\":\"Effort protocol: invoke deep first.\\nSecond line of context.\"}}";
 
     private final AtomicLong now = new AtomicLong(1_000_000L);
-    private final TranscriptCanvas canvas = new TranscriptCanvas(href -> { });
-    private int next;
+    private final TranscriptCanvas canvas = new TranscriptCanvas(_ -> { });
 
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
+    private int next;
 
     TranscriptReadingTest() {
         canvas.clock(now::get);
-    }
-
-    private int add(final Block b) {
-        final int at = next++;
-        canvas.append(at, b);
-        return at;
-    }
-
-    private void paint(final int width, final int height) {
-        canvas.setSize(width, height);
-        canvas.ensureLayout(width);
-        canvas.setSize(width, canvas.contentHeight());
-        final BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        final Graphics2D g = img.createGraphics();
-        canvas.paint(g);
-        g.dispose();
-    }
-
-    private static Block.ToolCall running(final String id, final String name, final String input) {
-        return new Block.ToolCall(id, name, input, "", Block.ToolStatus.RUNNING, "");
-    }
-
-    private static Approval approval(final String toolName, final String toolUseId) {
-        return new Approval(1, "s", ApprovalKind.TOOL, toolName, "{}", "run it", 0L, toolUseId);
     }
 
     /// Three hook notes in a row become one closed group titled with their distinct events and count, a later hook
@@ -91,7 +62,8 @@ class TranscriptReadingTest {
         assertThat(group.size()).isEqualTo(3);
         assertThat(group.isOpen()).isFalse();
         assertThat(group.title()).isEqualTo("hooks · UserPromptSubmit, SessionStart (3)");
-        assertThat(((Items.HookGroupItem) top.get(3)).title()).as("a block between hooks starts a new group").isEqualTo("hook · SessionStart");
+        assertThat(((Items.HookGroupItem) top.get(3)).title()).as("a block between hooks starts a new group")
+                .isEqualTo("hook · SessionStart");
         assertThat(canvas.itemCount()).as("every block keeps its item, for replacements").isEqualTo(6);
 
         canvas.selectAll();
@@ -99,7 +71,8 @@ class TranscriptReadingTest {
         assertThat(group.toggle()).isTrue();
         canvas.layoutFully(900);
         canvas.selectAll();
-        assertThat(canvas.selectionText()).contains("SessionStart:startup: hook output").contains("UserPromptSubmit: watermark 61%");
+        assertThat(canvas.selectionText()).contains("SessionStart:startup: hook output")
+                .contains("UserPromptSubmit: watermark 61%");
     }
 
     /// A hook reply whose JSON only adds context shows that context after the event name; a reply that says more, or
@@ -108,9 +81,12 @@ class TranscriptReadingTest {
     void aHookReplyInJsonReadsAsTheContextItAdds() {
         final int at = add(new Block.Note(Block.NoteKind.HOOK, "UserPromptSubmit: " + CONTEXT_JSON, ""));
         final Items.NoteItem hook = (Items.NoteItem) canvas.itemAt(at);
-        assertThat(hook.shown()).isEqualTo("UserPromptSubmit: Effort protocol: invoke deep first.\nSecond line of context.");
+        assertThat(hook.shown())
+                .isEqualTo("UserPromptSubmit: Effort protocol: invoke deep first.\nSecond line of context.");
         // a reply that says more than the context is shown whole, so nothing is lost
-        assertThat(Items.NoteItem.additionalContext("{\"hookSpecificOutput\":{\"additionalContext\":\"x\"},\"decision\":\"block\"}")).isNull();
+        assertThat(
+                Items.NoteItem.additionalContext(
+                        "{\"hookSpecificOutput\":{\"additionalContext\":\"x\"},\"decision\":\"block\"}")).isNull();
         assertThat(Items.NoteItem.additionalContext("plain output")).isNull();
     }
 
@@ -167,7 +143,8 @@ class TranscriptReadingTest {
     /// A sub-agent card open while running stays open when it finishes; a closed tool card opens when it fails.
     @Test
     void aSubagentCardThatOpenedWhileRunningStaysOpenWhenItFinishes() {
-        final Block.ToolCall agent = running("a1", "Agent", "{\"description\":\"survey\",\"prompt\":\"List the classes.\"}");
+        final Block.ToolCall agent = running("a1", "Agent",
+                "{\"description\":\"survey\",\"prompt\":\"List the classes.\"}");
         final int at = add(agent);
         final Items.ToolItem card = (Items.ToolItem) canvas.itemAt(at);
         assertThat(card.isOpen()).isTrue();
@@ -265,9 +242,11 @@ class TranscriptReadingTest {
         final Block.ToolCall bash = running("b", "Bash", "{\"command\":\"./gradlew test\",\"description\":\"tests\"}");
         final int at = add(bash);
         canvas.update(at, bash.withResult("BUILD SUCCESSFUL\n" + "line\n".repeat(450), false));
-        add(new Block.ToolCall("e", "Edit", "{\"file_path\":\"/a/B.java\",\"old_string\":\"int x = 1;\",\"new_string\":\"int x = 2;\"}",
+        add(new Block.ToolCall("e", "Edit",
+                "{\"file_path\":\"/a/B.java\",\"old_string\":\"int x = 1;\",\"new_string\":\"int x = 2;\"}",
                 "ok", Block.ToolStatus.DONE, ""));
-        add(new Block.ToolCall("g", "Grep", "{\"pattern\":\"cancel\",\"path\":\"core\"}", "3 files", Block.ToolStatus.DONE, ""));
+        add(new Block.ToolCall("g", "Grep", "{\"pattern\":\"cancel\",\"path\":\"core\"}", "3 files",
+                Block.ToolStatus.DONE, ""));
         add(new Block.TurnEnd(0.12, 12_000, 1, false, ""));
 
         final String md = canvas.markdown();
@@ -397,5 +376,29 @@ class TranscriptReadingTest {
         final String md = canvas.markdown();
         assertThat(md).contains("**Write** · /a/new.txt\n\n```\nfirst\nline\n").contains(" more lines\n```")
                 .doesNotContain("```diff").doesNotContain("+first").doesNotContain("+++");
+    }
+
+    private static Block.ToolCall running(final String id, final String name, final String input) {
+        return new Block.ToolCall(id, name, input, "", Block.ToolStatus.RUNNING, "");
+    }
+
+    private static Approval approval(final String toolName, final String toolUseId) {
+        return new Approval(1, "s", ApprovalKind.TOOL, toolName, "{}", "run it", 0L, toolUseId);
+    }
+
+    private int add(final Block b) {
+        final int at = next++;
+        canvas.append(at, b);
+        return at;
+    }
+
+    private void paint(final int width, final int height) {
+        canvas.setSize(width, height);
+        canvas.ensureLayout(width);
+        canvas.setSize(width, canvas.contentHeight());
+        final BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D g = img.createGraphics();
+        canvas.paint(g);
+        g.dispose();
     }
 }

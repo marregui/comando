@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.JOptionPane;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
@@ -85,7 +86,8 @@ final class Commands {
     private final QuitFlow quit;
     private final WindowLayout windowLayout;
 
-    Commands(final ComandoUi ui, final ComandoUi.Dependencies deps, final ActionRegistry actions, final ShellParts parts, final FocusRouter focus,
+    Commands(final ComandoUi ui, final ComandoUi.Dependencies deps, final ActionRegistry actions,
+            final ShellParts parts, final FocusRouter focus,
             final LayoutKeeper layout, final PanelFiles files, final QuitFlow quit, final WindowLayout windowLayout) {
         this.ui = ui;
         this.deps = deps;
@@ -102,7 +104,8 @@ final class Commands {
      * Registers every command, {@code shortcut} the modifier of comando's commands and {@code lowerTabKey} that of the
      * lower tabs' keys; where each sits, in a menu or an area, its icon and its tooltip come from {@link Menus}.
      */
-    void register(final int shortcut, final int lowerTabKey, final HelpActions help, final KitActions kit, final JobActions jobs) {
+    void register(final int shortcut, final int lowerTabKey, final HelpActions help, final KitActions kit,
+            final JobActions jobs) {
         final Workspace workspace = parts.workspace();
         final LowerPanel lower = parts.lower();
         final FindBar findBar = parts.findBar();
@@ -110,7 +113,8 @@ final class Commands {
         // file
         cmd("panel.new", "New panel", key(KeyEvent.VK_T, shortcut), () -> workspace.newPanel());
         cmd("panel.openSpec", "Open file…", key(KeyEvent.VK_O, shortcut), files::openSpec);
-        cmd("panel.reopen", "Reopen closed panel", key(KeyEvent.VK_T, shortcut | SHIFT), files::reopenPanel, () -> workspace.hasClosed());
+        cmd("panel.reopen", "Reopen closed panel", key(KeyEvent.VK_T, shortcut | SHIFT), files::reopenPanel,
+                () -> workspace.hasClosed());
         // ⌘S saves the focused panel wherever the keyboard is; exporting a view is ⌘⇧S
         cmd("panel.save", "Save", key(KeyEvent.VK_S, shortcut), files::savePanel);
         cmd("panel.rename", "Rename panel…", null, () -> {
@@ -128,7 +132,8 @@ final class Commands {
                 files.closePanel(keyboardPanel());
             }
         });
-        cmd("view.export", "Export view…", key(KeyEvent.VK_S, shortcut | SHIFT), files::export, () -> focus.capability(Exportable.class) != null);
+        cmd("view.export", "Export view…", key(KeyEvent.VK_S, shortcut | SHIFT), files::export,
+                () -> focus.capability(Exportable.class) != null);
         // edit: each forwards its key to the focused component's own binding, so the menu shows the keys the
         // components already have; a component without the binding (the terminal) gets the key itself
         edit("edit.undo", "Undo", key(KeyEvent.VK_Z, shortcut));
@@ -148,8 +153,10 @@ final class Commands {
         });
         cmd("view.find", "Find…", key(KeyEvent.VK_F, shortcut), () -> findBar.open(focus.capability(Searchable.class)),
                 () -> focus.capability(Searchable.class) != null);
-        cmd("view.findNext", "Find next", key(KeyEvent.VK_G, shortcut), () -> findBar.next(true), () -> findBar.isOpen());
-        cmd("view.findPrevious", "Find previous", key(KeyEvent.VK_G, shortcut | SHIFT), () -> findBar.next(false), () -> findBar.isOpen());
+        cmd("view.findNext", "Find next", key(KeyEvent.VK_G, shortcut), () -> findBar.next(true),
+                () -> findBar.isOpen());
+        cmd("view.findPrevious", "Find previous", key(KeyEvent.VK_G, shortcut | SHIFT), () -> findBar.next(false),
+                () -> findBar.isOpen());
         cmd("view.findInFiles", "Find in files…", key(KeyEvent.VK_F, shortcut | SHIFT), this::toggleSearch);
         // the search's hits, while the preview tab or the Search view has the keyboard; elsewhere the focused view's
         // own F7, as the Changes view's files; a changed file's differences are walked in the comparison window, a
@@ -163,7 +170,8 @@ final class Commands {
         cmd("edit.complete", "Complete SQL", complete, () -> Keys.forward(focus.editorArea(), complete, true),
                 () -> focus.editorFocused() && Keys.forward(focus.editorArea(), complete, false));
         // ⌥⎋ as well, as in macOS text views: ⌃Space is the system's input-source switch on many Macs
-        cmd("edit.completeAlt", "Complete SQL", key(KeyEvent.VK_ESCAPE, ALT), () -> Keys.forward(focus.editorArea(), complete, true),
+        cmd("edit.completeAlt", "Complete SQL", key(KeyEvent.VK_ESCAPE, ALT),
+                () -> Keys.forward(focus.editorArea(), complete, true),
                 () -> focus.editorFocused() && Keys.forward(focus.editorArea(), complete, false));
         cmd("panel.preview", "Edit / Preview Markdown", key(KeyEvent.VK_M, shortcut | SHIFT), () -> {
             final EditorPanel p = workspace.focused();
@@ -173,23 +181,28 @@ final class Commands {
         });
         // panel: running; run keys act while the keyboard is in the focused panel's editor, else the component has them
         cmd("run", "Run", key(KeyEvent.VK_ENTER, shortcut), () -> run(Target.AUTO), focus::editorFocused);
-        cmd("run.claude", "Send to Claude", key(KeyEvent.VK_ENTER, shortcut | SHIFT), () -> run(Target.CLAUDE), focus::editorFocused);
+        cmd("run.claude", "Send to Claude", key(KeyEvent.VK_ENTER, shortcut | SHIFT), () -> run(Target.CLAUDE),
+                focus::editorFocused);
         cmd("run.sql", "Run as SQL", key(KeyEvent.VK_ENTER, ALT), () -> run(Target.SQL), focus::editorFocused);
         // ⌃⏎ on macOS; elsewhere Ctrl+⏎ is Run and Alt+⏎ Run as SQL, so Ctrl+Alt+⏎
-        cmd("terminal.run", "Run in the terminal", key(KeyEvent.VK_ENTER, Platform.macKeys() ? CTRL : shortcut | ALT), this::runInTerminal,
+        cmd("terminal.run", "Run in the terminal", key(KeyEvent.VK_ENTER, Platform.macKeys() ? CTRL : shortcut | ALT),
+                this::runInTerminal,
                 focus::editorFocused);
-        cmd("run.stop", "Stop", key(KeyEvent.VK_PERIOD, shortcut), () -> deps.intents().dispatch(new Intent.CancelRun(focusedId())),
+        cmd("run.stop", "Stop", key(KeyEvent.VK_PERIOD, shortcut),
+                () -> deps.intents().dispatch(new Intent.CancelRun(focusedId())),
                 this::canStop);
         // panel: its session
         cmd("session.toggle", "Start or stop the session", null, () -> focusedSession().ifPresent(x ->
-                deps.intents().dispatch(x.status().isUsable() ? new Intent.StopSession(x.name()) : new Intent.StartSession(x.name()))),
+                deps.intents().dispatch(x.status().isUsable() ? new Intent.StopSession(x.name())
+                        : new Intent.StartSession(x.name()))),
                 () -> focusedSession().isPresent());
         cmd("session.interrupt", "Interrupt the turn", key(KeyEvent.VK_PERIOD, shortcut | SHIFT),
                 () -> focusedSession().ifPresent(x -> deps.intents().dispatch(new Intent.InterruptSession(x.name()))),
                 () -> focusedSession().map(SessionState::isBusy).orElse(false));
         // the Session tab emptied, the conversation going on: from the palette only, once a turn has ended (record 104)
         cmd("transcript.clear", "Clear the Session tab", null, lower::clearTranscript, lower::canClearTranscript);
-        // through the conversation the transcript in front shows; a component that has the key itself (the editor) keeps it
+        // through the conversation the transcript in front shows; a component that has the key itself (the editor)
+        // keeps it
         for (final TranscriptWidget.Move m : TranscriptWidget.Move.values()) {
             cmd(m.id, m.label, m.key, () -> {
                 final TranscriptWidget t = focus.capability(TranscriptWidget.class);
@@ -224,9 +237,11 @@ final class Commands {
             parts.sidebar().copyDetails(x);
             deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Copied " + x.name() + "'s details", false));
         }), () -> focusedSession().isPresent());
-        cmd("session.clone", "Clone the session…", null, () -> focusedSession().ifPresent(parts.sidebar()::cloneSession),
+        cmd("session.clone", "Clone the session…", null,
+                () -> focusedSession().ifPresent(parts.sidebar()::cloneSession),
                 () -> focusedSession().isPresent());
-        cmd("session.remove", "Remove the session…", null, () -> focusedSession().ifPresent(parts.sidebar()::removeSession),
+        cmd("session.remove", "Remove the session…", null,
+                () -> focusedSession().ifPresent(parts.sidebar()::removeSession),
                 () -> focusedSession().filter(Commands::canRemove).isPresent());
         // every session's: the context at which a turn's end runs the checkpoint, then /compact (record 129)
         cmd("session.checkpointThreshold", "Checkpoint threshold…", null, this::checkpointThreshold);
@@ -244,9 +259,11 @@ final class Commands {
         }
         cmd("panel.bindSession", "Open a session…", null, () -> choose("Session to open",
                 deps.state().get().sessions().stream().map(x -> x.name()).toList(),
-                name -> deps.intents().dispatch(new Intent.OpenSession(name, deps.state().get().focused(), PanelId.random()))));
+                name -> deps.intents()
+                        .dispatch(new Intent.OpenSession(name, deps.state().get().focused(), PanelId.random()))));
         // the focused panel's session in the dialog, or a new one when the panel has none
-        cmd("session.dialog", "Session settings…", key(KeyEvent.VK_K, shortcut | SHIFT), () -> ui.openSessions(deps.state().get().focusedPanel().session()));
+        cmd("session.dialog", "Session settings…", key(KeyEvent.VK_K, shortcut | SHIFT),
+                () -> ui.openSessions(deps.state().get().focusedPanel().session()));
         cmd("session.import", "Import conversations…", null, ui::openImport);
         // panel: its connection
         cmd("connection.toggle", "Connect or disconnect", null, () -> {
@@ -284,14 +301,16 @@ final class Commands {
                     () -> deps.server().isRunning() && !deps.server().busy());
         }
         // panel: its results
-        cmd("run.insertResult", "Attach to the editor", key(KeyEvent.VK_I, shortcut | SHIFT), this::insertLastResult, this::hasRun);
+        cmd("run.insertResult", "Attach to the editor", key(KeyEvent.VK_I, shortcut | SHIFT), this::insertLastResult,
+                this::hasRun);
         cmd("run.keep", "Keep in a tab", key(KeyEvent.VK_R, shortcut | SHIFT), this::keepResult, this::hasRun);
         // always claimed: the editor's own ⌘J joins lines, which the user never means here; without a run it says so
         cmd("run.plot", "Plot", key(KeyEvent.VK_J, shortcut), this::plotLastResult);
         cmd("run.plotLive", "Plot, refreshing…", key(KeyEvent.VK_J, shortcut | SHIFT), this::plotLive, this::hasRun);
         cmd("run.plotStop", "Stop refreshing plots", null, livePlots::stopAll, () -> livePlots.size() > 0);
         // panel: tools that run in its project
-        cmd("tools.gradle", "Run Gradle tasks…", key(KeyEvent.VK_G, shortcut | ALT), this::runGradle, () -> focusedSession().isPresent());
+        cmd("tools.gradle", "Run Gradle tasks…", key(KeyEvent.VK_G, shortcut | ALT), this::runGradle,
+                () -> focusedSession().isPresent());
         cmd("files.settings", "Configure " + FoldersDialog.title(), null, ui::editFolders);
         cmd("files.jobs", "Configure kit jobs", null, jobs::configure, jobs::available);
         // the kit: its upgrade, by a session in its root, and the backups of the brain and the kit; never on their own
@@ -302,9 +321,11 @@ final class Commands {
         cmd("terminal.restart", "Restart the shell", null, () -> lower.terminals().restartFocused(deps.state().get()));
         cmd("terminal.start", "Start the shell", null, () -> lower.terminals().startFocused(deps.state().get()),
                 () -> !lower.terminals().focusedRunning());
-        cmd("terminal.stop", "Stop the shell", null, () -> lower.terminals().stopFocused(), () -> lower.terminals().focusedRunning());
+        cmd("terminal.stop", "Stop the shell", null, () -> lower.terminals().stopFocused(),
+                () -> lower.terminals().focusedRunning());
         // view
-        cmd("view.palette", "Command palette", key(KeyEvent.VK_P, shortcut | SHIFT), () -> new CommandPalette(actions).show(parts.frame()));
+        cmd("view.palette", "Command palette", key(KeyEvent.VK_P, shortcut | SHIFT),
+                () -> new CommandPalette(actions).show(parts.frame()));
         cmd("focus.editor", "Focus the editor", key(KeyEvent.VK_E, shortcut), () -> {
             final EditorPanel p = workspace.focused();
             if (p != null) {
@@ -332,9 +353,11 @@ final class Commands {
         cmd("view.transcriptBelow", "Transcript below the prompt", null, () -> layout.transcriptAbove(false),
                 layout::transcriptAbove);
         // ⌃1–⌃4 follow the lower tabs' order: Session, Approvals, Terminal, Results
-        cmd("view.session", "Session", key(KeyEvent.VK_1, lowerTabKey), () -> focus.showLowerAndFocus(LowerTab.SESSION, lower.transcript().canvas()));
+        cmd("view.session", "Session", key(KeyEvent.VK_1, lowerTabKey),
+                () -> focus.showLowerAndFocus(LowerTab.SESSION, lower.transcript().canvas()));
         cmd("view.approvals", "Approvals", key(KeyEvent.VK_2, lowerTabKey),
-                () -> focus.showLowerAndFocus(LowerTab.APPROVALS, lower.inbox().component(), lower.inbox()::focusFirst));
+                () -> focus.showLowerAndFocus(LowerTab.APPROVALS, lower.inbox().component(),
+                        lower.inbox()::focusFirst));
         cmd("view.terminal", "Terminal", key(KeyEvent.VK_3, lowerTabKey), () -> {
             layout.lowerFor(deps.state().get(), true);
             deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.TERMINAL));
@@ -346,20 +369,26 @@ final class Commands {
         final String[] lowerTabs = {"view.session", "view.approvals", "view.terminal", "view.results"};
         for (int i = 0; i < lowerTabs.length; i++) {
             final String target = lowerTabs[i];
-            cmd(target + ".alt", actions.get(target).label() + " tab", key(KeyEvent.VK_1 + i, shortcut | ALT), () -> actions.run(target));
+            cmd(target + ".alt", actions.get(target).label() + " tab", key(KeyEvent.VK_1 + i, shortcut | ALT),
+                    () -> actions.run(target));
         }
         cmd("view.nextTab", "Next tab", key(KeyEvent.VK_TAB, CTRL), () -> lower.selectRelative(1));
         cmd("view.previousTab", "Previous tab", key(KeyEvent.VK_TAB, CTRL | SHIFT), () -> lower.selectRelative(-1));
         cmd("view.closeLower", "Close the view in front", key(KeyEvent.VK_W, shortcut | SHIFT),
-                () -> deps.intents().dispatch(new Intent.CloseView(lower.selectedView())), () -> lower.selectedView() >= 0);
-        cmd("panel.next", "Next panel", key(KeyEvent.VK_CLOSE_BRACKET, shortcut | SHIFT), () -> workspace.selectRelative(1));
-        cmd("panel.previous", "Previous panel", key(KeyEvent.VK_OPEN_BRACKET, shortcut | SHIFT), () -> workspace.selectRelative(-1));
+                () -> deps.intents().dispatch(new Intent.CloseView(lower.selectedView())),
+                () -> lower.selectedView() >= 0);
+        cmd("panel.next", "Next panel", key(KeyEvent.VK_CLOSE_BRACKET, shortcut | SHIFT),
+                () -> workspace.selectRelative(1));
+        cmd("panel.previous", "Previous panel", key(KeyEvent.VK_OPEN_BRACKET, shortcut | SHIFT),
+                () -> workspace.selectRelative(-1));
         for (int i = 1; i <= 9; i++) {
             final int n = i;
             cmd("panel." + i, "Go to panel " + i, key(KeyEvent.VK_0 + i, shortcut), () -> goToPanel(n));
         }
-        cmd("view.zoomIn", "Zoom in", key(KeyEvent.VK_EQUALS, shortcut), () -> zoom(1), () -> focus.capability(Zoomable.class) != null);
-        cmd("view.zoomOut", "Zoom out", key(KeyEvent.VK_MINUS, shortcut), () -> zoom(-1), () -> focus.capability(Zoomable.class) != null);
+        cmd("view.zoomIn", "Zoom in", key(KeyEvent.VK_EQUALS, shortcut), () -> zoom(1),
+                () -> focus.capability(Zoomable.class) != null);
+        cmd("view.zoomOut", "Zoom out", key(KeyEvent.VK_MINUS, shortcut), () -> zoom(-1),
+                () -> focus.capability(Zoomable.class) != null);
         cmd("view.zoomReset", "Reset zoom", key(KeyEvent.VK_0, shortcut), () -> {
             final Zoomable z = focus.capability(Zoomable.class);
             if (z != null) {
@@ -387,11 +416,57 @@ final class Commands {
         cmd("app.quit", "Quit comando", mac ? null : key(KeyEvent.VK_Q, shortcut), quit::quit);
     }
 
+    /** Rewrite, as the session's menu: as Compact (a stopped session starts for it), and a panel text to rewrite. */
+    static boolean canRewrite(final SessionState x, final String text) {
+        return SessionBar.canCompact(x) && !text.isBlank();
+    }
+
+    /** Remove…, as the session's menu: not while the session's checkpoint runs (record 130). */
+    static boolean canRemove(final SessionState x) {
+        return !x.isCheckpointing();
+    }
+
+    /**
+     * Why a checkpoint threshold typed as {@code answer} is refused, in the words of its notice; empty for a whole
+     * percentage from {@link Reflection#MIN_PERCENT} to 100, a {@code %} after it allowed.
+     */
+    static Optional<String> thresholdRefusal(final String answer) {
+        final String typed = answer.strip();
+        if (!PERCENT.matcher(typed).matches()) {
+            return Optional.of("Checkpoint threshold kept: " + typed + " is not a whole percentage");
+        }
+        final int percent = thresholdOf(typed);
+        if (percent < Reflection.MIN_PERCENT || percent > 100) {
+            return Optional.of("Checkpoint threshold kept: " + typed + " is outside " + Reflection.MIN_PERCENT
+                    + " to 100; every session checkpoints, at " + Reflection.MIN_PERCENT
+                    + "% of its window at the earliest");
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The percentage typed as {@code answer}, digits with a {@code %} after them allowed; more than three digits read
+     * as the largest {@code int}, so that it is outside every range.
+     */
+    static int thresholdOf(final String answer) {
+        final Matcher m = PERCENT.matcher(answer.strip());
+        if (!m.matches()) {
+            throw new IllegalArgumentException("not a whole percentage [answer=" + answer + ']');
+        }
+        final String digits = m.group(1);
+        return digits.length() > 3 ? Integer.MAX_VALUE : Integer.parseInt(digits);
+    }
+
+    private static KeyStroke key(final int code, final int modifiers) {
+        return KeyStroke.getKeyStroke(code, modifiers);
+    }
+
     private void cmd(final String id, final String label, final KeyStroke key, final Runnable run) {
         actions.register(Command.of(id, label, Menus.icon(id), key, "", run));
     }
 
-    private void cmd(final String id, final String label, final KeyStroke key, final Runnable run, final BooleanSupplier enabled) {
+    private void cmd(final String id, final String label, final KeyStroke key, final Runnable run,
+            final BooleanSupplier enabled) {
         actions.register(Command.of(id, label, Menus.icon(id), key, "", run, enabled));
     }
 
@@ -413,10 +488,6 @@ final class Commands {
     private String selectedLine() {
         final String selected = focus.focusOwnerInFrame() instanceof JTextComponent t ? t.getSelectedText() : null;
         return selected == null || selected.indexOf('\n') >= 0 ? "" : selected;
-    }
-
-    private static KeyStroke key(final int code, final int modifiers) {
-        return KeyStroke.getKeyStroke(code, modifiers);
     }
 
     // ---- what the commands do
@@ -492,16 +563,6 @@ final class Commands {
         return s.connection(s.focusedPanel().connection());
     }
 
-    /** Rewrite, as the session's menu: as Compact (a stopped session starts for it), and a panel text to rewrite. */
-    static boolean canRewrite(final SessionState x, final String text) {
-        return SessionBar.canCompact(x) && !text.isBlank();
-    }
-
-    /** Remove…, as the session's menu: not while the session's checkpoint runs (record 130). */
-    static boolean canRemove(final SessionState x) {
-        return !x.isCheckpointing();
-    }
-
     private boolean canStop() {
         final AppState s = deps.state().get();
         return s.runOf(s.focused()).map(r -> r.status().isActive()).orElse(false)
@@ -526,12 +587,15 @@ final class Commands {
      * it when it shows one.
      */
     private void toggleChanges() {
-        final Optional<ViewState> open = deps.state().get().views().stream().filter(v -> v.spec() instanceof ViewSpec.Changes).findFirst();
-        if (open.isPresent() && open.get().spec() instanceof final ViewSpec.Changes changes && changes.root().isEmpty()) {
+        final Optional<ViewState> open = deps.state().get().views().stream()
+                .filter(v -> v.spec() instanceof ViewSpec.Changes).findFirst();
+        if (open.isPresent() && open.get().spec() instanceof final ViewSpec.Changes changes
+                && changes.root().isEmpty()) {
             deps.intents().dispatch(new Intent.CloseView(open.get().id()));
         } else {
             layout.revealSidePane();
-            deps.intents().dispatch(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
+            deps.intents()
+                    .dispatch(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
         }
     }
 
@@ -579,8 +643,10 @@ final class Commands {
 
     /** Asks for Gradle tasks, naming the build they run in; the last ones are remembered across restarts. */
     private void runGradle() {
-        final String dir = focusedSession().map(x -> Labels.shortPath(x.spec().workDir())).orElse("the session's directory");
-        final String tasks = (String) JOptionPane.showInputDialog(parts.frame(), Plain.text("Tasks and options, run in " + dir + ":"),
+        final String dir = focusedSession().map(x -> Labels.shortPath(x.spec().workDir()))
+                .orElse("the session's directory");
+        final String tasks = (String) JOptionPane.showInputDialog(parts.frame(),
+                Plain.text("Tasks and options, run in " + dir + ":"),
                 "Run Gradle", JOptionPane.PLAIN_MESSAGE, null, null, windowLayout.gradleTasks());
         if (tasks != null && !tasks.isBlank()) {
             windowLayout.gradleTasks(tasks.strip());
@@ -596,9 +662,11 @@ final class Commands {
      */
     private void checkpointThreshold() {
         final String answer = (String) JOptionPane.showInputDialog(parts.frame(),
-                Plain.text("Share of a session's context window, in percent, at which it falls due and a turn's end runs its checkpoint, "
+                Plain.text("Share of a session's context window, in percent, at which it falls due and a turn's end "
+                        + "runs its checkpoint, "
                         + "then /compact; " + Reflection.MIN_PERCENT + " to 100:"),
-                "Checkpoint threshold", JOptionPane.PLAIN_MESSAGE, null, null, Integer.toString(windowLayout.checkpointThreshold()));
+                "Checkpoint threshold", JOptionPane.PLAIN_MESSAGE, null, null,
+                Integer.toString(windowLayout.checkpointThreshold()));
         if (answer == null || answer.isBlank()) {
             return;
         }
@@ -614,36 +682,6 @@ final class Commands {
     }
 
     /**
-     * Why a checkpoint threshold typed as {@code answer} is refused, in the words of its notice; empty for a whole
-     * percentage from {@link Reflection#MIN_PERCENT} to 100, a {@code %} after it allowed.
-     */
-    static Optional<String> thresholdRefusal(final String answer) {
-        final String typed = answer.strip();
-        if (!PERCENT.matcher(typed).matches()) {
-            return Optional.of("Checkpoint threshold kept: " + typed + " is not a whole percentage");
-        }
-        final int percent = thresholdOf(typed);
-        if (percent < Reflection.MIN_PERCENT || percent > 100) {
-            return Optional.of("Checkpoint threshold kept: " + typed + " is outside " + Reflection.MIN_PERCENT
-                    + " to 100; every session checkpoints, at " + Reflection.MIN_PERCENT + "% of its window at the earliest");
-        }
-        return Optional.empty();
-    }
-
-    /**
-     * The percentage typed as {@code answer}, digits with a {@code %} after them allowed; more than three digits read
-     * as the largest {@code int}, so that it is outside every range.
-     */
-    static int thresholdOf(final String answer) {
-        final Matcher m = PERCENT.matcher(answer.strip());
-        if (!m.matches()) {
-            throw new IllegalArgumentException("not a whole percentage: " + answer);
-        }
-        final String digits = m.group(1);
-        return digits.length() > 3 ? Integer.MAX_VALUE : Integer.parseInt(digits);
-    }
-
-    /**
      * Has the focused panel's session rewrite the panel's whole text as a professional Markdown document, as the
      * session's menu does ({@link EditorPanel#polishPrompt}).
      */
@@ -651,7 +689,8 @@ final class Commands {
         final PanelState p = deps.state().get().focusedPanel();
         final String text = focusedText();
         if (!text.isBlank()) {
-            deps.intents().dispatch(new Intent.RunText(p.id(), EditorPanel.polishPrompt(p.title(), text), Target.CLAUDE));
+            deps.intents()
+                    .dispatch(new Intent.RunText(p.id(), EditorPanel.polishPrompt(p.title(), text), Target.CLAUDE));
         }
     }
 
@@ -669,11 +708,12 @@ final class Commands {
         }
         String text = p.editor().area().getSelectedText();
         if (text == null || text.isBlank()) {
-            final var area = p.editor().area();
+            final JTextArea area = p.editor().area();
             try {
                 final int line = area.getLineOfOffset(area.getCaretPosition());
-                text = area.getText(area.getLineStartOffset(line), area.getLineEndOffset(line) - area.getLineStartOffset(line));
-            } catch (final BadLocationException e) {
+                text = area.getText(area.getLineStartOffset(line),
+                        area.getLineEndOffset(line) - area.getLineStartOffset(line));
+            } catch (final BadLocationException _) {
                 return;
             }
         }
@@ -708,7 +748,8 @@ final class Commands {
         }
         // names can come from stored conversations: shown guarded, mapped back to the real name
         final List<String> shown = names.stream().map(Plain::text).toList();
-        final Object pick = JOptionPane.showInputDialog(parts.frame(), title, title, JOptionPane.PLAIN_MESSAGE, null, shown.toArray(), shown.getFirst());
+        final Object pick = JOptionPane.showInputDialog(parts.frame(), title, title, JOptionPane.PLAIN_MESSAGE, null,
+                shown.toArray(), shown.getFirst());
         if (pick != null) {
             chosen.accept(names.get(shown.indexOf(pick.toString())));
         }
@@ -762,7 +803,8 @@ final class Commands {
     private void plotLastResult() {
         try {
             final ViewSpec.Plot plot = ResultViews.plot(parts.lower().results().shown());
-            deps.intents().dispatch(new Intent.ShowView("", "plot · " + deps.state().get().focusedPanel().title(), plot, Placement.LOWER));
+            deps.intents().dispatch(new Intent.ShowView("", "plot · " + deps.state().get().focusedPanel().title(), plot,
+                    Placement.LOWER));
         } catch (final IllegalArgumentException e) {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, e.getMessage(), false));
         }
@@ -783,7 +825,8 @@ final class Commands {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, e.getMessage(), false));
             return;
         }
-        final String every = (String) JOptionPane.showInputDialog(parts.frame(), "Re-run the query and refresh the plot every N seconds:",
+        final String every = (String) JOptionPane.showInputDialog(parts.frame(),
+                "Re-run the query and refresh the plot every N seconds:",
                 "Live plot", JOptionPane.PLAIN_MESSAGE, null, null, "5");
         if (every == null) {
             return;
@@ -791,12 +834,13 @@ final class Commands {
         int seconds;
         try {
             seconds = Integer.parseInt(every.strip());
-        } catch (final NumberFormatException e) {
+        } catch (final NumberFormatException _) {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "Not a number of seconds: " + every, false));
             return;
         }
         if (seconds < 1 || seconds > LivePlots.MAX_SECONDS) {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "Refresh every 1 to " + LivePlots.MAX_SECONDS + " seconds", false));
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN,
+                    "Refresh every 1 to " + LivePlots.MAX_SECONDS + " seconds", false));
             return;
         }
         final String title = "live · " + s.focusedPanel().title();

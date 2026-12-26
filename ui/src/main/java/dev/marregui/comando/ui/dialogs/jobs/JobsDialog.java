@@ -24,13 +24,6 @@ public final class JobsDialog {
 
     public static final String TITLE = "Kit jobs";
 
-    /**
-     * Hands the list to {@code kit.py} off the EDT, then runs {@code done}, or {@code refused} with why, on the EDT.
-     */
-    public interface Saver {
-        void save(List<KitJob> jobs, Runnable done, Consumer<String> refused);
-    }
-
     private final JDialog dialog;
     private final JobsEditor editor;
     private final JButton save = new JButton("Save");
@@ -39,39 +32,28 @@ public final class JobsDialog {
     private final ResourceActions.Questions questions;
     private boolean saving;
 
-    JobsDialog(final Window owner, final KitJobs jobs, final Path root, final JobsEditor.Actions actions, final Saver saver, final ResourceActions.Questions questions) {
+    JobsDialog(final Window owner, final KitJobs jobs, final Path root, final JobsEditor.Actions actions,
+            final Saver saver, final ResourceActions.Questions questions) {
         this.saver = saver;
         this.questions = questions;
         editor = new JobsEditor(jobs.jobs(), root, actions);
         dialog = new JDialog(owner, TITLE, Dialog.ModalityType.APPLICATION_MODAL);
-        cancel.addActionListener(e -> cancel());
+        cancel.addActionListener(_ -> cancel());
         save.setToolTipText("Write the jobs to comando-kit.json and bring the scheduler to them");
-        save.addActionListener(e -> save());
+        save.addActionListener(_ -> save());
         editor.onChange(this::enable);
         enable();
         FormRows.frame(dialog, owner, editor.component(), FormRows.south(cancel, save), this::cancel);
     }
 
     /** Opens the window over {@code owner}, {@code select} selected when named; returns when it closes. */
-    public static void show(final Window owner, final KitJobs jobs, final Path root, final JobsEditor.Actions actions, final Saver saver, final String select) {
+    public static void show(final Window owner, final KitJobs jobs, final Path root, final JobsEditor.Actions actions,
+            final Saver saver, final String select) {
         final JobsDialog d = new JobsDialog(owner, jobs, root, actions, saver, ResourceActions.Questions.MODAL);
         if (select != null) {
             d.editor.select(select);
         }
         d.dialog.setVisible(true);
-    }
-
-    JobsEditor editor() {
-        return editor;
-    }
-
-    JDialog dialog() {
-        return dialog;
-    }
-
-    private void enable() {
-        save.setEnabled(!saving && editor.valid() && editor.dirty());
-        cancel.setEnabled(!saving);
     }
 
     void save() {
@@ -94,6 +76,11 @@ public final class JobsDialog {
         });
     }
 
+    private void enable() {
+        save.setEnabled(!saving && editor.valid() && editor.dirty());
+        cancel.setEnabled(!saving);
+    }
+
     private void cancel() {
         if (saving) {
             return;
@@ -105,5 +92,12 @@ public final class JobsDialog {
             }
         }
         dialog.dispose();
+    }
+
+    /**
+     * Hands the list to {@code kit.py} off the EDT, then runs {@code done}, or {@code refused} with why, on the EDT.
+     */
+    public interface Saver {
+        void save(List<KitJob> jobs, Runnable done, Consumer<String> refused);
     }
 }

@@ -25,6 +25,7 @@ import org.fife.ui.rtextarea.IconRowEvent;
 import org.fife.ui.rtextarea.IconRowListener;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.fife.ui.rtextarea.RUndoManager;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.dispatch.Blocks;
 import dev.marregui.comando.core.dispatch.Classifier;
@@ -69,33 +70,26 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
             return Theme.withAlpha(Theme.tint().body, 40);
         }
     };
-    private Object ranTag;
     private final Highlighter.HighlightPainter errorPainter = new SquiggleUnderlineHighlightPainter(Theme.DANGER);
+    private final SqlCompletion completion = new SqlCompletion();
+
+    private Object ranTag;
     private Object errorTag;
     /** Where the text that ran last starts, and that text; -1 once the text changes. */
     private int lastRunStart = -1;
     private String lastRunText = "";
     /** The end of the block that ran last; it follows later edits, and a session's insert lands after it. Else null. */
     private Position ranEnd;
-    private Consumer<String> onChange = t -> {
+    private Consumer<String> onChange = _ -> {
     };
     private boolean silent;
-    private IntConsumer onMark = line -> {
+    private IntConsumer onMark = _ -> {
     };
-    private final SqlCompletion completion = new SqlCompletion();
     private int marked;
-
-    /** The panel closed: releases what outlives the component (the completion's global listener, the gutter timer). */
-    @Override
-    public void unmount() {
-        completion.uninstall();
-        markers.stop();
-        occurrences.stop();
-    }
 
     public CommandEditor() {
         completion.install(area, this::caretInSql);
-        area.addCaretListener(e -> occurrences.request());
+        area.addCaretListener(_ -> occurrences.request());
         scroll.setIconRowHeaderEnabled(true);
         scroll.getGutter().addIconRowListener(new IconRowListener() {
             @Override
@@ -134,19 +128,20 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         Capabilities.mark(scroll, this);
     }
 
+    /** The panel closed: releases what outlives the component (the completion's global listener, the gutter timer). */
+    @Override
+    public void unmount() {
+        completion.uninstall();
+        markers.stop();
+        occurrences.stop();
+    }
+
     public JComponent component() {
         return scroll;
     }
 
     public RSyntaxTextArea area() {
         return area;
-    }
-
-    private static RSyntaxTextArea panelArea(final PanelDocument doc) {
-        final RSyntaxTextArea a = Editors.command();
-        a.setDocument(doc);
-        a.setSyntaxEditingStyle(PANEL_STYLE);
-        return a;
     }
 
     /**
@@ -163,10 +158,6 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         refreshOccurrences();
     }
 
-    private boolean sqlStyle() {
-        return PANEL_STYLE.equals(area.getSyntaxEditingStyle());
-    }
-
     /**
      * Whether the panel's database is open: only then are SQL blocks coloured as SQL and completed as they are typed;
      * without one, the text is prompts and notes.
@@ -176,11 +167,6 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
             doc.sqlLive(on);
             refreshOccurrences();
         }
-    }
-
-    /** Whether SQL blocks are coloured as SQL; for tests. */
-    boolean sqlLive() {
-        return doc.sqlLive();
     }
 
     /** Empties the text as one step ⌘Z undoes. */
@@ -196,16 +182,6 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
     /** Called on the EDT after each edit with the whole text. */
     public void onChange(final Consumer<String> listener) {
         onChange = listener;
-    }
-
-    private void changed() {
-        clearRanMark();
-        clearErrorMark();
-        lastRunStart = -1;
-        markers.request();
-        if (!silent) {
-            onChange.accept(area.getText());
-        }
     }
 
     /** Sets the text without reporting a change; the undo history starts here. */
@@ -245,49 +221,6 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         }
         area.scrollRectToVisible(view);
         refreshMarkers();
-    }
-
-    /** A reload: undone by setting the text it replaced, redone by setting it again; an undo is the user's edit. */
-    private final class FileReload extends AbstractUndoableEdit {
-
-        private final String before;
-        private final String after;
-
-        FileReload(final String before, final String after) {
-            this.before = before;
-            this.after = after;
-        }
-
-        @Override
-        public void undo() {
-            super.undo();
-            put(before);
-        }
-
-        @Override
-        public void redo() {
-            super.redo();
-            put(after);
-        }
-
-        @Override
-        public String getPresentationName() {
-            return "Reload";
-        }
-
-        /**
-         * Sets {@code text} with the undo manager not listening: the edit it makes is this one's, not a new one.
-         * (Turning the manager off would discard its edits, this one among them.)
-         */
-        private void put(final String text) {
-            final RUndoManager undo = area.getUndoManager();
-            area.getDocument().removeUndoableEditListener(undo);
-            try {
-                area.setText(text);
-            } finally {
-                area.getDocument().addUndoableEditListener(undo);
-            }
-        }
     }
 
     /**
@@ -348,7 +281,8 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         }
         clearErrorMark();
         final String selected = area.getSelectedText();
-        if (selected != null && !selected.isBlank() && area.getSelectionStart() >= b.start() && area.getSelectionEnd() <= b.end()) {
+        if (selected != null && !selected.isBlank() && area.getSelectionStart() >= b.start()
+                && area.getSelectionEnd() <= b.end()) {
             return runSelected(selected);
         }
         return runBlock(area.getText(), b);
@@ -357,63 +291,6 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
     /** {@code run} gets the first line of a block whose gutter mark was clicked. */
     public void onMarkClicked(final IntConsumer run) {
         onMark = run;
-    }
-
-    /** The block starting at {@code line} that the gutter marks with a target; null when none. */
-    private Blocks.Block markedBlock(final int line) {
-        if (!sqlStyle()) {
-            return null;
-        }
-        final String text = area.getText();
-        for (final Blocks.Block b : Blocks.all(text)) {
-            if (b.firstLine() == line) {
-                final Classifier.Classification c = Classifier.classify(b.text(text));
-                return c.target() == Target.SQL && c.text().isEmpty() ? null : b;
-            }
-        }
-        return null;
-    }
-
-    private String runSelected(final String selected) {
-        lastRunStart = area.getSelectionStart();
-        lastRunText = selected;
-        trackRanEnd(blockEnd(area.getText(), area.getSelectionEnd()));
-        scrollHome();
-        return selected;
-    }
-
-    private String runBlock(final String text, final Blocks.Block b) {
-        markRan(b.start(), b.end());
-        trackRanEnd(b.end());
-        lastRunStart = b.start();
-        lastRunText = b.text(text);
-        scrollHome();
-        return lastRunText;
-    }
-
-    /** The end of the block holding the character before {@code selectionEnd}; {@code selectionEnd} outside blocks. */
-    private static int blockEnd(final String text, final int selectionEnd) {
-        final int last = Math.max(0, selectionEnd - 1);
-        final Blocks.Block b = Blocks.at(text, last);
-        return b != null && b.start() <= last && last <= b.end() ? b.end() : selectionEnd;
-    }
-
-    private void trackRanEnd(final int offset) {
-        try {
-            ranEnd = area.getDocument().createPosition(offset);
-        } catch (final BadLocationException e) {
-            ranEnd = null;
-        }
-    }
-
-    /** Where a session's insert lands: the end of the block that ran last, as it stands now; -1 when nothing ran. */
-    int ranEnd() {
-        return ranEnd == null ? -1 : ranEnd.getOffset();
-    }
-
-    /** Back to the first column after a run, so a long statement does not leave the line starts off screen. */
-    private void scrollHome() {
-        SwingUtilities.invokeLater(() -> scroll.getHorizontalScrollBar().setValue(0));
     }
 
     /**
@@ -437,63 +314,16 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
             return false;
         }
         int end = at;
-        while (end < text.length() && (Character.isLetterOrDigit(text.charAt(end)) || text.charAt(end) == '_' || text.charAt(end) == '.')) {
+        while (end < text.length()
+                && (Character.isLetterOrDigit(text.charAt(end)) || text.charAt(end) == '_'
+                        || text.charAt(end) == '.')) {
             end++;
         }
         try {
             errorTag = area.getHighlighter().addHighlight(at, Math.max(end, at + 1), errorPainter);
             return true;
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return false;
-        }
-    }
-
-    /** The start of the error underline, or -1; for tests. */
-    int errorStart() {
-        if (errorTag == null) {
-            return -1;
-        }
-        for (final Highlighter.Highlight h : area.getHighlighter().getHighlights()) {
-            if (h == errorTag) {
-                return h.getStartOffset();
-            }
-        }
-        return -1;
-    }
-
-    private void clearErrorMark() {
-        if (errorTag != null) {
-            area.getHighlighter().removeHighlight(errorTag);
-            errorTag = null;
-        }
-    }
-
-    /** The block that ran last, or -1 when nothing is tinted. */
-    int ranStart() {
-        if (ranTag == null) {
-            return -1;
-        }
-        for (final Highlighter.Highlight h : area.getHighlighter().getHighlights()) {
-            if (h == ranTag) {
-                return h.getStartOffset();
-            }
-        }
-        return -1;
-    }
-
-    private void markRan(final int start, final int end) {
-        clearRanMark();
-        try {
-            ranTag = area.getHighlighter().addHighlight(start, end, ranPainter);
-        } catch (final BadLocationException e) {
-            ranTag = null;
-        }
-    }
-
-    private void clearRanMark() {
-        if (ranTag != null) {
-            area.getHighlighter().removeHighlight(ranTag);
-            ranTag = null;
         }
     }
 
@@ -540,7 +370,8 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         }
         final String rest = current.substring(at);
         // a blank line must separate the new block from what follows it
-        final String suffix = rest.isBlank() || rest.matches("(?s)\\n[ \\t]*\\n.*") ? "" : rest.startsWith("\n") ? "\n" : "\n\n";
+        final String suffix = rest.isBlank() || rest.matches("(?s)\\n[ \\t]*\\n.*") ? "" : rest.startsWith("\n")
+                ? "\n" : "\n\n";
         final String prefix = "\n\n";
         write(at, prefix + core + suffix);
         trackRanEnd(at + prefix.length() + core.length());
@@ -565,6 +396,198 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         final boolean atEnd = caret.getDot() == end || caret.getMark() == end;
         final String body = text.endsWith("\n\n") ? text : text.endsWith("\n") ? text + "\n" : text + "\n\n";
         write(end, (atEnd ? "\n\n" : separator(current)) + body);
+    }
+
+    @Override
+    public int find(final String text, final boolean forward) {
+        return search.find(text, forward);
+    }
+
+    @Override
+    public void clearFind() {
+        search.clear();
+    }
+
+    @Override
+    public void rewindFind() {
+        search.rewind();
+    }
+
+    @Override
+    public void zoom(final int steps) {
+        area.setFont(area.getFont().deriveFont(Zoomable.clampSize(area.getFont().getSize2D() + steps)));
+    }
+
+    @Override
+    public void resetZoom() {
+        area.setFont(Theme.mono());
+    }
+
+    public void requestFocus() {
+        area.requestFocusInWindow();
+    }
+
+    /** Whether SQL blocks are coloured as SQL; for tests. */
+    boolean sqlLive() {
+        return doc.sqlLive();
+    }
+
+    /** Where a session's insert lands: the end of the block that ran last, as it stands now; -1 when nothing ran. */
+    int ranEnd() {
+        return ranEnd == null ? -1 : ranEnd.getOffset();
+    }
+
+    /** The start of the error underline, or -1; for tests. */
+    @TestOnly
+    int errorStart() {
+        if (errorTag == null) {
+            return -1;
+        }
+        for (final Highlighter.Highlight h : area.getHighlighter().getHighlights()) {
+            if (h == errorTag) {
+                return h.getStartOffset();
+            }
+        }
+        return -1;
+    }
+
+    /** The block that ran last, or -1 when nothing is tinted. */
+    @TestOnly
+    int ranStart() {
+        if (ranTag == null) {
+            return -1;
+        }
+        for (final Highlighter.Highlight h : area.getHighlighter().getHighlights()) {
+            if (h == ranTag) {
+                return h.getStartOffset();
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The caret is in a block that reads as SQL, or that starts like a statement being typed, so completion may pop
+     * up on its own and repeated words light up.
+     */
+    boolean caretInSql() {
+        if (!sqlStyle() || !doc.sqlLive()) {
+            return false;
+        }
+        final String text = area.getText();
+        final int caret = area.getCaretPosition();
+        final Blocks.Block b = Blocks.at(text, caret);
+        if (b == null || caret < b.start() || caret > b.end()) {
+            return false;
+        }
+        final String block = b.text(text);
+        final Classifier.Classification c = Classifier.classify(block);
+        return c.target() == Target.SQL && !c.text().isEmpty() || SqlCompletion.startsAStatement(block);
+    }
+
+    /** The blocks the gutter marks with their target; for tests. */
+    int marked() {
+        return marked;
+    }
+
+    private static RSyntaxTextArea panelArea(final PanelDocument doc) {
+        final RSyntaxTextArea a = Editors.command();
+        a.setDocument(doc);
+        a.setSyntaxEditingStyle(PANEL_STYLE);
+        return a;
+    }
+
+    /** The end of the block holding the character before {@code selectionEnd}; {@code selectionEnd} outside blocks. */
+    private static int blockEnd(final String text, final int selectionEnd) {
+        final int last = Math.max(0, selectionEnd - 1);
+        final Blocks.Block b = Blocks.at(text, last);
+        return b != null && b.start() <= last && last <= b.end() ? b.end() : selectionEnd;
+    }
+
+    /** What goes between {@code current} and a block appended to it: enough newlines for one blank line. */
+    private static String separator(final String current) {
+        return current.isEmpty() ? "" : current.endsWith("\n\n") ? "" : current.endsWith("\n") ? "\n" : "\n\n";
+    }
+
+    private boolean sqlStyle() {
+        return PANEL_STYLE.equals(area.getSyntaxEditingStyle());
+    }
+
+    private void changed() {
+        clearRanMark();
+        clearErrorMark();
+        lastRunStart = -1;
+        markers.request();
+        if (!silent) {
+            onChange.accept(area.getText());
+        }
+    }
+
+    /** The block starting at {@code line} that the gutter marks with a target; null when none. */
+    private Blocks.Block markedBlock(final int line) {
+        if (!sqlStyle()) {
+            return null;
+        }
+        final String text = area.getText();
+        for (final Blocks.Block b : Blocks.all(text)) {
+            if (b.firstLine() == line) {
+                final Classifier.Classification c = Classifier.classify(b.text(text));
+                return c.target() == Target.SQL && c.text().isEmpty() ? null : b;
+            }
+        }
+        return null;
+    }
+
+    private String runSelected(final String selected) {
+        lastRunStart = area.getSelectionStart();
+        lastRunText = selected;
+        trackRanEnd(blockEnd(area.getText(), area.getSelectionEnd()));
+        scrollHome();
+        return selected;
+    }
+
+    private String runBlock(final String text, final Blocks.Block b) {
+        markRan(b.start(), b.end());
+        trackRanEnd(b.end());
+        lastRunStart = b.start();
+        lastRunText = b.text(text);
+        scrollHome();
+        return lastRunText;
+    }
+
+    private void trackRanEnd(final int offset) {
+        try {
+            ranEnd = area.getDocument().createPosition(offset);
+        } catch (final BadLocationException _) {
+            ranEnd = null;
+        }
+    }
+
+    /** Back to the first column after a run, so a long statement does not leave the line starts off screen. */
+    private void scrollHome() {
+        SwingUtilities.invokeLater(() -> scroll.getHorizontalScrollBar().setValue(0));
+    }
+
+    private void clearErrorMark() {
+        if (errorTag != null) {
+            area.getHighlighter().removeHighlight(errorTag);
+            errorTag = null;
+        }
+    }
+
+    private void markRan(final int start, final int end) {
+        clearRanMark();
+        try {
+            ranTag = area.getHighlighter().addHighlight(start, end, ranPainter);
+        } catch (final BadLocationException _) {
+            ranTag = null;
+        }
+    }
+
+    private void clearRanMark() {
+        if (ranTag != null) {
+            area.getHighlighter().removeHighlight(ranTag);
+            ranTag = null;
+        }
     }
 
     /**
@@ -598,43 +621,15 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
         area.append(separator(area.getText()) + text);
     }
 
-    /** What goes between {@code current} and a block appended to it: enough newlines for one blank line. */
-    private static String separator(final String current) {
-        return current.isEmpty() ? "" : current.endsWith("\n\n") ? "" : current.endsWith("\n") ? "\n" : "\n\n";
-    }
-
-    /**
-     * The caret is in a block that reads as SQL, or that starts like a statement being typed, so completion may pop
-     * up on its own and repeated words light up.
-     */
-    boolean caretInSql() {
-        if (!sqlStyle() || !doc.sqlLive()) {
-            return false;
-        }
-        final String text = area.getText();
-        final int caret = area.getCaretPosition();
-        final Blocks.Block b = Blocks.at(text, caret);
-        if (b == null || caret < b.start() || caret > b.end()) {
-            return false;
-        }
-        final String block = b.text(text);
-        final Classifier.Classification c = Classifier.classify(block);
-        return c.target() == Target.SQL && !c.text().isEmpty() || SqlCompletion.startsAStatement(block);
-    }
-
     /** Repeated words light up in SQL and in source code, where they are identifiers, not in prose. */
     private void refreshOccurrences() {
         final String style = area.getSyntaxEditingStyle();
         final boolean on = sqlStyle() ? caretInSql()
-                : !style.equals(SyntaxConstants.SYNTAX_STYLE_NONE) && !style.equals(SyntaxConstants.SYNTAX_STYLE_MARKDOWN);
+                : !style.equals(SyntaxConstants.SYNTAX_STYLE_NONE)
+                        && !style.equals(SyntaxConstants.SYNTAX_STYLE_MARKDOWN);
         if (area.getMarkOccurrences() != on) {
             area.setMarkOccurrences(on);
         }
-    }
-
-    /** The blocks the gutter marks with their target; for tests. */
-    int marked() {
-        return marked;
     }
 
     private void refreshMarkers() {
@@ -653,41 +648,57 @@ public final class CommandEditor implements Searchable, Unmountable, Zoomable {
             final Target t = c.target();
             try {
                 gutter.addLineTrackingIcon(b.firstLine(), Icons.get(t == Target.SQL ? "database" : "claude", 14),
-                        t == Target.SQL ? "Runs on the panel's connection; click to run the selection in it, or the whole block"
-                                : "Goes to the panel's session as a prompt; click to send the selection in it, or the whole block");
+                        t == Target.SQL
+                                ? "Runs on the panel's connection; click to run the selection in it, or the whole block"
+                                : "Goes to the panel's session as a prompt; click to send the selection in it, or the "
+                                        + "whole block");
                 marked++;
-            } catch (final BadLocationException e) {
+            } catch (final BadLocationException _) {
                 return; // the text changed under us; the next refresh redraws
             }
         }
     }
 
-    @Override
-    public int find(final String text, final boolean forward) {
-        return search.find(text, forward);
-    }
+    /** A reload: undone by setting the text it replaced, redone by setting it again; an undo is the user's edit. */
+    private final class FileReload extends AbstractUndoableEdit {
 
-    @Override
-    public void clearFind() {
-        search.clear();
-    }
+        private final String before;
+        private final String after;
 
-    @Override
-    public void rewindFind() {
-        search.rewind();
-    }
+        FileReload(final String before, final String after) {
+            this.before = before;
+            this.after = after;
+        }
 
-    @Override
-    public void zoom(final int steps) {
-        area.setFont(area.getFont().deriveFont(Zoomable.clampSize(area.getFont().getSize2D() + steps)));
-    }
+        @Override
+        public void undo() {
+            super.undo();
+            put(before);
+        }
 
-    @Override
-    public void resetZoom() {
-        area.setFont(Theme.mono());
-    }
+        @Override
+        public void redo() {
+            super.redo();
+            put(after);
+        }
 
-    public void requestFocus() {
-        area.requestFocusInWindow();
+        @Override
+        public String getPresentationName() {
+            return "Reload";
+        }
+
+        /**
+         * Sets {@code text} with the undo manager not listening: the edit it makes is this one's, not a new one.
+         * (Turning the manager off would discard its edits, this one among them.)
+         */
+        private void put(final String text) {
+            final RUndoManager undo = area.getUndoManager();
+            area.getDocument().removeUndoableEditListener(undo);
+            try {
+                area.setText(text);
+            } finally {
+                area.getDocument().addUndoableEditListener(undo);
+            }
+        }
     }
 }

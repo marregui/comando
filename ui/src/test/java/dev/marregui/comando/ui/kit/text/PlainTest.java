@@ -20,12 +20,14 @@ class PlainTest {
     /// set on a guarded radio button, or set before the guard gets none, so no remote image is fetched.
     @Test
     void swingRendersAnHtmlPrefixUnlessGuarded() {
-        assertThat(new JLabel(HOSTILE).getClientProperty(BasicHTML.propertyKey)).as("control: Swing builds an HTML view").isNotNull();
+        assertThat(new JLabel(HOSTILE).getClientProperty(BasicHTML.propertyKey))
+                .as("control: Swing builds an HTML view").isNotNull();
         assertThat(new JLabel(Plain.text(HOSTILE)).getClientProperty(BasicHTML.propertyKey)).isNull();
         final JRadioButton option = Plain.only(new JRadioButton());
         option.setText(HOSTILE);
         assertThat(option.getClientProperty(BasicHTML.propertyKey)).isNull();
-        assertThat(Plain.only(new JRadioButton(HOSTILE)).getClientProperty(BasicHTML.propertyKey)).as("text set before the guard is rebuilt").isNull();
+        assertThat(Plain.only(new JRadioButton(HOSTILE)).getClientProperty(BasicHTML.propertyKey))
+                .as("text set before the guard is rebuilt").isNull();
     }
 
     /// Text without the prefix, a lone tag and null are unchanged; `<HTML>` in upper case is defused with a leading

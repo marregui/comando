@@ -57,9 +57,6 @@ import dev.marregui.comando.ui.panels.sessions.TabStatus;
 import dev.marregui.comando.ui.panels.theme.ThemeButton;
 import dev.marregui.comando.ui.panels.views.TabLook;
 
-
-
-
 /**
  * The open panels as tabs, in state order; the selected tab is the focused panel, and a tab dragged along the row moves
  * its panel. The tabs closed most recently are remembered for ⌘⇧T: a panel of comando's own by its id (the state keeps
@@ -120,28 +117,29 @@ public final class Workspace {
     private PanelId focusedBefore;
     private Consumer<PanelId> closer;
     /** Whether a panel's shell runs a program, which closing the panel would end; the shell tells. */
-    private Predicate<PanelId> runsProgram = id -> false;
+    private Predicate<PanelId> runsProgram = _ -> false;
     /** Opens a file a panel's link names; the shell's own open. */
-    private Consumer<Path> opener = f -> {
+    private Consumer<Path> opener = _ -> {
     };
     private boolean rendering;
     /** The state last rendered, for a deleted file of a closed panel, which has no tab. EDT only. */
     private AppState shown;
 
     /** Where a panel's Locate button shows its file, or its session, in the sidebar. */
-    private BiConsumer<Path, String> locator = (f, session) -> {
+    private BiConsumer<Path, String> locator = (_, _) -> {
     };
 
     /** Whether a panel opens with its document's outline (record 113): the user's last choice. */
     private boolean outlineWanted;
-    private Consumer<Boolean> outlineKept = on -> { };
+    private Consumer<Boolean> outlineKept = _ -> { };
 
     public Workspace(final IntentSink intents, final PanelTexts texts, final SchemaRegistry schemas) {
         this(intents, texts, schemas, System::currentTimeMillis);
     }
 
     /** With the clock the tab statuses read; tests set it. */
-    Workspace(final IntentSink intents, final PanelTexts texts, final SchemaRegistry schemas, final LongSupplier clock) {
+    Workspace(final IntentSink intents, final PanelTexts texts, final SchemaRegistry schemas,
+            final LongSupplier clock) {
         this.intents = intents;
         this.texts = texts;
         this.schemas = schemas;
@@ -164,7 +162,7 @@ public final class Workspace {
         add.setToolTipText(KeyText.of("New panel (⌘T)"));
         add.getAccessibleContext().setAccessibleName("New panel");
         add.putClientProperty("JButton.buttonType", "toolBarButton");
-        add.addActionListener(e -> newPanel());
+        add.addActionListener(_ -> newPanel());
         // the look stretches the trailing component over the space the tabs leave: the buttons sit at its right end,
         // centred in the tabs' height, rather than in the middle of that space; the theme's swatch left of New panel,
         // which keeps the corner (record 104)
@@ -179,8 +177,9 @@ public final class Workspace {
         at.insets = new Insets(0, 0, 0, Theme.GAP);
         trailing.add(add, at);
         tabs.putClientProperty("JTabbedPane.trailingComponent", trailing);
-        tabs.addChangeListener(e -> {
+        tabs.addChangeListener(_ -> {
             if (!rendering && tabs.getSelectedComponent() instanceof EditorPanel p) {
+                renderFront(tabs);
                 intents.dispatch(new Intent.FocusPanel(p.panel().id()));
             }
         });
@@ -232,6 +231,11 @@ public final class Workspace {
         side.putClientProperty(TabLook.CLOSE_CALLBACK, (IntConsumer) i -> {
             if (side.getComponentAt(i) instanceof EditorPanel p) {
                 closer.accept(p.panel().id());
+            }
+        });
+        side.addChangeListener(_ -> {
+            if (!rendering) {
+                renderFront(side);
             }
         });
         side.addMouseListener(new MouseAdapter() {
@@ -502,7 +506,8 @@ public final class Workspace {
                     }
                     gone.editor().unmount();
                     if (deletedFile != null) {
-                        intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Removed " + was.title() + ": " + deletedFile
+                        intents.dispatch(new Intent.Notify(Notice.Level.INFO,
+                                "Removed " + was.title() + ": " + deletedFile
                                 + " was deleted outside comando", false));
                     } else if (menu.closing(id)) {
                         // a menu's close says it once, below
@@ -510,7 +515,8 @@ public final class Workspace {
                         intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Closed " + was.title()
                                 + KeyText.of("; ⌘⇧T or the Sessions tab reopens it"), false));
                     } else if (document) {
-                        intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Closed " + was.title() + KeyText.of(" — ⌘⇧T reopens it"), false));
+                        intents.dispatch(new Intent.Notify(Notice.Level.INFO,
+                                "Closed " + was.title() + KeyText.of(" — ⌘⇧T reopens it"), false));
                     }
                 }
             }
@@ -560,7 +566,11 @@ public final class Workspace {
                 final Path file = texts.file(p.id()).orElse(null);
                 view.file(file, texts.document(p.id()));
                 asks.takeFile(file, view);
-                view.render(p, s);
+                if (strip.getSelectedComponent() == view || p.id().equals(s.focused())) {
+                    view.render(p, s);
+                } else {
+                    view.hold(p, s);
+                }
                 asks.runWhenShown(p.id(), view);
             }
             // the strip holding the focused panel shows it; the partition only when the focus or the panel moved there,
@@ -574,6 +584,11 @@ public final class Workspace {
                 side.setSelectedComponent(focused);
             }
             focusedBefore = s.focused();
+            // a tab added, moved or removed above may have brought another panel forward
+            renderFront(tabs);
+            if (side != null) {
+                renderFront(side);
+            }
             marks.spinWhileWorking();
             cards.placeCard();
             // the card shown follows its session: status, context, model; it closes when its panel or session is gone
@@ -673,6 +688,13 @@ public final class Workspace {
     private static MovableTabs named(final MovableTabs tabs, final String name) {
         tabs.setName(name);
         return tabs;
+    }
+
+    /** Draws the panel in front of {@code strip} with the state last rendered; it was only held while hidden. */
+    private void renderFront(final JTabbedPane strip) {
+        if (shown != null && strip.getSelectedComponent() instanceof EditorPanel p) {
+            p.render(p.panel(), shown);
+        }
     }
 
     /** A press on a panel's tab focuses its panel, also when the tab is in front already and so selects nothing new. */

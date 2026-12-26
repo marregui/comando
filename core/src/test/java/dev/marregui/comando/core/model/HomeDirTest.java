@@ -24,7 +24,8 @@ class HomeDirTest {
 
         assertThat(HomeDir.shorten(home)).isEqualTo("~");
         assertThat(HomeDir.shorten(home + "/.claude/KB")).isEqualTo("~/.claude/KB");
-        assertThat(HomeDir.shorten(home + "by/project")).as("a sibling of home that starts with its name").isEqualTo(home + "by/project");
+        assertThat(HomeDir.shorten(home + "by/project")).as("a sibling of home that starts with its name")
+                .isEqualTo(home + "by/project");
         assertThat(HomeDir.shorten("/etc")).isEqualTo("/etc");
     }
 }

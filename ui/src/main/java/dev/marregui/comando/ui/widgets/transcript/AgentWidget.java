@@ -30,6 +30,7 @@ public final class AgentWidget implements Widget<ViewSpec.Agent>, Searchable, Co
     private final JPanel root = new JPanel(new BorderLayout());
     private final Coalescer pull = new Coalescer(this::pull);
     private final Runnable listener = pull::request;
+
     private ViewSpec.Agent spec;
     private Transcript watched;
 
@@ -63,14 +64,6 @@ public final class AgentWidget implements Widget<ViewSpec.Agent>, Searchable, Co
             t.addListener(listener);
         }
         pull();
-    }
-
-    private void pull() {
-        if (spec != null && watched != null) {
-            // the session that started it: its folder is where the links are read from, and a nested sub-agent's
-            // transcript link opens from it
-            transcript.render(new TranscriptView(spec.session(), watched));
-        }
     }
 
     @Override
@@ -119,5 +112,13 @@ public final class AgentWidget implements Widget<ViewSpec.Agent>, Searchable, Co
     @Override
     public void resetZoom() {
         transcript.resetZoom();
+    }
+
+    private void pull() {
+        if (spec != null && watched != null) {
+            // the session that started it: its folder is where the links are read from, and a nested sub-agent's
+            // transcript link opens from it
+            transcript.render(new TranscriptView(spec.session(), watched));
+        }
     }
 }

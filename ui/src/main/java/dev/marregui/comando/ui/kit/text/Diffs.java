@@ -1,6 +1,5 @@
 package dev.marregui.comando.ui.kit.text;
 
-import java.util.Arrays;
 import java.util.List;
 
 import dev.marregui.comando.core.json.JsonNode;
@@ -10,10 +9,6 @@ public final class Diffs {
 
     /** The lines of a written text a card shows: the transcript's limit for what a call is given. */
     private static final int WRITTEN_LINES = 300;
-
-    /** The file an edit tool changes, the text it replaces and the text it writes. */
-    public record Edit(String path, String before, String after) {
-    }
 
     private Diffs() {
     }
@@ -60,17 +55,31 @@ public final class Diffs {
         return lines + (lines == 1 ? " line" : " lines");
     }
 
-    /** The unified diff of {@code before} and {@code after}, its headers naming {@code path}, or before and after. */
-    public static List<String> unified(final String path, final String before, final String after) {
-        final List<String> a = before.isEmpty() ? List.of() : Arrays.asList(before.split("\n", -1));
-        final List<String> b = after.isEmpty() ? List.of() : Arrays.asList(after.split("\n", -1));
+    /**
+     * The unified diff of {@code before} and {@code after}, its headers naming {@code path}, or before and after,
+     * within about {@code budgetMillis}: past it, every line of {@code before} is removed and every line of
+     * {@code after} added, and the note says so.
+     */
+    public static Unified unified(final String path, final String before, final String after,
+                                  final long budgetMillis) {
+        final long deadlineNanos = System.nanoTime() + budgetMillis * 1_000_000L;
+        final List<String> a = SplitDiff.lines(before);
+        final List<String> b = SplitDiff.lines(after);
+        List<SplitDiff.Chunk> chunks;
+        String note = "";
+        try {
+            chunks = SplitDiff.chunks(a, b, deadlineNanos);
+        } catch (final SplitDiff.OutOfTime _) {
+            chunks = SplitDiff.whole(a, b);
+            note = chunks.isEmpty() ? "" : SplitDiff.COMPARED_WHOLE;
+        }
         final String aName = path.isEmpty() ? "before" : path;
         final String bName = path.isEmpty() ? "after" : path;
-        return UnifiedDiff.of(aName, bName, a, b, Myers.diff(a, b), 3);
+        return new Unified(UnifiedDiff.of(aName, bName, a, b, chunks, 3), note);
     }
 
     /**
-     * Whether line {@code index} of {@link #unified}'s output is a file header. Only the first two lines are:
+     * Whether line {@code index} of a unified diff is a file header. Only the first two lines are:
      * a removed SQL comment ({@code "--- x"} in the diff) or an added {@code "++"} line is content.
      */
     public static boolean isHeader(final int index, final String line) {
@@ -83,5 +92,13 @@ public final class Diffs {
 
     public static boolean isRemoved(final int index, final String line) {
         return line.startsWith("-") && !isHeader(index, line);
+    }
+
+    /** A diff's lines, none for equal texts, and what its reader must know of it: empty unless it was cut short. */
+    public record Unified(List<String> lines, String note) {
+    }
+
+    /** The file an edit tool changes, the text it replaces and the text it writes. */
+    public record Edit(String path, String before, String after) {
     }
 }

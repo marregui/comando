@@ -21,6 +21,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.state.BackgroundTask;
 import dev.marregui.comando.core.view.Clip;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
@@ -51,6 +53,7 @@ final class AgentStrip extends JPanel {
     private final ShownTimer timer = SpinnerIcon.timer(this, this::tick);
     private final List<Chip> chips = new ArrayList<>();
     private final JLabel more = new JLabel();
+
     private List<RunningAgent> agents = List.of();
     private List<BackgroundTask> tasks = List.of();
     private long lastSecond = -1;
@@ -66,81 +69,6 @@ final class AgentStrip extends JPanel {
         this.clock = clock;
         setOpaque(false);
         setVisible(false);
-    }
-
-    /**
-     * Shows {@code agents}, the running top-level sub-agent cards, and the session's background sub-agents among
-     * {@code tasks}; rebuilds the chips only when what they show changed.
-     */
-    void show(final List<RunningAgent> agents, final List<BackgroundTask> tasks) {
-        final List<BackgroundTask> background = background(agents, tasks);
-        if (agents.equals(this.agents) && background.equals(this.tasks)) {
-            return;
-        }
-        this.agents = List.copyOf(agents);
-        this.tasks = background;
-        removeAll();
-        chips.clear();
-        for (final RunningAgent a : this.agents) {
-            final Chip c = new Chip(spinner, a.description(), a.startedMillis(), a.toolUseId());
-            c.setToolTipText("Show this sub-agent's card; a double click opens its tab");
-            c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            // on the press, not the click: the strip rebuilds its chips as the sub-agents change, and a click whose
-            // press and release land on two chips is no click; the double click's first press shows the card
-            c.addMouseListener(new MouseAdapter() {
-                @Override
-                public void mousePressed(final MouseEvent e) {
-                    if (!SwingUtilities.isLeftMouseButton(e)) {
-                        return;
-                    }
-                    if (e.getClickCount() == 2) {
-                        open.accept(a.toolUseId());
-                    } else if (e.getClickCount() == 1) {
-                        reveal.accept(a.toolUseId());
-                    }
-                }
-            });
-            chips.add(c);
-        }
-        for (final BackgroundTask t : background) {
-            final Chip c = new Chip(Icons.get("hourglass", 12), t.description(), t.startedMillis() > 0 ? t.startedMillis() : -1, "");
-            c.setToolTipText("A sub-agent working in the background");
-            chips.add(c);
-        }
-        chips.forEach(this::add);
-        more.setFont(chips.isEmpty() ? more.getFont() : chips.getFirst().getFont());
-        add(more);
-        lastSecond = -1;
-        relabel();
-        setVisible(!chips.isEmpty());
-        updateTimer();
-        revalidate();
-        repaint();
-    }
-
-    /** The background sub-agents that no running card shows already, by id or by description. */
-    private static List<BackgroundTask> background(final List<RunningAgent> agents, final List<BackgroundTask> tasks) {
-        final Set<String> shown = new HashSet<>();
-        for (final RunningAgent a : agents) {
-            shown.add(a.toolUseId());
-            shown.add(a.agentId());
-            shown.add(a.description());
-        }
-        return tasks.stream().filter(t -> t.kind().equals(LOCAL_AGENT) && !shown.contains(t.id()) && !shown.contains(t.description())).toList();
-    }
-
-    /** The chips in order; for tests. */
-    List<JLabel> chips() {
-        return List.copyOf(chips);
-    }
-
-    /** The chips laid out on the line, and the "+N" text, empty when all fit; for tests. */
-    List<JLabel> shownChips() {
-        return chips.stream().<JLabel>map(c -> c).filter(c -> c.getWidth() > 0).toList();
-    }
-
-    String moreText() {
-        return more.getWidth() > 0 ? more.getText() : "";
     }
 
     @Override
@@ -201,17 +129,77 @@ final class AgentStrip extends JPanel {
         more.setBounds(x, y + 2, d.width, d.height);
     }
 
-    private int moreWidth(final int n) {
-        return more.getFontMetrics(more.getFont()).stringWidth("+" + n) + 2;
+    /**
+     * Shows {@code agents}, the running top-level sub-agent cards, and the session's background sub-agents among
+     * {@code tasks}; rebuilds the chips only when what they show changed.
+     */
+    void show(final List<RunningAgent> agents, final List<BackgroundTask> tasks) {
+        final List<BackgroundTask> background = background(agents, tasks);
+        if (agents.equals(this.agents) && background.equals(this.tasks)) {
+            return;
+        }
+        this.agents = List.copyOf(agents);
+        this.tasks = background;
+        removeAll();
+        chips.clear();
+        for (final RunningAgent a : this.agents) {
+            final Chip c = new Chip(spinner, a.description(), a.startedMillis(), a.toolUseId());
+            c.setToolTipText("Show this sub-agent's card; a double click opens its tab");
+            c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            // on the press, not the click: the strip rebuilds its chips as the sub-agents change, and a click whose
+            // press and release land on two chips is no click; the double click's first press shows the card
+            c.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mousePressed(final MouseEvent e) {
+                    if (!SwingUtilities.isLeftMouseButton(e)) {
+                        return;
+                    }
+                    if (e.getClickCount() == 2) {
+                        open.accept(a.toolUseId());
+                    } else if (e.getClickCount() == 1) {
+                        reveal.accept(a.toolUseId());
+                    }
+                }
+            });
+            chips.add(c);
+        }
+        for (final BackgroundTask t : background) {
+            final Chip c = new Chip(Icons.get("hourglass", 12), t.description(),
+                    t.startedMillis() > 0 ? t.startedMillis() : -1, "");
+            c.setToolTipText("A sub-agent working in the background");
+            chips.add(c);
+        }
+        chips.forEach(this::add);
+        more.setFont(chips.isEmpty() ? more.getFont() : chips.getFirst().getFont());
+        add(more);
+        lastSecond = -1;
+        relabel();
+        setVisible(!chips.isEmpty());
+        updateTimer();
+        revalidate();
+        repaint();
+    }
+
+    /** The chips in order; for tests. */
+    List<JLabel> chips() {
+        return List.copyOf(chips);
+    }
+
+    /** The chips laid out on the line, and the "+N" text, empty when all fit; for tests. */
+    @TestOnly
+    List<JLabel> shownChips() {
+        return chips.stream().<JLabel>map(c -> c).filter(c -> c.getWidth() > 0).toList();
+    }
+
+    @TestOnly
+    String moreText() {
+        return more.getWidth() > 0 ? more.getText() : "";
     }
 
     /** For tests: whether the timer runs. */
+    @TestOnly
     boolean ticking() {
         return timer.running();
-    }
-
-    private void updateTimer() {
-        timer.want(isVisible() && !chips.isEmpty());
     }
 
     /** The timer's step: the spinner advances and only the spinning icons repaint; the elapsed times once a second. */
@@ -230,23 +218,44 @@ final class AgentStrip extends JPanel {
         relabel();
     }
 
+    /** The background sub-agents that no running card shows already, by id or by description. */
+    private static List<BackgroundTask> background(final List<RunningAgent> agents, final List<BackgroundTask> tasks) {
+        final Set<String> shown = new HashSet<>();
+        for (final RunningAgent a : agents) {
+            shown.add(a.toolUseId());
+            shown.add(a.agentId());
+            shown.add(a.description());
+        }
+        return tasks.stream()
+                .filter(t -> t.kind().equals(LOCAL_AGENT) && !shown.contains(t.id())
+                        && !shown.contains(t.description())).toList();
+    }
+
+    private int moreWidth(final int n) {
+        return more.getFontMetrics(more.getFont()).stringWidth("+" + n) + 2;
+    }
+
+    private void updateTimer() {
+        timer.want(isVisible() && !chips.isEmpty());
+    }
+
     /** The elapsed times, once a second. */
     private void relabel() {
-        final long now = clock.getAsLong();
-        if (now / 1000 == lastSecond) {
+        final long nowMillis = clock.getAsLong();
+        if (nowMillis / 1000 == lastSecond) {
             return;
         }
-        lastSecond = now / 1000;
+        lastSecond = nowMillis / 1000;
         for (final Chip c : chips) {
-            c.relabel(now);
+            c.relabel(nowMillis);
         }
     }
 
     /** One chip: an icon, the description clipped, and the time since {@code startedMillis} when known. */
     private static final class Chip extends JLabel {
+        final String toolUseId;
         private final String description;
         private final long startedMillis;
-        final String toolUseId;
 
         Chip(final Icon icon, final String description, final long startedMillis, final String toolUseId) {
             super(icon);
@@ -257,25 +266,6 @@ final class AgentStrip extends JPanel {
             setIconTextGap(Theme.SPACE_XS);
             setBorder(BorderFactory.createEmptyBorder(2, Theme.SPACE_S, 2, Theme.SPACE_S));
             setOpaque(false);
-        }
-
-        /** Repaints only where the icon is: its text and fill stay as painted. */
-        void repaintIcon() {
-            final Insets in = getInsets();
-            final Rectangle view = new Rectangle(in.left, in.top, getWidth() - in.left - in.right,
-                    getHeight() - in.top - in.bottom);
-            final Rectangle iconAt = new Rectangle();
-            SwingUtilities.layoutCompoundLabel(this, getFontMetrics(getFont()), getText(), getIcon(),
-                    getVerticalAlignment(), getHorizontalAlignment(), getVerticalTextPosition(),
-                    getHorizontalTextPosition(), view, iconAt, new Rectangle(), getIconTextGap());
-            repaint(iconAt);
-        }
-
-        void relabel(final long now) {
-            final String text = startedMillis < 0 ? description : description + " · " + Labels.elapsed(now - startedMillis);
-            if (!text.equals(getText())) {
-                setText(text);
-            }
         }
 
         @Override
@@ -297,6 +287,26 @@ final class AgentStrip extends JPanel {
                 g2.dispose();
             }
             super.paintComponent(g);
+        }
+
+        /** Repaints only where the icon is: its text and fill stay as painted. */
+        void repaintIcon() {
+            final Insets in = getInsets();
+            final Rectangle view = new Rectangle(in.left, in.top, getWidth() - in.left - in.right,
+                    getHeight() - in.top - in.bottom);
+            final Rectangle iconAt = new Rectangle();
+            SwingUtilities.layoutCompoundLabel(this, getFontMetrics(getFont()), getText(), getIcon(),
+                    getVerticalAlignment(), getHorizontalAlignment(), getVerticalTextPosition(),
+                    getHorizontalTextPosition(), view, iconAt, new Rectangle(), getIconTextGap());
+            repaint(iconAt);
+        }
+
+        void relabel(final long nowMillis) {
+            final String text = startedMillis < 0 ? description
+                    : description + " · " + Labels.elapsed(nowMillis - startedMillis);
+            if (!text.equals(getText())) {
+                setText(text);
+            }
         }
     }
 }

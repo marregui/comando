@@ -22,8 +22,6 @@ import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.SourceLinks;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
-
-
 /**
  * The Files tab's tree model: which rows the configured folders make (record 118), and back from a row or a node to
  * the folder it is or lies in, and to the path it stands for.

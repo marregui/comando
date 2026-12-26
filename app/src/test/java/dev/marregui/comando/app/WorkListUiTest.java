@@ -1,15 +1,10 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Rectangle;
-import java.awt.Window;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
@@ -24,6 +19,8 @@ import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The status bar's work list in the real window. Opens the window, so this runs in `./gradlew :app:uiTest`.
@@ -75,53 +72,5 @@ class WorkListUiTest {
     private static void click(final Component c, final Rectangle at) throws Exception {
         SwingUtilities.invokeAndWait(() -> c.dispatchEvent(new MouseEvent(c, MouseEvent.MOUSE_CLICKED, 0L, 0, at.x + 2,
                 at.y + 2, 1, false, MouseEvent.BUTTON1)));
-    }
-
-    private static <T extends Component> T await(final Class<T> type, final Predicate<T> which) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> {
-                for (final Window w : Window.getWindows()) {
-                    final T found = find(w, type, c -> c.isShowing() && which.test(c));
-                    if (found != null) {
-                        return found;
-                    }
-                }
-                return null;
-            }));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final Callable<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
     }
 }

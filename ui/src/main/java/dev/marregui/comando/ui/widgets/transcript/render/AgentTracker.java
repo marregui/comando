@@ -34,23 +34,24 @@ final class AgentTracker {
     private final Set<Items.ToolItem> runningAgents = new LinkedHashSet<>();
     /** The cards whose result launched a sub-agent into the background. */
     private final Set<Items.ToolItem> launched = Collections.newSetFromMap(new IdentityHashMap<>());
-    /** The session's background sub-agents now open, and every one this canvas has seen open, by id. */
-    private Set<String> openTasks = Set.of();
     private final Set<String> seenTasks = Collections.newSetFromMap(bounded());
     /**
      * Each card's times (see {@link Items.ToolItem}) by tool-use id, kept across {@link #clear}: a session switch or
      * "Show earlier" rebuilds the cards, and a call five minutes in still reads five minutes.
      */
     private final Map<String, long[]> times = bounded();
-    private Runnable agentsChanged = () -> { };
-    private Set<Items.ToolItem> waitingCards = Collections.newSetFromMap(new IdentityHashMap<>());
-    private List<Approval> waitingFor = List.of();
     private final LongSupplier clock;
     /** The card, hook group or turn's steps an item sits in; null at the top level. */
     private final UnaryOperator<Item> parentOf;
     /** Runs when the set of running cards may have changed. */
     private final Consumer<Items.ToolItem> runningChanged;
     private final Runnable repaint;
+
+    /** The session's background sub-agents now open, and every one this canvas has seen open, by id. */
+    private Set<String> openTasks = Set.of();
+    private Runnable agentsChanged = () -> { };
+    private Set<Items.ToolItem> waitingCards = Collections.newSetFromMap(new IdentityHashMap<>());
+    private List<Approval> waitingFor = List.of();
 
     AgentTracker(
             final LongSupplier clock,
@@ -125,20 +126,70 @@ final class AgentTracker {
         }
     }
 
+    /** The session's open background tasks: a card whose result launched one runs until it leaves the list. */
+    void setBackgroundTasks(final List<BackgroundTask> tasks) {
+        final Set<String> open = new HashSet<>();
+        for (final BackgroundTask t : tasks) {
+            if (t.kind().equals(LOCAL_AGENT)) {
+                open.add(t.id());
+            }
+        }
+        if (open.equals(openTasks)) {
+            return;
+        }
+        openTasks = open;
+        seenTasks.addAll(open);
+        retrackLaunched();
+    }
+
+    void onAgentsChanged(final Runnable listener) {
+        agentsChanged = listener;
+    }
+
+    /** The running top-level sub-agent cards, in the order they started. */
+    List<TranscriptCanvas.RunningAgent> runningAgents() {
+        final List<TranscriptCanvas.RunningAgent> out = new ArrayList<>(runningAgents.size());
+        for (final Items.ToolItem card : runningAgents) {
+            final Block.ToolCall c = card.call();
+            out.add(new TranscriptCanvas.RunningAgent(c.toolUseId(), card.summary(), card.runningSince(),
+                    card.launchedAgent()));
+        }
+        return out;
+    }
+
+    /** The approval cards that hold up this session's tool calls. */
+    void setWaiting(final List<Approval> approvals) {
+        waitingFor = List.copyOf(approvals);
+        resolveWaiting();
+    }
+
+    private static <V> Map<String, V> bounded() {
+        return new LinkedHashMap<>(16, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(final Map.Entry<String, V> eldest) {
+                return size() > KEPT_IDS;
+            }
+        };
+    }
+
+    private static boolean isTool(final String callName, final String toolName) {
+        return !toolName.isEmpty() && (callName.equals(toolName) || callName.endsWith("__" + toolName));
+    }
+
     /**
      * Keeps the set of active cards, which drives the elapsed-time repaint, the running top-level sub-agents, and the
      * cards that launched a sub-agent into the background.
      */
     private void track(final Items.ToolItem card) {
-        final long now = clock.getAsLong();
-        card.launchSeen(now);
+        final long nowMillis = clock.getAsLong();
+        card.launchSeen(nowMillis);
         if (!card.launchedAgent().isEmpty()) {
             launched.add(card);
-            card.setBackground(inBackground(card, now)); // before the times: a launch is not the end
+            card.setBackground(inBackground(card, nowMillis)); // before the times: a launch is not the end
         } else {
             launched.remove(card);
         }
-        card.seen(now);
+        card.seen(nowMillis);
         if (card.call().isSubagent() && card.runningSince() >= 0) {
             times.putIfAbsent(card.call().toolUseId(), card.times());
         }
@@ -160,28 +211,13 @@ final class AgentTracker {
      * reach the canvas before the list that holds it: a launch seen live counts as working for
      * {@link TranscriptCanvas#LAUNCH_GRACE_MILLIS}, unless the list already held it and let it go.
      */
-    private boolean inBackground(final Items.ToolItem card, final long now) {
+    private boolean inBackground(final Items.ToolItem card, final long nowMillis) {
         final String id = card.launchedAgent();
         if (openTasks.contains(id)) {
             return true;
         }
-        return !seenTasks.contains(id) && card.launchedAt() >= 0 && now - card.launchedAt() < TranscriptCanvas.LAUNCH_GRACE_MILLIS;
-    }
-
-    /** The session's open background tasks: a card whose result launched one runs until it leaves the list. */
-    void setBackgroundTasks(final List<BackgroundTask> tasks) {
-        final Set<String> open = new HashSet<>();
-        for (final BackgroundTask t : tasks) {
-            if (t.kind().equals(LOCAL_AGENT)) {
-                open.add(t.id());
-            }
-        }
-        if (open.equals(openTasks)) {
-            return;
-        }
-        openTasks = open;
-        seenTasks.addAll(open);
-        retrackLaunched();
+        return !seenTasks.contains(id) && card.launchedAt() >= 0
+                && nowMillis - card.launchedAt() < TranscriptCanvas.LAUNCH_GRACE_MILLIS;
     }
 
     /** Re-reads whether each launched sub-agent still works; repaints, and tells the listener, when one changed. */
@@ -198,19 +234,6 @@ final class AgentTracker {
         }
     }
 
-    void onAgentsChanged(final Runnable listener) {
-        agentsChanged = listener;
-    }
-
-    private static <V> Map<String, V> bounded() {
-        return new LinkedHashMap<>(16, 0.75f, false) {
-            @Override
-            protected boolean removeEldestEntry(final Map.Entry<String, V> eldest) {
-                return size() > KEPT_IDS;
-            }
-        };
-    }
-
     /** A nested call changed (its input arrived): the cards showing it as their latest call show the new summary. */
     private void lastToolChanged(final Items.ToolItem card) {
         String label = null;
@@ -222,22 +245,6 @@ final class AgentTracker {
                 t.lastToolChanged(label);
             }
         }
-    }
-
-    /** The running top-level sub-agent cards, in the order they started. */
-    List<TranscriptCanvas.RunningAgent> runningAgents() {
-        final List<TranscriptCanvas.RunningAgent> out = new ArrayList<>(runningAgents.size());
-        for (final Items.ToolItem card : runningAgents) {
-            final Block.ToolCall c = card.call();
-            out.add(new TranscriptCanvas.RunningAgent(c.toolUseId(), card.summary(), card.runningSince(), card.launchedAgent()));
-        }
-        return out;
-    }
-
-    /** The approval cards that hold up this session's tool calls. */
-    void setWaiting(final List<Approval> approvals) {
-        waitingFor = List.copyOf(approvals);
-        resolveWaiting();
     }
 
     private void resolveWaiting() {
@@ -268,9 +275,5 @@ final class AgentTracker {
         }
         waitingCards = now;
         repaint.run();
-    }
-
-    private static boolean isTool(final String callName, final String toolName) {
-        return !toolName.isEmpty() && (callName.equals(toolName) || callName.endsWith("__" + toolName));
     }
 }

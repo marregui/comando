@@ -17,21 +17,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ExtendWith(OnEdt.class)
 class ShownTimerTest {
 
-    /// An owner whose showing state the test sets, announced as the toolkit does, by a `SHOWING_CHANGED` event.
-    private static final class Owner extends JPanel {
-        private boolean shown;
-
-        @Override
-        public boolean isShowing() {
-            return shown;
-        }
-
-        void showing(final boolean on) {
-            shown = on;
-            dispatchEvent(new HierarchyEvent(this, HierarchyEvent.HIERARCHY_CHANGED, this, null, HierarchyEvent.SHOWING_CHANGED));
-        }
-    }
-
     private final Owner owner = new Owner();
     private final ShownTimer timer = new ShownTimer(owner, 1_000, () -> { });
 
@@ -98,5 +83,21 @@ class ShownTimerTest {
         timer.want(false);
         owner.showing(true);
         assertThat(timer.running()).as("unwanted while hidden").isFalse();
+    }
+
+    /// An owner whose showing state the test sets, announced as the toolkit does, by a `SHOWING_CHANGED` event.
+    private static final class Owner extends JPanel {
+        private boolean shown;
+
+        @Override
+        public boolean isShowing() {
+            return shown;
+        }
+
+        void showing(final boolean on) {
+            shown = on;
+            dispatchEvent(new HierarchyEvent(this, HierarchyEvent.HIERARCHY_CHANGED, this, null,
+                    HierarchyEvent.SHOWING_CHANGED));
+        }
     }
 }

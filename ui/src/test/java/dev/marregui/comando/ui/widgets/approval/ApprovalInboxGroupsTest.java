@@ -32,10 +32,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ApprovalInboxGroupsTest {
 
     private static final long T0 = 1_000_000_000L;
+    /** Approvals of three sessions, out of session order, oldest first overall; `c`'s card is the oldest. */
+    private static final List<Approval> MIXED = List.of(
+            bash(3, "c", T0 + 5), bash(1, "b", T0 + 10), bash(2, "work", T0 + 20), bash(4, "b", T0 + 30),
+            bash(5, "work", T0 + 40));
 
     private final List<Intent> sent = new ArrayList<>();
     private final AtomicLong now = new AtomicLong(T0 + 120_000);
     private final FakeFocus focus = new FakeFocus();
+
     private ApprovalInbox inbox;
 
     @BeforeEach
@@ -47,34 +52,6 @@ class ApprovalInboxGroupsTest {
     void unmount() throws Exception {
         SwingUtilities.invokeAndWait(inbox::unmount);
     }
-
-    private ApprovalInbox inboxOf() {
-        return new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus);
-    }
-
-    /** The focus owner a test sets, and every component the inbox asked to focus. */
-    private static final class FakeFocus implements ApprovalInbox.Focus {
-        Component owner;
-        final List<Component> requested = new ArrayList<>();
-
-        @Override
-        public Component owner() {
-            return owner;
-        }
-
-        @Override
-        public void request(final Component c) {
-            requested.add(c);
-        }
-    }
-
-    private static Approval bash(final long id, final String session, final long created) {
-        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", created);
-    }
-
-    /** Approvals of three sessions, out of session order, oldest first overall; `c`'s card is the oldest. */
-    private static final List<Approval> MIXED = List.of(
-            bash(3, "c", T0 + 5), bash(1, "b", T0 + 10), bash(2, "work", T0 + 20), bash(4, "b", T0 + 30), bash(5, "work", T0 + 40));
 
     /// This session's cards come first under its name, then the other sessions' under each name with the session of
     /// the oldest card first; within a group the oldest comes first.
@@ -110,7 +87,8 @@ class ApprovalInboxGroupsTest {
 
         focus.owner = item("approval-5");
         assertThat(press(focus.owner, KeyEvent.VK_DOWN)).isTrue();
-        assertThat(focus.requested.getLast().getName()).as("past this session, the oldest other group").isEqualTo("approval-3");
+        assertThat(focus.requested.getLast().getName()).as("past this session, the oldest other group")
+                .isEqualTo("approval-3");
         focus.owner = item("approval-3");
         assertThat(press(focus.owner, KeyEvent.VK_UP)).isTrue();
         assertThat(focus.requested.getLast().getName()).isEqualTo("approval-5");
@@ -132,25 +110,6 @@ class ApprovalInboxGroupsTest {
         assertThat(sequence()).containsExactly("§THIS SESSION", "@b", "#6", "§OTHER SESSIONS", "@work", "#2");
     }
 
-    /** The list's rows in order: `§` a group's header, `@` a session's name, `#` a card's id. */
-    private List<String> sequence() {
-        final List<String> out = new ArrayList<>();
-        for (final Component c : list().getComponents()) {
-            final String name = c.getName();
-            if (name == null) {
-                continue;
-            }
-            if (name.equals("section")) {
-                out.add("§" + ((JLabel) c).getText());
-            } else if (name.equals("session")) {
-                out.add("@" + ((JLabel) c).getText());
-            } else if (name.startsWith("approval-")) {
-                out.add("#" + name.substring("approval-".length()));
-            }
-        }
-        return out;
-    }
-
     /// A card above the one the keyboard is in leaves, of another group or of the same one: the staying card is never
     /// taken out of the list and put back, which would move the keyboard out of it (AWT's `removeNotify` passes the
     /// focus on).
@@ -161,7 +120,8 @@ class ApprovalInboxGroupsTest {
             SwingUtilities.invokeAndWait(() -> made[0] = inboxOf());
             final ApprovalInbox box = made[0];
             try {
-                SwingUtilities.invokeAndWait(() -> box.render(new ApprovalInbox.Queue(List.of(bash(2, "work", T0), bash(5, second, T0 + 1)),
+                SwingUtilities.invokeAndWait(
+                        () -> box.render(new ApprovalInbox.Queue(List.of(bash(2, "work", T0), bash(5, second, T0 + 1)),
                         "work")));
                 final List<String> removed = new ArrayList<>();
                 SwingUtilities.invokeAndWait(() -> listOf(box).addContainerListener(new ContainerAdapter() {
@@ -172,13 +132,18 @@ class ApprovalInboxGroupsTest {
                 }));
                 SwingUtilities.invokeAndWait(() -> box.render(new ApprovalInbox.Queue(List.of(bash(5, second, T0 + 1)),
                         "work")));
-                assertThat(removed).as("taken out of the list, card 5 of session " + second).doesNotContain("approval-5")
+                assertThat(removed).as("taken out of the list, card 5 of session " + second)
+                        .doesNotContain("approval-5")
                         .contains("approval-2");
                 assertThat(order(box)).as("the staying card in its place").contains("approval-5");
             } finally {
                 SwingUtilities.invokeAndWait(box::unmount);
             }
         }
+    }
+
+    private static Approval bash(final long id, final String session, final long created) {
+        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", created);
     }
 
     private static List<String> order(final ApprovalInbox box) throws Exception {
@@ -193,19 +158,6 @@ class ApprovalInboxGroupsTest {
 
     private static Container listOf(final ApprovalInbox box) {
         return (Container) ((JScrollPane) find(box.component(), c -> c instanceof JScrollPane)).getViewport().getView();
-    }
-
-    private Container list() {
-        return (Container) ((JScrollPane) find(inbox.component(), c -> c instanceof JScrollPane)).getViewport().getView();
-    }
-
-    private Component item(final String name) {
-        for (final Component c : list().getComponents()) {
-            if (name.equals(c.getName())) {
-                return c;
-            }
-        }
-        throw new AssertionError("no " + name + " in " + sequence());
     }
 
     private static Component find(final Component root, final Predicate<Component> p) {
@@ -230,6 +182,61 @@ class ApprovalInboxGroupsTest {
     }
 
     private static boolean press(final Component c, final int key) {
-        return SwingUtilities.processKeyBindings(new KeyEvent(c, KeyEvent.KEY_PRESSED, 0, 0, key, KeyEvent.CHAR_UNDEFINED));
+        return SwingUtilities.processKeyBindings(
+                new KeyEvent(c, KeyEvent.KEY_PRESSED, 0, 0, key, KeyEvent.CHAR_UNDEFINED));
+    }
+
+    private ApprovalInbox inboxOf() {
+        return new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()), now::get, focus);
+    }
+
+    /** The list's rows in order: `§` a group's header, `@` a session's name, `#` a card's id. */
+    private List<String> sequence() {
+        final List<String> out = new ArrayList<>();
+        for (final Component c : list().getComponents()) {
+            final String name = c.getName();
+            if (name == null) {
+                continue;
+            }
+            if (name.equals("section")) {
+                out.add("§" + ((JLabel) c).getText());
+            } else if (name.equals("session")) {
+                out.add("@" + ((JLabel) c).getText());
+            } else if (name.startsWith("approval-")) {
+                out.add("#" + name.substring("approval-".length()));
+            }
+        }
+        return out;
+    }
+
+    private Container list() {
+        return (Container) ((JScrollPane) find(inbox.component(), c -> c instanceof JScrollPane)).getViewport()
+                .getView();
+    }
+
+    private Component item(final String name) {
+        for (final Component c : list().getComponents()) {
+            if (name.equals(c.getName())) {
+                return c;
+            }
+        }
+        throw new AssertionError("no item in the list [name=" + name + ", sequence=" + sequence() + ']');
+    }
+
+    /** The focus owner a test sets, and every component the inbox asked to focus. */
+    private static final class FakeFocus implements ApprovalInbox.Focus {
+        final List<Component> requested = new ArrayList<>();
+
+        Component owner;
+
+        @Override
+        public Component owner() {
+            return owner;
+        }
+
+        @Override
+        public void request(final Component c) {
+            requested.add(c);
+        }
     }
 }

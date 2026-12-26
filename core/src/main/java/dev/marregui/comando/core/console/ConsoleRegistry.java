@@ -8,7 +8,7 @@ public final class ConsoleRegistry {
     private final ConcurrentHashMap<Long, Console> consoles = new ConcurrentHashMap<>();
 
     public Console of(final long runId) {
-        return consoles.computeIfAbsent(runId, k -> new Console());
+        return consoles.computeIfAbsent(runId, _ -> new Console());
     }
 
     public void forget(final long runId) {

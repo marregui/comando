@@ -97,7 +97,8 @@ class ListingLinesTest {
         final String text = "```\n- a.md\n```\n- see data.md and a.md.bak\n- then a.md.\n";
         final ListingLines.Result r = ListingLines.without(text, List.of("a.md"));
         assertThat(r.removed()).as("the fenced line stays").isZero();
-        assertThat(r.mentions()).as("the fenced line and the sentence; not data.md, not a.md.bak").containsExactly(2, 5);
+        assertThat(r.mentions()).as("the fenced line and the sentence; not data.md, not a.md.bak")
+                .containsExactly(2, 5);
     }
 
     /// [ListingLines#subject] extracts the first list or table element after Markdown marks, but returns empty for a
@@ -108,7 +109,8 @@ class ListingLinesTest {
         assertThat(ListingLines.subject("* ./b.md, then")).isEqualTo("b.md");
         assertThat(ListingLines.subject("12) work/: scripts")).isEqualTo("work/");
         assertThat(ListingLines.subject("| **c.md** | d |")).isEqualTo("c.md");
-        assertThat(ListingLines.subject("| c.md and more | d |")).as("a cell names one thing or nothing").isEqualTo("c.md and more");
+        assertThat(ListingLines.subject("| c.md and more | d |")).as("a cell names one thing or nothing")
+                .isEqualTo("c.md and more");
         assertThat(ListingLines.subject("|---|---|")).isEmpty();
         assertThat(ListingLines.subject("Prose about a.md")).isEmpty();
         assertThat(ListingLines.subject("## 1. a.md")).isEmpty();

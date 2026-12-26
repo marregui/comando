@@ -72,6 +72,14 @@ public final class ShrinkingRow implements LayoutManager {
         return size(parent, true);
     }
 
+    @Override
+    public void addLayoutComponent(final String name, final Component comp) {
+    }
+
+    @Override
+    public void removeLayoutComponent(final Component comp) {
+    }
+
     private Dimension size(final Container parent, final boolean least) {
         final Insets in = parent.getInsets();
         int w = 0;
@@ -87,13 +95,5 @@ public final class ShrinkingRow implements LayoutManager {
         }
         w += Math.max(0, visible - 1) * gap;
         return new Dimension(w + in.left + in.right, h + in.top + in.bottom);
-    }
-
-    @Override
-    public void addLayoutComponent(final String name, final Component comp) {
-    }
-
-    @Override
-    public void removeLayoutComponent(final Component comp) {
     }
 }

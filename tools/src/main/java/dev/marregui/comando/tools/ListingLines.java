@@ -15,16 +15,6 @@ import java.util.regex.Pattern;
  */
 final class ListingLines {
 
-    /**
-     * The text without the entries' own lines, how many lines went, and the 1-based numbers, in the text returned, of
-     * the lines that still name an entry.
-     */
-    record Result(String text, int removed, List<Integer> mentions) {
-        Result {
-            mentions = List.copyOf(mentions);
-        }
-    }
-
     private static final Pattern ITEM = Pattern.compile("^(\\s*)(?:[-*+]|\\d+[.)])\\s+(.*)$");
     private static final Pattern TABLE_RULE = Pattern.compile("^\\|?\\s*:?-{3,}.*$");
     private static final Pattern LINK = Pattern.compile("^\\[([^\\]]*)]\\(([^)]*)\\)");
@@ -197,5 +187,15 @@ final class ListingLines {
             w += c == '\t' ? 4 : 1;
         }
         return w;
+    }
+
+    /**
+     * The text without the entries' own lines, how many lines went, and the 1-based numbers, in the text returned, of
+     * the lines that still name an entry.
+     */
+    record Result(String text, int removed, List<Integer> mentions) {
+        Result {
+            mentions = List.copyOf(mentions);
+        }
     }
 }

@@ -53,7 +53,8 @@ class FileViewTest {
         final Path png = Files.write(dir.resolve("shot.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, (byte) 0xff});
         final FileView binary = FileView.read(png, 0);
         assertThat(binary.binary()).isTrue();
-        assertThat(((ViewSpec.Text) binary.spec()).text()).isEqualTo("shot.png is a binary file of 6 bytes; only text files are shown.");
+        assertThat(((ViewSpec.Text) binary.spec()).text())
+                .isEqualTo("shot.png is a binary file of 6 bytes; only text files are shown.");
 
         assertThatThrownBy(() -> FileView.read(dir.resolve("nope.md"), 0)).hasMessage("no such file");
         assertThatThrownBy(() -> FileView.read(dir, 0)).hasMessage("not a file");
@@ -83,6 +84,7 @@ class FileViewTest {
         assertThat(FileView.read(m4v, 0).spec()).isEqualTo(new ViewSpec.Video(m4v.toString()));
 
         assertThat(FileView.isVideo(Path.of("a.mp4.txt"))).isFalse();
-        assertThatThrownBy(() -> FileView.read(Files.createDirectories(dir.resolve("x.mp4")), 0)).hasMessage("not a file");
+        assertThatThrownBy(() -> FileView.read(Files.createDirectories(dir.resolve("x.mp4")), 0))
+                .hasMessage("not a file");
     }
 }

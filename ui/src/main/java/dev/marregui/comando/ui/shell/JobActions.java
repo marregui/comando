@@ -40,7 +40,9 @@ final class JobActions {
      * own calls, which once a minute made 60 processes an hour on an idle window (soak run 8, 2026-11-03).
      */
     static final int LOOK_MILLIS = 10_000;
-    /** The runner's state folder in the kit, {@code kit.py}'s {@code JOB_STATE}: a job's pid while it runs, its runs. */
+    /**
+     * The runner's state folder in the kit, {@code kit.py}'s {@code JOB_STATE}: a job's pid while it runs, its runs.
+     */
     static final String STATE = ".kit-jobs";
 
     private final ComandoUi.Dependencies deps;
@@ -103,13 +105,6 @@ final class JobActions {
         }
     }
 
-    private void read() {
-        // the state is taken before the read: a change while kit.py runs is read on the next look
-        seen = stateOf(deps.setup().root().dir());
-        final KitJobs now = deps.setup().jobs();
-        Edt.later(() -> show(now));
-    }
-
     /**
      * What the jobs' state is read from, as one string that changes when it does: the manifest's and each runner file's
      * time and size, the logs left out (a running job writes its log all the time; its pid and its runs tell).
@@ -119,31 +114,13 @@ final class JobActions {
         stamp(out, root.resolve(KitRoot.FILE));
         final Path dir = root.resolve(STATE);
         if (Files.isDirectory(dir)) {
-            try (Stream<Path> files = Files.list(dir)) {
+            try (final Stream<Path> files = Files.list(dir)) {
                 files.filter(f -> !f.getFileName().toString().endsWith(".log")).sorted().forEach(f -> stamp(out, f));
             } catch (final IOException e) {
                 out.append("unlisted ").append(e.getMessage());
             }
         }
         return out.toString();
-    }
-
-    private static void stamp(final StringBuilder out, final Path file) {
-        out.append(file.getFileName()).append(' ');
-        try {
-            final BasicFileAttributes a = Files.readAttributes(file, BasicFileAttributes.class);
-            out.append(a.lastModifiedTime().toMillis()).append(' ').append(a.size());
-        } catch (final IOException e) {
-            out.append('-');
-        }
-        out.append('\n');
-    }
-
-    private void show(final KitJobs now) {
-        jobs = now;
-        if (sidebar != null) {
-            sidebar.showJobs(now);
-        }
     }
 
     /**
@@ -160,13 +137,72 @@ final class JobActions {
             Edt.later(() -> {
                 show(now);
                 if (!now.read() || !now.error().isEmpty()) {
-                    notify(Notice.Level.ERROR, "Kit jobs cannot be read" + (now.error().isEmpty() ? "" : ": " + now.error())
+                    notify(Notice.Level.ERROR,
+                            "Kit jobs cannot be read" + (now.error().isEmpty() ? "" : ": " + now.error())
                             + "; fix comando-kit.json, then open them again");
                     return;
                 }
                 open(now);
             });
         });
+    }
+
+    /**
+     * Brings the scheduler to the manifest: the jobs as the manifest holds them now, read again and handed to
+     * {@code kit.py}; when they cannot be read, nothing is handed and a notice says why.
+     */
+    void apply() {
+        UiErrands.start("kit-jobs-apply", () -> {
+            try {
+                final KitJobs now = deps.setup().jobs();
+                if (!now.read() || !now.error().isEmpty()) {
+                    throw new IOException(now.error().isEmpty() ? "the jobs cannot be read" : now.error());
+                }
+                final Setup.JobsDone r = deps.setup().saveJobs(now.definitions());
+                Edt.later(() -> told(r, "The scheduler follows the kit jobs again"));
+            } catch (final IOException e) {
+                notify(Notice.Level.ERROR, "The kit jobs were not applied: " + e.getMessage());
+            }
+            Edt.later(this::refresh);
+        });
+    }
+
+    /** Starts job {@code name} now through the scheduler. */
+    void run(final String name) {
+        UiErrands.start("kit-jobs-run", () -> {
+            try {
+                final Setup.JobsDone r = deps.setup().runJob(name);
+                Edt.later(() -> told(r, "The job " + name + " started; its output goes to its log"));
+            } catch (final IOException e) {
+                notify(Notice.Level.ERROR, "The job " + name + " did not start: " + e.getMessage());
+            }
+            Edt.later(this::refresh);
+        });
+    }
+
+    private static void stamp(final StringBuilder out, final Path file) {
+        out.append(file.getFileName()).append(' ');
+        try {
+            final BasicFileAttributes a = Files.readAttributes(file, BasicFileAttributes.class);
+            out.append(a.lastModifiedTime().toMillis()).append(' ').append(a.size());
+        } catch (final IOException _) {
+            out.append('-');
+        }
+        out.append('\n');
+    }
+
+    private void read() {
+        // the state is taken before the read: a change while kit.py runs is read on the next look
+        seen = stateOf(deps.setup().root().dir());
+        final KitJobs now = deps.setup().jobs();
+        Edt.later(() -> show(now));
+    }
+
+    private void show(final KitJobs now) {
+        jobs = now;
+        if (sidebar != null) {
+            sidebar.showJobs(now);
+        }
     }
 
     private void open(final KitJobs now) {
@@ -204,43 +240,10 @@ final class JobActions {
             } catch (final IOException e) {
                 final String why = e.getMessage() == null ? e.toString() : e.getMessage();
                 Edt.later(() -> {
-                    refused.accept(why.strip().lines().reduce((a, b) -> b).orElse(why));
+                    refused.accept(why.strip().lines().reduce((_, b) -> b).orElse(why));
                     refresh();
                 });
             }
-        });
-    }
-
-    /**
-     * Brings the scheduler to the manifest: the jobs as the manifest holds them now, read again and handed to
-     * {@code kit.py}; when they cannot be read, nothing is handed and a notice says why.
-     */
-    void apply() {
-        UiErrands.start("kit-jobs-apply", () -> {
-            try {
-                final KitJobs now = deps.setup().jobs();
-                if (!now.read() || !now.error().isEmpty()) {
-                    throw new IOException(now.error().isEmpty() ? "the jobs cannot be read" : now.error());
-                }
-                final Setup.JobsDone r = deps.setup().saveJobs(now.definitions());
-                Edt.later(() -> told(r, "The scheduler follows the kit jobs again"));
-            } catch (final IOException e) {
-                notify(Notice.Level.ERROR, "The kit jobs were not applied: " + e.getMessage());
-            }
-            Edt.later(this::refresh);
-        });
-    }
-
-    /** Starts job {@code name} now through the scheduler. */
-    void run(final String name) {
-        UiErrands.start("kit-jobs-run", () -> {
-            try {
-                final Setup.JobsDone r = deps.setup().runJob(name);
-                Edt.later(() -> told(r, "The job " + name + " started; its output goes to its log"));
-            } catch (final IOException e) {
-                notify(Notice.Level.ERROR, "The job " + name + " did not start: " + e.getMessage());
-            }
-            Edt.later(this::refresh);
         });
     }
 
@@ -249,7 +252,8 @@ final class JobActions {
         if (r.complete()) {
             notify(Notice.Level.INFO, ok);
         } else {
-            final String left = r.text().lines().filter(l -> l.contains("running") || l.contains("failed") || l.contains("not ")).findFirst()
+            final String left = r.text().lines()
+                    .filter(l -> l.contains("running") || l.contains("failed") || l.contains("not ")).findFirst()
                     .orElse(r.text().strip());
             notify(Notice.Level.WARN, "Kit jobs: " + left);
         }

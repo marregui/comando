@@ -28,7 +28,8 @@ public final class ThemePreview {
      * {@code theme} drawn in the box at {@code x}, {@code y}, {@code w} by {@code h}: with rounded corners, or square
      * ones and corner brackets for a theme of the console style.
      */
-    public static void paint(final Graphics2D g0, final NamedTheme theme, final int x, final int y, final int w, final int h, final Font text, final Font mono) {
+    public static void paint(final Graphics2D g0, final NamedTheme theme, final int x, final int y, final int w,
+                             final int h, final Font text, final Font mono) {
         final Graphics2D g = (Graphics2D) g0.create();
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -38,7 +39,8 @@ public final class ThemePreview {
             final boolean light = ground.light;
             final ContentPalette p = ContentPalette.of(tint, ground);
             final boolean console = theme.style == Style.CONSOLE;
-            final Shape box = console ? new Rectangle2D.Float(x, y, w, h) : new RoundRectangle2D.Float(x, y, w, h, Theme.RADIUS, Theme.RADIUS);
+            final Shape box = console ? new Rectangle2D.Float(x, y, w, h)
+                    : new RoundRectangle2D.Float(x, y, w, h, Theme.RADIUS, Theme.RADIUS);
             g.setColor(ground.color);
             g.fill(box);
             g.clip(box);
@@ -88,7 +90,8 @@ public final class ThemePreview {
         }
     }
 
-    private static int word(final Graphics2D g, final FontMetrics m, final String s, final Color c, final int x, final int baseline) {
+    private static int word(final Graphics2D g, final FontMetrics m, final String s, final Color c, final int x,
+                            final int baseline) {
         g.setColor(c);
         g.drawString(s, x, baseline);
         return x + m.stringWidth(s);

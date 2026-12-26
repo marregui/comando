@@ -248,7 +248,7 @@ The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/
 | `ui` | `ComandoUi` |
 
 No module depends on `app`. The module is two packages, `dev.marregui.comando.app` and
-`dev.marregui.comando.app.cdb` (`MachineCdb`), with fourteen main classes:
+`dev.marregui.comando.app.cdb` (`MachineCdb`), with sixteen main classes:
 
 | Class | Job |
 |---|---|
@@ -263,6 +263,8 @@ No module depends on `app`. The module is two packages, `dev.marregui.comando.ap
 | `Searcher` | `SearchPort`: one search at a time, at most 1 000 hits |
 | `Welcome` | The text of the first panel on a fresh data root |
 | `FileViewReloads` | A view read from a file follows it: a changed file is read again, looked at every 250 ms |
+| `FileStamp` | A file's modification time and size, by which a write from outside is told |
+| `Periodic` | Work done at intervals: a run that fails is logged, and the next one still comes |
 
 ## 8. Tests
 
@@ -295,6 +297,8 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `SearcherTest` | A search's sources run in turn, a new search silences the old, at most 1 000 hits |
 | `ApprovalTimeoutTest` | A card waits 24 h, and Claude Code is told to wait longer, so comando answers first |
 | `UiTestLockTest`, `NativeThreadsTest` | The `uiTest` lock between JVMs; naming the threads the JVM did not start, for `ThreadBudgetTest` |
+| `PeriodicTest`, `SecretsTest` | Periodic work goes on after a failed run; a keychain tool that cannot start is reported, never thrown at the store on a write |
+| `UiTestListTest` | Every window test is in the list `uiTest` runs |
 | `AdrIndexTest` | The decision records' index repeats each record's title, date, deciders and status |
 
 Six rule tests read the classes or the sources of every module, because only `app` sees every module:
@@ -306,7 +310,7 @@ Six rule tests read the classes or the sources of every module, because only `ap
 | `LibraryRulesTest` | Libraries that comando replaced with its own code stay out |
 | `FileReadRulesTest` | A file is read through `core.files.Mapped` |
 | `LoggingRulesTest` | Log messages are shaped `[key=value]` (G-5.3, G-6.5), but for the calls in `logging-baseline.txt` |
-| `MemberOrderRulesTest` | Members keep G-10.1's bands, but for the files in `member-order-baseline.txt` |
+| `MemberOrderRulesTest` | Members keep G-10.1's bands, in every file |
 
 All tests run with `comando.metrics=false`, so no test writes to your machine's cdb.
 

@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 
+import dev.marregui.comando.claude.ChildStderr;
 import dev.marregui.comando.claude.SessionProcesses;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -321,7 +322,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         // many servers waits as long as with one. At its end the servers still running are killed, and the errands
         // still closing are interrupted, which ends their waits at once
         final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CodexRpc.CLOSE_WAIT_MILLIS);
-        try (Errands closing = new Errands("codex-close")) {
+        try (final Errands closing = new Errands("codex-close")) {
             final List<Thread> closers = new ArrayList<>();
             for (final Map.Entry<Run, String> e : Map.copyOf(started).entrySet()) {
                 final Run run = e.getKey();
@@ -380,16 +381,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             }
             try {
                 closer.join(Duration.ofNanos(leftNanos));
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
                 return;
             }
         }
-    }
-
-    private static String lastLine(final String text) {
-        final List<String> lines = text.strip().lines().toList();
-        return lines.isEmpty() ? "" : lines.getLast();
     }
 
     private static String messageOf(final Throwable t) {
@@ -1050,7 +1046,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         // Mode instructions can be replaced by the model catalog or omitted by Codex configuration.
         final CompletableFuture<Void> guidanceLifetime = new CompletableFuture<>();
         guidanceLifetime.orTimeout(TurnEffortEndpoint.TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-        run.rpc.request("thread/inject_items", guidance, guidanceLifetime).whenComplete((result, error) -> {
+        run.rpc.request("thread/inject_items", guidance, guidanceLifetime).whenComplete((_, error) -> {
             guidanceLifetime.complete(null);
             s.run(() -> {
                 if (s.current != run || !s.turnRunning || s.turnSequence != sequence) {
@@ -1216,7 +1212,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final ObjectNode params = Json.object().put("threadId", s.threadId).put("expectedTurnId", s.turnId);
         final String text = watermarkText(tokens, window * percent / 100);
         params.putArray("input").add(Json.object().put("type", "text").put("text", text));
-        answer(s, run, "turn/steer", params).whenComplete((reply, error) -> {
+        answer(s, run, "turn/steer", params).whenComplete((_, error) -> {
             if (error != null) {
                 LOG.log(System.Logger.Level.WARNING, "cannot steer the turn to its checkpoint [session=" + s.name
                         + ", turn=" + params.path("expectedTurnId").asString("") + ']', error);
@@ -1254,7 +1250,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         final boolean clean = code == 0;
         s.events.exited(clean ? "" : stderr.isBlank() ? "codex app-server exited [code=" + code + ']' : stderr);
         s.transcript.changed();
-        sink.dispatch(new Intent.SessionExited(s.name, clean ? 0 : code, lastLine(stderr)));
+        sink.dispatch(new Intent.SessionExited(s.name, clean ? 0 : code, ChildStderr.lastLine(stderr)));
     }
 
     private void stopServer(final Session s) {
@@ -1428,7 +1424,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                         LOG.log(System.Logger.Level.ERROR, "session task failed [session=" + name + ']', e);
                     }
                 });
-            } catch (final RejectedExecutionException e) {
+            } catch (final RejectedExecutionException _) {
                 LOG.log(System.Logger.Level.DEBUG, "session closed, task dropped [session=" + name + ']');
             }
         }

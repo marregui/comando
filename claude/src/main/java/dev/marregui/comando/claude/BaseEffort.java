@@ -30,7 +30,8 @@ final class BaseEffort {
         } catch (final IOException | JsonException _) {
             return "";
         }
-        final String own = model.isEmpty() ? "" : root.path("modelSettings").path(model).path("effortLevel").asString("");
+        final String own = model.isEmpty() ? ""
+                : root.path("modelSettings").path(model).path("effortLevel").asString("");
         return own.isEmpty() ? root.path("effortLevel").asString("") : own;
     }
 }

@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.jetbrains.annotations.TestOnly;
+
 /**
  * A node of a JSON tree: an object, an array, or a string, number, boolean, null or missing value. Names and behaviour
  * are those of Jackson 3.2.4's tree model, so code written against it reads the same: {@code get} gives {@code null}
@@ -329,11 +331,13 @@ public abstract sealed class JsonNode implements Iterable<JsonNode>
     }
 
     /** The values {@link #values()} gives, as a stream. */
+    @TestOnly
     public Stream<JsonNode> valueStream() {
         return values().stream();
     }
 
     /** The properties {@link #properties()} gives, as a stream. */
+    @TestOnly
     public Stream<Map.Entry<String, JsonNode>> propertyStream() {
         return properties().stream();
     }
@@ -348,6 +352,7 @@ public abstract sealed class JsonNode implements Iterable<JsonNode>
     }
 
     /** The node as indented JSON, as {@link Json#pretty(JsonNode)} gives it; "" for the missing node. */
+    @TestOnly
     public String toPrettyString() {
         return Json.pretty(this);
     }

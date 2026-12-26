@@ -51,7 +51,8 @@ class WatchdogTest {
         final Logger log = Logger.getLogger(WatchdogTest.class.getName());
         log.addHandler(capture);
         try {
-            final Watchdog.Repeats repeats = new Watchdog.Repeats(System.getLogger(WatchdogTest.class.getName()), 1_000L);
+            final Watchdog.Repeats repeats = new Watchdog.Repeats(System.getLogger(WatchdogTest.class.getName()),
+                    1_000L);
             final Object key = new Object();
             final IllegalStateException e = new IllegalStateException("simulated");
             for (long nowNanos = 0; nowNanos < 1_000L; nowNanos += 100L) {
@@ -78,7 +79,8 @@ class WatchdogTest {
         final Logger log = Logger.getLogger(WatchdogTest.class.getName());
         log.addHandler(capture);
         try {
-            final Watchdog.Repeats repeats = new Watchdog.Repeats(System.getLogger(WatchdogTest.class.getName()), 1_000L);
+            final Watchdog.Repeats repeats = new Watchdog.Repeats(System.getLogger(WatchdogTest.class.getName()),
+                    1_000L);
             final Object key = new Object();
             final NullPointerException npe = new NullPointerException("first");
             final IllegalStateException ise = new IllegalStateException("second");
@@ -90,14 +92,16 @@ class WatchdogTest {
             repeats.failed(key, "a look failed", "look=k", npe, 300L);
             repeats.forget(key);
             assertThat(records).hasSize(3);
-            assertThat(records.get(2).getMessage()).isEqualTo("a look failed again [look=k, times=2, last=" + npe + ']');
+            assertThat(records.get(2).getMessage()).isEqualTo("a look failed again [look=k, times=2, last=" + npe
+                    + ']');
 
             final Object other = new Object();
             repeats.failed(other, "reducer failed", "intent=X", ise, 0L);
             repeats.failed(other, "reducer failed", "intent=X", ise, 10L);
             repeats.flush();
             assertThat(records).hasSize(5);
-            assertThat(records.get(4).getMessage()).isEqualTo("reducer failed again [intent=X, times=1, last=" + ise + ']');
+            assertThat(records.get(4).getMessage()).isEqualTo("reducer failed again [intent=X, times=1, last=" + ise
+                    + ']');
             repeats.flush();
             assertThat(records).as("a told count is not told again").hasSize(5);
         } finally {

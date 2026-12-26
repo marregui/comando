@@ -67,7 +67,8 @@ class ContentPaletteTest {
                     assertThat(Oklch.distance(cats[i], p.ink)).as(CATEGORIES[i] + " apart from the ink, " + at)
                             .isGreaterThan(0.08);
                     for (int j = i + 1; j < cats.length; j++) {
-                        assertThat(Oklch.distance(cats[i], cats[j])).as(CATEGORIES[i] + " vs " + CATEGORIES[j] + ", " + at)
+                        assertThat(Oklch.distance(cats[i], cats[j]))
+                                .as(CATEGORIES[i] + " vs " + CATEGORIES[j] + ", " + at)
                                 .isGreaterThan(0.09);
                     }
                 }
@@ -87,7 +88,8 @@ class ContentPaletteTest {
                 final double hue = Oklch.lch(cats[i])[2];
                 assertThat(Oklch.hueGap(hue, CUSTOM[i])).as(CATEGORIES[i] + " in " + t).isLessThanOrEqualTo(32);
                 if (tint[1] >= 0.04) {
-                    assertThat(Oklch.hueGap(hue, tint[2])).as(CATEGORIES[i] + " away from " + t).isGreaterThanOrEqualTo(28);
+                    assertThat(Oklch.hueGap(hue, tint[2])).as(CATEGORIES[i] + " away from " + t)
+                            .isGreaterThanOrEqualTo(28);
                 }
             }
         }
@@ -124,7 +126,8 @@ class ContentPaletteTest {
                         .isGreaterThan(4.5);
                 assertThat(contrast(page, p.removed)).as("on a removed block, " + at).isGreaterThan(4.5);
                 assertThat(contrast(p.code, p.codeInlineGround)).as("inline code, " + at).isGreaterThan(7);
-                assertThat(contrast(p.lineNumber, g.color)).as("line numbers, quiet but there, " + at).isBetween(2.0, 4.5);
+                assertThat(contrast(p.lineNumber, g.color)).as("line numbers, quiet but there, " + at)
+                        .isBetween(2.0, 4.5);
                 assertThat(Oklch.distance(p.added, p.removed)).as("added and removed apart, " + at).isGreaterThan(0.05);
             }
         }
@@ -179,7 +182,8 @@ class ContentPaletteTest {
             Theme.ground(Ground.MIDNIGHT);
             assertThat(Theme.content()).isSameAs(ContentPalette.of(Tint.ELECTRIC_BLUE, Ground.MIDNIGHT));
             assertThat(Theme.content().keyword).isEqualTo(Tint.ELECTRIC_BLUE.body);
-            assertThat(Theme.content().codeGround).isNotEqualTo(ContentPalette.of(Tint.ELECTRIC_BLUE, Ground.GRAPHITE).codeGround);
+            assertThat(Theme.content().codeGround)
+                    .isNotEqualTo(ContentPalette.of(Tint.ELECTRIC_BLUE, Ground.GRAPHITE).codeGround);
         } finally {
             Theme.tint(Tint.TREASURE);
             Theme.ground(Ground.GRAPHITE);

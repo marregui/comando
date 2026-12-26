@@ -13,8 +13,6 @@ import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
-
-
 /**
  * One connection in the connection dialog's list, one line (records 92, 201): its state icon (the database in blue
  * while connected, grey while not, faint while it connects or closes, red when it failed, one glyph at one size), and

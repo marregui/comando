@@ -17,19 +17,20 @@ import java.util.Objects;
  * @param turnEffort     the effort the running turn's latest message ran at, empty when no turn runs: a skill's
  *                       {@code effort} (the {@code deep} skill's {@code high}) lasts the rest of its turn
  */
-public record SessionInfo(String claudeSessionId, String model, String cwd, String cliVersion, String permissionMode, List<String> capabilities,
-                          String effort, String reportedEffort, String turnModel, String turnEffort) {
+public record SessionInfo(String claudeSessionId, String model, String cwd, String cliVersion, String permissionMode,
+        List<String> capabilities, String effort, String reportedEffort, String turnModel, String turnEffort) {
 
     public static final SessionInfo NONE = new SessionInfo("", "", "", "", "", List.of(), "");
 
     /** What the event reported, with no base effort known. */
-    public SessionInfo(final String claudeSessionId, final String model, final String cwd, final String cliVersion, final String permissionMode, final List<String> capabilities) {
+    public SessionInfo(final String claudeSessionId, final String model, final String cwd, final String cliVersion,
+            final String permissionMode, final List<String> capabilities) {
         this(claudeSessionId, model, cwd, cliVersion, permissionMode, capabilities, "");
     }
 
     /** What the event reported and the settings' base effort; no message has run yet. */
-    public SessionInfo(final String claudeSessionId, final String model, final String cwd, final String cliVersion, final String permissionMode, final List<String> capabilities,
-                       final String effort) {
+    public SessionInfo(final String claudeSessionId, final String model, final String cwd, final String cliVersion,
+            final String permissionMode, final List<String> capabilities, final String effort) {
         this(claudeSessionId, model, cwd, cliVersion, permissionMode, capabilities, effort, "", "", "");
     }
 
@@ -53,13 +54,15 @@ public record SessionInfo(String claudeSessionId, String model, String cwd, Stri
     public SessionInfo ranAt(final String runModel, final String runEffort, final boolean firstOfTurn) {
         final String m = runModel == null ? "" : runModel;
         final String e = runEffort == null ? "" : runEffort;
-        return new SessionInfo(claudeSessionId, firstOfTurn && !m.isEmpty() ? m : model, cwd, cliVersion, permissionMode, capabilities,
-                effort, firstOfTurn && !e.isEmpty() ? e : reportedEffort, m.isEmpty() ? turnModel : m, e.isEmpty() ? turnEffort : e);
+        return new SessionInfo(claudeSessionId, firstOfTurn && !m.isEmpty() ? m : model, cwd, cliVersion,
+                permissionMode, capabilities, effort, firstOfTurn && !e.isEmpty() ? e : reportedEffort,
+                m.isEmpty() ? turnModel : m, e.isEmpty() ? turnEffort : e);
     }
 
     /** The turn ended: what it ran at no longer holds; the next turn starts at the session's own setting. */
     public SessionInfo turnEnded() {
         return turnModel.isEmpty() && turnEffort.isEmpty() ? this
-                : new SessionInfo(claudeSessionId, model, cwd, cliVersion, permissionMode, capabilities, effort, reportedEffort, "", "");
+                : new SessionInfo(claudeSessionId, model, cwd, cliVersion, permissionMode, capabilities, effort,
+                        reportedEffort, "", "");
     }
 }

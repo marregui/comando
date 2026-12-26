@@ -24,7 +24,8 @@ class AttachmentsTest {
                 List.of(Arrays.asList("x", "line1\nline2"), Arrays.asList("", "")));
         final String text = Attachments.rows("SELECT a,\n b FROM t", r, new int[0]) + "why is row 2 empty?";
         assertThat(Blocks.all(text)).hasSize(1);
-        assertThat(text).contains("x\tline1⏎line2", "(empty row)", "Result of `SELECT a,  b FROM t` (first 2 of 2 rows)");
+        assertThat(text).contains("x\tline1⏎line2", "(empty row)",
+                "Result of `SELECT a,  b FROM t` (first 2 of 2 rows)");
     }
 
     /// [Attachments#error] drops the blank line inside the message, so the error and the question stay one block.

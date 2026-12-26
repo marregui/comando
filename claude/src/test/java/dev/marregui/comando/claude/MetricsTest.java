@@ -46,17 +46,17 @@ import static org.awaitility.Awaitility.await;
 /// - Reads no file in a log built for a test.
 class MetricsTest {
 
-    @TempDir
-    Path dir;
-    /** 2026-10-28T10:00:00Z, then as the test moves it. */
-    private final AtomicLong now = new AtomicLong(1_793_181_600_000L);
-    private final RecordingSink notices = new RecordingSink();
-
     /** A conversation id as Claude Code makes them. */
     private static final String CONVERSATION = "0e7a3f52-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
     /** The start of the marker queue reading's line, which [#marked] writes. */
     private static final String MARK = "comando_queue,instance=/data,name=mark depth=0i,peak=0i ";
     private static final Duration WITHIN = Duration.ofSeconds(5);
+
+    /** 2026-10-28T10:00:00Z, then as the test moves it. */
+    private final AtomicLong now = new AtomicLong(1_793_181_600_000L);
+    private final RecordingSink notices = new RecordingSink();
+    @TempDir
+    Path dir;
 
     /// A live stream sends an `agent` row, then a `turn` row and its model's row with timing, model, usage, nested
     /// call count and error state; replaying the same history sends nothing.
@@ -70,21 +70,31 @@ class MetricsTest {
                 ended.add(e);
                 log.write(e);
             });
-            mapper.effortFrom(model -> "high");
+            mapper.effortFrom(_ -> "high");
 
             mapper.accept("""
-                    {"type":"system","subtype":"init","session_id":"conv-1","model":"claude-opus-5-5","cwd":"/w","claude_code_version":"2.1.400","permissionMode":"default"}""");
+                    {"type":"system","subtype":"init","session_id":"conv-1","model":"claude-opus-5-5","cwd":"/w",\
+                    "claude_code_version":"2.1.400","permissionMode":"default"}""");
             mapper.accept("""
-                    {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Review the diff","subagent_type":"reviewer","model":"sonnet","prompt":"look"}}]}}""");
+                    {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use",\
+                    "id":"t1","name":"Agent","input":{"description":"Review the diff","subagent_type":"reviewer",\
+                    "model":"sonnet","prompt":"look"}}]}}""");
             now.addAndGet(90_000);
             mapper.accept("""
-                    {"type":"assistant","parent_tool_use_id":"t1","message":{"id":"m2","content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"/w/a"}}]}}""");
+                    {"type":"assistant","parent_tool_use_id":"t1","message":{"id":"m2","content":[{"type":"tool_use",\
+                    "id":"r1","name":"Read","input":{"file_path":"/w/a"}}]}}""");
             mapper.accept("""
-                    {"type":"assistant","parent_tool_use_id":"r1","message":{"id":"m3","content":[{"type":"tool_use","id":"g1","name":"Grep","input":{"pattern":"x"}}]}}""");
+                    {"type":"assistant","parent_tool_use_id":"r1","message":{"id":"m3","content":[{"type":"tool_use",\
+                    "id":"g1","name":"Grep","input":{"pattern":"x"}}]}}""");
             mapper.accept("""
-                    {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"2 findings"}]}]}}""");
+                    {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                    "tool_use_id":"t1","content":[{"type":"text","text":"2 findings"}]}]}}""");
             mapper.accept("""
-                    {"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":120000,"duration_api_ms":80000,"num_turns":4,"total_cost_usd":1.25,"queued_turn_count":0,"usage":{"input_tokens":10,"output_tokens":500,"cache_read_input_tokens":9000,"cache_creation_input_tokens":300},"modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":500,"contextWindow":1000000}}}""");
+                    {"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":120000,\
+                    "duration_api_ms":80000,"num_turns":4,"total_cost_usd":1.25,"queued_turn_count":0,\
+                    "usage":{"input_tokens":10,"output_tokens":500,"cache_read_input_tokens":9000,\
+                    "cache_creation_input_tokens":300},"modelUsage":{"claude-opus-5-5":{"inputTokens":10,\
+                    "outputTokens":500,"contextWindow":1000000}}}""");
 
             await().atMost(WITHIN).until(() -> server.lines.size() == 3);
             assertThat(server.lines).extracting(l -> l.substring(0, l.indexOf(',')))
@@ -109,9 +119,11 @@ class MetricsTest {
             final StreamMapper replay = new StreamMapper("work", new Transcript(), new RecordingSink());
             replay.metrics(log, log::write);
             replay.acceptHistory("""
-                    {"type":"assistant","message":{"id":"h1","content":[{"type":"tool_use","id":"h2","name":"Agent","input":{"description":"old"}}]}}""");
+                    {"type":"assistant","message":{"id":"h1","content":[{"type":"tool_use","id":"h2","name":"Agent",\
+                    "input":{"description":"old"}}]}}""");
             replay.acceptHistory("""
-                    {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"h2","content":"old report"}]}}""");
+                    {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"h2","content":"old \
+                    report"}]}}""");
             marked(server, log);
             assertThat(server.lines).hasSize(4);
         }
@@ -126,9 +138,12 @@ class MetricsTest {
             final StreamMapper mapper = new StreamMapper("work", new Transcript(), new RecordingSink());
             mapper.metrics(log, log::write);
             mapper.accept("""
-                    {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"b1","name":"Agent","input":{"description":"Watch CI","run_in_background":true}}]}}""");
+                    {"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use",\
+                    "id":"b1","name":"Agent","input":{"description":"Watch CI","run_in_background":true}}]}}""");
             mapper.accept("""
-                    {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":[{"type":"text","text":"Async agent launched successfully. agentId: a58"}]}]}}""");
+                    {"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result",\
+                    "tool_use_id":"b1","content":[{"type":"text","text":"Async agent launched successfully. agentId: \
+                    a58"}]}]}}""");
             marked(server, log);
             assertThat(server.lines).as("a launch is no end").singleElement().asString().startsWith(MARK);
             now.addAndGet(600_000);
@@ -147,9 +162,15 @@ class MetricsTest {
         final Path file = dir.resolve("agent-x.jsonl");
         Files.writeString(file, String.join("\n",
                 "{\"type\":\"user\",\"message\":{\"content\":\"task\"}}",
-                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":40,\"cache_read_input_tokens\":100,\"cache_creation_input_tokens\":7}}}",
-                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":40,\"cache_read_input_tokens\":100,\"cache_creation_input_tokens\":7}}}",
-                "{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":1,\"output_tokens\":10,\"cache_read_input_tokens\":200,\"cache_creation_input_tokens\":0}}}",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-5-5\","
+                + "\"usage\":{\"input_tokens\":5,\"output_tokens\":40,\"cache_read_input_tokens\":100,"
+                + "\"cache_creation_input_tokens\":7}}}",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-5-5\","
+                + "\"usage\":{\"input_tokens\":5,\"output_tokens\":40,\"cache_read_input_tokens\":100,"
+                + "\"cache_creation_input_tokens\":7}}}",
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"model\":\"claude-sonnet-5-5\","
+                + "\"usage\":{\"input_tokens\":1,\"output_tokens\":10,\"cache_read_input_tokens\":200,"
+                + "\"cache_creation_input_tokens\":0}}}",
                 "not json") + "\n");
         final JsonNode spend = SubagentFiles.spend(file);
         assertThat(spend.path("calls").asLong()).as("a message stored a block a line counts once").isEqualTo(2);
@@ -287,7 +308,7 @@ class MetricsTest {
         };
         try (final MetricsLog log = new MetricsLog(now::get, dir.toString(), failing, notices)) {
             log.queues(List.of(new Queues.Reading("intents", 0, 12)));
-            final Intent.Notify told = notices.await(Intent.Notify.class, n -> true, WITHIN);
+            final Intent.Notify told = notices.await(Intent.Notify.class, _ -> true, WITHIN);
             assertThat(told.level()).isEqualTo(Notice.Level.WARN);
             assertThat(told.text()).isEqualTo("Cannot write metrics to cdb, the metrics rows are lost [lines=1,"
                     + " failedLines=1]");
@@ -395,14 +416,14 @@ class MetricsTest {
         }
     }
 
-    /// A log of instance `/data` that sends to `server` and tells its outages to [#notices].
-    private MetricsLog log(final MetricsSinkTest.FakeQuestDb server) {
-        return new MetricsLog(now::get, "/data", MetricsSinkTest.Endpoint.at(server.uri()), notices);
-    }
-
     /// Writes a marker queue reading and waits until `server` has its line: every event written before it was sent.
     private static void marked(final MetricsSinkTest.FakeQuestDb server, final MetricsLog log) {
         log.queues(List.of(new Queues.Reading("mark", 0, 0)));
         await().atMost(WITHIN).until(() -> server.lines.stream().anyMatch(l -> l.startsWith(MARK)));
+    }
+
+    /// A log of instance `/data` that sends to `server` and tells its outages to [#notices].
+    private MetricsLog log(final MetricsSinkTest.FakeQuestDb server) {
+        return new MetricsLog(now::get, "/data", MetricsSinkTest.Endpoint.at(server.uri()), notices);
     }
 }

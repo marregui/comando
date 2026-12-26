@@ -3,7 +3,6 @@ package dev.marregui.comando.app;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Rectangle;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
@@ -15,17 +14,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JTree;
-import javax.swing.SwingUtilities;
 import javax.swing.text.DefaultHighlighter;
 import javax.swing.text.Highlighter;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -47,6 +43,9 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Find in files in the real window (records 139 and 141): the Search view in the side pane and the workspace's preview
@@ -111,11 +110,6 @@ class SearchUiTest {
     @AfterEach
     void closeApp() {
         app.close();
-    }
-
-    private static String message(final String text) {
-        return "{\"type\":\"user\",\"timestamp\":\"2026-11-07T10:00:00Z\",\"message\":{\"role\":\"user\","
-                + "\"content\":\"" + text + "\"}}\n";
     }
 
     /// The whole gesture on a file: ⌘⇧F, typing, the hit under its folder, file and heading, ↓ to it: the preview tab
@@ -301,7 +295,7 @@ class SearchUiTest {
                     .map(JDialog.class::cast).findFirst().orElse(null)));
             return palette.get() != null;
         });
-        final JTextField typed = onEdt(() -> find(palette.get(), JTextField.class, f -> true));
+        final JTextField typed = onEdt(() -> find(palette.get(), JTextField.class, _ -> true));
         type(typed, "find in files");
         press(typed, KeyEvent.VK_ENTER, 0);
 
@@ -362,17 +356,9 @@ class SearchUiTest {
                         && d.getTitle().startsWith("Import"))));
     }
 
-    /// Presses ⌘⇧F where the main window's keyboard is, and returns the view's field once it has the keyboard.
-    private JTextField openViewByKey() throws Exception {
-        press(onEdt(() -> frame().getMostRecentFocusOwner()), KeyEvent.VK_F,
-                Platform.menuShortcutMask() | KeyEvent.SHIFT_DOWN_MASK);
-        final AtomicReference<JTextField> out = new AtomicReference<>();
-        Awaitility.await("the Search view's field with the keyboard").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), JTextField.class, f -> f.isShowing()
-                    && ViewSpec.Search.TITLE.equals(f.getAccessibleContext().getAccessibleName()))));
-            return out.get() != null && onEdt(() -> frame().getMostRecentFocusOwner() == out.get());
-        });
-        return out.get();
+    private static String message(final String text) {
+        return "{\"type\":\"user\",\"timestamp\":\"2026-11-07T10:00:00Z\",\"message\":{\"role\":\"user\","
+                + "\"content\":\"" + text + "\"}}\n";
     }
 
     /// The text of the preview tab that shows the file starting with `start`, once it shows.
@@ -384,14 +370,6 @@ class SearchUiTest {
             return out.get() != null;
         });
         return out.get();
-    }
-
-    private Optional<PanelState> panel(final String title) {
-        return loop.state().panels().stream().filter(p -> p.title().equals(title)).findFirst();
-    }
-
-    private Optional<PanelState> previewPanel(final String title) {
-        return panel(title).filter(PanelState::preview);
     }
 
     /// The search's marks in `area`: the highlights in the find colours.
@@ -476,16 +454,6 @@ class SearchUiTest {
         return onEdt(field::getText);
     }
 
-    private RSyntaxTextArea editor() {
-        final AtomicReference<RSyntaxTextArea> out = new AtomicReference<>();
-        Awaitility.await("the editor").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), RSyntaxTextArea.class,
-                    a -> a.isShowing() && a.getText().contains("mosaic"))));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
     /// Types `text` into `field` key by key, as a typist would.
     private static void type(final JTextField field, final String text) throws Exception {
         onEdt(() -> {
@@ -508,52 +476,34 @@ class SearchUiTest {
         });
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T extends Component> T find(
-            final Component c,
-            final Class<? super T> type,
-            final Predicate<T> which
-    ) {
-        if (type.isInstance(c) && which.test((T) c)) {
-            return (T) c;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
+    /// Presses ⌘⇧F where the main window's keyboard is, and returns the view's field once it has the keyboard.
+    private JTextField openViewByKey() throws Exception {
+        press(onEdt(() -> frame().getMostRecentFocusOwner()), KeyEvent.VK_F,
+                Platform.menuShortcutMask() | KeyEvent.SHIFT_DOWN_MASK);
+        final AtomicReference<JTextField> out = new AtomicReference<>();
+        Awaitility.await("the Search view's field with the keyboard").atMost(WAIT).until(() -> {
+            out.set(onEdt(() -> find(frame(), JTextField.class, f -> f.isShowing()
+                    && ViewSpec.Search.TITLE.equals(f.getAccessibleContext().getAccessibleName()))));
+            return out.get() != null && onEdt(() -> frame().getMostRecentFocusOwner() == out.get());
         });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
+        return out.get();
+    }
+
+    private Optional<PanelState> panel(final String title) {
+        return loop.state().panels().stream().filter(p -> p.title().equals(title)).findFirst();
+    }
+
+    private Optional<PanelState> previewPanel(final String title) {
+        return panel(title).filter(PanelState::preview);
+    }
+
+    private RSyntaxTextArea editor() {
+        final AtomicReference<RSyntaxTextArea> out = new AtomicReference<>();
+        Awaitility.await("the editor").atMost(WAIT).until(() -> {
+            out.set(onEdt(() -> find(frame(), RSyntaxTextArea.class,
+                    a -> a.isShowing() && a.getText().contains("mosaic"))));
+            return out.get() != null;
+        });
         return out.get();
     }
 }

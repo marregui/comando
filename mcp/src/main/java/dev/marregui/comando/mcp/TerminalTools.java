@@ -55,6 +55,12 @@ final class TerminalTools {
      * waits for a starting shell, 200 ms.
      */
     private static final long SETTLE_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+    /**
+     * How long matching {@code until} against one page may take. A page is at most {@link #MAX_PAGE_CHARS} characters,
+     * which an expression that does not backtrack reads in milliseconds; one that does ({@code .*.*done}) can take
+     * hours over a single long line. Unmeasured: a second, expected to be far above any sound expression's match.
+     */
+    private static final long MATCH_NANOS = TimeUnit.SECONDS.toNanos(1);
     private static final String CLOSING = "[first=";
 
     private final ActionTools.Asker asker;
@@ -261,9 +267,21 @@ final class TerminalTools {
         return (int) n;
     }
 
-    /** Whether a line of the page matches: every line of a page is at or after its {@code since}. */
+    /**
+     * Whether a line of the page matches: every line of a page is at or after its {@code since}.
+     *
+     * @throws IllegalArgumentException when the match takes longer than {@link #MATCH_NANOS}, or more stack than the
+     *                                  thread has
+     */
     private static boolean matches(final Pattern until, final TerminalPort.Page page) {
-        return page.text().lines().anyMatch(l -> until.matcher(l).find());
+        final long startNanos = System.nanoTime();
+        try {
+            return page.text().lines().anyMatch(l -> until.matcher(new TimedText(l, startNanos)).find());
+        } catch (final MatchTimeout | StackOverflowError e) {
+            // the overflow is the match's alone: it changes nothing but its own matcher, which ends here
+            throw new IllegalArgumentException("until takes too long to match; use a simpler expression [until="
+                    + until.pattern() + ", limit_ms=" + TimeUnit.NANOSECONDS.toMillis(MATCH_NANOS) + ']', e);
+        }
     }
 
     /** No output for {@code quietMillis}, counted from the later of the shell's last output and the read's start. */
@@ -299,7 +317,7 @@ final class TerminalTools {
         try {
             Thread.sleep(millis);
             return true;
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -338,5 +356,58 @@ final class TerminalTools {
                 .append(", waited=").append(waitedMillis).append("ms")
                 .append(", matched=").append(matched)
                 .append(']').toString();
+    }
+
+    /** A match read more of a {@link TimedText} after its time was up. */
+    private static final class MatchTimeout extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        MatchTimeout() {
+            super("the match ran out of time");
+        }
+    }
+
+    /**
+     * A line a regular expression is matched against, whose reads fail with {@link MatchTimeout} once {@link
+     * #MATCH_NANOS} have passed since {@code startNanos}: a backtracking match has no other way to be stopped. Used by
+     * one thread.
+     */
+    private static final class TimedText implements CharSequence {
+
+        /** Reads between two looks at the clock, a power of two: a sizing hint, a microsecond or so of matching. */
+        private static final int READS_PER_LOOK = 1024;
+
+        private final CharSequence text;
+        private final long startNanos;
+        private int reads;
+
+        TimedText(final CharSequence text, final long startNanos) {
+            this.text = text;
+            this.startNanos = startNanos;
+        }
+
+        @Override
+        public char charAt(final int index) {
+            if ((++reads & READS_PER_LOOK - 1) == 0 && System.nanoTime() - startNanos >= MATCH_NANOS) {
+                throw new MatchTimeout();
+            }
+            return text.charAt(index);
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public CharSequence subSequence(final int start, final int end) {
+            return new TimedText(text.subSequence(start, end), startNanos);
+        }
+
+        @Override
+        public String toString() {
+            return text.toString();
+        }
     }
 }

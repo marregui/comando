@@ -23,7 +23,8 @@ public final class ClaudeCommand {
      * a resume or fork. {@code mcpConfig} names comando's server, or is null for none; without it the session gets
      * neither the approval tool nor {@code uiInstructions}.
      */
-    public static List<String> of(final String executable, final SessionSpec spec, final String newSessionId, final Path mcpConfig, final String uiInstructions) {
+    public static List<String> of(final String executable, final SessionSpec spec, final String newSessionId,
+            final Path mcpConfig, final String uiInstructions) {
         final List<String> a = new ArrayList<>();
         a.add(executable);
         a.add("-p");

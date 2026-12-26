@@ -879,7 +879,7 @@ class MachineCdbTest {
         final CompletableFuture<String> atNotice = new CompletableFuture<>();
         try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", intent -> {
             if (intent instanceof Intent.Notify(_, final String text, _, _) && text.equals("cdb is down")) {
-                final MachineCdb told = stopped.join();
+                final MachineCdb told = stopped.orTimeout(10, TimeUnit.SECONDS).join();
                 atNotice.complete("busy=" + told.busy() + ", running=" + told.isRunning());
             }
         }, freePorts())) {

@@ -91,7 +91,7 @@ class MovableTabsTest {
     private static void press(final MovableTabs tabs, final int x, final int y) {
         try {
             tabs.dispatchEvent(mouse(tabs, MouseEvent.MOUSE_PRESSED, x, y));
-        } catch (final HeadlessException e) {
+        } catch (final HeadlessException _) {
             // the look's own press handler may ask the toolkit for more than headless has; the drag saw the press first
         }
     }
@@ -104,7 +104,7 @@ class MovableTabsTest {
 
     private static MouseEvent mouse(final MovableTabs c, final int id, final int x, final int y) {
         final boolean button = id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED;
-        return new MouseEvent(c, id, System.currentTimeMillis(), MouseEvent.BUTTON1_DOWN_MASK, x, y, button ? 1 : 0, false,
-                button ? MouseEvent.BUTTON1 : MouseEvent.NOBUTTON);
+        return new MouseEvent(c, id, System.currentTimeMillis(), MouseEvent.BUTTON1_DOWN_MASK, x, y,
+                button ? 1 : 0, false, button ? MouseEvent.BUTTON1 : MouseEvent.NOBUTTON);
     }
 }

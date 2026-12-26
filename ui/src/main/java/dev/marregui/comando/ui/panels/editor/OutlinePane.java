@@ -57,7 +57,7 @@ final class OutlinePane {
         }
     };
     private final JPanel root = new JPanel(new BorderLayout());
-    private Consumer<MarkdownHtml.Section> onOpen = s -> { };
+    private Consumer<MarkdownHtml.Section> onOpen = _ -> { };
 
     OutlinePane() {
         root.setName("outline");
@@ -66,9 +66,11 @@ final class OutlinePane {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
-            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index, final boolean selected, final boolean focus) {
+            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index,
+                    final boolean selected, final boolean focus) {
                 final MarkdownHtml.Section s = (MarkdownHtml.Section) value;
-                final JLabel c = (JLabel) super.getListCellRendererComponent(l, Plain.text(s.text()), index, selected, focus);
+                final JLabel c = (JLabel) super.getListCellRendererComponent(l, Plain.text(s.text()), index, selected,
+                        focus);
                 Plain.only(c);
                 c.setBorder(BorderFactory.createEmptyBorder(2, Theme.GAP + (s.level() - 1) * INDENT, 2, Theme.GAP));
                 c.setFont(l.getFont().deriveFont(s.level() == 1 ? Font.BOLD : Font.PLAIN));
@@ -80,7 +82,8 @@ final class OutlinePane {
             @Override
             public void mouseClicked(final MouseEvent e) {
                 final int i = list.locationToIndex(e.getPoint());
-                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && i >= 0 && list.getCellBounds(i, i).contains(e.getPoint())) {
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && i >= 0
+                        && list.getCellBounds(i, i).contains(e.getPoint())) {
                     onOpen.accept(model.get(i));
                 }
             }

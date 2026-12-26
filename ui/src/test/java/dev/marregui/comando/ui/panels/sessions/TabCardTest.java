@@ -22,7 +22,8 @@ class TabCardTest {
     void anExplanationIsItsTitleWhatItIsAndTheTextWithTheCloseButtonAlone() throws Exception {
         final TabCard card = built();
         final JLabel anchor = anchored();
-        SwingUtilities.invokeAndWait(() -> card.explain("name", anchor, new Rectangle(0, 0, 40, 16), "Name", "A session is one line of work."));
+        SwingUtilities.invokeAndWait(() ->
+                card.explain("name", anchor, new Rectangle(0, 0, 40, 16), "Name", "A session is one line of work."));
         assertThat(card.shown()).isEqualTo("name");
         assertThat(card.statusText()).isEqualTo("Name");
         assertThat(card.headingLabel().getText()).isEqualTo("What it is");
@@ -31,7 +32,8 @@ class TabCardTest {
         assertThat(card.refreshButton().isVisible()).as("nothing to read again").isFalse();
         assertThat(card.closeButton().isVisible()).isTrue();
 
-        SwingUtilities.invokeAndWait(() -> card.show("p", anchor, new Rectangle(0, 0, 40, 16), new CardFacts("panel", List.of()), "topic", false, false));
+        SwingUtilities.invokeAndWait(() -> card.show("p", anchor, new Rectangle(0, 0, 40, 16),
+                new CardFacts("panel", List.of()), "topic", false, false));
         assertThat(card.headingLabel().getText()).isEqualTo("Summary");
         assertThat(card.refreshButton().isVisible()).isTrue();
         SwingUtilities.invokeAndWait(() -> card.closeButton().doClick());
@@ -55,9 +57,12 @@ class TabCardTest {
         SwingUtilities.invokeAndWait(() -> {
             card.explain("name", anchor, at, "Name", "text");
             card.left();
-            card.component().dispatchEvent(new MouseEvent(card.component(), MouseEvent.MOUSE_ENTERED, System.currentTimeMillis(), 0, 5, 5, 0,
+            card.component().dispatchEvent(new MouseEvent(card.component(), MouseEvent.MOUSE_ENTERED,
+                    System.currentTimeMillis(), 0, 5, 5, 0,
                     false));
         });
+        // the grace and 300 ms more: a hide still armed would have fired by then, and the empty task below runs after
+        // it
         Thread.sleep(TabCard.LEAVE_GRACE_MILLIS + 300);
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(card.shown()).as("the pointer reached the card").isEqualTo("name");
@@ -68,6 +73,8 @@ class TabCardTest {
             card.left();
             card.stay();
         });
+        // the grace and 300 ms more: a hide still armed would have fired by then, and the empty task below runs after
+        // it
         Thread.sleep(TabCard.LEAVE_GRACE_MILLIS + 300);
         SwingUtilities.invokeAndWait(() -> { });
         assertThat(card.shown()).as("the pointer came back").isEqualTo("name");

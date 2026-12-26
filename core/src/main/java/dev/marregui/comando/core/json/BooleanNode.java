@@ -14,14 +14,6 @@ final class BooleanNode extends JsonNode {
         this.value = value;
     }
 
-    static BooleanNode valueOf(final boolean value) {
-        return value ? TRUE : FALSE;
-    }
-
-    boolean value() {
-        return value;
-    }
-
     @Override
     public boolean isBoolean() {
         return true;
@@ -45,6 +37,14 @@ final class BooleanNode extends JsonNode {
     @Override
     public int hashCode() {
         return value ? TRUE_HASH : FALSE_HASH;
+    }
+
+    static BooleanNode valueOf(final boolean value) {
+        return value ? TRUE : FALSE;
+    }
+
+    boolean value() {
+        return value;
     }
 
     @Override

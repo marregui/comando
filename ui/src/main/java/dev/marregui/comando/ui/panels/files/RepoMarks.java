@@ -24,8 +24,6 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
-
-
 /**
  * How the Files tab says what git sees (record 98): the marks after the names leading down to a changed or a new
  * file, the colour of a file in conflict, and the hover text of a repository's folders.
@@ -97,7 +95,7 @@ final class RepoMarks {
             return null;
         }
         return changes.of(Path.of(SourceLinks.path(node.link())))
-                .filter(k -> k == RepoStatus.Kind.CONFLICTED).map(k -> Theme.DANGER).orElse(null);
+                .filter(k -> k == RepoStatus.Kind.CONFLICTED).map(_ -> Theme.DANGER).orElse(null);
     }
 
     /** Whether {@code n} is a file git does not track yet and the user has not opened. */
@@ -114,10 +112,7 @@ final class RepoMarks {
      * inside a folder git does not track.
      */
     boolean holdsNew(final DefaultMutableTreeNode n) {
-        return rows.folderPath(n).map(p -> p.toAbsolutePath().normalize())
-                .filter(p -> towardsNew.contains(p)
-                        || changes.of(p).filter(k -> k == RepoStatus.Kind.UNTRACKED).isPresent())
-                .isPresent();
+        return rows.folderPath(n).map(p -> p.toAbsolutePath().normalize()).filter(this::leadsToNew).isPresent();
     }
 
     /** Whether {@code n} is a file git tracks that differs from {@code HEAD}: changed, added, renamed, in conflict. */
@@ -146,10 +141,24 @@ final class RepoMarks {
      * aside.
      */
     Icon marks(final DefaultMutableTreeNode n) {
-        final boolean changed = repoAt(n).filter(r -> !r.changes().isEmpty()).isPresent()
-                || rows.isFolderRow(n) && rows.folderPath(n).filter(changes::holdsChanges).isPresent()
-                || isChanged(n) || holdsChanged(n);
-        final boolean fresh = isNew(n) || holdsNew(n);
+        if (changes.repos().isEmpty()) {
+            return null;
+        }
+        // asked for every row at every paint: the folder's path is worked out once
+        final Optional<Path> folder = rows.folderPath(n);
+        final boolean changed;
+        final boolean fresh;
+        if (folder.isPresent()) {
+            final Path p = folder.get();
+            final Path at = p.toAbsolutePath().normalize();
+            changed = towardsChanged.contains(at)
+                    || changes.repoAt(p).filter(r -> !r.changes().isEmpty()).isPresent()
+                    || rows.isFolderRow(n) && changes.holdsChanges(p) || isChanged(n);
+            fresh = leadsToNew(at) || isNew(n);
+        } else {
+            changed = isChanged(n);
+            fresh = isNew(n);
+        }
         if (changed && fresh) {
             if (changedAndNew == null) {
                 changedAndNew = new RowIcon(Icons.get(FilesTab.CHANGES_ICON), Icons.get(FilesTab.NEW_ICON));
@@ -199,6 +208,11 @@ final class RepoMarks {
         final int n = changes.size();
         return Plain.text(Clip.keepStart(on + " · " + n + (r.truncated() ? "+" : "") + " uncommitted" + where + ": "
                 + String.join(", ", parts), 80));
+    }
+
+    private boolean leadsToNew(final Path folder) {
+        return towardsNew.contains(folder)
+                || changes.of(folder).filter(k -> k == RepoStatus.Kind.UNTRACKED).isPresent();
     }
 
     /** A top-level row's hover text in a repository: the branch, and what it holds that the last commit does not. */

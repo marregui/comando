@@ -1,6 +1,6 @@
 package dev.marregui.comando.core.json;
 
-import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -19,8 +19,6 @@ final class JsonWriter {
     private static final char[] HEX = "0123456789ABCDEF".toCharArray();
     private static final String LINE_SEPARATOR = System.lineSeparator();
     private static final int FIRST_PRINTABLE = 0x20;
-    private static final int ONE_BYTE_LIMIT = 0x80;
-    private static final int TWO_BYTE_LIMIT = 0x800;
     private final StringBuilder out = new StringBuilder();
     private final boolean pretty;
     private int depth;
@@ -50,35 +48,7 @@ final class JsonWriter {
      * @throws JsonException when the tree nests deeper than {@value #MAX_DEPTH} containers
      */
     static byte[] writeBytes(final JsonNode node, final boolean pretty) {
-        final String text = write(node, pretty);
-        final ByteArrayOutputStream bytes = new ByteArrayOutputStream(text.length() + (text.length() >> 3));
-        for (int i = 0; i < text.length(); i++) {
-            final char c = text.charAt(i);
-            if (c < ONE_BYTE_LIMIT) {
-                bytes.write(c);
-            } else if (c < TWO_BYTE_LIMIT) {
-                bytes.write(0xC0 | c >> 6);
-                bytes.write(0x80 | c & 0x3F);
-            } else if (Character.isHighSurrogate(c) && i + 1 < text.length()
-                    && Character.isLowSurrogate(text.charAt(i + 1))) {
-                final int codePoint = Character.toCodePoint(c, text.charAt(++i));
-                bytes.write(0xF0 | codePoint >> 18);
-                bytes.write(0x80 | codePoint >> 12 & 0x3F);
-                bytes.write(0x80 | codePoint >> 6 & 0x3F);
-                bytes.write(0x80 | codePoint & 0x3F);
-            } else if (Character.isSurrogate(c)) {
-                bytes.write('\\');
-                bytes.write('u');
-                for (int shift = 12; shift >= 0; shift -= 4) {
-                    bytes.write(HEX[c >> shift & 0xF]);
-                }
-            } else {
-                bytes.write(0xE0 | c >> 12);
-                bytes.write(0x80 | c >> 6 & 0x3F);
-                bytes.write(0x80 | c & 0x3F);
-            }
-        }
-        return bytes.toByteArray();
+        return escapeLoneSurrogates(write(node, pretty)).getBytes(StandardCharsets.UTF_8);
     }
 
     /** The JSON string escape of {@code text}, without the quotes around it. */
@@ -88,6 +58,55 @@ final class JsonWriter {
         final char[] chars = new char[escaped.length()];
         escaped.getChars(0, chars.length, chars, 0);
         return chars;
+    }
+
+    /** {@code text} with each lone surrogate, which UTF-8 cannot hold, as its escape; itself when it has none. */
+    private static String escapeLoneSurrogates(final String text) {
+        final int length = text.length();
+        StringBuilder escaped = null;
+        int start = 0;
+        for (int i = 0; i < length; i++) {
+            final char c = text.charAt(i);
+            if (!Character.isSurrogate(c)) {
+                continue;
+            }
+            if (Character.isHighSurrogate(c) && i + 1 < length && Character.isLowSurrogate(text.charAt(i + 1))) {
+                i++; // a pair: UTF-8 has a sequence for it
+                continue;
+            }
+            if (escaped == null) {
+                escaped = new StringBuilder(length + 8);
+            }
+            escaped.append(text, start, i).append('\\').append('u');
+            for (int shift = 12; shift >= 0; shift -= 4) {
+                escaped.append(HEX[c >> shift & 0xF]);
+            }
+            start = i + 1;
+        }
+        return escaped == null ? text : escaped.append(text, start, length).toString();
+    }
+
+    private static void escape(final CharSequence text, final StringBuilder into) {
+        final int length = text.length();
+        int start = 0;
+        for (int i = 0; i < length; i++) {
+            final char c = text.charAt(i);
+            if (c >= FIRST_PRINTABLE && c != '"' && c != '\\') {
+                continue;
+            }
+            into.append(text, start, i).append('\\');
+            switch (c) {
+                case '"', '\\' -> into.append(c);
+                case '\b' -> into.append('b');
+                case '\t' -> into.append('t');
+                case '\n' -> into.append('n');
+                case '\f' -> into.append('f');
+                case '\r' -> into.append('r');
+                default -> into.append("u00").append(HEX[c >> 4]).append(HEX[c & 0xF]);
+            }
+            start = i + 1;
+        }
+        into.append(text, start, length);
     }
 
     private void value(final JsonNode node) {
@@ -186,28 +205,5 @@ final class JsonWriter {
         out.append('"');
         escape(text, out);
         out.append('"');
-    }
-
-    private static void escape(final CharSequence text, final StringBuilder into) {
-        final int length = text.length();
-        int start = 0;
-        for (int i = 0; i < length; i++) {
-            final char c = text.charAt(i);
-            if (c >= FIRST_PRINTABLE && c != '"' && c != '\\') {
-                continue;
-            }
-            into.append(text, start, i).append('\\');
-            switch (c) {
-                case '"', '\\' -> into.append(c);
-                case '\b' -> into.append('b');
-                case '\t' -> into.append('t');
-                case '\n' -> into.append('n');
-                case '\f' -> into.append('f');
-                case '\r' -> into.append('r');
-                default -> into.append("u00").append(HEX[c >> 4]).append(HEX[c & 0xF]);
-            }
-            start = i + 1;
-        }
-        into.append(text, start, length);
     }
 }

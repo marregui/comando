@@ -38,7 +38,8 @@ class ResourceKindTest {
     /// A connection with TLS verification round-trips through attributes without changing any field.
     @Test
     void aConnectionSurvivesItsDialogFieldsUnchanged() {
-        final ConnectionSpec spec = new ConnectionSpec("lab", "10.0.0.5", 8812, "qdb", "admin", "s3cret", true, "verify-full");
+        final ConnectionSpec spec = new ConnectionSpec("lab", "10.0.0.5", 8812, "qdb", "admin", "s3cret", true,
+                "verify-full");
         assertThat(ConnectionKind.INSTANCE.fromAttributes(ConnectionKind.INSTANCE.toAttributes(spec))).isEqualTo(spec);
     }
 
@@ -47,7 +48,8 @@ class ResourceKindTest {
     void tlsModeDefaultsToPreferAndIsChecked() {
         assertThat(new ConnectionSpec("a", "h", 1, "d", "u", "p", false).sslMode()).isEqualTo("prefer");
         assertThat(new ConnectionSpec("a", "h", 1, "d", "u", "p", false, null).sslMode()).isEqualTo("prefer");
-        assertThatThrownBy(() -> new ConnectionSpec("a", "h", 1, "d", "u", "p", false, "maybe")).hasMessageContaining("sslMode is one of");
+        assertThatThrownBy(() -> new ConnectionSpec("a", "h", 1, "d", "u", "p", false, "maybe"))
+                .hasMessageContaining("sslMode is one of");
     }
 
     /// A deletable folder preserves its listing file and group, while listing files with separators or traversal are
@@ -59,12 +61,16 @@ class ResourceKindTest {
         assertThat(pad.withName("Pad").deletable()).isTrue();
         assertThat(pad.withName("Pad").listedIn()).isEqualTo("ALPHA.md");
         final FolderRoot grouped = new FolderRoot("KB", "/b/kb", "", List.of(), "knowledge", false, "", "Brain");
-        assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(grouped))).as("its group kept").isEqualTo(grouped);
+        assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(grouped))).as("its group kept")
+                .isEqualTo(grouped);
         assertThat(grouped.withName("Base").group()).isEqualTo("Brain");
-        assertThat(new FolderRoot("n", "/p", "", List.of(), "folder", false, "", null).group()).as("none read: empty").isEmpty();
-        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p")).deletable()).as("by default a folder keeps its files").isFalse();
+        assertThat(new FolderRoot("n", "/p", "", List.of(), "folder", false, "", null).group()).as("none read: empty")
+                .isEmpty();
+        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p")).deletable())
+                .as("by default a folder keeps its files").isFalse();
         for (final String bad : List.of("day/ALPHA.md", "..", "a\\b")) {
-            assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "listedIn", bad)))
+            assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "listedIn",
+                    bad)))
                     .as(bad).hasMessageStartingWith("the listing file must be a file name");
         }
     }
@@ -73,28 +79,36 @@ class ResourceKindTest {
     /// supported icons and in-folder indexes.
     @Test
     void folderRoundTripAndItsFormIsChecked() {
-        final FolderRoot spec = new FolderRoot("Plugin", "/Users/x/.claude/plugins/p", "README.md", List.of("tools", "bin"));
+        final FolderRoot spec = new FolderRoot("Plugin", "/Users/x/.claude/plugins/p", "README.md",
+                List.of("tools", "bin"));
         assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(spec))).isEqualTo(spec);
         assertThat(FolderKind.INSTANCE.toAttributes(spec)).containsEntry("excludes", "tools, bin");
-        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "excludes", " a ,, b ,")).excludes())
+        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "excludes", " a ,, b ,"))
+                .excludes())
                 .as("blank names are dropped").containsExactly("a", "b");
         final String home = System.getProperty("user.home");
-        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "~/notes")).path()).isEqualTo(home + "/notes");
+        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "~/notes")).path())
+                .isEqualTo(home + "/notes");
         assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "~")).path()).isEqualTo(home);
-        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", " ", "path", "/p"))).hasMessage("the folder needs a name");
-        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", ""))).hasMessage("choose the folder to show");
+        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", " ", "path", "/p")))
+                .hasMessage("the folder needs a name");
+        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "")))
+                .hasMessage("choose the folder to show");
         assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "notes")))
                 .hasMessage("the folder must be a full path, such as ~/notes: notes");
         for (final String outside : List.of("/etc/passwd", "../x.md", "a/../../x.md")) {
-            assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "index", outside)))
+            assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "index",
+                    outside)))
                     .as(outside).hasMessageStartingWith("the index file must be inside the folder");
         }
         assertThat(FolderKind.INSTANCE.removalQuestion(null, "KB"))
                 .isEqualTo("Remove folder KB from the sidebar? Its files stay on disk.");
         final FolderRoot skills = new FolderRoot("Skills", "/s", "", List.of(), "skills");
         assertThat(FolderKind.INSTANCE.fromAttributes(FolderKind.INSTANCE.toAttributes(skills))).isEqualTo(skills);
-        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p")).icon()).as("none set").isEqualTo(FolderRoot.FOLDER);
-        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "icon", "rocket")))
+        assertThat(FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p")).icon()).as("none set")
+                .isEqualTo(FolderRoot.FOLDER);
+        assertThatThrownBy(() -> FolderKind.INSTANCE.fromAttributes(Map.of("name", "n", "path", "/p", "icon",
+                "rocket")))
                 .hasMessage("the icon must be one of folder, scratchpad, memory, knowledge, skills, plugin: rocket");
     }
 
@@ -121,10 +135,12 @@ class ResourceKindTest {
     @Test
     void aSessionBudgetIsAFiniteAmount() {
         for (final String budget : List.of("NaN", "Infinity", "1e400", "-1")) {
-            assertThatThrownBy(() -> SessionKind.INSTANCE.fromAttributes(Map.of("name", "s", "workDir", "/w", "budgetUsd", budget)))
+            assertThatThrownBy(() -> SessionKind.INSTANCE.fromAttributes(Map.of("name", "s", "workDir", "/w",
+                    "budgetUsd", budget)))
                     .as(budget).hasMessageStartingWith("budgetUsd must be a finite amount, 0 or more");
         }
-        assertThat(SessionKind.INSTANCE.fromAttributes(Map.of("name", "s", "workDir", "/w", "budgetUsd", "0.5")).budgetUsd()).isEqualTo(0.5);
+        assertThat(SessionKind.INSTANCE.fromAttributes(Map.of("name", "s", "workDir", "/w", "budgetUsd", "0.5"))
+                .budgetUsd()).isEqualTo(0.5);
     }
 
     /// Session attributes retain all explicit fields, preserve an empty checkpoint, and give the default checkpoint to
@@ -147,7 +163,8 @@ class ResourceKindTest {
     void invalidFormsExplainThemselves() {
         final Map<String, String> attrs = ConnectionKind.INSTANCE.toAttributes(ConnectionSpec.questDbDefaults("x"));
         attrs.put("port", "eighty");
-        assertThatThrownBy(() -> ConnectionKind.INSTANCE.fromAttributes(attrs)).hasMessageContaining("port is not a number");
+        assertThatThrownBy(() -> ConnectionKind.INSTANCE.fromAttributes(attrs))
+                .hasMessageContaining("port is not a number");
 
         final Map<String, String> s = SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", "/tmp"));
         s.put("startMode", "RESUME");
@@ -160,7 +177,8 @@ class ResourceKindTest {
     void aStartModeOutsideTheChoicesNamesTheChoices() {
         final Map<String, String> s = SessionKind.INSTANCE.toAttributes(SessionSpec.imported("s", "/tmp", "id-1"));
         s.put("startMode", "new conversation");
-        assertThatThrownBy(() -> SessionKind.INSTANCE.fromAttributes(s)).hasMessage("Conversation must be NEW, RESUME or FORK");
+        assertThatThrownBy(() -> SessionKind.INSTANCE.fromAttributes(s))
+                .hasMessage("Conversation must be NEW, RESUME or FORK");
         s.put("startMode", "resume");
         assertThat(SessionKind.INSTANCE.fromAttributes(s).startMode()).isEqualTo(StartMode.RESUME);
     }
@@ -184,9 +202,12 @@ class ResourceKindTest {
         assertThat(SessionKind.INSTANCE.attributes()).filteredOn(Attribute::advanced).extracting(Attribute::key)
                 .containsExactly("workDir", "checkpoint");
         final String kit = KitRoot.current().dir().toString();
-        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", kit)))).isFalse();
-        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.imported("s", kit, "id-1")))).isFalse();
-        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", "/elsewhere")))).isTrue();
+        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", kit))))
+                .isFalse();
+        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.imported("s", kit,
+                "id-1")))).isFalse();
+        assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s",
+                "/elsewhere")))).isTrue();
         final SessionSpec compacting = Specs.withCheckpoint(SessionSpec.fresh("s", kit), "/compact");
         assertThat(SessionKind.INSTANCE.showAdvanced(SessionKind.INSTANCE.toAttributes(compacting))).isTrue();
         assertThat(ConnectionKind.INSTANCE.attributes()).noneMatch(Attribute::advanced);
@@ -197,11 +218,15 @@ class ResourceKindTest {
     /// default when they set none.
     @Test
     void theSessionDialogShowsTheKitsPermissionModeAndAsksNone() {
-        assertThat(SessionKind.INSTANCE.attributes()).extracting(Attribute::key).doesNotContain("permissionMode", "addDirs");
-        assertThat(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", "/w"))).doesNotContainKeys("permissionMode", "addDirs");
+        assertThat(SessionKind.INSTANCE.attributes()).extracting(Attribute::key).doesNotContain("permissionMode",
+                "addDirs");
+        assertThat(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("s", "/w"))).doesNotContainKeys("permissionMode",
+                "addDirs");
         assertThat(SessionKind.permission(new SessionKind.Defaults("", "", "acceptEdits")))
-                .isEqualTo("permissions: acceptEdits, edits files without asking and asks for the rest (the kit's settings.json)");
-        assertThat(SessionKind.permission(SessionKind.Defaults.NONE)).isEqualTo("permissions: default, asks before each tool (the kit's settings.json)");
+                .isEqualTo("permissions: acceptEdits, edits files without asking and asks for the rest (the kit's "
+                        + "settings.json)");
+        assertThat(SessionKind.permission(SessionKind.Defaults.NONE))
+                .isEqualTo("permissions: default, asks before each tool (the kit's settings.json)");
         assertThat(SessionKind.INSTANCE.context()).contains("· permissions: ");
     }
 
@@ -212,8 +237,10 @@ class ResourceKindTest {
         final Map<String, String> s = SessionKind.INSTANCE.toAttributes(SessionSpec.imported("s", "/tmp", "c0ffee"));
         assertThat(SessionKind.INSTANCE.advice(s)).isEmpty();
         s.put("startMode", "NEW");
-        assertThat(SessionKind.INSTANCE.advice(s)).isEqualTo("The next start begins a new conversation; the one before stays on disk");
-        assertThat(SessionKind.INSTANCE.advice(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("n", "/tmp")))).isEmpty();
+        assertThat(SessionKind.INSTANCE.advice(s))
+                .isEqualTo("The next start begins a new conversation; the one before stays on disk");
+        assertThat(SessionKind.INSTANCE.advice(SessionKind.INSTANCE.toAttributes(SessionSpec.fresh("n", "/tmp"))))
+                .isEmpty();
     }
 
     /// A session removal question counts its open state, two pending approvals, home panel, attached document, and
@@ -222,13 +249,16 @@ class ResourceKindTest {
     void removingASessionNamesWhatItStopsDeniesRemovesAndDetaches() {
         final SessionSpec work = SessionSpec.imported("work", "/tmp", "id-1");
         final AppState s = AppState.initial(
-                        List.of(new PanelState(new PanelId("p1"), "work", "", "work"), new PanelState(new PanelId("p2"), "PLAN.md", "", "work", true)),
+                        List.of(new PanelState(new PanelId("p1"), "work", "", "work"),
+                                new PanelState(new PanelId("p2"), "PLAN.md", "", "work", true)),
                         List.of(), List.of(SessionState.closed(work).withStatus(Status.OPEN, "")))
                 .withApprovals(List.of(new Approval(1, "work", ApprovalKind.TOOL, "Bash", "{}", "ls", 0L),
                         new Approval(2, "work", ApprovalKind.TOOL, "Bash", "{}", "pwd", 0L)));
 
-        assertThat(SessionKind.INSTANCE.removalQuestion(s, "work")).isEqualTo("Remove session work? This stops it, denies 2 waiting approvals,"
-                + " removes its panel work with its text and detaches 1 document. The conversation stays in ~/.claude/projects and can be"
+        assertThat(SessionKind.INSTANCE.removalQuestion(s, "work"))
+                .isEqualTo("Remove session work? This stops it, denies 2 waiting approvals,"
+                + " removes its panel work with its text and detaches 1 document. The conversation stays in "
+                + "~/.claude/projects and can be"
                 + " imported again.");
 
         final AppState idle = AppState.initial(List.of(new PanelState(new PanelId("p1"), "one", "", "")), List.of(),
@@ -253,11 +283,14 @@ class ResourceKindTest {
     @Test
     void removalCountsAClosedPanelItUnbinds() {
         final ConnectionSpec lab = new ConnectionSpec("lab", "h", 8812, "qdb", "admin", "", false, "prefer");
-        final AppState s = AppState.initial(List.of(new PanelState(new PanelId("p1"), "one", "", "")), List.of(ConnectionState.closed(lab)),
+        final AppState s = AppState.initial(List.of(new PanelState(new PanelId("p1"), "one", "", "")),
+                List.of(ConnectionState.closed(lab)),
                         List.of(SessionState.closed(SessionSpec.fresh("work", "/tmp"))))
                 .withClosed(List.of(new PanelState(new PanelId("p2"), "two", "lab", "work")));
-        assertThat(SessionKind.INSTANCE.removalQuestion(s, "work")).as("its own panel, closed").isEqualTo("Remove session work? This removes its panel two with its text.");
-        assertThat(ConnectionKind.INSTANCE.removalQuestion(s, "lab")).isEqualTo("Remove connection lab? This unbinds 1 panel.");
+        assertThat(SessionKind.INSTANCE.removalQuestion(s, "work")).as("its own panel, closed")
+                .isEqualTo("Remove session work? This removes its panel two with its text.");
+        assertThat(ConnectionKind.INSTANCE.removalQuestion(s, "lab"))
+                .isEqualTo("Remove connection lab? This unbinds 1 panel.");
     }
 
     /// Cloning a session with a conversation switches it to FORK, while a fresh session clone remains NEW.
@@ -265,7 +298,8 @@ class ResourceKindTest {
     void cloningASessionWithAConversationForksIt() {
         final SessionSpec spec = SessionSpec.imported("eden", "/x", "id-1");
         assertThat(SessionKind.INSTANCE.cloneOf(spec, "eden 2").startMode()).isEqualTo(StartMode.FORK);
-        assertThat(SessionKind.INSTANCE.cloneOf(SessionSpec.fresh("n", "/x"), "n 2").startMode()).isEqualTo(StartMode.NEW);
+        assertThat(SessionKind.INSTANCE.cloneOf(SessionSpec.fresh("n", "/x"), "n 2").startMode())
+                .isEqualTo(StartMode.NEW);
         assertThat(SessionSpec.imported("t", "/x", "c0ffee").startMode()).isEqualTo(StartMode.FORK);
     }
 }

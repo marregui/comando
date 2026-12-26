@@ -18,6 +18,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - the notice subject names the recorded entry
 class NotifyLoggedTest {
 
+    /// Logged errors retain their cause and get a `log:` subject from the timestamp read before logging; warnings
+    /// record without a cause.
+    @Test
+    void aLoggedFailureNamesItsLogEntryWhichHoldsTheNoticeAndItsCause() {
+        final Recording log = new Recording();
+        final IOException cause = new IOException("Permission denied");
+        final Intent.Notify n = Intent.Notify.logged(log, Notice.Level.ERROR,
+                "Cannot export to /r/x.csv: Permission denied", cause);
+        assertThat(log.entries).hasSize(1);
+        final Entry e = log.entries.getFirst();
+        assertThat(e.level()).isEqualTo(System.Logger.Level.ERROR);
+        assertThat(e.message()).isEqualTo(n.text());
+        assertThat(e.cause()).isSameAs(cause);
+        assertThat(n.desktop()).isFalse();
+        final Notice notice = new Notice(n.level(), n.text(), 1L, n.subject());
+        assertThat(notice.kind()).isEqualTo("log");
+        assertThat(Long.parseLong(notice.key())).as("read before the entry").isLessThanOrEqualTo(e.atMillis())
+                .isGreaterThan(e.atMillis() - 1_000);
+
+        final Intent.Notify warn = Intent.Notify.logged(log, Notice.Level.WARN, "Cannot save the panels: disk full",
+                null);
+        assertThat(log.entries.get(1).level()).isEqualTo(System.Logger.Level.WARNING);
+        assertThat(log.entries.get(1).cause()).isNull();
+        assertThat(warn.subject()).startsWith("log:");
+    }
+
     /** One entry: its level, message and cause. */
     private record Entry(System.Logger.Level level, String message, Throwable cause, long atMillis) {
     }
@@ -44,29 +70,5 @@ class NotifyLoggedTest {
         public void log(final Level level, final ResourceBundle bundle, final String format, final Object... params) {
             entries.add(new Entry(level, format, null, System.currentTimeMillis()));
         }
-    }
-
-    /// Logged errors retain their cause and get a `log:` subject from the timestamp read before logging; warnings
-    /// record without a cause.
-    @Test
-    void aLoggedFailureNamesItsLogEntryWhichHoldsTheNoticeAndItsCause() {
-        final Recording log = new Recording();
-        final IOException cause = new IOException("Permission denied");
-        final Intent.Notify n = Intent.Notify.logged(log, Notice.Level.ERROR, "Cannot export to /r/x.csv: Permission denied", cause);
-        assertThat(log.entries).hasSize(1);
-        final Entry e = log.entries.getFirst();
-        assertThat(e.level()).isEqualTo(System.Logger.Level.ERROR);
-        assertThat(e.message()).isEqualTo(n.text());
-        assertThat(e.cause()).isSameAs(cause);
-        assertThat(n.desktop()).isFalse();
-        final Notice notice = new Notice(n.level(), n.text(), 1L, n.subject());
-        assertThat(notice.kind()).isEqualTo("log");
-        assertThat(Long.parseLong(notice.key())).as("read before the entry").isLessThanOrEqualTo(e.atMillis())
-                .isGreaterThan(e.atMillis() - 1_000);
-
-        final Intent.Notify warn = Intent.Notify.logged(log, Notice.Level.WARN, "Cannot save the panels: disk full", null);
-        assertThat(log.entries.get(1).level()).isEqualTo(System.Logger.Level.WARNING);
-        assertThat(log.entries.get(1).cause()).isNull();
-        assertThat(warn.subject()).startsWith("log:");
     }
 }

@@ -95,32 +95,6 @@ class StatusBarWorkTest {
         assertThat(closed.get()).isEqualTo(1);
     }
 
-    /** {@code name}, its work over five minutes ago and not looked at. */
-    private static SessionState toRead(final String name) {
-        final SessionState done = open(name).withTurns(1, 1_000L).withTurns(0, ago(5));
-        return done.withSpec(done.spec().withUnread(ago(5)));
-    }
-
-    /** Work handed off, back at {@code millis} and marked, its reading turn still to come. */
-    private static SessionState returned(final long millis) {
-        final BackgroundTask review = new BackgroundTask("a1", "local_agent", "review", 0L);
-        final SessionState back = open("back").withTurns(1, 1_000L).withTasks(List.of(review), 1_500L).withTurns(0,
-                2_000L)
-                .withTasks(List.of(), millis);
-        return back.withSpec(back.spec().withUnread(millis));
-    }
-
-    private static List<StatusBar.WorkRow> rows(final AppState s) {
-        return StatusBar.workRows(s, System.currentTimeMillis());
-    }
-
-    private static AppState withToRead() {
-        final AppState s = state();
-        final List<SessionState> sessions = new ArrayList<>(s.sessions());
-        sessions.add(toRead("done"));
-        return s.withSessions(sessions);
-    }
-
     /// A session with work not looked at has a line that says since when, ranked after who needs you and before who
     /// works; the count mentions it.
     @Test
@@ -267,6 +241,32 @@ class StatusBarWorkTest {
         assertThat(rows(s)).extracting(StatusBar.WorkRow::panel).containsExactly(Optional.of(BUSY));
     }
 
+    /** {@code name}, its work over five minutes ago and not looked at. */
+    private static SessionState toRead(final String name) {
+        final SessionState done = open(name).withTurns(1, 1_000L).withTurns(0, ago(5));
+        return done.withSpec(done.spec().withUnread(ago(5)));
+    }
+
+    /** Work handed off, back at {@code millis} and marked, its reading turn still to come. */
+    private static SessionState returned(final long millis) {
+        final BackgroundTask review = new BackgroundTask("a1", "local_agent", "review", 0L);
+        final SessionState back = open("back").withTurns(1, 1_000L).withTasks(List.of(review), 1_500L).withTurns(0,
+                2_000L)
+                .withTasks(List.of(), millis);
+        return back.withSpec(back.spec().withUnread(millis));
+    }
+
+    private static List<StatusBar.WorkRow> rows(final AppState s) {
+        return StatusBar.workRows(s, System.currentTimeMillis());
+    }
+
+    private static AppState withToRead() {
+        final AppState s = state();
+        final List<SessionState> sessions = new ArrayList<>(s.sessions());
+        sessions.add(toRead("done"));
+        return s.withSessions(sessions);
+    }
+
     /** The labels of the count that show, in the order they read. */
     private static List<JLabel> parts(final StatusBar bar) {
         final List<JLabel> out = new ArrayList<>();
@@ -315,7 +315,7 @@ class StatusBarWorkTest {
                 return;
             }
         }
-        throw new AssertionError("no row of " + who);
+        throw new AssertionError("no row [who=" + who + ']');
     }
 
     private static SessionState open(final String name) {

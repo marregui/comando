@@ -42,6 +42,8 @@ import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.PanelId;
@@ -67,7 +69,6 @@ import dev.marregui.comando.ui.kit.theme.Style;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.panels.sessions.SessionBar;
 
-
 /**
  * The window's status: the standing notice on the left, which takes the user to what it is about when clicked and opens
  * the recent notices on a right click (or a click, when it is about nothing to go to); Claude's and Codex's plan usage
@@ -76,10 +77,36 @@ import dev.marregui.comando.ui.panels.sessions.SessionBar;
  */
 public final class StatusBar {
 
-    /** Where a click on a notice goes: what it is about, brought into view and flashed; empty when there is nowhere. */
-    public interface Targets {
-        Optional<Runnable> of(Notice notice);
-    }
+    /** At or above this much of a window used, the usage shows as a warning. */
+    static final int USAGE_WARN = 75;
+    /** At or above this much, as a danger. */
+    static final int USAGE_DANGER = 90;
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
+            .withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
+    /** The work list's width: a session's name and what it waits on, as a recent notice's line. */
+    private static final int WORK_WIDTH = 640;
+    private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
+            .withZone(ZoneId.systemDefault());
+    /** The window that resets within hours; a read may not have it. */
+    private static final String SESSION_WINDOW = "Session";
+    /** The window that resets on a weekday; its reset says the day as well as the time. */
+    private static final String WEEK_WINDOW = "Week";
+    /** The date in both tools' reset text: "Oct 15" of "Oct 15 at 1:59pm (Europe/Madrid)" and "Oct 15 at 13:00". */
+    private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH);
+    /** The clock in the reset text: Claude Code's "7:19pm" and "1pm", Codex's "13:00". */
+    private static final List<DateTimeFormatter> RESET_CLOCKS = List.of(
+            new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("h:mma").toFormatter(Locale.ENGLISH),
+            new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("ha").toFormatter(Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("H:mm", Locale.ENGLISH));
+    /** A session window's reset on the bar, in UTC like the bar's clock. */
+    private static final DateTimeFormatter RESET_UTC = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.UTC);
+    /** A week window's reset on the bar: its weekday as well, in UTC. */
+    private static final DateTimeFormatter WEEK_RESET_UTC = DateTimeFormatter.ofPattern("EEE HH:mm", Locale.ENGLISH)
+            .withZone(ZoneOffset.UTC);
+    /** A reset in the tooltip, with its date, in UTC. */
+    private static final DateTimeFormatter TIP_RESET_UTC = DateTimeFormatter
+            .ofPattern("EEE MMM d HH:mm", Locale.ENGLISH).withZone(ZoneOffset.UTC);
 
     private final JPanel root = new JPanel(new BorderLayout());
     private final JLabel notice = new JLabel(" ");
@@ -88,76 +115,39 @@ public final class StatusBar {
     private final JLabel work = new JLabel();
     private final JLabel approvals = new JLabel();
     /**
-     * The time in UTC, the clock every report and ETA is given in, at the bar's right edge at a fixed width: what grows or
-     * shrinks beside it never moves it.
+     * The time in UTC, the clock every report and ETA is given in, at the bar's right edge at a fixed width: what grows
+     * or shrinks beside it never moves it.
      */
     private final JLabel utc = new JLabel("", SwingConstants.RIGHT);
     /** Claude's plan usage, then Codex's, each a label of its own, or under the console style its gauges. */
     private final Usage claudeUsage = new Usage(PlanUsage.CLAUDE, "Claude Code's /usage");
     private final Usage codexUsage = new Usage(PlanUsage.CODEX, "codex app-server");
-
-    /** One plan's usage: its label, and its gauges, one per window of its last read, which the console style shows. */
-    private static final class Usage {
-        final JLabel label = new JLabel();
-        final JPanel gauges = new JPanel(new FlowLayout(FlowLayout.RIGHT, Theme.SPACE_S, 0));
-        /** Where the numbers come from, for the tooltip. */
-        final String source;
-        /** The last read that had windows; a failed read after it keeps showing it, marked as old. */
-        PlanUsage last;
-
-        Usage(final String provider, final String source) {
-            this.source = source;
-            label.setVisible(false);
-            label.getAccessibleContext().setAccessibleName(provider + " plan usage");
-            gauges.setOpaque(false);
-            gauges.setVisible(false);
-        }
-
-        /** The label under the plain style, the gauges under the console style; neither before a good read. */
-        void showStyle(final Style style) {
-            label.setVisible(last != null && style == Style.PLAIN);
-            gauges.setVisible(last != null && style == Style.CONSOLE);
-        }
-    }
-
-    /**
-     * A line of the work list: who, what it does now, and the panel a click goes to, empty when it has none.
-     *
-     * @param rank   needs you, then to read, then working, then waiting
-     * @param toRead the session whose finished work this line stands for, which a click opens at its report; empty on
-     *               every other line
-     */
-    record WorkRow(int rank, String text, Optional<PanelId> panel, String toRead) {
-
-        WorkRow(final int rank, final String text, final Optional<PanelId> panel) {
-            this(rank, text, panel, "");
-        }
-    }
-
     private final IntentSink intents;
-    /** The state last rendered, which the work list reads when it opens. */
-    private AppState state;
-    private List<Notice> history = List.of();
-    private Notice shown = Notice.NONE;
     private final Targets targets;
-    /** Told the session a click on a To read line opens, for the window to land on its report. */
-    private Consumer<String> onReport = _ -> { };
     /** What a click on the count does; a test replaces it, the list needing a window to open on. */
     Runnable workOpener = this::showWork;
     /** The time the work is read at; the system's, or a test's. */
     LongSupplier clock = System::currentTimeMillis;
-
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
-    private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
+    /** The state last rendered, which the work list reads when it opens. */
+    private AppState state;
+    /** The state last drawn whole; null before the first draw. */
+    private AppState drawn;
+    /** Whether the notice shown had somewhere to go when it was drawn. */
+    private boolean linked;
+    private List<Notice> history = List.of();
+    private Notice shown = Notice.NONE;
+    /** Told the session a click on a To read line opens, for the window to land on its report. */
+    private Consumer<String> onReport = _ -> { };
 
     public StatusBar(final IntentSink intents) {
-        this(intents, n -> Optional.empty());
+        this(intents, _ -> Optional.empty());
     }
 
     public StatusBar(final IntentSink intents, final Targets targets) {
         this.intents = intents;
         this.targets = targets;
-        root.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.CARD_BORDER),
+        root.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0,
+                Theme.CARD_BORDER),
                 BorderFactory.createEmptyBorder(3, Theme.PAD, 3, Theme.PAD)));
         final JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, Theme.PAD * 2, 0));
         right.add(claudeUsage.label);
@@ -225,33 +215,6 @@ public final class StatusBar {
         return root;
     }
 
-    /** The work list's width: a session's name and what it waits on, as a recent notice's line. */
-    private static final int WORK_WIDTH = 640;
-    /** At or above this much of a window used, the usage shows as a warning. */
-    static final int USAGE_WARN = 75;
-    /** At or above this much, as a danger. */
-    static final int USAGE_DANGER = 90;
-    private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
-    /** The window that resets within hours; a read may not have it. */
-    private static final String SESSION_WINDOW = "Session";
-    /** The window that resets on a weekday; its reset says the day as well as the time. */
-    private static final String WEEK_WINDOW = "Week";
-    /** The date in both tools' reset text: "Oct 15" of "Oct 15 at 1:59pm (Europe/Madrid)" and "Oct 15 at 13:00". */
-    private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH);
-    /** The clock in the reset text: Claude Code's "7:19pm" and "1pm", Codex's "13:00". */
-    private static final List<DateTimeFormatter> RESET_CLOCKS = List.of(
-            new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("h:mma").toFormatter(Locale.ENGLISH),
-            new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("ha").toFormatter(Locale.ENGLISH),
-            DateTimeFormatter.ofPattern("H:mm", Locale.ENGLISH));
-    /** A session window's reset on the bar, in UTC like the bar's clock. */
-    private static final DateTimeFormatter RESET_UTC = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.UTC);
-    /** A week window's reset on the bar: its weekday as well, in UTC. */
-    private static final DateTimeFormatter WEEK_RESET_UTC = DateTimeFormatter.ofPattern("EEE HH:mm", Locale.ENGLISH)
-            .withZone(ZoneOffset.UTC);
-    /** A reset in the tooltip, with its date, in UTC. */
-    private static final DateTimeFormatter TIP_RESET_UTC = DateTimeFormatter
-            .ofPattern("EEE MMM d HH:mm", Locale.ENGLISH).withZone(ZoneOffset.UTC);
-
     /**
      * Shows a plan's usage limits, Claude's or Codex's, each on its own label: each window's share used, and when the
      * session window resets; the tooltip names the plan when its tool does, has every reset time, says so when the plan
@@ -300,57 +263,45 @@ public final class StatusBar {
         showGauges(u, stale);
     }
 
-    /** The colour of a share used: muted, attention from {@link #USAGE_WARN}, danger from {@link #USAGE_DANGER}. */
-    private static Color usageColour(final int percent, final boolean stale) {
-        return stale ? Theme.MUTED : percent >= USAGE_DANGER ? Theme.DANGER : percent >= USAGE_WARN ? Theme.ATTENTION : Theme.MUTED;
+    /**
+     * The recent notices, newest first (all the state keeps), each with the time it arrived, in a scrolling list; a
+     * click on one goes where it is about, a right click offers to copy its full text. Dismiss clears the standing
+     * notice.
+     */
+    public void showHistory() {
+        final JPopupMenu menu = historyMenu();
+        menu.show(notice, 0, -menu.getPreferredSize().height);
     }
 
-    /** {@code u}'s last read on its gauges, one per window, made again only when its windows are others. */
-    private static void showGauges(final Usage u, final boolean stale) {
-        final List<PlanUsage.Window> windows = u.last.windows();
-        final List<String> captions = new ArrayList<>();
-        for (final PlanUsage.Window w : windows) {
-            captions.add(u.last.provider().substring(0, Math.min(2, u.last.provider().length())).toUpperCase(Locale.ROOT) + " " + w.name().toUpperCase(Locale.ROOT));
-        }
-        if (!captions.equals(gauges(u).stream().map(Gauge::caption).toList())) {
-            u.gauges.removeAll();
-            for (final String caption : captions) {
-                u.gauges.add(new Gauge(caption));
-            }
-            u.gauges.revalidate();
-        }
-        final List<Gauge> shown = gauges(u);
-        for (int i = 0; i < windows.size(); i++) {
-            final int percent = windows.get(i).percent();
-            shown.get(i).show(percent, usageColour(percent, stale));
-            shown.get(i).setToolTipText(u.label.getToolTipText());
-        }
+    /** Told of each session a click on a To read line opens, before it opens. */
+    public void onReport(final Consumer<String> report) {
+        onReport = report;
     }
 
-    private static List<Gauge> gauges(final Usage u) {
-        final List<Gauge> out = new ArrayList<>();
-        for (final Component c : u.gauges.getComponents()) {
-            out.add((Gauge) c);
+    public void render(final AppState s) {
+        final AppState before = drawn;
+        state = s;
+        final boolean goes = targets.of(s.notice()).isPresent();
+        if (before == null || before.notice() != s.notice() || before.notices() != s.notices() || goes != linked) {
+            linked = goes;
+            showNotice(s);
         }
-        return out;
+        if (before == null || before.runs() != s.runs() || before.sessions() != s.sessions()
+                || before.approvals() != s.approvals()) {
+            showWork(s);
+        }
+        drawn = s;
     }
 
-    /** The clock's width: its widest text in its font, so it holds as the digits change; again on a theme's font. */
-    private void sizeClock() {
-        utc.setPreferredSize(null);
-        final int width = utc.getFontMetrics(utc.getFont()).stringWidth("00:00:00 UTC") + Theme.SPACE_S;
-        utc.setPreferredSize(new Dimension(width, utc.getPreferredSize().height));
-        utc.setMinimumSize(utc.getPreferredSize());
-    }
-
-    /** Each plan's label or gauges, as the style chosen has it; a theme chosen keeps the reads shown. */
-    private void followStyle() {
-        sizeClock();
-        final Style style = Theme.style();
-        claudeUsage.showStyle(style);
-        codexUsage.showStyle(style);
-        root.revalidate();
-        root.repaint();
+    /** Once a second: a session whose reading turn never came counts as to read with no state change to say so. */
+    public void tick() {
+        final long nowMillis = clock.getAsLong();
+        utc.setText(utcText(nowMillis));
+        utc.setToolTipText("UTC; local time " + HOUR_MINUTE.format(Instant.ofEpochMilli(nowMillis)) + " ("
+                + ZoneId.systemDefault().getId() + ")");
+        if (state != null) {
+            showWork(state);
+        }
     }
 
     /** "11:24:05 UTC": the clock the status bar shows. */
@@ -359,21 +310,25 @@ public final class StatusBar {
     }
 
     /** The UTC clock's label; for tests. */
+    @TestOnly
     JLabel utcLabel() {
         return utc;
     }
 
     /** Claude's usage label; for tests. */
+    @TestOnly
     JLabel usageLabel() {
         return claudeUsage.label;
     }
 
     /** Codex's usage label; for tests. */
+    @TestOnly
     JLabel codexUsageLabel() {
         return codexUsage.label;
     }
 
     /** The standing notice's label; for tests. */
+    @TestOnly
     JLabel noticeLabel() {
         return notice;
     }
@@ -459,18 +414,6 @@ public final class StatusBar {
                 ? earlier.withLaterOffsetAtOverlap().toInstant() : first);
     }
 
-    /** The time of day in a reset's clock text, in any of {@link #RESET_CLOCKS}' forms. */
-    private static Optional<LocalTime> clockOf(final String clock) {
-        for (final DateTimeFormatter f : RESET_CLOCKS) {
-            try {
-                return Optional.of(LocalTime.parse(clock, f));
-            } catch (final DateTimeParseException _) {
-                // the next form
-            }
-        }
-        return Optional.empty();
-    }
-
     /** Goes where {@code n} is about; a notice about nothing to go to opens the recent notices instead. */
     void goTo(final Notice n) {
         final Optional<Runnable> target = n.isEmpty() ? Optional.empty() : targets.of(n);
@@ -479,16 +422,6 @@ public final class StatusBar {
         } else {
             showHistory();
         }
-    }
-
-    /**
-     * The recent notices, newest first (all the state keeps), each with the time it arrived, in a scrolling list; a
-     * click on one goes where it is about, a right click offers to copy its full text. Dismiss clears the standing
-     * notice.
-     */
-    public void showHistory() {
-        final JPopupMenu menu = historyMenu();
-        menu.show(notice, 0, -menu.getPreferredSize().height);
     }
 
     /** The menu {@link #showHistory} shows, built on the notices and the theme of now. */
@@ -501,8 +434,8 @@ public final class StatusBar {
         list.getAccessibleContext().setAccessibleName("Recent notices");
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
-            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index, final boolean selected,
-                                                                   final boolean focus) {
+            public Component getListCellRendererComponent(final JList<?> l, final Object value, final int index,
+                    final boolean selected, final boolean focus) {
                 final JLabel c = (JLabel) super.getListCellRendererComponent(l, "", index, selected, focus);
                 final Notice n = (Notice) value;
                 c.setText(Plain.text(historyLine(n)));
@@ -526,14 +459,6 @@ public final class StatusBar {
                 copyMenu(e);
             }
 
-            private void copyMenu(final MouseEvent e) {
-                final int i = list.locationToIndex(e.getPoint());
-                if (e.isPopupTrigger() && i >= 0) {
-                    list.setSelectedIndex(i);
-                    noticeMenu(model.get(i)).show(list, e.getX(), e.getY());
-                }
-            }
-
             @Override
             public void mouseClicked(final MouseEvent e) {
                 final int i = list.locationToIndex(e.getPoint());
@@ -543,6 +468,14 @@ public final class StatusBar {
                         menu.setVisible(false);
                         target.get().run();
                     }
+                }
+            }
+
+            private void copyMenu(final MouseEvent e) {
+                final int i = list.locationToIndex(e.getPoint());
+                if (e.isPopupTrigger() && i >= 0) {
+                    list.setSelectedIndex(i);
+                    noticeMenu(model.get(i)).show(list, e.getX(), e.getY());
                 }
             }
         });
@@ -575,21 +508,15 @@ public final class StatusBar {
         return m;
     }
 
-
-    /** Told of each session a click on a To read line opens, before it opens. */
-    public void onReport(final Consumer<String> report) {
-        onReport = report;
-    }
-
     /**
      * What every session and query is doing in {@code s}: who needs you first, then what is there to read, then who
      * works, then who waits.
      */
-    static List<WorkRow> workRows(final AppState s, final long now) {
+    static List<WorkRow> workRows(final AppState s, final long nowMillis) {
         final List<WorkRow> rows = new ArrayList<>();
         for (final SessionState x : s.sessions()) {
-            if (Attention.of(s, x, now) == Attention.TO_READ) {
-                rows.add(new WorkRow(1, x.name() + " · to read" + since(x.spec().unreadMillis(), now),
+            if (Attention.of(s, x, nowMillis) == Attention.TO_READ) {
+                rows.add(new WorkRow(1, x.name() + " · to read" + since(x.spec().unreadMillis(), nowMillis),
                         s.homePanel(x.name()).map(PanelState::id), x.name()));
             }
             final int asked = s.pendingApprovals(x.name());
@@ -597,7 +524,7 @@ public final class StatusBar {
             if (asked > 0 || !doing.isEmpty()) {
                 final String what = asked > 0
                         ? "needs you: " + asked + (asked == 1 ? " request" : " requests")
-                                + since(oldestAsk(s, x.name()), now)
+                                + since(oldestAsk(s, x.name()), nowMillis)
                         : doing;
                 final int rank = asked > 0 ? 0 : x.isBusy() ? 2 : 3;
                 rows.add(new WorkRow(rank, x.name() + " · " + what, s.homePanel(x.name()).map(PanelState::id)));
@@ -605,22 +532,11 @@ public final class StatusBar {
         }
         for (final PanelState p : s.panels()) {
             s.runOf(p.id()).filter(r -> r.status().isActive()).ifPresent(r -> rows.add(
-                    new WorkRow(2, p.title() + " · query running" + since(r.startedMillis(), now),
+                    new WorkRow(2, p.title() + " · query running" + since(r.startedMillis(), nowMillis),
                             Optional.of(p.id()))));
         }
         rows.sort(Comparator.comparingInt(WorkRow::rank));
         return rows;
-    }
-
-    /** When the oldest request of {@code session} arrived. */
-    private static long oldestAsk(final AppState s, final String session) {
-        return s.approvals().stream().filter(a -> a.session().equals(session)).mapToLong(Approval::createdMillis).min()
-                .orElse(0L);
-    }
-
-    /** " · 4 min 02 s" from {@code millis} to {@code now}; empty for 0, which is not yet started. */
-    private static String since(final long millis, final long now) {
-        return millis > 0 ? " · " + Labels.elapsed(now - millis) : "";
     }
 
     /** The work list as it stands at the last render; {@code then} runs before a click on a row goes to its panel. */
@@ -656,36 +572,10 @@ public final class StatusBar {
         return list;
     }
 
-    /** A To read line opens its session, which may have no panel, at its report; any other line goes to its panel. */
-    private void go(final WorkRow r, final Runnable then) {
-        if (!r.toRead().isEmpty()) {
-            then.run();
-            onReport.accept(r.toRead());
-            intents.dispatch(r.panel().<Intent>map(Intent.FocusPanel::new)
-                    .orElseGet(() -> new Intent.OpenSession(r.toRead(), state.focused(), PanelId.random())));
-            return;
-        }
-        r.panel().ifPresent(p -> {
-            then.run();
-            intents.dispatch(new Intent.FocusPanel(p));
-        });
-    }
-
     /** The muted part of the count; for tests. */
+    @TestOnly
     JLabel workLabel() {
         return work;
-    }
-
-    /** What the status bar's count stands for, one line each; a click on one goes to its panel. */
-    private void showWork() {
-        final JPopupMenu menu = new JPopupMenu();
-        final JList<WorkRow> list = workList(() -> menu.setVisible(false));
-        final JScrollPane scroll = new JScrollPane(list);
-        final int rows = list.getModel().getSize();
-        scroll.setPreferredSize(new Dimension(WORK_WIDTH, Math.min(360, Math.max(40, rows * 22 + 6))));
-        menu.add(scroll);
-        final int height = menu.getPreferredSize().height;
-        menu.show(count, count.getWidth() - WORK_WIDTH, -height);
     }
 
     /** The notice with its time and its whole text, for the tooltip. */
@@ -694,7 +584,68 @@ public final class StatusBar {
     }
 
     static String historyLine(final Notice n) {
-        return (n.atMillis() > 0 ? TIME.format(Instant.ofEpochMilli(n.atMillis())) + "  " : "") + Clip.keepStart(KeyText.of(n.text()), 160);
+        return (n.atMillis() > 0 ? TIME.format(Instant.ofEpochMilli(n.atMillis())) + "  " : "")
+                + Clip.keepStart(KeyText.of(n.text()), 160);
+    }
+
+    /** The colour of a share used: muted, attention from {@link #USAGE_WARN}, danger from {@link #USAGE_DANGER}. */
+    private static Color usageColour(final int percent, final boolean stale) {
+        return stale ? Theme.MUTED
+                : percent >= USAGE_DANGER ? Theme.DANGER : percent >= USAGE_WARN ? Theme.ATTENTION : Theme.MUTED;
+    }
+
+    /** {@code u}'s last read on its gauges, one per window, made again only when its windows are others. */
+    private static void showGauges(final Usage u, final boolean stale) {
+        final List<PlanUsage.Window> windows = u.last.windows();
+        final List<String> captions = new ArrayList<>();
+        for (final PlanUsage.Window w : windows) {
+            captions.add(u.last.provider().substring(0, Math.min(2, u.last.provider().length()))
+                    .toUpperCase(Locale.ROOT) + " " + w.name().toUpperCase(Locale.ROOT));
+        }
+        if (!captions.equals(gauges(u).stream().map(Gauge::caption).toList())) {
+            u.gauges.removeAll();
+            for (final String caption : captions) {
+                u.gauges.add(new Gauge(caption));
+            }
+            u.gauges.revalidate();
+        }
+        final List<Gauge> shown = gauges(u);
+        for (int i = 0; i < windows.size(); i++) {
+            final int percent = windows.get(i).percent();
+            shown.get(i).show(percent, usageColour(percent, stale));
+            shown.get(i).setToolTipText(u.label.getToolTipText());
+        }
+    }
+
+    private static List<Gauge> gauges(final Usage u) {
+        final List<Gauge> out = new ArrayList<>();
+        for (final Component c : u.gauges.getComponents()) {
+            out.add((Gauge) c);
+        }
+        return out;
+    }
+
+    /** The time of day in a reset's clock text, in any of {@link #RESET_CLOCKS}' forms. */
+    private static Optional<LocalTime> clockOf(final String clock) {
+        for (final DateTimeFormatter f : RESET_CLOCKS) {
+            try {
+                return Optional.of(LocalTime.parse(clock, f));
+            } catch (final DateTimeParseException _) {
+                // the next form
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** When the oldest request of {@code session} arrived. */
+    private static long oldestAsk(final AppState s, final String session) {
+        return s.approvals().stream().filter(a -> a.session().equals(session)).mapToLong(Approval::createdMillis).min()
+                .orElse(0L);
+    }
+
+    /** " · 4 min 02 s" from {@code millis} to {@code nowMillis}; empty for 0, which is not yet started. */
+    private static String since(final long millis, final long nowMillis) {
+        return millis > 0 ? " · " + Labels.elapsed(nowMillis - millis) : "";
     }
 
     private static Color color(final Notice.Level level) {
@@ -713,28 +664,61 @@ public final class StatusBar {
         };
     }
 
-    public void render(final AppState s) {
-        state = s;
+    /** The clock's width: its widest text in its font, so it holds as the digits change; again on a theme's font. */
+    private void sizeClock() {
+        utc.setPreferredSize(null);
+        final int width = utc.getFontMetrics(utc.getFont()).stringWidth("00:00:00 UTC") + Theme.SPACE_S;
+        utc.setPreferredSize(new Dimension(width, utc.getPreferredSize().height));
+        utc.setMinimumSize(utc.getPreferredSize());
+    }
+
+    /** Each plan's label or gauges, as the style chosen has it; a theme chosen keeps the reads shown. */
+    private void followStyle() {
+        sizeClock();
+        final Style style = Theme.style();
+        claudeUsage.showStyle(style);
+        codexUsage.showStyle(style);
+        root.revalidate();
+        root.repaint();
+    }
+
+    /** A To read line opens its session, which may have no panel, at its report; any other line goes to its panel. */
+    private void go(final WorkRow r, final Runnable then) {
+        if (!r.toRead().isEmpty()) {
+            then.run();
+            onReport.accept(r.toRead());
+            intents.dispatch(r.panel().<Intent>map(Intent.FocusPanel::new)
+                    .orElseGet(() -> new Intent.OpenSession(r.toRead(), state.focused(), PanelId.random())));
+            return;
+        }
+        r.panel().ifPresent(p -> {
+            then.run();
+            intents.dispatch(new Intent.FocusPanel(p));
+        });
+    }
+
+    /** What the status bar's count stands for, one line each; a click on one goes to its panel. */
+    private void showWork() {
+        final JPopupMenu menu = new JPopupMenu();
+        final JList<WorkRow> list = workList(() -> menu.setVisible(false));
+        final JScrollPane scroll = new JScrollPane(list);
+        final int rows = list.getModel().getSize();
+        scroll.setPreferredSize(new Dimension(WORK_WIDTH, Math.min(360, Math.max(40, rows * 22 + 6))));
+        menu.add(scroll);
+        final int height = menu.getPreferredSize().height;
+        menu.show(count, count.getWidth() - WORK_WIDTH, -height);
+    }
+
+    private void showNotice(final AppState s) {
         final Notice n = s.notice();
         shown = n;
         history = s.notices();
         notice.setText(n.text().isEmpty() ? " " : Plain.text(KeyText.of(n.text())));
         notice.setToolTipText(n.text().isEmpty() ? (history.isEmpty() ? null : "Recent notices")
-                : Tooltips.wrapped(fullLine(n) + (targets.of(n).isPresent()
+                : Tooltips.wrapped(fullLine(n) + (linked
                 ? " · click to go there, right-click for recent notices" : " · click for recent notices")));
         notice.setForeground(color(n.level()));
         notice.setIcon(n.text().isEmpty() ? null : Icons.get(icon(n.level()), 14));
-        showWork(s);
-    }
-
-    /** Once a second: a session whose reading turn never came counts as to read with no state change to say so. */
-    public void tick() {
-        final long nowMillis = clock.getAsLong();
-        utc.setText(utcText(nowMillis));
-        utc.setToolTipText("UTC; local time " + HOUR_MINUTE.format(Instant.ofEpochMilli(nowMillis)) + " (" + ZoneId.systemDefault().getId() + ")");
-        if (state != null) {
-            showWork(state);
-        }
     }
 
     private void showWork(final AppState s) {
@@ -744,7 +728,7 @@ public final class StatusBar {
                 running++;
             }
         }
-        final long now = clock.getAsLong();
+        final long nowMillis = clock.getAsLong();
         int busy = 0;
         int waiting = 0;
         int toRead = 0;
@@ -753,7 +737,7 @@ public final class StatusBar {
                 busy++;
             } else if (x.isWaiting()) {
                 waiting++;
-            } else if (Attention.of(s, x, now) == Attention.TO_READ) {
+            } else if (Attention.of(s, x, nowMillis) == Attention.TO_READ) {
                 toRead++;
             }
         }
@@ -762,10 +746,12 @@ public final class StatusBar {
             w.append(running).append(running == 1 ? " query" : " queries").append(" running");
         }
         if (busy > 0) {
-            w.append(w.isEmpty() ? "" : " · ").append(busy).append(busy == 1 ? " session" : " sessions").append(" working");
+            w.append(w.isEmpty() ? "" : " · ").append(busy).append(busy == 1 ? " session" : " sessions")
+                    .append(" working");
         }
         if (waiting > 0) {
-            w.append(w.isEmpty() ? "" : " · ").append(waiting).append(waiting == 1 ? " session" : " sessions").append(" waiting on background work");
+            w.append(w.isEmpty() ? "" : " · ").append(waiting).append(waiting == 1 ? " session" : " sessions")
+                    .append(" waiting on background work");
         }
         if (toRead > 0) {
             w.append(w.isEmpty() ? "" : " · ").append(toRead).append(" to read");
@@ -774,5 +760,48 @@ public final class StatusBar {
         work.setText(w + (asked > 0 && !w.isEmpty() ? " · " : ""));
         approvals.setText(asked + " waiting for approval");
         approvals.setVisible(asked > 0);
+    }
+
+    /** Where a click on a notice goes: what it is about, brought into view and flashed; empty when there is nowhere. */
+    public interface Targets {
+        Optional<Runnable> of(Notice notice);
+    }
+
+    /** One plan's usage: its label, and its gauges, one per window of its last read, which the console style shows. */
+    private static final class Usage {
+        final JLabel label = new JLabel();
+        final JPanel gauges = new JPanel(new FlowLayout(FlowLayout.RIGHT, Theme.SPACE_S, 0));
+        /** Where the numbers come from, for the tooltip. */
+        final String source;
+        /** The last read that had windows; a failed read after it keeps showing it, marked as old. */
+        PlanUsage last;
+
+        Usage(final String provider, final String source) {
+            this.source = source;
+            label.setVisible(false);
+            label.getAccessibleContext().setAccessibleName(provider + " plan usage");
+            gauges.setOpaque(false);
+            gauges.setVisible(false);
+        }
+
+        /** The label under the plain style, the gauges under the console style; neither before a good read. */
+        void showStyle(final Style style) {
+            label.setVisible(last != null && style == Style.PLAIN);
+            gauges.setVisible(last != null && style == Style.CONSOLE);
+        }
+    }
+
+    /**
+     * A line of the work list: who, what it does now, and the panel a click goes to, empty when it has none.
+     *
+     * @param rank   needs you, then to read, then working, then waiting
+     * @param toRead the session whose finished work this line stands for, which a click opens at its report; empty on
+     *               every other line
+     */
+    record WorkRow(int rank, String text, Optional<PanelId> panel, String toRead) {
+
+        WorkRow(final int rank, final String text, final Optional<PanelId> panel) {
+            this(rank, text, panel, "");
+        }
     }
 }

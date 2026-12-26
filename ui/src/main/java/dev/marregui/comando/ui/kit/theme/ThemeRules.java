@@ -45,10 +45,12 @@ public final class ThemeRules {
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
     }
 
-    private static void floor(final List<String> out, final String what, final Color c, final Color on, final double min) {
+    private static void floor(final List<String> out, final String what, final Color c, final Color on,
+                              final double min) {
         final double r = contrast(c, on);
         if (r <= min) {
-            out.add(String.format("%s reads at %.1f:1, below %s:1", what, r, min % 1 == 0 ? String.valueOf((int) min) : String.valueOf(min)));
+            out.add(String.format("%s reads at %.1f:1, below %s:1", what, r, min % 1 == 0 ? String.valueOf((int) min)
+                    : String.valueOf(min)));
         }
     }
 

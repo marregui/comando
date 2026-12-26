@@ -87,7 +87,8 @@ public final class ExecutorStop {
                 cut.put(label, e.shutdownNow().size());
             }
         });
-        LOG.log(System.Logger.Level.WARNING, "executors not drained in time, interrupted [owner=" + owner + ", waitMillis="
+        LOG.log(System.Logger.Level.WARNING, "executors not drained in time, interrupted [owner=" + owner
+                + ", waitMillis="
                 + wait.toMillis() + ", queuedCut=" + cut + ']');
         return stopped(owner, System.nanoTime() + WAIT.toNanos(), executors);
     }
@@ -98,7 +99,7 @@ public final class ExecutorStop {
         for (final ExecutorService e : executors.values()) {
             try {
                 ended &= e.awaitTermination(Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
-            } catch (final InterruptedException ex) {
+            } catch (final InterruptedException _) {
                 // the closing thread was told to stop: what has not ended is reported, not waited for
                 Thread.currentThread().interrupt();
                 return false;
@@ -108,7 +109,8 @@ public final class ExecutorStop {
     }
 
     /** Waits for every one of {@code executors} until {@code deadlineNanos}, then logs the labels of those running. */
-    private static boolean stopped(final String owner, final long deadlineNanos, final Map<String, ExecutorService> executors) {
+    private static boolean stopped(final String owner, final long deadlineNanos,
+            final Map<String, ExecutorService> executors) {
         await(deadlineNanos, executors);
         final List<String> running = new ArrayList<>();
         executors.forEach((label, e) -> {
@@ -119,7 +121,8 @@ public final class ExecutorStop {
         if (running.isEmpty()) {
             return true;
         }
-        LOG.log(System.Logger.Level.WARNING, "executors still running after close [owner=" + owner + ", running=" + running + ']');
+        LOG.log(System.Logger.Level.WARNING, "executors still running after close [owner=" + owner + ", running="
+                + running + ']');
         return false;
     }
 }

@@ -32,8 +32,6 @@ import dev.marregui.comando.ui.widgets.approval.ApprovalInbox;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptView;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 
-
-
 /**
  * The lower panel: Session (the focused panel's transcript), Approvals (every session, the focused panel's first),
  * Terminal (the focused panel's shell), Results, then one tab per view placed below. Selecting a tab updates the
@@ -64,17 +62,18 @@ public final class LowerPanel {
     private final ApprovalInbox inbox;
     private final ViewTabs views;
     private final TerminalTabs terminals = new TerminalTabs();
-    private AppState state;
-    private boolean rendering;
-    private String transcriptSession = "";
     /** The transcript version the user last saw on the Session tab, by session. */
     private final Map<String, Long> seenTranscript = new HashMap<>();
     /** The run the user last saw on the Results tab, by panel: request id and status. */
     private final Map<PanelId, String> seenRun = new HashMap<>();
+    private AppState state;
+    private boolean rendering;
+    private String transcriptSession = "";
     /** The tab in front before the last change, so the Approvals tab knows when it comes forward. EDT only. */
     private int lastSelected = SESSION;
 
-    public LowerPanel(final WidgetContext context, final ResultRegistry results, final TranscriptRegistry transcripts, final WidgetRegistry registry) {
+    public LowerPanel(final WidgetContext context, final ResultRegistry results, final TranscriptRegistry transcripts,
+            final WidgetRegistry registry) {
         this.context = context;
         this.transcripts = transcripts;
         this.results = new ResultsView(results);
@@ -91,7 +90,7 @@ public final class LowerPanel {
         tabs.setBorder(new BracketBorder());
         views = new ViewTabs(tabs, FIXED_TABS, Placement.LOWER, registry, context);
         // no buttons at the strip's end: the theme is chosen at the top right, Clear from the palette (record 104)
-        tabs.addChangeListener(e -> {
+        tabs.addChangeListener(_ -> {
             if (rendering) {
                 return;
             }
@@ -111,7 +110,7 @@ public final class LowerPanel {
             }
         });
         // the Approvals tab comes forward at its top, the oldest request first, however it was brought forward
-        tabs.addChangeListener(e -> {
+        tabs.addChangeListener(_ -> {
             final int i = tabs.getSelectedIndex();
             if (i == APPROVALS && lastSelected != APPROVALS) {
                 inbox.shown();
@@ -189,7 +188,8 @@ public final class LowerPanel {
             final String shown = focused.session();
             transcript.setWaiting(s.approvals().stream().filter(a -> a.session().equals(shown)).toList());
             transcript.setBackgroundTasks(s.session(shown).map(SessionState::tasks).orElse(List.of()));
-            // read-only already; greyed with the session's other views, except while one of its cards waits for the user
+            // read-only already; greyed with the session's other views, except while one of its cards waits for the
+            // user
             final boolean checkpointing = s.session(shown).map(SessionState::isCheckpointing).orElse(false);
             veil.show(checkpointing && s.pendingApprovals(shown) == 0);
             inbox.render(new ApprovalInbox.Queue(s.approvals(), shown));
@@ -208,51 +208,13 @@ public final class LowerPanel {
                 tabs.setSelectedIndex(want);
             }
             terminals.render(s, s.lowerTab().kind() == LowerTab.Kind.TERMINAL);
+            seenRun.keySet().removeIf(p -> s.panel(p).isEmpty());
+            seenTranscript.keySet().removeIf(x -> !x.equals(shown) && s.session(x).isEmpty());
             markResults(s);
             markSession();
             state = s;
         } finally {
             rendering = false;
-        }
-    }
-
-    /** The Approvals tab's title: the cards waiting, counted only when there are some. */
-    static String approvalsTitle(final int pending) {
-        return pending == 0 ? "Approvals" : "Approvals (" + pending + ")";
-    }
-
-    /** A run of the focused panel that ended while Results was not in front gets a dot until Results is shown. */
-    private void markResults(final AppState s) {
-        final SqlRun run = s.runOf(s.focused()).orElse(null);
-        final boolean showing = tabs.getSelectedIndex() == RESULTS;
-        final String now = run == null ? "" : run.requestId() + ":" + run.status();
-        if (showing || run == null) {
-            seenRun.put(s.focused(), now);
-        } else {
-            seenRun.putIfAbsent(s.focused(), now); // a panel seen for the first time has nothing new
-        }
-        final boolean unseen = run != null && !run.status().isActive() && !now.equals(seenRun.get(s.focused()));
-        title(RESULTS, "Results", unseen);
-    }
-
-    /** New transcript content while Session is not in front gets a dot until Session is shown. */
-    private void markSession() {
-        final Transcript t = transcriptSession.isEmpty() ? null : transcripts.of(transcriptSession);
-        final long version = t == null ? 0 : t.version();
-        final boolean showing = tabs.getSelectedIndex() == SESSION;
-        final Long seen = seenTranscript.get(transcriptSession);
-        if (showing || seen == null) {
-            seenTranscript.put(transcriptSession, version);
-        }
-        final boolean unseen = !showing && seen != null && version > seen;
-        title(SESSION, "Session", unseen);
-    }
-
-    private void title(final int index, final String name, final boolean marked) {
-        final String title = marked ? name + " ●" : name;
-        if (!tabs.getTitleAt(index).equals(title)) {
-            tabs.setTitleAt(index, title);
-            tabs.setForegroundAt(index, marked ? Theme.tint().body : null);
         }
     }
 
@@ -279,8 +241,49 @@ public final class LowerPanel {
         }
     }
 
+    /** The Approvals tab's title: the cards waiting, counted only when there are some. */
+    static String approvalsTitle(final int pending) {
+        return pending == 0 ? "Approvals" : "Approvals (" + pending + ")";
+    }
+
     private static JTabbedPane named(final JTabbedPane tabs, final String name) {
         tabs.setName(name);
         return tabs;
+    }
+
+    /** A run of the focused panel that ended while Results was not in front gets a dot until Results is shown. */
+    private void markResults(final AppState s) {
+        final SqlRun run = s.runOf(s.focused()).orElse(null);
+        final boolean showing = tabs.getSelectedIndex() == RESULTS;
+        final String now = run == null ? "" : run.requestId() + ":" + run.status();
+        if (showing || run == null) {
+            seenRun.put(s.focused(), now);
+        } else {
+            seenRun.putIfAbsent(s.focused(), now); // a panel seen for the first time has nothing new
+        }
+        final boolean unseen = run != null && !run.status().isActive() && !now.equals(seenRun.get(s.focused()));
+        title(RESULTS, "Results", unseen);
+    }
+
+    /** New transcript content while Session is not in front gets a dot until Session is shown. */
+    private void markSession() {
+        final Transcript t = transcriptSession.isEmpty() ? null : transcripts.of(transcriptSession);
+        final long version = t == null ? 0 : t.version();
+        final boolean showing = tabs.getSelectedIndex() == SESSION;
+        final Long seen = seenTranscript.get(transcriptSession);
+        // a version below the one seen is another transcript: a session made again under the same name
+        if (showing || seen == null || version < seen) {
+            seenTranscript.put(transcriptSession, version);
+        }
+        final boolean unseen = !showing && seen != null && version > seen;
+        title(SESSION, "Session", unseen);
+    }
+
+    private void title(final int index, final String name, final boolean marked) {
+        final String title = marked ? name + " ●" : name;
+        if (!tabs.getTitleAt(index).equals(title)) {
+            tabs.setTitleAt(index, title);
+            tabs.setForegroundAt(index, marked ? Theme.tint().body : null);
+        }
     }
 }

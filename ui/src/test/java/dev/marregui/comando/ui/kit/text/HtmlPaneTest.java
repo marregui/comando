@@ -104,7 +104,8 @@ class HtmlPaneTest {
 
         final String hostile = HtmlPane.pictureHtml(new LocalImages.Picture.Ready(file, 10, 10),
                 "x\" src=\"http://127.0.0.1/steal.png' onload='y", file, 600);
-        assertThat(img(hostile)).as("as Swing reads it: the file's src, the whole text as alt").containsExactlyInAnyOrderEntriesOf(Map.of(
+        assertThat(img(hostile)).as("as Swing reads it: the file's src, the whole text as alt")
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
                 "src", "file:///kb/img/chart.png", "width", "10", "height", "10",
                 "alt", "x\" src=\"http://127.0.0.1/steal.png' onload='y"));
         final Path odd = Path.of("/kb/my \"quoted\" <dir>/a.png");
@@ -112,9 +113,12 @@ class HtmlPaneTest {
                 .as("a path is a URI: nothing in it ends the attribute")
                 .containsEntry("src", odd.toUri().toString()).containsEntry("alt", "a").hasSize(4);
 
-        assertThat(HtmlPane.pictureHtml(new LocalImages.Picture.Pending(), "chart", file, 600)).contains("loading chart.png…");
-        assertThat(HtmlPane.pictureHtml(new LocalImages.Picture.Unavailable("no such file: chart.png"), "<b>chart</b>", file, 600))
-                .isEqualTo("<i>&lt;b&gt;chart&lt;/b&gt;</i> <font color=\"" + Theme.hex(Theme.MUTED) + "\">(no such file: chart.png)</font>");
+        assertThat(HtmlPane.pictureHtml(new LocalImages.Picture.Pending(), "chart", file, 600))
+                .contains("loading chart.png…");
+        assertThat(HtmlPane.pictureHtml(new LocalImages.Picture.Unavailable("no such file: chart.png"),
+                "<b>chart</b>", file, 600))
+                .isEqualTo("<i>&lt;b&gt;chart&lt;/b&gt;</i> <font color=\"" + Theme.hex(Theme.MUTED)
+                        + "\">(no such file: chart.png)</font>");
     }
 
     /// A PNG, an SVG and a GIF named relative to the document show `loading` first, then as images (the SVG from the
@@ -131,7 +135,9 @@ class HtmlPaneTest {
         }
         ImageIO.write(new BufferedImage(64, 32, BufferedImage.TYPE_INT_RGB), "png", chart.toFile());
         ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_BYTE_INDEXED), "gif", shared.toFile());
-        Files.writeString(flow, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"30\"><rect width=\"90\" height=\"30\"/></svg>");
+        Files.writeString(flow,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"30\">"
+                + "<rect width=\"90\" height=\"30\"/></svg>");
         final String markdown = """
                 # Report
 
@@ -148,7 +154,7 @@ class HtmlPaneTest {
             SwingUtilities.invokeAndWait(() -> {
                 pane[0] = new HtmlPane();
                 pane[0].setSize(800, 600);
-                pane[0].setMarkdown(markdown, doc);
+                pane[0].showPage(page(markdown, doc));
                 // read here: once this returns, the EDT may already have drawn the pictures read meanwhile
                 first[0] = pane[0].getText();
             });
@@ -167,15 +173,17 @@ class HtmlPaneTest {
             assertThat(html).doesNotContain("loading");
             assertThat(html).contains(chart.toUri().toString()).contains("width=\"64\"");
             assertThat(html).contains(shared.toUri().toString());
-            assertThat(html).as("the SVG shown as its drawing in the cache").contains(dir.resolve("cache").toUri().toString())
+            assertThat(html).as("the SVG shown as its drawing in the cache")
+                    .contains(dir.resolve("cache").toUri().toString())
                     .contains("width=\"90\"").doesNotContain("flow.svg\"");
             assertThat(html).contains("no such file: gone.png");
-            assertThat(html).as("a web picture stays its alt text").contains("<i>web</i>").doesNotContain("example.org");
+            assertThat(html).as("a web picture stays its alt text").contains("<i>web</i>")
+                    .doesNotContain("example.org");
             assertThat(images(pane[0])).as("Swing draws the three").hasSize(3);
 
             SwingUtilities.invokeAndWait(() -> pane[0].setMarkdown("![the chart](images/chart.png)"));
             assertThat(pane[0].getText()).as("a later render keeps the folder").contains(chart.toUri().toString());
-            SwingUtilities.invokeAndWait(() -> pane[0].setMarkdown("![the chart](images/chart.png)", null));
+            SwingUtilities.invokeAndWait(() -> pane[0].showPage(page("![the chart](images/chart.png)", null)));
             assertThat(pane[0].getText()).as("text of no file: relative names are not read").doesNotContain("<img");
         } finally {
             LocalImages.install(null);
@@ -208,13 +216,17 @@ class HtmlPaneTest {
                 final int x = (int) r.getCenterX();
                 final int y = (int) r.getCenterY();
                 for (int clicks = 1; clicks <= 2; clicks++) {
-                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, x, y, clicks, false, MouseEvent.BUTTON1));
-                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, clicks, false, MouseEvent.BUTTON1));
-                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_CLICKED, 0L, 0, x, y, clicks, false, MouseEvent.BUTTON1));
+                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_PRESSED, 0L,
+                            InputEvent.BUTTON1_DOWN_MASK, x, y, clicks, false, MouseEvent.BUTTON1));
+                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_RELEASED, 0L, 0, x, y, clicks, false,
+                            MouseEvent.BUTTON1));
+                    pane[0].dispatchEvent(new MouseEvent(pane[0], MouseEvent.MOUSE_CLICKED, 0L, 0, x, y, clicks, false,
+                            MouseEvent.BUTTON1));
                 }
             });
         }
-        assertThat(opened).containsExactly("comando-note:feedback-verification-discipline", "https://example.org/guide");
+        assertThat(opened)
+                .containsExactly("comando-note:feedback-verification-discipline", "https://example.org/guide");
     }
 
     /// A same-page fragment moves nothing on a single click and on a double click puts the heading at the top with the
@@ -222,7 +234,8 @@ class HtmlPaneTest {
     /// end, a percent-encoded id is found, an unknown one stays, and only a link to another file reaches the handler.
     @Test
     void aLinkToAHeadingDoubleClickedScrollsItToTheTop() throws Exception {
-        final StringBuilder md = new StringBuilder("# Report\n\nSee [the decisions](#3-decisions), [notes](#Notes) and [the top](#).\n\n");
+        final StringBuilder md = new StringBuilder(
+                "# Report\n\nSee [the decisions](#3-decisions), [notes](#Notes) and [the top](#).\n\n");
         for (int i = 0; i < 60; i++) {
             md.append("Line ").append(i).append(" of the findings.\n\n");
         }
@@ -253,7 +266,8 @@ class HtmlPaneTest {
         assertThat(top(scroll[0])).as("a single click does not move").isZero();
         SwingUtilities.invokeAndWait(() -> pane[0].fireHyperlinkUpdate(link(pane[0], "#3-decisions", 2)));
         assertThat(top(scroll[0])).as("the heading at the top").isEqualTo(decisions);
-        assertThat(pane[0].getCaretPosition()).as("the caret with it, which a new render keeps").isEqualTo(offsetOf(pane[0], "3. Decisions"));
+        assertThat(pane[0].getCaretPosition()).as("the caret with it, which a new render keeps")
+                .isEqualTo(offsetOf(pane[0], "3. Decisions"));
 
         SwingUtilities.invokeAndWait(() -> pane[0].fireHyperlinkUpdate(link(pane[0], "#", 2)));
         assertThat(top(scroll[0])).as("an empty fragment: the top").isZero();
@@ -273,7 +287,7 @@ class HtmlPaneTest {
     }
 
     /// A 2000 px picture rendered with no pane width is at its own size; after layout to 500 px and the resize
-    /// settling, [HtmlPane#flushResize] re-renders it narrower.
+    /// settling, [HtmlPane#flushResize] draws it narrower, the Markdown not rendered again.
     @Test
     void aPictureRenderedBeforeThePaneHadAWidthFitsOnceItIsLaidOut(@TempDir final Path dir) throws Exception {
         final Path wide = dir.resolve("wide.png");
@@ -287,7 +301,7 @@ class HtmlPaneTest {
             final HtmlPane[] pane = new HtmlPane[1];
             SwingUtilities.invokeAndWait(() -> {
                 pane[0] = new HtmlPane();
-                pane[0].setMarkdown("![wide](wide.png)", dir);
+                pane[0].showPage(page("![wide](wide.png)", dir));
                 assertThat(pane[0].getText()).as("no width yet: as drawn").contains("width=\"2000\"");
                 final JScrollPane scroll = new JScrollPane(pane[0]);
                 scroll.setSize(500, 300);
@@ -295,7 +309,9 @@ class HtmlPaneTest {
             });
             settle();
             SwingUtilities.invokeAndWait(() -> {
+                final MarkdownPage rendered = pane[0].page;
                 assertThat(pane[0].flushResize()).as("a re-size waits for the resize to settle").isTrue();
+                assertThat(pane[0].page).as("not rendered again").isNotNull().isSameAs(rendered);
                 assertThat(pane[0].getText()).doesNotContain("width=\"2000\"");
             });
         } finally {
@@ -319,7 +335,7 @@ class HtmlPaneTest {
             pane[0] = new HtmlPane();
             scroll[0] = new JScrollPane(pane[0]);
             scroll[0].setSize(500, 300);
-            pane[0].setMarkdown(md.toString(), null);
+            pane[0].showPage(page(md.toString(), null));
             layOut(scroll[0]);
             pane[0].setCaretPosition(0);
             scroll[0].getViewport().setViewPosition(new Point(0, 0));
@@ -460,6 +476,198 @@ class HtmlPaneTest {
                 .allMatch(y -> y == w.from());
     }
 
+    /// When a 900 px picture above the heading the reader scrolled to arrives, the heading moves down by more than 500
+    /// px and the view follows it.
+    @Test
+    void aPictureDrawnAboveTheHeadingTheReaderWasTakenToKeepsTheHeadingInView(@TempDir final Path dir)
+            throws Exception {
+        final Path chart = dir.resolve("images/chart.png");
+        Files.createDirectories(chart.getParent());
+        ImageIO.write(new BufferedImage(200, 900, BufferedImage.TYPE_INT_RGB), "png", chart.toFile());
+        final StringBuilder md = new StringBuilder("# Report\n\n![a tall chart](images/chart.png)\n\n");
+        for (int i = 0; i < 40; i++) {
+            md.append("Line ").append(i).append(".\n\n");
+        }
+        md.append("## Later\n\nThe end.\n\n");
+        for (int i = 0; i < 40; i++) {
+            md.append("Tail ").append(i).append(".\n\n");
+        }
+        LocalImages.install(dir.resolve("cache"));
+        try {
+            final HtmlPane[] pane = new HtmlPane[1];
+            final JScrollPane[] scroll = new JScrollPane[1];
+            final int[] before = new int[1];
+            SwingUtilities.invokeAndWait(() -> {
+                pane[0] = new HtmlPane();
+                scroll[0] = new JScrollPane(pane[0]);
+                scroll[0].setSize(500, 300);
+                pane[0].showPage(page(md.toString(), dir));
+                layOut(scroll[0]);
+                pane[0].setCaretPosition(0);
+                scroll[0].getViewport().setViewPosition(new Point(0, 0));
+                assertThat(pane[0].scrollToHeading("later")).isTrue();
+                before[0] = scroll[0].getViewport().getViewPosition().y;
+                assertThat(pane[0].getText()).as("the chart not read yet").doesNotContain("<img");
+            });
+            assertThat(before[0]).as("at the heading, the chart still loading").isPositive();
+            // the chart is read, and the page drawn again with it above the heading
+            final CountDownLatch read = new CountDownLatch(1);
+            if (LocalImages.current().picture(chart, read::countDown) instanceof LocalImages.Picture.Pending) {
+                assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            settle();
+            assertThat(pane[0].getText()).contains("<img");
+            final int after = headingY(pane[0], "Later");
+            assertThat(after).as("the picture moved the heading down").isGreaterThan(before[0] + 500);
+            assertThat(top(scroll[0])).as("and the view went with it").isEqualTo(after);
+        } finally {
+            LocalImages.install(null);
+        }
+    }
+
+    /// Three mermaid fences and a linked picture render as waiting placeholders; once drawn, all four show as images,
+    /// the heading element is the same object, each diagram ran once, and the picture is still inside its link.
+    @Test
+    void diagramsDrawnLaterTakeTheirPlaceAndTheRestOfThePageIsNotRenderedAgain(@TempDir final Path dir)
+            throws Exception {
+        final Path picture = dir.resolve("picture.png");
+        ImageIO.write(new BufferedImage(400, 120, BufferedImage.TYPE_INT_ARGB), "png", picture.toFile());
+        final Path gate = dir.resolve("gate");
+        // a stand-in for mmdc that draws nothing until the test opens the gate, so every diagram waits
+        final Path mmdc = dir.resolve("bin").resolve("mmdc");
+        Files.createDirectories(mmdc.getParent());
+        Files.writeString(mmdc, """
+                #!/bin/sh
+                echo run >> '%s'
+                out=""
+                while [ $# -gt 0 ]; do
+                  if [ "$1" = "-o" ]; then out="$2"; fi
+                  shift
+                done
+                while [ ! -f '%s' ]; do sleep 0.02; done
+                cp '%s' "$out"
+                """.formatted(dir.resolve("runs"), gate, picture));
+        mmdc.toFile().setExecutable(true);
+        final Path chart = dir.resolve("chart.png");
+        ImageIO.write(new BufferedImage(64, 32, BufferedImage.TYPE_INT_RGB), "png", chart.toFile());
+        final List<String> sources = List.of("flowchart LR\n    A --> B\n", "flowchart LR\n    B --> C\n",
+                "flowchart LR\n    C --> D\n");
+        final StringBuilder md = new StringBuilder("# Plan\n\n[![the chart](chart.png)](other.md)\n\n");
+        for (final String s : sources) {
+            md.append("```mermaid\n").append(s).append("```\n\n");
+        }
+        MermaidDiagrams.install(dir.resolve("mermaid"), mmdc);
+        LocalImages.install(dir.resolve("images"));
+        try {
+            final HtmlPane[] pane = new HtmlPane[1];
+            final Element[] heading = new Element[1];
+            SwingUtilities.invokeAndWait(() -> {
+                pane[0] = new HtmlPane();
+                pane[0].setSize(800, 600);
+                pane[0].showPage(page(md.toString(), dir));
+                assertThat(pane[0].getText().split("id=\"comando:waiting:", -1))
+                        .as("each diagram and the chart stood in for")
+                        .hasSize(sources.size() + 2);
+                heading[0] = element(pane[0], "plan");
+            });
+            Files.createFile(gate);
+            // the pane asked first, so its fill is posted before the last of these is heard
+            for (final String s : sources) {
+                final CountDownLatch drawn = new CountDownLatch(1);
+                if (MermaidDiagrams.current().diagram(s, drawn::countDown) instanceof MermaidDiagrams.Diagram.Pending) {
+                    assertThat(drawn.await(10, TimeUnit.SECONDS)).isTrue();
+                }
+            }
+            final CountDownLatch read = new CountDownLatch(1);
+            if (LocalImages.current().picture(chart, read::countDown) instanceof LocalImages.Picture.Pending) {
+                assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            settle();
+            final String html = pane[0].getText();
+            assertThat(html).doesNotContain("drawing the diagram").doesNotContain("loading")
+                    .doesNotContain("comando:waiting");
+            assertThat(images(pane[0])).as("three diagrams and the chart").hasSize(4);
+            SwingUtilities.invokeAndWait(() -> assertThat(element(pane[0], "plan"))
+                    .as("the diagrams put in place, the rest of the page as it was").isSameAs(heading[0]));
+            assertThat(Files.readAllLines(dir.resolve("runs"))).as("each diagram drawn once").hasSize(sources.size());
+            SwingUtilities.invokeAndWait(() -> {
+                Element img = null;
+                final ElementIterator it = new ElementIterator(pane[0].getDocument());
+                for (Element e = it.next(); e != null; e = it.next()) {
+                    final AttributeSet a = e.getAttributes();
+                    if (a.getAttribute(StyleConstants.NameAttribute) == HTML.Tag.IMG
+                            && String.valueOf(a.getAttribute(HTML.Attribute.SRC)).equals(chart.toUri().toString())) {
+                        img = e;
+                    }
+                }
+                assertThat(img).as("the chart shown").isNotNull();
+                assertThat(img.getAttributes().getAttribute(HTML.Tag.A)).as("still inside its link")
+                        .isInstanceOfSatisfying(AttributeSet.class,
+                                a -> assertThat(a.getAttribute(HTML.Attribute.HREF)).isEqualTo("other.md"));
+            });
+        } finally {
+            MermaidDiagrams.install(null, null);
+            LocalImages.install(null);
+        }
+    }
+
+    /// A page styled under one theme that joins a window under another takes the rules of the one chosen, as a pane
+    /// made now has them; the listener it starts then is what keeps it there.
+    @Test
+    void aPageStyledBeforeItJoinedAWindowTakesTheThemeChosenSince() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+            try {
+                final HtmlPane pane = new HtmlPane();
+                pane.setMarkdown("# Heading\n\nText.\n");
+                final String before = rule(pane, "td");
+                Theme.choose(Ground.FOG, Tint.SLATE_INK);
+                final HtmlPane fresh = new HtmlPane();
+                fresh.setMarkdown("# Heading\n\nText.\n");
+                assertThat(rule(fresh, "td")).as("the two grounds' rules differ").isNotEqualTo(before);
+                pane.addNotify();
+                assertThat(rule(pane, "td")).isEqualTo(rule(fresh, "td"));
+                assertThat(rule(pane, "h1")).isEqualTo(rule(fresh, "h1"));
+                pane.removeNotify();
+            } finally {
+                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+            }
+        });
+    }
+
+    /// A page styled under the theme still chosen keeps its document as it joins a window: no page is drawn twice.
+    @Test
+    void aPageStyledUnderTheThemeChosenIsNotDrawnAgainAsItJoinsAWindow() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final HtmlPane pane = new HtmlPane();
+            pane.setMarkdown("# Heading\n");
+            final Document document = pane.getDocument();
+            pane.addNotify();
+            assertThat(pane.getDocument()).isSameAs(document);
+            pane.removeNotify();
+        });
+    }
+
+    /// A Markdown table paints its grid with no polygon: Swing draws a CSS border as a polygon per side of every cell,
+    /// which on the Metal pipeline flushes the render queue each time; the grid is the table's ground between cells.
+    @Test
+    void aTableDrawsItsGridWithoutPolygons() throws Exception {
+        final AtomicInteger polygons = new AtomicInteger();
+        SwingUtilities.invokeAndWait(() -> {
+            final HtmlPane pane = new HtmlPane();
+            pane.setSize(600, 400);
+            pane.setMarkdown("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n");
+            final BufferedImage image = new BufferedImage(600, 400, BufferedImage.TYPE_INT_ARGB);
+            final Graphics2D g = image.createGraphics();
+            try {
+                pane.paint(new PolygonCount(g, polygons));
+            } finally {
+                g.dispose();
+            }
+        });
+        assertThat(polygons).as("polygons drawn for the table's grid").hasValue(0);
+    }
+
     /// Presses or releases, by `id`, the left button on the thumb of `bar`, whose look is [Thumbed].
     private static void press(final JScrollBar bar, final int id) {
         final Rectangle thumb = ((Thumbed) bar.getUI()).thumb();
@@ -479,11 +687,6 @@ class HtmlPaneTest {
                 false, MouseEvent.BUTTON1));
         bar.dispatchEvent(new MouseEvent(bar, MouseEvent.MOUSE_RELEASED, 0L, 0, x + 60, y, 1, false,
                 MouseEvent.BUTTON1));
-    }
-
-    /// Where the view was when the reader moved it in the redraw, how far the move took it down the page, where it
-    /// ended, the last place on the page drawn again, and where the view ended across the page.
-    private record Moved(int from, int by, int top, int last, int left) {
     }
 
     /// A page of `lines` lines under one heading.
@@ -519,7 +722,7 @@ class HtmlPaneTest {
             scroll[0] = new JScrollPane(pane[0]);
             prepare.accept(scroll[0]);
             scroll[0].setSize(500, 300);
-            pane[0].setMarkdown(md, null);
+            pane[0].showPage(page(md, null));
             layOut(scroll[0]);
             pane[0].setCaretPosition(0);
         });
@@ -589,184 +792,12 @@ class HtmlPaneTest {
         }
     }
 
-    /// A scroll bar's look that tells where its thumb is.
-    private static final class Thumbed extends BasicScrollBarUI {
-        Rectangle thumb() {
-            return getThumbBounds();
-        }
-    }
-
     /// The last place the view of `scroll` can take on its page.
     private static int last(final JScrollPane scroll) throws Exception {
         final int[] y = new int[1];
         SwingUtilities.invokeAndWait(() -> y[0] = scroll.getViewport().getViewSize().height
                 - scroll.getViewport().getExtentSize().height);
         return y[0];
-    }
-
-    /// The event queue of [#movedInTheRedraw]: once armed, it runs its reader on its scroll pane right after the first
-    /// event that leaves the view off `place`, and records where the view was then and how far the reader moved it.
-    /// Its fields are written on the event thread, and read by the test thread once `invokeAndWait` has returned
-    /// behind the queue's events, which orders those reads after the writes.
-    private static final class ReaderInTheRedraw extends EventQueue {
-        private final JScrollPane scroll;
-        private final int place;
-        private final Consumer<JScrollPane> reader;
-        private boolean armed;
-        private int from = -1;
-        private int by;
-
-        ReaderInTheRedraw(final JScrollPane scroll, final int place, final Consumer<JScrollPane> reader) {
-            this.scroll = scroll;
-            this.place = place;
-            this.reader = reader;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            final int y = scroll.getViewport().getViewPosition().y;
-            if (armed && y != place) {
-                armed = false;
-                from = y;
-                reader.accept(scroll);
-                by = scroll.getViewport().getViewPosition().y - from;
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-    }
-
-    /// When a 900 px picture above the heading the reader scrolled to arrives, the heading moves down by more than 500
-    /// px and the view follows it.
-    @Test
-    void aPictureDrawnAboveTheHeadingTheReaderWasTakenToKeepsTheHeadingInView(@TempDir final Path dir) throws Exception {
-        final Path chart = dir.resolve("images/chart.png");
-        Files.createDirectories(chart.getParent());
-        ImageIO.write(new BufferedImage(200, 900, BufferedImage.TYPE_INT_RGB), "png", chart.toFile());
-        final StringBuilder md = new StringBuilder("# Report\n\n![a tall chart](images/chart.png)\n\n");
-        for (int i = 0; i < 40; i++) {
-            md.append("Line ").append(i).append(".\n\n");
-        }
-        md.append("## Later\n\nThe end.\n\n");
-        for (int i = 0; i < 40; i++) {
-            md.append("Tail ").append(i).append(".\n\n");
-        }
-        LocalImages.install(dir.resolve("cache"));
-        try {
-            final HtmlPane[] pane = new HtmlPane[1];
-            final JScrollPane[] scroll = new JScrollPane[1];
-            final int[] before = new int[1];
-            SwingUtilities.invokeAndWait(() -> {
-                pane[0] = new HtmlPane();
-                scroll[0] = new JScrollPane(pane[0]);
-                scroll[0].setSize(500, 300);
-                pane[0].setMarkdown(md.toString(), dir);
-                layOut(scroll[0]);
-                pane[0].setCaretPosition(0);
-                scroll[0].getViewport().setViewPosition(new Point(0, 0));
-                assertThat(pane[0].scrollToHeading("later")).isTrue();
-                before[0] = scroll[0].getViewport().getViewPosition().y;
-                assertThat(pane[0].getText()).as("the chart not read yet").doesNotContain("<img");
-            });
-            assertThat(before[0]).as("at the heading, the chart still loading").isPositive();
-            // the chart is read, and the page drawn again with it above the heading
-            final CountDownLatch read = new CountDownLatch(1);
-            if (LocalImages.current().picture(chart, read::countDown) instanceof LocalImages.Picture.Pending) {
-                assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
-            }
-            settle();
-            assertThat(pane[0].getText()).contains("<img");
-            final int after = headingY(pane[0], "Later");
-            assertThat(after).as("the picture moved the heading down").isGreaterThan(before[0] + 500);
-            assertThat(top(scroll[0])).as("and the view went with it").isEqualTo(after);
-        } finally {
-            LocalImages.install(null);
-        }
-    }
-
-    /// Three mermaid fences and a linked picture render as waiting placeholders; once drawn, all four show as images,
-    /// the heading element is the same object, each diagram ran once, and the picture is still inside its link.
-    @Test
-    void diagramsDrawnLaterTakeTheirPlaceAndTheRestOfThePageIsNotRenderedAgain(@TempDir final Path dir) throws Exception {
-        final Path picture = dir.resolve("picture.png");
-        ImageIO.write(new BufferedImage(400, 120, BufferedImage.TYPE_INT_ARGB), "png", picture.toFile());
-        final Path gate = dir.resolve("gate");
-        // a stand-in for mmdc that draws nothing until the test opens the gate, so every diagram waits
-        final Path mmdc = dir.resolve("bin").resolve("mmdc");
-        Files.createDirectories(mmdc.getParent());
-        Files.writeString(mmdc, """
-                #!/bin/sh
-                echo run >> '%s'
-                out=""
-                while [ $# -gt 0 ]; do
-                  if [ "$1" = "-o" ]; then out="$2"; fi
-                  shift
-                done
-                while [ ! -f '%s' ]; do sleep 0.02; done
-                cp '%s' "$out"
-                """.formatted(dir.resolve("runs"), gate, picture));
-        mmdc.toFile().setExecutable(true);
-        final Path chart = dir.resolve("chart.png");
-        ImageIO.write(new BufferedImage(64, 32, BufferedImage.TYPE_INT_RGB), "png", chart.toFile());
-        final List<String> sources = List.of("flowchart LR\n    A --> B\n", "flowchart LR\n    B --> C\n", "flowchart LR\n    C --> D\n");
-        final StringBuilder md = new StringBuilder("# Plan\n\n[![the chart](chart.png)](other.md)\n\n");
-        for (final String s : sources) {
-            md.append("```mermaid\n").append(s).append("```\n\n");
-        }
-        MermaidDiagrams.install(dir.resolve("mermaid"), mmdc);
-        LocalImages.install(dir.resolve("images"));
-        try {
-            final HtmlPane[] pane = new HtmlPane[1];
-            final Element[] heading = new Element[1];
-            SwingUtilities.invokeAndWait(() -> {
-                pane[0] = new HtmlPane();
-                pane[0].setSize(800, 600);
-                pane[0].setMarkdown(md.toString(), dir);
-                assertThat(pane[0].getText().split("id=\"comando:waiting:", -1)).as("each diagram and the chart stood in for")
-                        .hasSize(sources.size() + 2);
-                heading[0] = element(pane[0], "plan");
-            });
-            Files.createFile(gate);
-            // the pane asked first, so its fill is posted before the last of these is heard
-            for (final String s : sources) {
-                final CountDownLatch drawn = new CountDownLatch(1);
-                if (MermaidDiagrams.current().diagram(s, drawn::countDown) instanceof MermaidDiagrams.Diagram.Pending) {
-                    assertThat(drawn.await(10, TimeUnit.SECONDS)).isTrue();
-                }
-            }
-            final CountDownLatch read = new CountDownLatch(1);
-            if (LocalImages.current().picture(chart, read::countDown) instanceof LocalImages.Picture.Pending) {
-                assertThat(read.await(10, TimeUnit.SECONDS)).isTrue();
-            }
-            settle();
-            final String html = pane[0].getText();
-            assertThat(html).doesNotContain("drawing the diagram").doesNotContain("loading").doesNotContain("comando:waiting");
-            assertThat(images(pane[0])).as("three diagrams and the chart").hasSize(4);
-            SwingUtilities.invokeAndWait(() -> assertThat(element(pane[0], "plan"))
-                    .as("the diagrams put in place, the rest of the page as it was").isSameAs(heading[0]));
-            assertThat(Files.readAllLines(dir.resolve("runs"))).as("each diagram drawn once").hasSize(sources.size());
-            SwingUtilities.invokeAndWait(() -> {
-                Element img = null;
-                final ElementIterator it = new ElementIterator(pane[0].getDocument());
-                for (Element e = it.next(); e != null; e = it.next()) {
-                    final AttributeSet a = e.getAttributes();
-                    if (a.getAttribute(StyleConstants.NameAttribute) == HTML.Tag.IMG
-                            && String.valueOf(a.getAttribute(HTML.Attribute.SRC)).equals(chart.toUri().toString())) {
-                        img = e;
-                    }
-                }
-                assertThat(img).as("the chart shown").isNotNull();
-                assertThat(img.getAttributes().getAttribute(HTML.Tag.A)).as("still inside its link")
-                        .isInstanceOfSatisfying(AttributeSet.class, a -> assertThat(a.getAttribute(HTML.Attribute.HREF)).isEqualTo("other.md"));
-            });
-        } finally {
-            MermaidDiagrams.install(null, null);
-            LocalImages.install(null);
-        }
     }
 
     /** The element of the pane's page whose id is {@code id}. */
@@ -783,46 +814,10 @@ class HtmlPaneTest {
     }
 
     private static HyperlinkEvent link(final HtmlPane pane, final String href, final int clicks) {
-        final MouseEvent click = clicks == 0 ? null : new MouseEvent(pane, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 10, 10,
+        final MouseEvent click = clicks == 0 ? null
+                : new MouseEvent(pane, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 10, 10,
                 clicks, false, MouseEvent.BUTTON1);
         return new HyperlinkEvent(pane, HyperlinkEvent.EventType.ACTIVATED, null, href, null, click);
-    }
-
-    /// A page styled under one theme that joins a window under another takes the rules of the one chosen, as a pane
-    /// made now has them; the listener it starts then is what keeps it there.
-    @Test
-    void aPageStyledBeforeItJoinedAWindowTakesTheThemeChosenSince() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
-            try {
-                final HtmlPane pane = new HtmlPane();
-                pane.setMarkdown("# Heading\n\nText.\n");
-                final String before = rule(pane, "td");
-                Theme.choose(Ground.FOG, Tint.SLATE_INK);
-                final HtmlPane fresh = new HtmlPane();
-                fresh.setMarkdown("# Heading\n\nText.\n");
-                assertThat(rule(fresh, "td")).as("the two grounds' rules differ").isNotEqualTo(before);
-                pane.addNotify();
-                assertThat(rule(pane, "td")).isEqualTo(rule(fresh, "td"));
-                assertThat(rule(pane, "h1")).isEqualTo(rule(fresh, "h1"));
-                pane.removeNotify();
-            } finally {
-                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
-            }
-        });
-    }
-
-    /// A page styled under the theme still chosen keeps its document as it joins a window: no page is drawn twice.
-    @Test
-    void aPageStyledUnderTheThemeChosenIsNotDrawnAgainAsItJoinsAWindow() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            final HtmlPane pane = new HtmlPane();
-            pane.setMarkdown("# Heading\n");
-            final Document document = pane.getDocument();
-            pane.addNotify();
-            assertThat(pane.getDocument()).isSameAs(document);
-            pane.removeNotify();
-        });
     }
 
     private static void layOut(final Container c) {
@@ -904,27 +899,61 @@ class HtmlPaneTest {
     }
 
     private static String bodyColor(final HtmlPane p) {
-        return String.valueOf(((HTMLDocument) p.getDocument()).getStyleSheet().getRule("body").getAttribute(CSS.Attribute.COLOR));
+        return String.valueOf(((HTMLDocument) p.getDocument()).getStyleSheet().getRule("body")
+                .getAttribute(CSS.Attribute.COLOR));
     }
 
-    /// A Markdown table paints its grid with no polygon: Swing draws a CSS border as a polygon per side of every cell,
-    /// which on the Metal pipeline flushes the render queue each time; the grid is the table's ground between cells.
-    @Test
-    void aTableDrawsItsGridWithoutPolygons() throws Exception {
-        final AtomicInteger polygons = new AtomicInteger();
-        SwingUtilities.invokeAndWait(() -> {
-            final HtmlPane pane = new HtmlPane();
-            pane.setSize(600, 400);
-            pane.setMarkdown("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n");
-            final BufferedImage image = new BufferedImage(600, 400, BufferedImage.TYPE_INT_ARGB);
-            final Graphics2D g = image.createGraphics();
-            try {
-                pane.paint(new PolygonCount(g, polygons));
-            } finally {
-                g.dispose();
+    /// The text of a file in `folder`, unmarked, rendered.
+    private static MarkdownPage page(final String markdown, final Path folder) {
+        return MarkdownPage.render(markdown, folder, MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+    }
+
+    /// Where the view was when the reader moved it in the redraw, how far the move took it down the page, where it
+    /// ended, the last place on the page drawn again, and where the view ended across the page.
+    private record Moved(int from, int by, int top, int last, int left) {
+    }
+
+    /// A scroll bar's look that tells where its thumb is.
+    private static final class Thumbed extends BasicScrollBarUI {
+        Rectangle thumb() {
+            return getThumbBounds();
+        }
+    }
+
+    /// The event queue of [#movedInTheRedraw]: once armed, it runs its reader on its scroll pane right after the first
+    /// event that leaves the view off `place`, and records where the view was then and how far the reader moved it.
+    /// Its fields are written on the event thread, and read by the test thread once `invokeAndWait` has returned
+    /// behind the queue's events, which orders those reads after the writes.
+    private static final class ReaderInTheRedraw extends EventQueue {
+        private final JScrollPane scroll;
+        private final int place;
+        private final Consumer<JScrollPane> reader;
+        private boolean armed;
+        private int from = -1;
+        private int by;
+
+        ReaderInTheRedraw(final JScrollPane scroll, final int place, final Consumer<JScrollPane> reader) {
+            this.scroll = scroll;
+            this.place = place;
+            this.reader = reader;
+        }
+
+        @Override
+        protected void dispatchEvent(final AWTEvent event) {
+            super.dispatchEvent(event);
+            final int y = scroll.getViewport().getViewPosition().y;
+            if (armed && y != place) {
+                armed = false;
+                from = y;
+                reader.accept(scroll);
+                by = scroll.getViewport().getViewPosition().y - from;
             }
-        });
-        assertThat(polygons).as("polygons drawn for the table's grid").hasValue(0);
+        }
+
+        /// Gives the queue's events back to the queue it was pushed on.
+        void done() {
+            pop();
+        }
     }
 
     /// A graphics that counts its polygon fills, its copies included.

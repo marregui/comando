@@ -30,12 +30,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - A live plot reruns and replots its own query until its tab closes, and stops when the user runs another.
 class ResultViewsTest {
 
-    private static FakeResult result(final long id) {
-        return new FakeResult(id, List.of("ts", "name", "price", "qty"),
-                List.of(ColumnKind.TIMESTAMP, ColumnKind.TEXT, ColumnKind.DOUBLE, ColumnKind.LONG),
-                List.of(Arrays.asList(1_000_000L, "a", 1.5, 3L), Arrays.asList(2_000_000L, "b", null, 4L)));
-    }
-
     /// [ResultViews#plot] uses the timestamp column as a time x axis in milliseconds, plots the double and long columns
     /// as series, and turns a null into NaN.
     @Test
@@ -61,7 +55,8 @@ class ResultViewsTest {
     void tableKeepsFormattedCells() {
         final ViewSpec.Table t = ResultViews.table(result(1));
         assertThat(t.columns()).containsExactly("ts", "name", "price", "qty");
-        assertThat(t.rows().get(1)).as("SQL NULL a null cell").containsExactly("1970-01-01T00:00:02.000000Z", "b", null, "4");
+        assertThat(t.rows().get(1)).as("SQL NULL a null cell")
+                .containsExactly("1970-01-01T00:00:02.000000Z", "b", null, "4");
     }
 
     /// A completed run of the plot's query shows the view under its title; a run of another query while the tab is open
@@ -75,15 +70,18 @@ class ResultViewsTest {
         live.start(States.P1, "SELECT * FROM t", "live · one", 60);
 
         results.put(result(5));
-        final AppState done = s.withRun(SqlRun.queued(5L, States.P1, "local", "SELECT * FROM t").completed(2, -1, false, 1, 1, 2));
+        final AppState done = s.withRun(SqlRun.queued(5L, States.P1, "local", "SELECT * FROM t")
+                .completed(2, -1, false, 1, 1, 2));
         live.onState(done);
         final Intent.ShowView shown = sink.of(Intent.ShowView.class).getLast();
         assertThat(shown.title()).isEqualTo("live · one");
 
         // the plot's tab is open; a run of another query in the panel is not plotted
-        final List<ViewState> views = new ArrayList<>(List.of(new ViewState(9L, "live · one", shown.spec(), Placement.LOWER, false, "", 1L)));
+        final List<ViewState> views =
+                new ArrayList<>(List.of(new ViewState(9L, "live · one", shown.spec(), Placement.LOWER, false, "", 1L)));
         final int before = sink.of(Intent.ShowView.class).size();
-        live.onState(s.withViews(views).withRun(SqlRun.queued(6L, States.P1, "local", "SELECT 1").completed(1, -1, false, 1, 1, 2)));
+        live.onState(s.withViews(views)
+                .withRun(SqlRun.queued(6L, States.P1, "local", "SELECT 1").completed(1, -1, false, 1, 1, 2)));
         assertThat(sink.of(Intent.ShowView.class)).hasSize(before);
         assertThat(live.size()).isEqualTo(1);
 
@@ -102,9 +100,11 @@ class ResultViewsTest {
         final AppState s = States.twoPanels();
         live.start(States.P1, "SELECT * FROM t", "live · one", 60);
 
-        live.onState(s.withRun(SqlRun.queued(5L, States.P1, "local", "SELECT * FROM t").completed(2, -1, false, 1, 1, 2)));
+        live.onState(s.withRun(SqlRun.queued(5L, States.P1, "local", "SELECT * FROM t")
+                .completed(2, -1, false, 1, 1, 2)));
         live.tickAll();
-        assertThat(sink.of(Intent.RefreshSql.class)).containsExactly(new Intent.RefreshSql(States.P1, "SELECT * FROM t"));
+        assertThat(sink.of(Intent.RefreshSql.class))
+                .containsExactly(new Intent.RefreshSql(States.P1, "SELECT * FROM t"));
 
         live.onState(s.withRun(SqlRun.queued(6L, States.P1, "local", "SELECT 1").completed(1, -1, false, 1, 1, 2)));
         live.tickAll();
@@ -125,5 +125,11 @@ class ResultViewsTest {
         final StringBuilder text = new StringBuilder();
         kept.format(0, 0, text);
         assertThat(text).hasToString("null");
+    }
+
+    private static FakeResult result(final long id) {
+        return new FakeResult(id, List.of("ts", "name", "price", "qty"),
+                List.of(ColumnKind.TIMESTAMP, ColumnKind.TEXT, ColumnKind.DOUBLE, ColumnKind.LONG),
+                List.of(Arrays.asList(1_000_000L, "a", 1.5, 3L), Arrays.asList(2_000_000L, "b", null, 4L)));
     }
 }

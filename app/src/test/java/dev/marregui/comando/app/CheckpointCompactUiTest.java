@@ -2,14 +2,11 @@ package dev.marregui.comando.app;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 
@@ -29,9 +26,21 @@ import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
+import dev.marregui.comando.testkit.FakeClaude;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.FakeClaude.COUNT;
+import static dev.marregui.comando.testkit.FakeClaude.commandResult;
+import static dev.marregui.comando.testkit.FakeClaude.compaction;
+import static dev.marregui.comando.testkit.FakeClaude.firstThen;
+import static dev.marregui.comando.testkit.FakeClaude.init;
+import static dev.marregui.comando.testkit.FakeClaude.result;
+import static dev.marregui.comando.testkit.FakeClaude.say;
+import static dev.marregui.comando.testkit.FakeClaude.text;
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.first;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The session bar's Reflect, Compact and Clear in the real window, against a stand-in for `claude -p`. Opens the
@@ -58,55 +67,24 @@ class CheckpointCompactUiTest {
     @Test
     void reflectSendsTheCommandAloneAndCompactAndClearFollowWhenClicked() throws Exception {
         final Path stdin = home.resolve("stdin.jsonl");
-        final Path claude = home.resolve("fake-claude.sh");
-        final String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-1\",\"model\":\"fake\",\"cwd\":\"/tmp\","
-                + "\"claude_code_version\":\"0.0.1\",\"permissionMode\":\"default\",\"capabilities\":[]}";
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p: /reflect answers with a summary, /compact compacts as Claude Code reports it,
-                # /clear resets the conversation and starts fake-2, as Claude Code does, the rest pong
-                n=0
-                while IFS= read -r line; do
-                  printf '%%s\\n' "$line" >> '%s'
-                  case "$line" in
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"content":"/compact"'*)
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":"compacting"}'
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":null,"compact_result":"success"}'
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":30,"post_tokens":5}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":0}'
-                      ;;
-                    *'"content":"/clear"'*)
-                      printf '%%s\\n' '{"type":"conversation_reset","trigger":"clear"}'
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":0}'
-                      ;;
-                    *'"content":"/reflect"'*)
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"r1","content":[{"type":"text","text":"%s"}],"usage":{"input_tokens":10}}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
-                      ;;
-                    *'"type":"user"'*)
-                      n=$((n+1))
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'","content":[{"type":"text","text":"pong '$n'"}],"usage":{"input_tokens":10}}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"pong","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":10}}'
-                      ;;
-                  esac
-                done
-                """.formatted(stdin, init, init.replace("fake-1", "fake-2"), init, SUMMARY_JSON, SUMMARY_JSON, init));
-        claude.toFile().setExecutable(true);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh")).keepingInput(stdin)
+                .onPrompt("/compact", compaction("fake-1", 30, 5))
+                .onPrompt("/clear", say("{\"type\":\"conversation_reset\",\"trigger\":\"clear\"}"), init("fake-2"),
+                        commandResult())
+                .onPrompt("/reflect", init("fake-1"), text("r1", SUMMARY_JSON), result(SUMMARY_JSON))
+                .onAnyPrompt(init("fake-1"), text("m" + COUNT, "pong " + COUNT), result("pong"))
+                .write();
         try (final App app = new App(new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
                 false), "checkpoint", () -> {
         })) {
             app.start();
             final StateLoop loop = app.loop();
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(() -> loop.state().focused() != null && editor() != null);
+            Awaitility.await("the window").atMost(Duration.ofSeconds(20))
+                    .until(() -> loop.state().focused() != null && editor() != null);
             // a new session comes with its own panel, titled with its name (record 88)
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("work", home.toString())));
-            Awaitility.await("its own panel").atMost(Duration.ofSeconds(10)).until(() -> loop.state().homePanel("work").isPresent());
+            Awaitility.await("its own panel").atMost(Duration.ofSeconds(10))
+                    .until(() -> loop.state().homePanel("work").isPresent());
             final PanelId panel = loop.state().homePanel("work").orElseThrow().id();
             Awaitility.await("its panel shown").atMost(Duration.ofSeconds(10))
                     .until(() -> {
@@ -115,11 +93,13 @@ class CheckpointCompactUiTest {
                     });
             loop.dispatch(new Intent.EditPanel(panel, NOTES, EditMode.REPLACE, ""));
             loop.dispatch(new Intent.StartSession("work"));
-            Awaitility.await("running").atMost(Duration.ofSeconds(20)).until(() -> session(loop).status() == Status.OPEN);
+            Awaitility.await("running").atMost(Duration.ofSeconds(20))
+                    .until(() -> session(loop).status() == Status.OPEN);
             loop.dispatch(new Intent.RunText(panel, "hello", Target.CLAUDE));
             Awaitility.await("the first turn").atMost(Duration.ofSeconds(20))
                     .until(() -> !session(loop).isBusy() && session(loop).spec().claudeSessionId().equals("fake-1"));
-            Awaitility.await("the Session tab shows it").atMost(Duration.ofSeconds(10)).until(() -> transcript().contains("pong 1"));
+            Awaitility.await("the Session tab shows it").atMost(Duration.ofSeconds(10))
+                    .until(() -> transcript().contains("pong 1"));
 
             // the gesture: a click on the session bar's Reflect button, the focused panel's session (record 105); a
             // compaction would have gone out as the turn ended, so none is pending once the turn is over
@@ -142,7 +122,8 @@ class CheckpointCompactUiTest {
                 assertThat(List.of(session(loop).pendingTurns(), session(loop).spec().claudeSessionId()))
                         .containsExactly(0, "fake-1");
             });
-            Awaitility.await("the compaction shown").atMost(Duration.ofSeconds(10)).until(() -> notes(app).contains("Compacted manual: 30 → 5 tokens"));
+            Awaitility.await("the compaction shown").atMost(Duration.ofSeconds(10))
+                    .until(() -> notes(app).contains("Compacted manual: 30 → 5 tokens"));
             Awaitility.await("the Session tab keeps the conversation").atMost(Duration.ofSeconds(10))
                     .untilAsserted(() -> assertThat(transcript()).contains("pong 1", "hello", "memory written"));
             assertThat(onEdt(() -> view.editor().text())).as("the panel's text is left alone").isEqualTo(NOTES);
@@ -150,7 +131,8 @@ class CheckpointCompactUiTest {
             loop.dispatch(new Intent.RunText(panel, "go on", Target.CLAUDE));
             Awaitility.await("the next turn").atMost(Duration.ofSeconds(20))
                     .until(() -> !session(loop).isBusy() && Files.readAllLines(stdin).getLast().contains("go on"));
-            assertThat(Files.readAllLines(stdin).getLast()).as("nothing carried in front of the prompt").doesNotContain("Context carried over");
+            assertThat(Files.readAllLines(stdin).getLast()).as("nothing carried in front of the prompt")
+                    .doesNotContain("Context carried over");
             assertThat(session(loop).contextTokens()).as("a context to clear").isPositive();
 
             SwingUtilities.invokeAndWait(
@@ -163,7 +145,8 @@ class CheckpointCompactUiTest {
             });
 
             loop.dispatch(new Intent.StopSession("work"));
-            Awaitility.await("stopped").atMost(Duration.ofSeconds(20)).until(() -> session(loop).status() == Status.CLOSED);
+            Awaitility.await("stopped").atMost(Duration.ofSeconds(20))
+                    .until(() -> session(loop).status() == Status.CLOSED);
         }
     }
 
@@ -174,68 +157,48 @@ class CheckpointCompactUiTest {
     @Test
     void anAutomaticCheckpointCarriesOnOnceItsCompactionHasEnded() throws Exception {
         final Path stdin = home.resolve("stdin.jsonl");
-        final Path claude = home.resolve("fake-claude.sh");
-        final String init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"fake-1\",\"model\":\"fake\",\"cwd\":\"/tmp\","
-                + "\"claude_code_version\":\"0.0.1\",\"permissionMode\":\"default\",\"capabilities\":[]}";
-        Files.writeString(claude, """
-                #!/bin/sh
-                # stands in for claude -p in a window of 100 tokens: the first prompt ends at 50, past the threshold; the
-                # automatic checkpoint answers with a summary, /compact compacts to 5, every later prompt ends at 10
-                n=0
-                while IFS= read -r line; do
-                  printf '%%s\\n' "$line" >> '%s'
-                  case "$line" in
-                    *'"control_request"'*)
-                      printf '%%s\\n' '{"type":"control_response","response":{"subtype":"success","request_id":"x"}}' ;;
-                    *'"content":"/compact"'*)
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":"compacting"}'
-                      printf '%%s\\n' '{"type":"system","subtype":"status","status":null,"compact_result":"success"}'
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":50,"post_tokens":5}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0,"duration_ms":1,"num_turns":0}'
-                      ;;
-                    *'"content":"/reflect --auto"'*)
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"r1","content":[{"type":"text","text":"%s"}],"usage":{"input_tokens":50}}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":50},"modelUsage":{"fake":{"contextWindow":100}}}'
-                      ;;
-                    *'"type":"user"'*)
-                      n=$((n+1))
-                      if [ "$n" -eq 1 ]; then tokens=50; else tokens=10; fi
-                      printf '%%s\\n' '%s'
-                      printf '%%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m'$n'","content":[{"type":"text","text":"pong '$n'"}],"usage":{"input_tokens":'$tokens'}}}'
-                      printf '%%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"pong","total_cost_usd":0,"duration_ms":1,"num_turns":1,"usage":{"input_tokens":'$tokens'},"modelUsage":{"fake":{"contextWindow":100}}}'
-                      ;;
-                  esac
-                done
-                """.formatted(stdin, init, init, SUMMARY_JSON, SUMMARY_JSON, init));
-        claude.toFile().setExecutable(true);
+        // in a window of 100 tokens the first prompt ends at 50, past the threshold, and every later one at 10
+        final String tokens = firstThen(50, 10);
+        final Path claude = FakeClaude.at(home.resolve("fake-claude.sh")).keepingInput(stdin)
+                .onPrompt("/compact", compaction("fake-1", 50, 5))
+                .onPrompt("/reflect --auto", init("fake-1"), text("r1", SUMMARY_JSON, "50"),
+                        result(SUMMARY_JSON, "50", 100))
+                .onAnyPrompt(init("fake-1"), text("m" + COUNT, "pong " + COUNT, tokens), result("pong", tokens, 100))
+                .write();
         try (final App app = new App(new AppConfig(home.resolve("data"), claude.toString(), home.resolve("projects"),
                 false), "checkpoint-auto", () -> {
         })) {
             app.start();
             final StateLoop loop = app.loop();
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(() -> loop.state().focused() != null && editor() != null);
+            Awaitility.await("the window").atMost(Duration.ofSeconds(20))
+                    .until(() -> loop.state().focused() != null && editor() != null);
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("work", home.toString())));
-            Awaitility.await("its own panel").atMost(Duration.ofSeconds(10)).until(() -> loop.state().homePanel("work").isPresent());
+            Awaitility.await("its own panel").atMost(Duration.ofSeconds(10))
+                    .until(() -> loop.state().homePanel("work").isPresent());
             final PanelId panel = loop.state().homePanel("work").orElseThrow().id();
             loop.dispatch(new Intent.StartSession("work"));
-            Awaitility.await("running").atMost(Duration.ofSeconds(20)).until(() -> session(loop).status() == Status.OPEN);
+            Awaitility.await("running").atMost(Duration.ofSeconds(20))
+                    .until(() -> session(loop).status() == Status.OPEN);
 
             loop.dispatch(new Intent.RunText(panel, "hello", Target.CLAUDE));
-            Awaitility.await("checkpointed, compacted, then carried on").atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
-                assertThat(Files.readAllLines(stdin)).filteredOn(l -> l.contains("\"type\":\"user\""))
-                        .extracting(l -> l.replaceAll(".*\"content\":\"([^\"]*)\".*", "$1"))
-                        .containsExactly("hello", SessionSpec.DEFAULT_CHECKPOINT + ' ' + SessionSpec.AUTO_ARGUMENT, SessionSpec.COMPACT_COMMAND,
-                                Reducer.CONTINUE_PROMPT);
-                final SessionState x = session(loop);
-                assertThat(List.of(x.pendingTurns(), x.spec().claudeSessionId(), x.checkpointCompacts(), x.checkpointContinues()))
-                        .as("sent: %s", Files.readAllLines(stdin)).containsExactly(0, "fake-1", false, false);
-            });
-            Awaitility.await("the compaction shown").atMost(Duration.ofSeconds(10)).until(() -> notes(app).contains("Compacted manual: 50 → 5 tokens"));
+            Awaitility.await("checkpointed, compacted, then carried on").atMost(Duration.ofSeconds(30))
+                    .untilAsserted(() -> {
+                        assertThat(Files.readAllLines(stdin)).filteredOn(l -> l.contains("\"type\":\"user\""))
+                                .extracting(l -> l.replaceAll(".*\"content\":\"([^\"]*)\".*", "$1"))
+                                .containsExactly("hello", SessionSpec.DEFAULT_CHECKPOINT + ' '
+                                        + SessionSpec.AUTO_ARGUMENT, SessionSpec.COMPACT_COMMAND,
+                                        Reducer.CONTINUE_PROMPT);
+                        final SessionState x = session(loop);
+                        assertThat(List.of(x.pendingTurns(), x.spec().claudeSessionId(), x.checkpointCompacts(),
+                                x.checkpointContinues()))
+                                .as("sent: %s", Files.readAllLines(stdin)).containsExactly(0, "fake-1", false, false);
+                    });
+            Awaitility.await("the compaction shown").atMost(Duration.ofSeconds(10))
+                    .until(() -> notes(app).contains("Compacted manual: 50 → 5 tokens"));
 
             loop.dispatch(new Intent.StopSession("work"));
-            Awaitility.await("stopped").atMost(Duration.ofSeconds(20)).until(() -> session(loop).status() == Status.CLOSED);
+            Awaitility.await("stopped").atMost(Duration.ofSeconds(20))
+                    .until(() -> session(loop).status() == Status.CLOSED);
         }
     }
 
@@ -276,49 +239,9 @@ class CheckpointCompactUiTest {
 
     private static AbstractButton button(final Container root, final String name) {
         final List<AbstractButton> out = new ArrayList<>();
-        collect(root, AbstractButton.class, b -> name.equals(b.getAccessibleContext().getAccessibleName()) && b.isVisible(), out);
+        collect(root, AbstractButton.class,
+                b -> name.equals(b.getAccessibleContext().getAccessibleName()) && b.isVisible(), out);
         assertThat(out).as("a visible %s button", name).isNotEmpty();
         return out.getFirst();
-    }
-
-    private static <T extends Component> T first(final Class<T> type, final Predicate<T> which) {
-        final List<T> out = new ArrayList<>();
-        for (final Frame f : Frame.getFrames()) {
-            if (f.isVisible()) {
-                collect(f, type, which, out);
-            }
-        }
-        return out.isEmpty() ? null : out.getFirst();
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which, final List<T> out) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, which, out);
-            }
-        }
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failed = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                failed.set(e);
-            }
-        });
-        if (failed.get() != null) {
-            throw failed.get();
-        }
-        return out.get();
     }
 }

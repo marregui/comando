@@ -27,11 +27,12 @@ import dev.marregui.comando.core.view.Clip;
  */
 final class PlanUsageReader {
 
-    private static final Pattern WINDOW = Pattern.compile(
-            "^Current (session|week)(?: \\(([^)]*)\\))?: (\\d+(?:\\.\\d+)?)% used(?: · resets (.+))?$");
+    /** How long one read may take: a choice; the command starts Claude Code, which can take seconds. */
     static final Duration TIMEOUT = Duration.ofSeconds(30);
     /** The most of the command's answer kept: its JSON is a few kilobytes. */
     static final int MAX_OUT = 1 << 20;
+    private static final Pattern WINDOW = Pattern.compile(
+            "^Current (session|week)(?: \\(([^)]*)\\))?: (\\d+(?:\\.\\d+)?)% used(?: · resets (.+))?$");
 
     private PlanUsageReader() {
     }
@@ -47,16 +48,19 @@ final class PlanUsageReader {
             final Path workDir,
             final Duration timeout) {
         try {
-            final Processes.Result r = Processes.run(launch.argv(List.of(executable, "--safe-mode", "-p", "/usage", "--no-session-persistence",
-                    "--output-format", "json")), launch::environment, workDir != null && Files.isDirectory(workDir) ? workDir : null, null,
+            final Processes.Result r = Processes.run(
+                    launch.argv(List.of(executable, "--safe-mode", "-p", "/usage", "--no-session-persistence",
+                    "--output-format", "json")), launch::environment, workDir != null && Files.isDirectory(workDir)
+                    ? workDir : null, null,
                     timeout, MAX_OUT);
             if (r.timedOut()) {
-                return PlanUsage.failed("'claude -p /usage' did not answer within " + timeout.toMillis() + " ms", System.currentTimeMillis());
+                return PlanUsage.failed("'claude -p /usage' did not answer within " + timeout.toMillis() + " ms",
+                        System.currentTimeMillis());
             }
             return parse(r.out(), System.currentTimeMillis());
         } catch (final IOException e) {
             return PlanUsage.failed("cannot run '" + executable + "': " + e.getMessage(), System.currentTimeMillis());
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return PlanUsage.failed("interrupted", System.currentTimeMillis());
         }
@@ -67,7 +71,7 @@ final class PlanUsageReader {
         JsonNode root;
         try {
             root = Json.readTree(output == null ? "" : output.strip());
-        } catch (final JsonException e) {
+        } catch (final JsonException _) {
             return PlanUsage.failed("unreadable answer from 'claude -p /usage'", readAtMillis);
         }
         if (root == null || !root.isObject()) {
@@ -81,7 +85,8 @@ final class PlanUsageReader {
         for (final String line : text.split("\\R")) {
             final Matcher m = WINDOW.matcher(line.strip());
             if (m.matches()) {
-                windows.add(new PlanUsage.Window(name(m.group(1), m.group(2)), (int) Math.round(Double.parseDouble(m.group(3))),
+                windows.add(new PlanUsage.Window(name(m.group(1), m.group(2)),
+                        Math.clamp(Math.round(Double.parseDouble(m.group(3))), 0, Integer.MAX_VALUE),
                         m.group(4) == null ? "" : m.group(4).strip()));
             }
         }

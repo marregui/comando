@@ -778,7 +778,7 @@ Every stored file names its schema's version, as in `{"version": 1, "connections
 
 | The file | comando |
 |---|---|
-| Cannot be parsed | Renames it `<name>.corrupt-<millis>` and starts without it. `settings.json` becomes `settings.json.unreadable` instead, over an earlier one, and the window starts with its defaults. |
+| Cannot be parsed | Renames it `<name>.corrupt-<millis>` and starts without it. `settings.json` becomes `settings.json.unreadable-<yyyyMMdd-HHmmss-SSS>` instead, beside earlier ones, the window starts with its defaults, and a notice says so. |
 | Cannot be read, for want of a permission | Keeps it, and does not write it in that run. |
 | Was written by a newer comando | Keeps it as it is, never writes it, and names it in a notice. |
 

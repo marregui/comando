@@ -20,7 +20,8 @@ class InstanceNameTest {
         assertThat(InstanceName.of(Path.of("/Users/m/.comando-elf"), "")).isEqualTo("elf");
         assertThat(InstanceName.of(Path.of("/tmp/fleet-b/home"), null)).isEqualTo("home");
         assertThat(InstanceName.of(Path.of("/Users/m/.comando_b"), " tink ")).as("given").isEqualTo("tink");
-        assertThat(InstanceName.of(Path.of("/Users/m/.comando_"), null)).as("nothing after the separator").isEqualTo("comando_");
+        assertThat(InstanceName.of(Path.of("/Users/m/.comando_"), null)).as("nothing after the separator")
+                .isEqualTo("comando_");
     }
 
     /// The main instance shows as `comando` and keeps the plain preferences node, another shows as `comando · name`

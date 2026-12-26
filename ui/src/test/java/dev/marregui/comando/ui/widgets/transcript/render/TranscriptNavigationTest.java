@@ -13,7 +13,6 @@ import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.marregui.comando.core.transcript.Block;
@@ -40,101 +39,9 @@ class TranscriptNavigationTest {
     private static final int H = 600;
     private static final int PROMPTS = 1300;
 
-    private final TranscriptWidget widget = new TranscriptWidget(new WidgetContext(intent -> { }, new ActionRegistry()));
+    private final TranscriptWidget widget =
+            new TranscriptWidget(new WidgetContext(_ -> { }, new ActionRegistry()));
     private final Transcript transcript = new Transcript();
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    /** Runs {@code r} on the EDT and waits, so what it posted with invokeLater runs before the next step. */
-    private static void edt(final Runnable r) {
-        try {
-            SwingUtilities.invokeAndWait(r);
-            SwingUtilities.invokeAndWait(() -> { });
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        } catch (final InvocationTargetException e) {
-            throw new IllegalStateException(e.getCause());
-        }
-    }
-
-    /** {@code n} turns: a prompt, then an answer some 40 lines long, so prompts lie more than a page apart. */
-    private void turns(final int from, final int n) {
-        for (int k = from; k < from + n; k++) {
-            transcript.append(new Block.UserPrompt("prompt " + k, "", ""));
-            transcript.append(new Block.AssistantText("m" + k, 0, ("line of answer " + k + "\n\n").repeat(40), false, ""));
-        }
-    }
-
-    /** Renders the transcript into a widget sized as on screen, its panes laid out as a window would. */
-    private void show() {
-        edt(() -> {
-            widget.render(new TranscriptView("s", transcript));
-            widget.component().setSize(W, H);
-            layOut(widget.component());
-            layOut(widget.component());
-        });
-    }
-
-    private static void layOut(final Component c) {
-        if (c instanceof Container k) {
-            k.doLayout();
-            for (final Component child : k.getComponents()) {
-                layOut(child);
-            }
-        }
-    }
-
-    private JScrollBar bar() {
-        return ((JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, widget.canvas())).getVerticalScrollBar();
-    }
-
-    /** Presses {@code m}'s key as the keyboard in the transcript would: the nearest binding of the key above the canvas. */
-    private void press(final Move m) {
-        edt(() -> {
-            for (Container c = widget.canvas(); c != null; c = c.getParent()) {
-                final Object name = c instanceof JComponent jc ? jc.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(m.key) : null;
-                if (name != null) {
-                    final JComponent jc = (JComponent) c;
-                    assertThat(name).as("the transcript's own move, not another binding of the key").isEqualTo(m.id);
-                    final Action a = jc.getActionMap().get(name);
-                    a.actionPerformed(new ActionEvent(jc, ActionEvent.ACTION_PERFORMED, ""));
-                    layOut(widget.component());
-                    // the idle pass settles the window around where the key landed, as its timer would: the block it
-                    // landed on stays at the top while heights around it become exact
-                    widget.canvas().refineAll();
-                    layOut(widget.component());
-                    return;
-                }
-            }
-            throw new AssertionError("no binding for " + m.key);
-        });
-    }
-
-    /** The top of the item of the block at transcript index {@code index}, as laid out now. */
-    private int topOfBlock(final int index) {
-        final int[] top = new int[1];
-        edt(() -> top[0] = widget.canvas().topOf(widget.canvas().itemAt(index)));
-        return top[0];
-    }
-
-    private int value() {
-        final int[] v = new int[1];
-        edt(() -> v[0] = bar().getValue());
-        return v[0];
-    }
-
-    private boolean atEnd() {
-        final boolean[] at = new boolean[1];
-        edt(() -> {
-            final JScrollBar b = bar();
-            at[0] = b.getValue() + b.getVisibleAmount() >= b.getMaximum() - 40;
-        });
-        return at[0];
-    }
 
     /// A conversation of 2 600 blocks, more than the 2 000 a window used to hold, has an item for every block, and no
     /// button offers earlier ones.
@@ -153,17 +60,6 @@ class TranscriptNavigationTest {
         press(Move.FIRST);
         assertThat(value()).as("Home reaches the first block").isZero();
         assertThat(topOfBlock(0)).as("the first block is at the top of the view").isLessThanOrEqualTo(value() + H);
-    }
-
-    private static void collectButtons(final Component c, final List<String> out) {
-        if (c instanceof AbstractButton b && b.getText() != null) {
-            out.add(b.getText());
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collectButtons(child, out);
-            }
-        }
     }
 
     /// From the end, ⌥↑ lands on the last prompt and again on the one before; ⌥↓ goes back to the last; Home goes to
@@ -226,5 +122,109 @@ class TranscriptNavigationTest {
         edt(() -> layOut(widget.component()));
         assertThat(atEnd()).as("the view shows the new end").isTrue();
         assertThat(value()).as("and has moved to it").isGreaterThan(topOfBlock(2 * 40) - H);
+    }
+
+    /** Runs {@code r} on the EDT and waits, so what it posted with invokeLater runs before the next step. */
+    private static void edt(final Runnable r) {
+        try {
+            SwingUtilities.invokeAndWait(r);
+            SwingUtilities.invokeAndWait(() -> { });
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (final InvocationTargetException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    private static void layOut(final Component c) {
+        if (c instanceof Container k) {
+            k.doLayout();
+            for (final Component child : k.getComponents()) {
+                layOut(child);
+            }
+        }
+    }
+
+    private static void collectButtons(final Component c, final List<String> out) {
+        if (c instanceof AbstractButton b && b.getText() != null) {
+            out.add(b.getText());
+        }
+        if (c instanceof Container k) {
+            for (final Component child : k.getComponents()) {
+                collectButtons(child, out);
+            }
+        }
+    }
+
+    /** {@code n} turns: a prompt, then an answer some 40 lines long, so prompts lie more than a page apart. */
+    private void turns(final int from, final int n) {
+        for (int k = from; k < from + n; k++) {
+            transcript.append(new Block.UserPrompt("prompt " + k, "", ""));
+            transcript.append(
+                    new Block.AssistantText("m" + k, 0, ("line of answer " + k + "\n\n").repeat(40), false, ""));
+        }
+    }
+
+    /** Renders the transcript into a widget sized as on screen, its panes laid out as a window would. */
+    private void show() {
+        edt(() -> {
+            widget.render(new TranscriptView("s", transcript));
+            widget.component().setSize(W, H);
+            layOut(widget.component());
+            layOut(widget.component());
+        });
+    }
+
+    private JScrollBar bar() {
+        return ((JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class,
+                widget.canvas())).getVerticalScrollBar();
+    }
+
+    /**
+     * Presses {@code m}'s key as the keyboard in the transcript would: the nearest binding of the key above the canvas.
+     */
+    private void press(final Move m) {
+        edt(() -> {
+            for (Container c = widget.canvas(); c != null; c = c.getParent()) {
+                final Object name = c instanceof JComponent jc
+                        ? jc.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(m.key) : null;
+                if (name != null) {
+                    final JComponent jc = (JComponent) c;
+                    assertThat(name).as("the transcript's own move, not another binding of the key").isEqualTo(m.id);
+                    final Action a = jc.getActionMap().get(name);
+                    a.actionPerformed(new ActionEvent(jc, ActionEvent.ACTION_PERFORMED, ""));
+                    layOut(widget.component());
+                    // the idle pass settles the window around where the key landed, as its timer would: the block it
+                    // landed on stays at the top while heights around it become exact
+                    widget.canvas().refineAll();
+                    layOut(widget.component());
+                    return;
+                }
+            }
+            throw new AssertionError("no binding [key=" + m.key + ']');
+        });
+    }
+
+    /** The top of the item of the block at transcript index {@code index}, as laid out now. */
+    private int topOfBlock(final int index) {
+        final int[] top = new int[1];
+        edt(() -> top[0] = widget.canvas().topOf(widget.canvas().itemAt(index)));
+        return top[0];
+    }
+
+    private int value() {
+        final int[] v = new int[1];
+        edt(() -> v[0] = bar().getValue());
+        return v[0];
+    }
+
+    private boolean atEnd() {
+        final boolean[] at = new boolean[1];
+        edt(() -> {
+            final JScrollBar b = bar();
+            at[0] = b.getValue() + b.getVisibleAmount() >= b.getMaximum() - 40;
+        });
+        return at[0];
     }
 }

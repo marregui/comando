@@ -411,9 +411,8 @@ public final class CodexMapper implements CodexEvents {
         final Integer at = items.get(id);
         if (at == null) {
             items.put(id, transcript.append(new Block.Thinking(id, 0, delta, 0L, true, "")));
-        } else if (transcript.get(at) instanceof Block.Thinking(String messageId, int index, String text,
-                long tokens, boolean _, String parent)) {
-            transcript.replace(at, new Block.Thinking(messageId, index, text + delta, tokens, true, parent));
+        } else if (transcript.get(at) instanceof Block.Thinking t) {
+            transcript.replace(at, t.appended(delta, t.tokens()));
         }
     }
 

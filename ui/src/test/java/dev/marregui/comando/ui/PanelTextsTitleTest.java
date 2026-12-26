@@ -24,10 +24,13 @@ class PanelTextsTitleTest {
     @Test
     void aFileElsewhereKeepsItsExtensionAndTakesItsFolderOnlyWhenItsNameIsTaken() {
         final Set<String> taken = Set.of("reviewer", "readme.md");
-        assertThat(PanelTexts.documentTitle(Path.of("/c/plugin/agents/reviewer.md"), t -> taken.stream().anyMatch(t::equalsIgnoreCase)))
+        assertThat(PanelTexts.documentTitle(Path.of("/c/plugin/agents/reviewer.md"),
+                t -> taken.stream().anyMatch(t::equalsIgnoreCase)))
                 .as("a session's panel called reviewer is no clash").isEqualTo("reviewer.md");
-        assertThat(PanelTexts.documentTitle(Path.of("/w/docs/README.md"), t -> taken.stream().anyMatch(t::equalsIgnoreCase)))
+        assertThat(PanelTexts.documentTitle(Path.of("/w/docs/README.md"),
+                t -> taken.stream().anyMatch(t::equalsIgnoreCase)))
                 .isEqualTo("README.md · docs");
-        assertThat(PanelTexts.documentTitle(Path.of("/README.md"), t -> true)).as("a file at the root has a folder, /").isEqualTo("README.md · /");
+        assertThat(PanelTexts.documentTitle(Path.of("/README.md"), _ -> true)).as("a file at the root has a folder, /")
+                .isEqualTo("README.md · /");
     }
 }

@@ -3,7 +3,6 @@ package dev.marregui.comando.app;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -15,8 +14,6 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
@@ -49,6 +46,9 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
@@ -209,8 +209,9 @@ class PartitionUiTest {
     void thePartitionShownAfterALightThemeChosenWhileHiddenIsLight() throws Exception {
         try (final App app = start("partition-theme")) {
             final JTabbedPane main = strip("workspace");
-            assertThat(onEdt(() -> find(frame(), JTabbedPane.class, t -> "side".equals(t.getName()) && t.isShowing())))
-                    .as("hidden: nothing on the right side").isNull();
+            final JTabbedPane hidden = onEdt(
+                    () -> find(frame(), JTabbedPane.class, t -> "side".equals(t.getName()) && t.isShowing()));
+            assertThat(hidden).as("hidden: nothing on the right side").isNull();
             assertThat(onEdt(Theme::light)).as("started dark").isFalse();
 
             onEdt(() -> {
@@ -264,34 +265,6 @@ class PartitionUiTest {
             assertThat(again.loop().state().views()).filteredOn(v -> v.placement() == Placement.SIDE)
                     .extracting(v -> v.spec().type()).containsExactlyInAnyOrder("search", "changes");
         }
-    }
-
-    // ---- the window
-
-    private App start(final String name) throws Exception {
-        return start(name, "data");
-    }
-
-    /// A window started on the data folder `folder` of the test's home.
-    private App start(final String name, final String folder) throws Exception {
-        final Path data = Files.createDirectories(home.resolve(folder));
-        if (!Files.exists(data.resolve("settings.json"))) {
-            Files.writeString(data.resolve("settings.json"), DARK_SETTINGS);
-        }
-        final AppConfig config = new AppConfig(data, home.resolve("no-claude").toString(), home.resolve("projects"),
-                false);
-        final App app = new App(config, name, () -> {
-        });
-        try {
-            app.start();
-            Awaitility.await("the window").atMost(Duration.ofSeconds(20))
-                    .until(() -> app.loop().state().focused() != null && onEdt(() -> frame() != null));
-        } catch (final Exception | AssertionError e) {
-            // the caller's try-with-resources holds the window only once it is returned
-            app.close();
-            throw e;
-        }
-        return app;
     }
 
     private static PanelId panelId(final String title) {
@@ -457,47 +430,31 @@ class PartitionUiTest {
         return (c.getRed() * 299 + c.getGreen() * 587 + c.getBlue() * 114) / 1000;
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
+    // ---- the window
+
+    private App start(final String name) throws Exception {
+        return start(name, "data");
     }
 
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
+    /// A window started on the data folder `folder` of the test's home.
+    private App start(final String name, final String folder) throws Exception {
+        final Path data = Files.createDirectories(home.resolve(folder));
+        if (!Files.exists(data.resolve("settings.json"))) {
+            Files.writeString(data.resolve("settings.json"), DARK_SETTINGS);
         }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
+        final AppConfig config = new AppConfig(data, home.resolve("no-claude").toString(), home.resolve("projects"),
+                false);
+        final App app = new App(config, name, () -> {
         });
-        if (err.get() != null) {
-            throw err.get();
+        try {
+            app.start();
+            Awaitility.await("the window").atMost(Duration.ofSeconds(20))
+                    .until(() -> app.loop().state().focused() != null && onEdt(() -> frame() != null));
+        } catch (final Exception | AssertionError e) {
+            // the caller's try-with-resources holds the window only once it is returned
+            app.close();
+            throw e;
         }
-        return out.get();
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
+        return app;
     }
 }

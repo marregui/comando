@@ -26,17 +26,6 @@ final class Paras {
     private Paras() {
     }
 
-    /** A paragraph's painter; coordinates are its top left. */
-    interface View {
-        int layout(int w, Style s);
-
-        void paint(Graphics2D g, int x, int y, Rectangle clip, Marks marks);
-
-        void collect(int x, int y, Item owner, List<Placed> out);
-
-        Para para();
-    }
-
     static View of(final Para p) {
         return switch (p) {
             case Para.Text t -> new TextView(t);
@@ -46,7 +35,13 @@ final class Paras {
         };
     }
 
-    static Rich rich(final List<Span> spans, final Font base, final Color color, final Style s, final boolean keepFont) {
+    static Rich rich(
+            final List<Span> spans,
+            final Font base,
+            final Color color,
+            final Style s,
+            final boolean keepFont
+    ) {
         final Rich r = new Rich(base, color);
         for (final Span sp : spans) {
             final boolean code = sp.has(Span.CODE);
@@ -56,7 +51,7 @@ final class Paras {
                     : !keepFont && sp.has(Span.BOLD) && color.equals(s.text) ? s.strong
                     : color;
             final int start = r.length();
-            r.append(sp.text(), f, c, code ? s.inlineCodeBackground : null, sp.isLink(), sp.has(Span.STRIKE));
+            r.append(sp.text(), f, c, code ? s.inlineCodeBackground : null, sp.isLink());
             if (sp.isLink()) {
                 r.link(start, r.length(), sp.href());
             }
@@ -88,6 +83,36 @@ final class Paras {
         }
     }
 
+    static void paintBox(
+            final Graphics2D g,
+            final TextBox b,
+            final int x,
+            final int y,
+            final Rectangle clip,
+            final Marks marks
+    ) {
+        final int[] sel = marks.selection(b);
+        b.paint(g, x, y, clip.y - y, clip.y + clip.height - y, sel[0], sel[1], marks.finds(b), marks.currentFind(b));
+    }
+
+    /** Reuses the views of paragraphs that did not change, so streaming relays out only the last one. */
+    static List<View> reuse(final List<Para> next, final List<View> previous) {
+        final Map<Para, ArrayDeque<View>> old = new HashMap<>();
+        for (final View v : previous) {
+            old.computeIfAbsent(v.para(), _ -> new ArrayDeque<>()).add(v);
+        }
+        final List<View> out = new ArrayList<>(next.size());
+        for (final Para p : next) {
+            final ArrayDeque<View> same = old.get(p);
+            final View v = same != null && !same.isEmpty() ? same.poll() : of(p);
+            if (v instanceof CodeView c && c.box == null) {
+                c.growFrom(previous);
+            }
+            out.add(v);
+        }
+        return out;
+    }
+
     /** The text {@link #rich} makes of {@code spans}: the spans' text, tabs expanded across them. */
     private static String spansText(final List<Span> spans) {
         final StringBuilder sb = new StringBuilder();
@@ -97,13 +122,20 @@ final class Paras {
         return Rich.detab(sb.toString());
     }
 
-    static void paintBox(final Graphics2D g, final TextBox b, final int x, final int y, final Rectangle clip, final Marks marks) {
-        final int[] sel = marks.selection(b);
-        b.paint(g, x, y, clip.y - y, clip.y + clip.height - y, sel[0], sel[1], marks.finds(b), marks.currentFind(b));
+    /** A paragraph's painter; coordinates are its top left. */
+    interface View {
+        int layout(int w, Style s);
+
+        void paint(Graphics2D g, int x, int y, Rectangle clip, Marks marks);
+
+        void collect(int x, int y, Item owner, List<Placed> out);
+
+        Para para();
     }
 
     static final class TextView implements View {
         private final Para.Text para;
+
         private Style built;
         private TextBox box;
         private TextLayout marker;
@@ -149,7 +181,8 @@ final class Paras {
             final Style s = built;
             if (marker != null) {
                 g.setColor(s.mark);
-                final float baseline = box.lines().isEmpty() ? y + top + marker.getAscent() : y + top + box.lines().getFirst().baseline();
+                final float baseline = box.lines().isEmpty() ? y + top + marker.getAscent()
+                        : y + top + box.lines().getFirst().baseline();
                 marker.draw(g, x + indent - marker.getAdvance() - 6, baseline);
             }
             if (para.kind() == Para.Kind.QUOTE) {
@@ -163,6 +196,13 @@ final class Paras {
                 }
                 g.setColor(s.headingRule);
                 g.fillRect(x, y + top + box.height() + 3, width, 1);
+            }
+        }
+
+        @Override
+        public void collect(final int x, final int y, final Item owner, final List<Placed> out) {
+            if (box.length() > 0) {
+                out.add(new Placed(box, x + indent, y + top, owner));
             }
         }
 
@@ -184,20 +224,15 @@ final class Paras {
                 g.setPaint(was);
             }
         }
-
-        @Override
-        public void collect(final int x, final int y, final Item owner, final List<Placed> out) {
-            if (box.length() > 0) {
-                out.add(new Placed(box, x + indent, y + top, owner));
-            }
-        }
     }
 
     static final class CodeView implements View {
         private static final int INSET = 8;
+
         private final Para.Code para;
         private final String text;
         private final List<Highlighter.Run> colors;
+
         private Style built;
         private TextBox box;
         private int indent;
@@ -208,20 +243,6 @@ final class Paras {
             this.para = para;
             this.text = Rich.detab(para.text());
             this.colors = Highlighter.runs(text, para.language());
-        }
-
-        /**
-         * Grows from the longest of {@code previous} whose text this one's starts with, in the same language: its whole
-         * lines keep their layouts, which a code block streamed one delta at a time would otherwise lay out again each
-         * time.
-         */
-        void growFrom(final List<View> previous) {
-            for (final View v : previous) {
-                if (v instanceof CodeView c && c.box != null && c.para.language().equals(para.language()) && text.startsWith(c.text)
-                        && (grewFrom == null || c.text.length() > grewFrom.text.length())) {
-                    grewFrom = c;
-                }
-            }
         }
 
         @Override
@@ -260,6 +281,21 @@ final class Paras {
         public void collect(final int x, final int y, final Item owner, final List<Placed> out) {
             out.add(new Placed(box, x + indent + INSET, y + INSET, owner));
         }
+
+        /**
+         * Grows from the longest of {@code previous} whose text this one's starts with, in the same language: its whole
+         * lines keep their layouts, which a code block streamed one delta at a time would otherwise lay out again each
+         * time.
+         */
+        void growFrom(final List<View> previous) {
+            for (final View v : previous) {
+                if (v instanceof CodeView c && c.box != null && c.para.language().equals(para.language())
+                        && text.startsWith(c.text)
+                        && (grewFrom == null || c.text.length() > grewFrom.text.length())) {
+                    grewFrom = c;
+                }
+            }
+        }
     }
 
     static final class TableView implements View {
@@ -290,7 +326,8 @@ final class Paras {
                     final List<List<Span>> row = para.rows().get(r);
                     for (int c = 0; c < columns; c++) {
                         final List<Span> spans = c < row.size() ? row.get(c) : List.of();
-                        cells[r][c] = new TextBox(rich(spans, r == 0 ? s.bold : s.body, r == 0 ? s.tableHead : s.text, s, r == 0));
+                        cells[r][c] = new TextBox(
+                                rich(spans, r == 0 ? s.bold : s.body, r == 0 ? s.tableHead : s.text, s, r == 0));
                     }
                 }
             }
@@ -306,7 +343,8 @@ final class Paras {
                 total += natural[c];
             }
             for (int c = 0; c < columns; c++) {
-                widths[c] = total <= avail ? Math.round(natural[c]) : Math.max(40, Math.round(natural[c] * avail / total));
+                widths[c] = total <= avail ? Math.round(natural[c])
+                        : Math.max(40, Math.round(natural[c] * avail / total));
             }
             heights = new int[cells.length];
             int h = 0;
@@ -396,23 +434,5 @@ final class Paras {
         public void collect(final int x, final int y, final Item owner, final List<Placed> out) {
             // nothing to select
         }
-    }
-
-    /** Reuses the views of paragraphs that did not change, so streaming relays out only the last one. */
-    static List<View> reuse(final List<Para> next, final List<View> previous) {
-        final Map<Para, ArrayDeque<View>> old = new HashMap<>();
-        for (final View v : previous) {
-            old.computeIfAbsent(v.para(), k -> new ArrayDeque<>()).add(v);
-        }
-        final List<View> out = new ArrayList<>(next.size());
-        for (final Para p : next) {
-            final ArrayDeque<View> same = old.get(p);
-            final View v = same != null && !same.isEmpty() ? same.poll() : of(p);
-            if (v instanceof CodeView c && c.box == null) {
-                c.growFrom(previous);
-            }
-            out.add(v);
-        }
-        return out;
     }
 }

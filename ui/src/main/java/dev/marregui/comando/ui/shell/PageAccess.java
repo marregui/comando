@@ -35,6 +35,11 @@ import dev.marregui.comando.ui.panels.editor.EditorPanel;
  */
 public final class PageAccess implements PagePort {
 
+    /**
+     * How many pictures the folder keeps: an agent looks at a picture right after asking for it, so the last few are
+     * enough, and the folder stays a few MB however long comando runs (2026-11-22).
+     */
+    static final int KEPT_PICTURES = 20;
     /** How long a call waits for the EDT: as the terminals' port waits, the port answers whatever the EDT does. */
     private static final Duration EDT_BOUND = Duration.ofSeconds(2);
     /**
@@ -42,11 +47,6 @@ public final class PageAccess implements PagePort {
      * that takes longer than 5 s to draw what it already shows has stalled.
      */
     private static final Duration PAGE_BOUND = Duration.ofSeconds(5);
-    /**
-     * How many pictures the folder keeps: an agent looks at a picture right after asking for it, so the last few are
-     * enough, and the folder stays a few MB however long comando runs (2026-11-22).
-     */
-    static final int KEPT_PICTURES = 20;
 
     private final Supplier<Function<PanelId, EditorPanel>> panels;
     private final Supplier<AppState> state;
@@ -68,22 +68,6 @@ public final class PageAccess implements PagePort {
         return onEdt(this::pages).orElseThrow(PageAccess::noAnswer);
     }
 
-    /** Every editor panel whose file is an HTML page, in the panels' order; on the EDT. */
-    private List<Page> pages(final Function<PanelId, EditorPanel> views) {
-        if (views == null) {
-            return List.of();
-        }
-        final List<PanelState> all = state.get().panels();
-        final List<Page> out = new ArrayList<>(all.size());
-        for (final PanelState p : all) {
-            final EditorPanel v = views.apply(p.id());
-            if (v != null && v.isHtml()) {
-                out.add(new Page(p.id(), p.title(), v.file(), v.shownPage().isPresent()));
-            }
-        }
-        return out;
-    }
-
     @Override
     public String snapshot(final PanelId panel) {
         final Optional<Reach> reached = onEdt(v -> v == null ? new Refused(notReady(panel)) : reach(v, panel));
@@ -94,34 +78,6 @@ public final class PageAccess implements PagePort {
             case Refused(final String refusal) -> refusal;
             case Shown(final String title, final Path _, final PageView page) -> draw(panel, title, page);
         };
-    }
-
-    /** The page's picture, written to a new PNG file, and its absolute path; or the refusal. */
-    private String draw(final PanelId panel, final String title, final PageView page) {
-        final BufferedImage image;
-        try {
-            image = waitFor(page.snapshot());
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return "refused: interrupted before the page was drawn [panel=" + panel.value() + ']';
-        } catch (final TimeoutException e) {
-            return "refused: the page did not draw in time [panel=" + panel.value() + ", title=" + title
-                    + ", boundMillis=" + PAGE_BOUND.toMillis() + ']';
-        } catch (final ExecutionException | CancellationException e) {
-            return "refused: cannot draw the page [panel=" + panel.value() + ", title=" + title + ", reason="
-                    + reason(e) + ']';
-        }
-        try {
-            final Path out = newPicture();
-            if (!ImageIO.write(image, "png", out.toFile())) {
-                Files.deleteIfExists(out);
-                return "refused: no PNG writer for the page's picture [panel=" + panel.value() + ']';
-            }
-            return out.toAbsolutePath().toString();
-        } catch (final IOException e) {
-            return "refused: cannot write the page's picture [panel=" + panel.value() + ", reason=" + e.getMessage()
-                    + ']';
-        }
     }
 
     @Override
@@ -160,6 +116,75 @@ public final class PageAccess implements PagePort {
         return at > 0 && Character.isHighSurrogate(body.charAt(at - 1)) ? at - 1 : at;
     }
 
+    /** {@code future}'s value, waited for at most {@link #PAGE_BOUND}. */
+    private static <T> T waitFor(final CompletableFuture<T> future)
+            throws InterruptedException, TimeoutException, ExecutionException {
+        return future.get(PAGE_BOUND.toNanos(), TimeUnit.NANOSECONDS);
+    }
+
+    private static String reason(final Exception e) {
+        final Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+        return String.valueOf(cause.getMessage());
+    }
+
+    private static IllegalStateException noAnswer() {
+        return new IllegalStateException("cannot reach the pages, the window did not answer [boundMillis="
+                + EDT_BOUND.toMillis() + ']');
+    }
+
+    private static String notReady(final PanelId panel) {
+        return "refused: pages are not ready, the window is not built [panel=" + panel.value() + ']';
+    }
+
+    private static String noAnswerFor(final PanelId panel) {
+        return "refused: the window did not answer in time [panel=" + panel.value() + ", boundMillis="
+                + EDT_BOUND.toMillis() + ']';
+    }
+
+    /** Every editor panel whose file is an HTML page, in the panels' order; on the EDT. */
+    private List<Page> pages(final Function<PanelId, EditorPanel> views) {
+        if (views == null) {
+            return List.of();
+        }
+        final List<PanelState> all = state.get().panels();
+        final List<Page> out = new ArrayList<>(all.size());
+        for (final PanelState p : all) {
+            final EditorPanel v = views.apply(p.id());
+            if (v != null && v.isHtml()) {
+                out.add(new Page(p.id(), p.title(), v.file(), v.shownPage().isPresent()));
+            }
+        }
+        return out;
+    }
+
+    /** The page's picture, written to a new PNG file, and its absolute path; or the refusal. */
+    private String draw(final PanelId panel, final String title, final PageView page) {
+        final BufferedImage image;
+        try {
+            image = waitFor(page.snapshot());
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return "refused: interrupted before the page was drawn [panel=" + panel.value() + ']';
+        } catch (final TimeoutException _) {
+            return "refused: the page did not draw in time [panel=" + panel.value() + ", title=" + title
+                    + ", boundMillis=" + PAGE_BOUND.toMillis() + ']';
+        } catch (final ExecutionException | CancellationException e) {
+            return "refused: cannot draw the page [panel=" + panel.value() + ", title=" + title + ", reason="
+                    + reason(e) + ']';
+        }
+        try {
+            final Path out = newPicture();
+            if (!ImageIO.write(image, "png", out.toFile())) {
+                Files.deleteIfExists(out);
+                return "refused: no PNG writer for the page's picture [panel=" + panel.value() + ']';
+            }
+            return out.toAbsolutePath().toString();
+        } catch (final IOException e) {
+            return "refused: cannot write the page's picture [panel=" + panel.value() + ", reason=" + e.getMessage()
+                    + ']';
+        }
+    }
+
     /** The panel's page while it shows rendered, or the refusal; on the EDT. */
     private Reach reach(final Function<PanelId, EditorPanel> views, final PanelId panel) {
         final Optional<PanelState> p = state.get().panel(panel);
@@ -175,17 +200,6 @@ public final class PageAccess implements PagePort {
         return v.shownPage().<Reach>map(page -> new Shown(title, v.file(), page))
                 .orElseGet(() -> new Refused("refused: the panel shows the page's text, not the page [panel="
                         + panel.value() + ", title=" + title + ']'));
-    }
-
-    /** {@code future}'s value, waited for at most {@link #PAGE_BOUND}. */
-    private static <T> T waitFor(final CompletableFuture<T> future)
-            throws InterruptedException, TimeoutException, ExecutionException {
-        return future.get(PAGE_BOUND.toNanos(), TimeUnit.NANOSECONDS);
-    }
-
-    private static String reason(final Exception e) {
-        final Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-        return String.valueOf(cause.getMessage());
     }
 
     /**
@@ -210,7 +224,7 @@ public final class PageAccess implements PagePort {
             pictures.toFile().deleteOnExit();
         }
         final List<Path> held = new ArrayList<>();
-        try (DirectoryStream<Path> in = Files.newDirectoryStream(pictures, "*.png")) {
+        try (final DirectoryStream<Path> in = Files.newDirectoryStream(pictures, "*.png")) {
             in.forEach(held::add);
         }
         held.sort(Comparator.comparing(Path::getFileName));
@@ -222,20 +236,6 @@ public final class PageAccess implements PagePort {
         final Path out = Files.createTempFile(pictures, name, ".png");
         out.toFile().deleteOnExit();
         return out;
-    }
-
-    private static IllegalStateException noAnswer() {
-        return new IllegalStateException("cannot reach the pages, the window did not answer [boundMillis="
-                + EDT_BOUND.toMillis() + ']');
-    }
-
-    private static String notReady(final PanelId panel) {
-        return "refused: pages are not ready, the window is not built [panel=" + panel.value() + ']';
-    }
-
-    private static String noAnswerFor(final PanelId panel) {
-        return "refused: the window did not answer in time [panel=" + panel.value() + ", boundMillis="
-                + EDT_BOUND.toMillis() + ']';
     }
 
     /** A panel's rendered page, or why an action cannot reach it. */

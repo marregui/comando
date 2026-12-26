@@ -54,7 +54,6 @@ public final class ImportSessionsDialog {
     private final Window owner;
     private final JPanel content = new JPanel(new BorderLayout(0, Theme.GAP));
     private final JButton importButton = new JButton("Import selected");
-    private JDialog dialog;
     private final IntentSink intents;
     private final Supplier<List<StoredConversation>> catalogue;
     private final Model model = new Model();
@@ -62,11 +61,15 @@ public final class ImportSessionsDialog {
     private final Overlay overlay = new Overlay(new JScrollPane(table));
     private final JTextField filter = new JTextField(24);
     private final JLabel info = new JLabel(" ");
+    private JDialog dialog;
     private List<StoredConversation> all = List.of();
+    /** What the filter looks in for each of {@link #all}, in lower case. */
+    private List<String> searched = List.of();
     private Set<String> known = Set.of();
     private Set<String> knownNames = Set.of();
 
-    public ImportSessionsDialog(final Window owner, final IntentSink intents, final Supplier<List<StoredConversation>> catalogue) {
+    public ImportSessionsDialog(final Window owner, final IntentSink intents,
+            final Supplier<List<StoredConversation>> catalogue) {
         this.intents = intents;
         this.catalogue = catalogue;
         this.owner = owner;
@@ -98,9 +101,9 @@ public final class ImportSessionsDialog {
             }
         });
         importButton.putClientProperty("JButton.buttonType", "default");
-        importButton.addActionListener(e -> importSelected());
+        importButton.addActionListener(_ -> importSelected());
         final JButton close = new JButton("Close");
-        close.addActionListener(e -> hide());
+        close.addActionListener(_ -> hide());
         final JPanel top = new JPanel(new BorderLayout(Theme.GAP, 0));
         top.add(filter, BorderLayout.CENTER);
         final JPanel south = new JPanel(new BorderLayout());
@@ -118,18 +121,6 @@ public final class ImportSessionsDialog {
         final int[] widths = {220, 220, 120, 360, 80, 60};
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
-        }
-    }
-
-    /** ⏎ imports the selection (or the only row the filter leaves); Esc closes. */
-    void install(final JRootPane rootPane) {
-        rootPane.setDefaultButton(importButton);
-        rootPane.registerKeyboardAction(e -> hide(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-    }
-
-    private void hide() {
-        if (dialog != null) {
-            dialog.setVisible(false);
         }
     }
 
@@ -155,8 +146,13 @@ public final class ImportSessionsDialog {
         UiErrands.start("read-conversations", () -> {
             try {
                 final List<StoredConversation> read = catalogue.get();
+                final List<String> texts = read.stream()
+                        .map(c -> (c.title() + ' ' + c.cwd() + ' ' + c.branch() + ' ' + c.lastPrompt())
+                                .toLowerCase(Locale.ROOT))
+                        .toList();
                 Edt.later(() -> {
                     all = read;
+                    searched = texts;
                     applyFilter();
                     if (all.isEmpty()) {
                         overlay.showEmpty("No stored conversations found under "
@@ -171,12 +167,51 @@ public final class ImportSessionsDialog {
         });
     }
 
+    /** ⏎ imports the selection (or the only row the filter leaves); Esc closes. */
+    void install(final JRootPane rootPane) {
+        rootPane.setDefaultButton(importButton);
+        rootPane.registerKeyboardAction(_ -> hide(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
+    }
+
+    /** The session name of {@code c}: its title, else its folder and the first 8 characters of its id; at most 48. */
+    static String nameFor(final StoredConversation c) {
+        final String base = c.title().isBlank()
+                ? folderName(c.cwd()) + " " + c.sessionId().substring(0, Math.min(8, c.sessionId().length()))
+                : c.title().strip();
+        return base.length() > 48 ? base.substring(0, 48).strip() : base;
+    }
+
+    /** The last name of a conversation's folder; "session" for the root, an empty folder or one that is no path. */
+    private static String folderName(final String cwd) {
+        try {
+            final Path name = Path.of(cwd).getFileName();
+            return name == null || name.toString().isBlank() ? "session" : name.toString();
+        } catch (final InvalidPathException _) {
+            return "session";
+        }
+    }
+
+    private static String uniqueName(final String base, final Set<String> taken) {
+        String name = base;
+        for (int i = 2; taken.contains(name); i++) {
+            name = base + " " + i;
+        }
+        return name;
+    }
+
+    private void hide() {
+        if (dialog != null) {
+            dialog.setVisible(false);
+        }
+    }
+
     private void applyFilter() {
         final String q = filter.getText().strip().toLowerCase(Locale.ROOT);
         final List<StoredConversation> rows = new ArrayList<>();
-        for (final StoredConversation c : all) {
-            if (q.isEmpty() || (c.title() + ' ' + c.cwd() + ' ' + c.branch() + ' ' + c.lastPrompt()).toLowerCase(Locale.ROOT).contains(q)) {
-                rows.add(c);
+        for (int i = 0; i < all.size(); i++) {
+            if (q.isEmpty() || searched.get(i).contains(q)) {
+                rows.add(all.get(i));
             }
         }
         model.rows = rows;
@@ -204,31 +239,6 @@ public final class ImportSessionsDialog {
         }
     }
 
-    /** The session name of {@code c}: its title, else its folder and the first 8 characters of its id; at most 48. */
-    static String nameFor(final StoredConversation c) {
-        final String base = c.title().isBlank() ? folderName(c.cwd()) + " " + c.sessionId().substring(0, Math.min(8, c.sessionId().length()))
-                : c.title().strip();
-        return base.length() > 48 ? base.substring(0, 48).strip() : base;
-    }
-
-    /** The last name of a conversation's folder; "session" for the root, an empty folder or one that is no path. */
-    private static String folderName(final String cwd) {
-        try {
-            final Path name = Path.of(cwd).getFileName();
-            return name == null || name.toString().isBlank() ? "session" : name.toString();
-        } catch (final InvalidPathException e) {
-            return "session";
-        }
-    }
-
-    private static String uniqueName(final String base, final Set<String> taken) {
-        String name = base;
-        for (int i = 2; taken.contains(name); i++) {
-            name = base + " " + i;
-        }
-        return name;
-    }
-
     private final class Model extends AbstractTableModel {
         List<StoredConversation> rows = List.of();
 
@@ -251,7 +261,8 @@ public final class ImportSessionsDialog {
         public Object getValueAt(final int r, final int c) {
             final StoredConversation x = rows.get(r);
             return switch (c) {
-                case 0 -> (known.contains(x.sessionId()) ? "✓ " : "") + (x.title().isEmpty() ? x.sessionId() : x.title());
+                case 0 -> (known.contains(x.sessionId()) ? "✓ " : "")
+                        + (x.title().isEmpty() ? x.sessionId() : x.title());
                 case 1 -> Labels.shortPath(x.cwd());
                 case 2 -> x.branch();
                 case 3 -> x.lastPrompt();

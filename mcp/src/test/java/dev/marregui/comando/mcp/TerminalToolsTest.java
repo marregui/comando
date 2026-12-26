@@ -40,10 +40,10 @@ class TerminalToolsTest {
 
     private final RecordingSink sink = new RecordingSink();
     private final AtomicReference<AppState> state = new AtomicReference<>(States.twoPanels());
-    private FakeTerminals terminals;
-    private McpTools tools;
     @TempDir
     Path home;
+    private FakeTerminals terminals;
+    private McpTools tools;
 
     @BeforeEach
     void start() {
@@ -120,13 +120,24 @@ class TerminalToolsTest {
         assertThat(terminals.stops).hasValue(0);
     }
 
+    /// A broken `agents.json` grants nothing, and the refusal says that the file cannot be read rather than that the
+    /// grant is missing.
+    @Test
+    void aRefusalSaysThatAgentsJsonCannotBeRead() throws Exception {
+        Files.writeString(home.resolve("agents.json"), "{\"grants\": {\"foreman\": [\"destructive\"]}");
+        final McpTools.Outcome out = call("foreman", "terminal_stop", "{\"panel\":\"one\"}");
+        assertThat(out.error()).isTrue();
+        assertThat(out.text()).contains("agents.json cannot be read");
+        assertThat(terminals.stops).hasValue(0);
+    }
+
     /// A page of 70,000 characters is cut at 65,536, marked `more`, and its `next` is the line the cut left
     /// incomplete, so the following read starts with it.
     @Test
     void aPageOverTheBudgetIsCutWithMore() throws Exception {
         // 700 lines of 100 characters: the cut falls inside line 656
         final String line = "x".repeat(99) + "\n";
-        terminals.pages = n -> line.repeat(700);
+        terminals.pages = _ -> line.repeat(700);
         final McpTools.Outcome out = call("foreman", "terminal_read", "{\"panel\":\"one\",\"since\":1}");
         assertThat(out.error()).as(out.text()).isFalse();
         final String text = out.text().substring(0, out.text().lastIndexOf('\n'));
@@ -139,14 +150,26 @@ class TerminalToolsTest {
     void untilEndsTheWaitBeforeWaitSeconds() throws Exception {
         terminals.pages = n -> n < 3 ? "$ make\nbuilding\n" : "$ make\nbuilding\nPASS 42\n";
         terminals.writing = true;
-        final long started = System.nanoTime();
+        final long startedNanos = System.nanoTime();
         final McpTools.Outcome out =
                 call("foreman", "terminal_read", "{\"panel\":\"one\",\"until\":\"PASS \\\\d+\",\"wait_seconds\":30}");
-        final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
         assertThat(out.error()).as(out.text()).isFalse();
         assertThat(closing(out)).contains("matched=true");
         assertThat(tookMillis).as("ended on the match").isLessThan(10_000);
         assertThat(terminals.reads.get()).as("read again until the line came").isGreaterThanOrEqualTo(4);
+    }
+
+    /// An `until` that backtracks over a long line, which would run for minutes, ends in seconds with an error that
+    /// names it, so a read never holds its request past its bounds.
+    @Test
+    void anUntilThatBacktracksIsStoppedWithAnError() throws Exception {
+        terminals.pages = _ -> "x".repeat(4_000) + "\n";
+        final McpTools.Outcome out =
+                callAsync("foreman", "terminal_read", "{\"panel\":\"one\",\"until\":\".*.*done\"}")
+                        .get(10, TimeUnit.SECONDS);
+        assertThat(out.error()).isTrue();
+        assertThat(out.text()).contains("until takes too long to match").contains("until=.*.*done");
     }
 
     /// A wait reads the page once while the shell writes nothing: a read runs `ps` for the job, and an unchanged
@@ -177,10 +200,10 @@ class TerminalToolsTest {
     @Test
     void quietMsEndsTheWait() throws Exception {
         terminals.lastOutputNanos = Optional.of(System.nanoTime());
-        final long started = System.nanoTime();
+        final long startedNanos = System.nanoTime();
         final McpTools.Outcome out =
                 call("foreman", "terminal_read", "{\"panel\":\"one\",\"quiet_ms\":200,\"wait_seconds\":30}");
-        final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        final long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
         assertThat(out.error()).as(out.text()).isFalse();
         assertThat(closing(out)).contains("matched=false");
         assertThat(tookMillis).as("ended on quiet output").isBetween(200L, 10_000L);
@@ -213,6 +236,10 @@ class TerminalToolsTest {
         assertThat(terminals.typed).isEmpty();
     }
 
+    private static String closing(final McpTools.Outcome out) {
+        return out.text().substring(out.text().lastIndexOf('\n') + 1);
+    }
+
     /// The tools without a terminal port, reading the grants from this test's `agents.json`.
     private McpTools tools() {
         final QueryPort db = null;
@@ -236,19 +263,18 @@ class TerminalToolsTest {
         });
     }
 
-    private static String closing(final McpTools.Outcome out) {
-        return out.text().substring(out.text().lastIndexOf('\n') + 1);
-    }
-
     /// A port with one running terminal, panel one's: it records what reaches the shell and answers the page its script
     /// gives for the read's ordinal, whatever `maxChars` asks.
     static final class FakeTerminals implements TerminalPort {
         final List<String> typed = new CopyOnWriteArrayList<>();
         final AtomicInteger reads = new AtomicInteger();
         final AtomicInteger stops = new AtomicInteger();
-        volatile IntFunction<String> pages = n -> "$ ls\nREADME.md\n";
+        /// Written by the test's thread before its call; read by the thread that runs the call.
+        volatile IntFunction<String> pages = _ -> "$ ls\nREADME.md\n";
+        /// Written and read as [#pages] is.
         volatile Optional<Long> lastOutputNanos = Optional.empty();
         /// While set, the shell writes all the time: each look at its last output is a new one.
+        /// Written and read as [#pages] is.
         volatile boolean writing;
 
         @Override

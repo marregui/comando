@@ -18,8 +18,10 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.result.ResultRegistry;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.contract.WidgetRegistry;
@@ -82,7 +84,8 @@ class LowerPanelApprovalsTest {
         SwingUtilities.invokeAndWait(() -> lower.render(state(true).withApprovals(List.of(card(1, "other")))));
         assertThat(lower.sessionVeiled()).as("another session's card").isTrue();
 
-        SwingUtilities.invokeAndWait(() -> lower.render(state(true).withApprovals(List.of(card(1, "other"), card(2, "work")))));
+        SwingUtilities.invokeAndWait(() ->
+                lower.render(state(true).withApprovals(List.of(card(1, "other"), card(2, "work")))));
         assertThat(lower.sessionVeiled()).as("its own card waits").isFalse();
 
         SwingUtilities.invokeAndWait(() -> lower.render(state(true).withApprovals(List.of(card(1, "other")))));
@@ -92,34 +95,31 @@ class LowerPanelApprovalsTest {
         assertThat(lower.sessionVeiled()).as("the checkpoint ended").isFalse();
     }
 
-    private static LowerPanel lower() throws Exception {
+    /// A session removed and made again under its name starts a new transcript: what it says is marked as new, although
+    /// the transcript before had more in it when it was last seen.
+    @Test
+    void aSessionMadeAgainUnderItsNameIsMarkedAsItsNewTranscriptGrows() throws Exception {
+        final TranscriptRegistry transcripts = new TranscriptRegistry();
+        final AppState s = state(false).withLowerTab(LowerTab.RESULTS);
         final LowerPanel[] lower = new LowerPanel[1];
-        SwingUtilities.invokeAndWait(() -> lower[0] = new LowerPanel(new WidgetContext(i -> { }, new ActionRegistry()), new ResultRegistry(),
-                new TranscriptRegistry(), new WidgetRegistry()));
-        return lower[0];
-    }
+        for (int i = 0; i < 5; i++) {
+            transcripts.of("work").append(new Block.UserPrompt("ask " + i, "u" + i, ""));
+        }
+        SwingUtilities.invokeAndWait(() -> {
+            lower[0] = new LowerPanel(new WidgetContext(_ -> { }, new ActionRegistry()), new ResultRegistry(),
+                    transcripts, new WidgetRegistry());
+            lower[0].render(s);
+        });
+        final JTabbedPane tabs = (JTabbedPane) lower[0].component();
+        assertThat(tabs.getTitleAt(LowerPanel.SESSION)).as("seen for the first time").isEqualTo("Session");
 
-    private static String title(final LowerPanel lower) {
-        return ((JTabbedPane) lower.component()).getTitleAt(LowerPanel.APPROVALS);
-    }
+        transcripts.forget("work");
+        transcripts.of("work").append(new Block.UserPrompt("again", "v0", ""));
+        SwingUtilities.invokeAndWait(() -> lower[0].render(s));
+        transcripts.of("work").append(new Block.UserPrompt("and again", "v1", ""));
+        SwingUtilities.invokeAndWait(() -> lower[0].render(s));
 
-    private static Color colour(final LowerPanel lower) {
-        return ((JTabbedPane) lower.component()).getForegroundAt(LowerPanel.APPROVALS);
-    }
-
-    private static Approval card(final long id, final String session) {
-        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 1_000L + id);
-    }
-
-    /** Two sessions working: `work` on its checkpoint when {@code checkpointing}; the focused panel is `work`'s own. */
-    private static AppState state(final boolean checkpointing) {
-        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w"))
-                .withStatus(Status.OPEN, "").withTurns(1, 1L);
-        final SessionState work = checkpointing ? busy.withCheckpointTurns(1) : busy;
-        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o"))
-                .withStatus(Status.OPEN, "").withTurns(1, 1L);
-        final List<PanelState> panels = List.of(new PanelState(OWN, "work", "", "work"), new PanelState(OTHER, "other", "", "other"));
-        return AppState.initial(panels, List.of(), List.of(work, other)).withFocused(OWN);
+        assertThat(tabs.getTitleAt(LowerPanel.SESSION)).isEqualTo("Session ●");
     }
 
     /// Under a plain theme the lower panel's frame, kept through a look and feel update, leaves every part of the
@@ -161,5 +161,37 @@ class LowerPanelApprovalsTest {
         assertThat(shown[1].width).as("console: width").isEqualTo(shown[0].width - 2 * BracketBorder.INSET);
         assertThat(shown[1].y + shown[1].height).as("console: bottom")
                 .isEqualTo(shown[0].y + shown[0].height - BracketBorder.INSET);
+    }
+
+    private static LowerPanel lower() throws Exception {
+        final LowerPanel[] lower = new LowerPanel[1];
+        SwingUtilities.invokeAndWait(() ->
+                lower[0] = new LowerPanel(new WidgetContext(_ -> { }, new ActionRegistry()), new ResultRegistry(),
+                new TranscriptRegistry(), new WidgetRegistry()));
+        return lower[0];
+    }
+
+    private static String title(final LowerPanel lower) {
+        return ((JTabbedPane) lower.component()).getTitleAt(LowerPanel.APPROVALS);
+    }
+
+    private static Color colour(final LowerPanel lower) {
+        return ((JTabbedPane) lower.component()).getForegroundAt(LowerPanel.APPROVALS);
+    }
+
+    private static Approval card(final long id, final String session) {
+        return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 1_000L + id);
+    }
+
+    /** Two sessions working: `work` on its checkpoint when {@code checkpointing}; the focused panel is `work`'s own. */
+    private static AppState state(final boolean checkpointing) {
+        final SessionState busy = SessionState.closed(SessionSpec.fresh("work", "/w"))
+                .withStatus(Status.OPEN, "").withTurns(1, 1L);
+        final SessionState work = checkpointing ? busy.withCheckpointTurns(1) : busy;
+        final SessionState other = SessionState.closed(SessionSpec.fresh("other", "/o"))
+                .withStatus(Status.OPEN, "").withTurns(1, 1L);
+        final List<PanelState> panels = List.of(new PanelState(OWN, "work", "", "work"),
+                new PanelState(OTHER, "other", "", "other"));
+        return AppState.initial(panels, List.of(), List.of(work, other)).withFocused(OWN);
     }
 }

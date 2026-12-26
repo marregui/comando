@@ -21,7 +21,7 @@ public final class CommandButton extends JButton {
     private final List<Command> commands;
     private final Function<String, String> tips;
     private final Supplier<String> status;
-    private final Timer poll = new Timer(1000, e -> refresh());
+    private final Timer poll = new Timer(1000, _ -> refresh());
     private Command shown;
 
     /** {@code tips} gives each command's tooltip by its id; its label when it gives none. */
@@ -30,13 +30,14 @@ public final class CommandButton extends JButton {
     }
 
     /** As above, with {@code status} read at each refresh and added to the tooltip when not empty. */
-    public CommandButton(final List<Command> commands, final Function<String, String> tips, final Supplier<String> status) {
+    public CommandButton(final List<Command> commands, final Function<String, String> tips,
+            final Supplier<String> status) {
         this.commands = List.copyOf(commands);
         this.tips = tips;
         this.status = status;
         putClientProperty("JButton.buttonType", "toolBarButton");
         setFocusable(false);
-        addActionListener(e -> {
+        addActionListener(_ -> {
             refresh();
             if (shown != null && shown.enabled().getAsBoolean()) {
                 shown.run().run();

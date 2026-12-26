@@ -20,6 +20,20 @@ import dev.marregui.comando.core.intent.Intent;
  */
 public record Action(String tool, Kind kind, String description, List<Arg> args, Set<Class<? extends Intent>> intents) {
 
+    public Action {
+        Objects.requireNonNull(tool, "tool");
+        Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(description, "description");
+        args = List.copyOf(args);
+        intents = Set.copyOf(intents);
+    }
+
+    /** The area of the window the action belongs to: the tool name's first word. */
+    public String area() {
+        final int cut = tool.indexOf('_');
+        return cut < 0 ? tool : tool.substring(0, cut);
+    }
+
     /** What an action does to the user's work, which decides who may call it. */
     public enum Kind {
         /** Reads or shows; changes nothing of the user's. */
@@ -57,19 +71,5 @@ public record Action(String tool, Kind kind, String description, List<Arg> args,
         public Arg among(final List<String> values) {
             return new Arg(name, type, required, description, values);
         }
-    }
-
-    public Action {
-        Objects.requireNonNull(tool, "tool");
-        Objects.requireNonNull(kind, "kind");
-        Objects.requireNonNull(description, "description");
-        args = List.copyOf(args);
-        intents = Set.copyOf(intents);
-    }
-
-    /** The area of the window the action belongs to: the tool name's first word. */
-    public String area() {
-        final int cut = tool.indexOf('_');
-        return cut < 0 ? tool : tool.substring(0, cut);
     }
 }

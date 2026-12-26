@@ -39,7 +39,7 @@ public record ToolSettings(Optional<Path> gradleSerial, String javaHome) {
                     serial = Optional.of(candidate);
                     break;
                 }
-            } catch (final InvalidPathException e) {
+            } catch (final InvalidPathException _) {
                 // a PATH entry that is no path names no tool
             }
         }

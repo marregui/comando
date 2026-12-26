@@ -16,8 +16,6 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
-
-
 /**
  * The session list: over a control its tip; over a row's text no tooltip, as the row's card follows there once an ⓘ
  * opened one; a row dragged by its text moves, a line marking where it will land, and the drop goes to its

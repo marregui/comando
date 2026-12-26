@@ -32,7 +32,8 @@ class AppConfigTest {
         assertThat(AppConfig.dataRoot("/tmp/a", "/tmp/b")).isEqualTo(Path.of("/tmp/a"));
         assertThat(AppConfig.dataRoot("  ", "/tmp/b")).isEqualTo(Path.of("/tmp/b"));
         assertThat(AppConfig.dataRoot(null, null)).isEqualTo(Path.of(HOME, ".comando"));
-        assertThat(AppConfig.dataRoot("rel/~x", null)).as("a tilde inside a path is a name").isEqualTo(Path.of("rel/~x"));
+        assertThat(AppConfig.dataRoot("rel/~x", null)).as("a tilde inside a path is a name")
+                .isEqualTo(Path.of("rel/~x"));
     }
 
     /// The keychain is on for the standard data root only; `-Dcomando.keychain` decides when set, and an empty value

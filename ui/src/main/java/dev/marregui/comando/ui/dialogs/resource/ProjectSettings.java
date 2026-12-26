@@ -36,8 +36,8 @@ final class ProjectSettings {
     }
 
     /**
-     * As {@link #line(String)}, with the kit at {@code kitDir}: when the folder's {@code .claude} is the kit itself, its
-     * settings files are the kit's, so the line says that nothing lies on top of them.
+     * As {@link #line(String)}, with the kit at {@code kitDir}: when the folder's {@code .claude} is the kit itself,
+     * its settings files are the kit's, so the line says that nothing lies on top of them.
      */
     static String line(final String workDir, final Path kitDir) {
         if (workDir == null || workDir.isBlank()) {
@@ -64,7 +64,8 @@ final class ProjectSettings {
         }
         final String where = HomeDir.shorten(claude.toString()) + "/" + String.join(" and ", found);
         if (claude.toAbsolutePath().normalize().equals(kitDir.toAbsolutePath().normalize())) {
-            return "The working folder's " + where + " " + (found.size() == 1 ? "is" : "are") + " the kit's own: no project settings on top";
+            return "The working folder's " + where + " " + (found.size() == 1 ? "is" : "are")
+                    + " the kit's own: no project settings on top";
         }
         return "Plus the project's " + where + " on top of the kit's" + (mode.isEmpty() ? ""
                 : "; its permissions: " + mode + " (" + modeFrom + ") overrides the kit's");

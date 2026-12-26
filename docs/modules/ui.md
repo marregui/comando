@@ -45,13 +45,14 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 | Under the lower panel | `SessionBar` | The session of the panel in front: model, effort, context and its buttons. |
 | Bottom | `FindBar`, `StatusBar` | Find in the focused view; then a notice, plan usage and running work. |
 
-Four classes of `ui.shell` hold the frame together:
+Six classes of `ui.shell` hold the frame together:
 
 | Class | Job |
 |---|---|
 | `ShellParts` | The record of the parts: frame, workspace, lower panel, side pane, sidebar and bars. |
 | `LayoutKeeper` | Owns the three `JSplitPane`s and where you drag their dividers. |
 | `FocusRouter` | Decides which part holds the keyboard, before and after each render. |
+| `RenderGuard` | Renders each part on its own: a part that throws keeps its last picture, is logged once, and the others still draw. |
 | `WindowLayout`, `Settings` | Keep the arrangement in `settings.json` in the data root. |
 
 ## 3. The render loop: the EDT and the reducer
@@ -112,11 +113,11 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 | Layer | Package | Main classes |
 |---|---|---|
 | shell | `ui.shell` | `ComandoUi`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
-| dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections), `FoldersDialog`, `JobsDialog`, `ImportSessionsDialog` |
+| dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections; `Hooks` holds what it says for each kind), `FoldersDialog` and `JobsDialog` (each a `ListEditor`: a list beside the selected row's fields), `ImportSessionsDialog` |
 | panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
-| widgets | `ui.widgets.*` | One folder per widget |
+| widgets | `ui.widgets.*` | One folder per widget, and `RowSort`, the stable sort of row numbers the grid and the plot share. In `changes`, `PendingWrites` holds a `ChangeEditor`'s edits on their way to disk: only the newest write's answer counts |
 | contract | `ui.contract` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
-| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media` |
+| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media`. In `text`, `MarkdownPage` renders Markdown off the EDT, `HtmlPane` shows it and `ViewKeeper` keeps the pane's view |
 
 ### The contract
 
@@ -155,6 +156,20 @@ holds the focus, and stays disabled when that part lacks the capability.
 | `Copyable` | ⌘⇧C | `AgentWidget`, `ChangesWidget`, `ConsoleWidget`, `DeliverablesWidget`, `DiffWidget`, `GridTable`, `MarkdownWidget`, `ResultsView`, `SearchWidget`, `TextWidget`, `TranscriptWidget`, `TreeWidget` |
 | `Exportable` | ⌘⇧S | `DiffWidget`, `GridTable`, `MarkdownWidget`, `PlotWidget` |
 | `Zoomable` | ⌘= ⌘- ⌘0 | `AgentWidget`, `CommandEditor`, `PlotWidget`, `TerminalWidget`, `TextWidget`, `TranscriptWidget` |
+
+### Limits
+
+Work that grows with the data stops at a bound, so the window keeps answering. The grid's sort has its own, in
+[Databases §3](../databases.md#3-results).
+
+| What | Bound | Past it |
+|---|---|---|
+| Find in the grid | the first rows that fit 200,000 rows and 2,000,000 cells; 100,000 matches | The find says how many it took |
+| Copy from the grid | 200,000 rows | The copy says how many it took |
+| The name filter of the Kit and Brain tabs | 2,000 rows | A last row asks you to type more of the name |
+| Markdown preview | 200,000 characters | The file shows as its text until you ask for the preview |
+| The diff of an edit card or of a diff view | 50 ms | The text shows as replaced whole |
+| Drawing a Mermaid diagram | 30 s | It is not drawn; it is tried again when asked for after 60 s |
 
 ### Commands, keys and the palette
 
@@ -218,6 +233,9 @@ budget. Each paints off screen and prints percentiles.
 | `./gradlew :ui:transcriptGate` | `SyntheticSession` of `testkit` (8 turns, 41 tool calls), one delta per frame, in 1200 × 800. Then a long thinking block, and a turn of 224 calls folding, opening and closing. | Exits 1 when a p99 exceeds 16 ms. |
 | `./gradlew :ui:gridGate` | A `GridTable` of 100 000 rows × 12 columns in 1600 × 900, a fling and a slow scroll. | Prints `HOT` above 4 ms and `OVER BUDGET` above 16 ms. |
 | `./gradlew :ui:plotGate` | A `PlotCanvas` of 4 series × 200 000 points in 1600 × 900. | Prints `HOT` above 4 ms and `OVER BUDGET` above 16 ms. |
+
+The plot is kept as an image, and the crosshair and the zoom box are painted over it. A zoom, a pan, or a change of size,
+data, font or colours draws the image again.
 
 A gate that is still alive 10 s after its measurement exits 2. A leftover Swing timer would otherwise hang it.
 `TranscriptShot`, beside the gate, paints the synthetic session at a scroll offset to a PNG.

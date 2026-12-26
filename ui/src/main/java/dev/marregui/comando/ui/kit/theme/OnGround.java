@@ -18,9 +18,6 @@ final class OnGround extends Color {
     /** The ground the value was worked out on and the value, or null before the first read; read and written as one. */
     private transient volatile Worked worked;
 
-    private record Worked(Ground ground, int rgb) {
-    }
-
     OnGround(final Color over, final float amount, final Color overLight, final float amountLight) {
         super(Tint.over(Ground.GRAPHITE.color, over, amount).getRGB());
         this.over = over;
@@ -41,11 +38,6 @@ final class OnGround extends Color {
         return rgb;
     }
 
-    /** The colour on {@code g}, chosen or not. */
-    Color on(final Ground g) {
-        return g.light ? Tint.over(g.color, overLight, amountLight) : Tint.over(g.color, over, amount);
-    }
-
     @Override
     public boolean equals(final Object o) {
         return o instanceof Color c && c.getRGB() == getRGB();
@@ -54,5 +46,13 @@ final class OnGround extends Color {
     @Override
     public int hashCode() {
         return getRGB();
+    }
+
+    /** The colour on {@code g}, chosen or not. */
+    Color on(final Ground g) {
+        return g.light ? Tint.over(g.color, overLight, amountLight) : Tint.over(g.color, over, amount);
+    }
+
+    private record Worked(Ground ground, int rgb) {
     }
 }

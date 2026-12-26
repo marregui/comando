@@ -72,6 +72,14 @@ final class JsonParser {
         }
     }
 
+    private static boolean isDigit(final int c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static boolean isWhitespace(final int c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    }
+
     private JsonNode document(final boolean strict) {
         final int first = skipWhitespace();
         if (first < 0) {
@@ -441,13 +449,5 @@ final class JsonParser {
 
     private JsonException failAt(final long at, final String what, final String details) {
         return quiet ? NOT_ONE_DOCUMENT : new JsonException(what, details, line, at - lineStart + 1L);
-    }
-
-    private static boolean isDigit(final int c) {
-        return c >= '0' && c <= '9';
-    }
-
-    private static boolean isWhitespace(final int c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 }

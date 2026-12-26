@@ -61,7 +61,8 @@ class TextBoxTest {
 
             final int before = box.linesLaidOut();
             final float clipBottom = 150;
-            final long painted = box.lines().stream().filter(l -> l.top() + l.height() >= 0 && l.top() <= clipBottom).count();
+            final long painted = box.lines().stream()
+                    .filter(l -> l.top() + l.height() >= 0 && l.top() <= clipBottom).count();
             final BufferedImage img = new BufferedImage(800, 200, BufferedImage.TYPE_INT_ARGB);
             final Graphics2D g = img.createGraphics();
             box.paint(g, 0, 0, 0, clipBottom, 0, 0, null, -1);
@@ -144,7 +145,8 @@ class TextBoxTest {
         assertThat(al.getVisibleAdvance()).as(where).isEqualTo(el.getVisibleAdvance());
         for (int k = 0; k <= 8; k++) {
             final float x = el.getAdvance() * k / 8f;
-            assertThat(al.hitTestChar(x, 0).getInsertionIndex()).as(where + " hit at " + x).isEqualTo(el.hitTestChar(x, 0).getInsertionIndex());
+            assertThat(al.hitTestChar(x, 0).getInsertionIndex()).as(where + " hit at " + x)
+                    .isEqualTo(el.hitTestChar(x, 0).getInsertionIndex());
         }
     }
 
@@ -166,7 +168,8 @@ class TextBoxTest {
                 y += emptyHeight;
             } else {
                 final TextLayout whole = new TextLayout(rich.attributed(at, end).getIterator(), Style.FRC);
-                final boolean fits = (end - at) * rich.baseFont().getSize2D() * 0.62f <= wrapWidth && whole.getAdvance() <= wrapWidth;
+                final boolean fits = (end - at) * rich.baseFont().getSize2D() * 0.62f <= wrapWidth
+                        && whole.getAdvance() <= wrapWidth;
                 if (fits) {
                     final float h = whole.getAscent() + whole.getDescent() + whole.getLeading() + s.lineGap;
                     out.add(new TextBox.Line(whole, y, y + whole.getAscent() + s.lineGap / 2f, h, at, end, sourceLine));
@@ -178,7 +181,8 @@ class TextBoxTest {
                         final int from = measurer.getPosition();
                         final TextLayout layout = measurer.nextLayout(wrapWidth);
                         final float h = layout.getAscent() + layout.getDescent() + layout.getLeading() + s.lineGap;
-                        out.add(new TextBox.Line(layout, y, y + layout.getAscent() + s.lineGap / 2f, h, at + from, at + measurer.getPosition(), sourceLine));
+                        out.add(new TextBox.Line(layout, y, y + layout.getAscent() + s.lineGap / 2f, h, at + from,
+                                at + measurer.getPosition(), sourceLine));
                         y += h;
                     }
                 }
@@ -192,7 +196,13 @@ class TextBoxTest {
         return out;
     }
 
-    private static void paintReference(final Graphics2D g, final List<TextBox.Line> lines, final int selStart, final int selEnd, final Style s) {
+    private static void paintReference(
+            final Graphics2D g,
+            final List<TextBox.Line> lines,
+            final int selStart,
+            final int selEnd,
+            final Style s
+    ) {
         for (final TextBox.Line line : lines) {
             if (line.layout() == null) {
                 continue;
@@ -206,10 +216,6 @@ class TextBoxTest {
             }
             line.layout().draw(g, 4, line.baseline());
         }
-    }
-
-    private interface Painter {
-        void paint(Graphics2D g);
     }
 
     private static int[] pixels(final int height, final Painter painter) {
@@ -236,7 +242,8 @@ class TextBoxTest {
         }
         out.add(prose);
         out.add(new Rich(s.monoSmall, s.text).append(("fallback → 日本語のテキスト 😀 " + words(rnd, 9) + " ").repeat(30)));
-        out.add(new Rich(s.body, s.text).append(("right to left שלום עולם مرحبا بالعالم " + words(rnd, 7) + " ").repeat(30) + "\n\nshort\n"));
+        out.add(new Rich(s.body, s.text)
+                .append(("right to left שלום עולם مرحبا بالعالم " + words(rnd, 7) + " ").repeat(30) + "\n\nshort\n"));
         return out;
     }
 
@@ -246,7 +253,10 @@ class TextBoxTest {
         final Random rnd = new Random(42);
         final StringBuilder sb = new StringBuilder();
         for (int i = 0; i < lines; i++) {
-            final StringBuilder line = new StringBuilder(String.format("%4d: see /Users/someone/src/File%d.java:%d at https://example.com/%d ", i, i, i, i));
+            final StringBuilder line =
+                    new StringBuilder(
+                            String.format("%4d: see /Users/someone/src/File%d.java:%d at https://example.com/%d ",
+                                    i, i, i, i));
             while (line.length() < length) {
                 line.append(words(rnd, 1)).append(' ');
             }
@@ -257,11 +267,16 @@ class TextBoxTest {
     }
 
     private static String words(final Random rnd, final int n) {
-        final String[] pool = {"layout", "of", "a", "paragraph", "wraps", "at", "the", "width", "glyph", "transcript", "measure"};
+        final String[] pool = {"layout", "of", "a", "paragraph", "wraps", "at", "the", "width", "glyph",
+                "transcript", "measure"};
         final StringBuilder sb = new StringBuilder();
         for (int i = 0; i < n; i++) {
             sb.append(i == 0 ? "" : " ").append(pool[rnd.nextInt(pool.length)]);
         }
         return sb.toString();
+    }
+
+    private interface Painter {
+        void paint(Graphics2D g);
     }
 }

@@ -2,8 +2,6 @@ package dev.marregui.comando.app;
 
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
@@ -18,7 +16,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -43,6 +40,9 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.panels.theme.ThemeChooser;
 
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// A theme chosen from the swatch beside New panel fades in over the one before. Opens the window, so this runs in
@@ -78,10 +78,13 @@ class ThemeFadeUiTest {
             assertThat(onEdt(Theme::groundChosen)).isEqualTo(Ground.GRAPHITE);
 
             pick(NamedTheme.MIDNIGHT_BLUE);
-            assertThat(onEdt(() -> Theme.groundChosen() + "/" + Theme.tint())).as("both in one choice").isEqualTo("MIDNIGHT/ELECTRIC_BLUE");
+            assertThat(onEdt(() -> Theme.groundChosen() + "/" + Theme.tint())).as("both in one choice")
+                    .isEqualTo("MIDNIGHT/ELECTRIC_BLUE");
             assertThat(onEdt(ThemeFadeUiTest::fading)).as("the old theme's picture over the window").isTrue();
-            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
-            assertThat(onEdt(() -> UIManager.getColor("Panel.background").getRGB())).isEqualTo(Ground.MIDNIGHT.color.getRGB());
+            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2))
+                    .until(() -> !onEdt(ThemeFadeUiTest::fading));
+            assertThat(onEdt(() -> UIManager.getColor("Panel.background").getRGB()))
+                    .isEqualTo(Ground.MIDNIGHT.color.getRGB());
 
             pick(NamedTheme.MIDNIGHT_BLUE);
             assertThat(onEdt(ThemeFadeUiTest::fading)).as("the theme chosen already: no fade").isFalse();
@@ -192,7 +195,8 @@ class ThemeFadeUiTest {
     void aThemeFileInTheDataRootIsOfferedAndChosen() throws Exception {
         final Path themes = Files.createDirectories(home.resolve("data").resolve("themes"));
         Files.writeString(themes.resolve("ink_rose.json"), """
-                {"id": "ink_rose", "label": "Ink and rose", "mode": "dark", "ground": {"label": "Ink", "color": "#14101A"},
+                {"id": "ink_rose", "label": "Ink and rose", "mode": "dark", "ground": {"label": "Ink", "color": \
+                "#14101A"},
                  "tint": {"label": "Rose", "highlight": "#FFE3EC", "body": "#F2A7C0", "shade": "#B5627F"}}
                 """);
         Files.writeString(themes.resolve("broken.json"), "{\"id\": ");
@@ -209,9 +213,11 @@ class ThemeFadeUiTest {
             assertThat(NamedTheme.values()).extracting(t -> t.label).hasSize(15).last().isEqualTo("Ink and rose");
 
             pick(NamedTheme.withId("ink_rose").orElseThrow());
-            assertThat(onEdt(() -> Theme.groundChosen().name() + "/" + Theme.tint().name())).isEqualTo("INK_ROSE/INK_ROSE");
+            assertThat(onEdt(() -> Theme.groundChosen().name() + "/" + Theme.tint().name()))
+                    .isEqualTo("INK_ROSE/INK_ROSE");
             assertThat(onEdt(() -> UIManager.getColor("Panel.background").getRGB())).isEqualTo(0xFF14101A);
-            Awaitility.await("kept by its id").atMost(WAIT).until(() -> Files.readString(home.resolve("data").resolve("settings.json"))
+            Awaitility.await("kept by its id").atMost(WAIT)
+                    .until(() -> Files.readString(home.resolve("data").resolve("settings.json"))
                     .matches("(?s).*\"theme\\.id\"\\s*:\\s*\"ink_rose\".*"));
         } finally {
             onEdt(() -> {
@@ -237,19 +243,26 @@ class ThemeFadeUiTest {
             Awaitility.await("laid out").atMost(WAIT).until(() -> onEdt(() -> frame().getHeight()) > 400);
 
             pick(NamedTheme.PAPER_OCHRE);
-            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
-            assertThat(onEdt(() -> UIManager.getLookAndFeel().getName())).as("the light look and feel").contains("Light");
-            assertThat(onEdt(() -> UIManager.getColor("Panel.background").getRGB())).isEqualTo(Ground.PAPER.color.getRGB());
-            assertThat(onEdt(() -> Theme.TRANSCRIPT_TEXT.getRGB())).as("the transcript's text, dark").isEqualTo(0xFF2B2620);
-            assertThat(onEdt(() -> frame().getRootPane().getClientProperty("apple.awt.windowAppearance"))).isEqualTo("NSAppearanceNameAqua");
+            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2))
+                    .until(() -> !onEdt(ThemeFadeUiTest::fading));
+            assertThat(onEdt(() -> UIManager.getLookAndFeel().getName())).as("the light look and feel")
+                    .contains("Light");
+            assertThat(onEdt(() -> UIManager.getColor("Panel.background").getRGB()))
+                    .isEqualTo(Ground.PAPER.color.getRGB());
+            assertThat(onEdt(() -> Theme.TRANSCRIPT_TEXT.getRGB())).as("the transcript's text, dark")
+                    .isEqualTo(0xFF2B2620);
+            assertThat(onEdt(() -> frame().getRootPane().getClientProperty("apple.awt.windowAppearance")))
+                    .isEqualTo("NSAppearanceNameAqua");
             shoot("");
 
             pick(NamedTheme.GRAPHITE_GOLD);
-            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
+            Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2))
+                    .until(() -> !onEdt(ThemeFadeUiTest::fading));
             assertThat(onEdt(() -> UIManager.getLookAndFeel().getName())).as("dark again").contains("Dark");
             shoot("-dark");
             assertThat(onEdt(() -> Theme.TRANSCRIPT_TEXT.getRGB())).isEqualTo(0xFFE2DCCD);
-            assertThat(onEdt(() -> frame().getRootPane().getClientProperty("apple.awt.windowAppearance"))).isEqualTo("NSAppearanceNameDarkAqua");
+            assertThat(onEdt(() -> frame().getRootPane().getClientProperty("apple.awt.windowAppearance")))
+                    .isEqualTo("NSAppearanceNameDarkAqua");
         } finally {
             onEdt(() -> {
                 Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
@@ -277,14 +290,17 @@ class ThemeFadeUiTest {
             for (final NamedTheme t : new NamedTheme[]{NamedTheme.PAPER_OCHRE, NamedTheme.GRAPHITE_GOLD}) {
                 // the switch turns the window to the twin: its knob slides, then the fade runs
                 flip(t.ground.light);
-                Awaitility.await("the fade under way, to " + t.label).atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(10))
+                Awaitility.await("the fade under way, to " + t.label).atMost(Duration.ofSeconds(2))
+                        .pollInterval(Duration.ofMillis(10))
                         .until(() -> onEdt(ThemeFadeUiTest::fading));
                 final Component[] layer = onEdt(() -> frame().getLayeredPane().getComponentsInLayer(FADE_LAYER));
                 assertThat(layer).as("one picture over the window").hasSize(1)
-                        .allMatch(c -> c.getClass().getName().endsWith("ThemeFade$Picture")).allMatch(Component::isOpaque);
+                        .allMatch(c -> c.getClass().getName().endsWith("ThemeFade$Picture"))
+                        .allMatch(Component::isOpaque);
                 final BufferedImage end = onEdt(() -> newPicture(layer[0]));
                 assertThat(end).as("the picture of the new theme, taken").isNotNull();
-                Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
+                Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2))
+                        .until(() -> !onEdt(ThemeFadeUiTest::fading));
                 final BufferedImage live = onEdt(() -> shoot(frame()));
                 closeChooser();
                 assertThat(onEdt(Theme::groundChosen)).as("the twin chosen by the switch").isEqualTo(t.ground);
@@ -293,7 +309,8 @@ class ThemeFadeUiTest {
                     ImageIO.write(end, "png", Path.of(shot.replace(".png", "-end-" + t.id + ".png")).toFile());
                     ImageIO.write(live, "png", Path.of(shot.replace(".png", "-live-" + t.id + ".png")).toFile());
                 }
-                assertThat(apart(end, live)).as("pixels apart between the fade's end and the window, to " + t.label).isLessThan(0.005);
+                assertThat(apart(end, live)).as("pixels apart between the fade's end and the window, to " + t.label)
+                        .isLessThan(0.005);
             }
         } finally {
             onEdt(() -> {
@@ -319,15 +336,19 @@ class ThemeFadeUiTest {
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
                     -> loop.state().focused() != null && onEdt(() -> frame() != null));
             loop.dispatch(new Intent.OpenFile("", one.toString(), 0));
-            Awaitility.await("one's panel").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("one.md"));
+            Awaitility.await("one's panel").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("one.md"));
             loop.dispatch(new Intent.OpenFile("", two.toString(), 0));
-            Awaitility.await("two's panel").atMost(WAIT).until(() -> loop.state().focusedPanel().title().equals("two.md"));
+            Awaitility.await("two's panel").atMost(WAIT)
+                    .until(() -> loop.state().focusedPanel().title().equals("two.md"));
             Awaitility.await("laid out").atMost(WAIT).until(() -> onEdt(() -> frame().getHeight()) > 400);
-            final JTabbedPane tabs = onEdt(() -> find(frame(), JTabbedPane.class, t -> "workspace".equals(t.getName())));
+            final JTabbedPane tabs =
+                    onEdt(() -> find(frame(), JTabbedPane.class, t -> "workspace".equals(t.getName())));
             for (final NamedTheme t : new NamedTheme[]{NamedTheme.PAPER_OCHRE, NamedTheme.GRAPHITE_GOLD}) {
                 final Color before = Theme.groundChosen().color;
                 pick(t);
-                Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
+                Awaitility.await("the fade ends").atMost(Duration.ofSeconds(2))
+                        .until(() -> !onEdt(ThemeFadeUiTest::fading));
                 for (int round = 0; round < 2; round++) {
                     final BufferedImage first = onEdt(() -> {
                         tabs.setSelectedIndex((tabs.getSelectedIndex() + 1) % tabs.getTabCount());
@@ -337,9 +358,11 @@ class ThemeFadeUiTest {
                     });
                     final String shot = System.getProperty("comando.lightShot");
                     if (shot != null) {
-                        ImageIO.write(first, "png", Path.of(shot.replace(".png", "-tab-" + t.id + "-" + round + ".png")).toFile());
+                        ImageIO.write(first, "png",
+                                Path.of(shot.replace(".png", "-tab-" + t.id + "-" + round + ".png")).toFile());
                     }
-                    assertThat(share(first, before)).as("pixels of the ground before, a tab brought forward after " + t.label)
+                    assertThat(share(first, before))
+                            .as("pixels of the ground before, a tab brought forward after " + t.label)
                             .isLessThan(0.001);
                 }
             }
@@ -387,7 +410,8 @@ class ThemeFadeUiTest {
 
     /** The window's content as it paints, without what lies over it: the fade's picture, a popup. */
     private static BufferedImage paint(final JFrame f) {
-        final BufferedImage img = new BufferedImage(f.getContentPane().getWidth(), f.getContentPane().getHeight(), BufferedImage.TYPE_INT_RGB);
+        final BufferedImage img = new BufferedImage(f.getContentPane().getWidth(), f.getContentPane().getHeight(),
+                BufferedImage.TYPE_INT_RGB);
         final Graphics2D g = img.createGraphics();
         f.getContentPane().paint(g);
         g.dispose();
@@ -409,7 +433,10 @@ class ThemeFadeUiTest {
         return (double) differ / ((long) w * h);
     }
 
-    /** Writes the window to the PNG {@code -Dcomando.lightShot} names, {@code suffix} before its extension; given none, nothing. */
+    /**
+     * Writes the window to the PNG {@code -Dcomando.lightShot} names, {@code suffix} before its extension; given none,
+     * nothing.
+     */
     private static void shoot(final String suffix) throws Exception {
         final String shot = System.getProperty("comando.lightShot");
         if (shot == null) {
@@ -432,8 +459,10 @@ class ThemeFadeUiTest {
      */
     private static void pick(final NamedTheme theme) throws Exception {
         flip(theme.ground.light);
-        Awaitility.await("the switch at the theme's mode").atMost(WAIT).until(() -> onEdt(Theme::light) == theme.ground.light);
-        Awaitility.await("the fade of the switch ends").atMost(Duration.ofSeconds(2)).until(() -> !onEdt(ThemeFadeUiTest::fading));
+        Awaitility.await("the switch at the theme's mode").atMost(WAIT)
+                .until(() -> onEdt(Theme::light) == theme.ground.light);
+        Awaitility.await("the fade of the switch ends").atMost(Duration.ofSeconds(2))
+                .until(() -> !onEdt(ThemeFadeUiTest::fading));
         onEdt(() -> {
             final JPanel chooser = chooser();
             final JButton card = find(chooser, JButton.class,
@@ -508,52 +537,5 @@ class ThemeFadeUiTest {
     private static boolean fading() {
         final JLayeredPane layers = frame().getLayeredPane();
         return layers.getComponentCountInLayer(FADE_LAYER) > 0;
-    }
-
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (c == null) {
-            return null;
-        }
-        if (type.isInstance(c) && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private interface EdtCall<T> {
-        T call() throws Exception;
-    }
-
-    private static <T> T onEdt(final EdtCall<T> call) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> err = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(call.call());
-            } catch (final Exception e) {
-                err.set(e);
-            }
-        });
-        if (err.get() != null) {
-            throw err.get();
-        }
-        return out.get();
     }
 }

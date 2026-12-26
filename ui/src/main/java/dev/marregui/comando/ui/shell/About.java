@@ -75,16 +75,6 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 final class About {
 
-    record Row(String label, String value) {
-    }
-
-    /** A link of the card: its words and where it goes. */
-    record Way(String text, String target) {
-    }
-
-    record Content(String name, String tagline, List<Row> rows, List<Way> links, String footer) {
-    }
-
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([a-z]+)}");
     private static final Parser PARSER = Parser.builder().extensions(List.of(TablesExtension.create())).build();
 
@@ -128,6 +118,61 @@ final class About {
         final String tagline = paragraphs.isEmpty() ? "" : paragraphs.getFirst();
         final String footer = paragraphs.size() < 2 ? "" : paragraphs.getLast();
         return new Content(name, tagline, List.copyOf(rows), List.copyOf(links), footer);
+    }
+
+    /**
+     * This run's values: comando's {@code version}, the Java runtime, the Claude Code version the sessions reported
+     * ({@code claude}, empty when none has started), the system, the data root {@code home} (the home folder as
+     * {@code ~}) and the year.
+     */
+    static Map<String, String> facts(final String version, final Path home, final String claude) {
+        final Map<String, String> v = new HashMap<>();
+        v.put("version", version == null ? "" : version);
+        v.put("java", Runtime.version() + " · " + System.getProperty("java.vendor", ""));
+        v.put("claude", claude == null ? "" : claude);
+        final String os = System.getProperty("os.name", "");
+        v.put("system", (os.startsWith("Mac") ? "macOS" : os) + " " + System.getProperty("os.version", "") + " · "
+                + System.getProperty("os.arch", ""));
+        v.put("home", home == null ? "" : Labels.shortPath(home.toAbsolutePath().toString()));
+        v.put("year", String.valueOf(Year.now().getValue()));
+        return v;
+    }
+
+    /**
+     * Shows About over {@code owner}: borderless, rounded, centred on it; {@code follow} gets the target of a link
+     * clicked, after the window closes.
+     */
+    static JDialog show(final Window owner, final Content content, final Consumer<String> follow) {
+        final JDialog d = new JDialog(owner, "About " + content.name());
+        d.setUndecorated(true);
+        d.setBackground(Theme.CLEAR);
+        d.getRootPane().setOpaque(false);
+        d.getRootPane().putClientProperty("Window.shadow", Boolean.TRUE);
+        final Card card = new Card(content, target -> {
+            d.dispose();
+            follow.accept(target);
+        });
+        d.setContentPane(card);
+        for (final KeyStroke k : List.of(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                KeyStroke.getKeyStroke(KeyEvent.VK_W, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()))) {
+            d.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(k, "close");
+        }
+        d.getRootPane().getActionMap().put("close", new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                d.dispose();
+            }
+        });
+        d.addWindowFocusListener(new WindowAdapter() {
+            @Override
+            public void windowLostFocus(final WindowEvent e) {
+                d.dispose();
+            }
+        });
+        d.pack();
+        d.setLocationRelativeTo(owner);
+        d.setVisible(true);
+        return d;
     }
 
     private static List<Row> rows(final TableBlock table, final Map<String, String> values) {
@@ -186,59 +231,14 @@ final class About {
         return out.toString();
     }
 
-    /**
-     * This run's values: comando's {@code version}, the Java runtime, the Claude Code version the sessions reported
-     * ({@code claude}, empty when none has started), the system, the data root {@code home} (the home folder as
-     * {@code ~}) and the year.
-     */
-    static Map<String, String> facts(final String version, final Path home, final String claude) {
-        final Map<String, String> v = new HashMap<>();
-        v.put("version", version == null ? "" : version);
-        v.put("java", Runtime.version() + " · " + System.getProperty("java.vendor", ""));
-        v.put("claude", claude == null ? "" : claude);
-        final String os = System.getProperty("os.name", "");
-        v.put("system", (os.startsWith("Mac") ? "macOS" : os) + " " + System.getProperty("os.version", "") + " · "
-                + System.getProperty("os.arch", ""));
-        v.put("home", home == null ? "" : Labels.shortPath(home.toAbsolutePath().toString()));
-        v.put("year", String.valueOf(Year.now().getValue()));
-        return v;
+    record Row(String label, String value) {
     }
 
-    /**
-     * Shows About over {@code owner}: borderless, rounded, centred on it; {@code follow} gets the target of a link
-     * clicked, after the window closes.
-     */
-    static JDialog show(final Window owner, final Content content, final Consumer<String> follow) {
-        final JDialog d = new JDialog(owner, "About " + content.name());
-        d.setUndecorated(true);
-        d.setBackground(Theme.CLEAR);
-        d.getRootPane().setOpaque(false);
-        d.getRootPane().putClientProperty("Window.shadow", Boolean.TRUE);
-        final Card card = new Card(content, target -> {
-            d.dispose();
-            follow.accept(target);
-        });
-        d.setContentPane(card);
-        for (final KeyStroke k : List.of(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
-                KeyStroke.getKeyStroke(KeyEvent.VK_W, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()))) {
-            d.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(k, "close");
-        }
-        d.getRootPane().getActionMap().put("close", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                d.dispose();
-            }
-        });
-        d.addWindowFocusListener(new WindowAdapter() {
-            @Override
-            public void windowLostFocus(final WindowEvent e) {
-                d.dispose();
-            }
-        });
-        d.pack();
-        d.setLocationRelativeTo(owner);
-        d.setVisible(true);
-        return d;
+    /** A link of the card: its words and where it goes. */
+    record Way(String text, String target) {
+    }
+
+    record Content(String name, String tagline, List<Row> rows, List<Way> links, String footer) {
     }
 
     /** About's card, drawn by hand; package-private for tests. */
@@ -265,7 +265,6 @@ final class About {
         private static final FontRenderContext FRC = new FontRenderContext(null, true, true);
 
         private final Content content;
-        private final Consumer<String> follow;
         private final List<TextLayout> tagline;
         private final int height;
         private final List<Rectangle> linkBounds = new ArrayList<>();
@@ -277,7 +276,6 @@ final class About {
 
         Card(final Content content, final Consumer<String> follow) {
             this.content = content;
-            this.follow = follow;
             this.tagline = lines(content.tagline(), TAGLINE, WIDTH - 2 * SIDE - 20);
             this.height = layoutHeight();
             setOpaque(false);
@@ -324,45 +322,6 @@ final class About {
             return new Dimension(WIDTH, height);
         }
 
-        /** The index of the link at {@code p}, or -1. */
-        int linkAt(final Point p) {
-            for (int i = 0; i < linkBounds.size(); i++) {
-                if (linkBounds.get(i).contains(p)) {
-                    return i;
-                }
-            }
-            return -1;
-        }
-
-        /** Where each link is drawn; empty until the card is painted. */
-        List<Rectangle> linkBounds() {
-            return List.copyOf(linkBounds);
-        }
-
-        private void hover(final int i) {
-            if (i != hovered) {
-                hovered = i;
-                setCursor(Cursor.getPredefinedCursor(i >= 0 ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
-                repaint();
-            }
-        }
-
-        // ---- layout: the same steps paint follows
-
-        private int layoutHeight() {
-            int y = 44 + ICON + 26;
-            y += lineHeight(NAME) + 6;
-            for (final TextLayout l : tagline) {
-                y += lineHeight(l);
-            }
-            y += 22 + 1 + 22;
-            y += content.rows().size() * ROW;
-            y += content.rows().isEmpty() ? 0 : 20;
-            y += content.links().isEmpty() ? 0 : 18 + 26;
-            y += content.footer().isEmpty() ? 0 : lineHeight(FOOTER);
-            return y + 34;
-        }
-
         @Override
         protected void paintComponent(final Graphics graphics) {
             final Graphics2D g = (Graphics2D) graphics.create();
@@ -374,7 +333,8 @@ final class About {
                 g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
                 final int w = getWidth();
                 final int h = getHeight();
-                final RoundRectangle2D shape = new RoundRectangle2D.Float(0.5f, 0.5f, w - 1f, h - 1f, RADIUS * 2f, RADIUS * 2f);
+                final RoundRectangle2D shape = new RoundRectangle2D.Float(0.5f, 0.5f, w - 1f, h - 1f, RADIUS * 2f,
+                        RADIUS * 2f);
                 g.setPaint(new GradientPaint(0, 0, TOP, 0, h, BOTTOM));
                 g.fill(shape);
                 g.setColor(Theme.withAlpha(Theme.tint().body, 72));
@@ -408,95 +368,44 @@ final class About {
             }
         }
 
-        private int paintRows(final Graphics2D g, final int w, int y) {
-            if (content.rows().isEmpty()) {
-                return y;
+        /** The index of the link at {@code p}, or -1. */
+        int linkAt(final Point p) {
+            for (int i = 0; i < linkBounds.size(); i++) {
+                if (linkBounds.get(i).contains(p)) {
+                    return i;
+                }
             }
-            float labels = 0;
-            float values = 0;
-            for (final Row r : content.rows()) {
-                labels = Math.max(labels, layout(r.label().toUpperCase(Locale.ROOT), LABEL).getAdvance());
-                values = Math.max(values, layout(r.value(), VALUE).getAdvance());
-            }
-            final float gap = 16;
-            final float valueMax = w - 2 * SIDE - labels - gap;
-            final float block = labels + gap + Math.min(values, valueMax);
-            final float left = (w - block) / 2f;
-            for (final Row r : content.rows()) {
-                final TextLayout label = layout(r.label().toUpperCase(Locale.ROOT), LABEL);
-                final TextLayout value = layout(fit(r.value(), valueMax), VALUE);
-                final float baseline = y + ROW / 2f + value.getAscent() / 2f - 1;
-                g.setColor(MUTED);
-                label.draw(g, left + labels - label.getAdvance(), baseline - 0.5f);
-                g.setColor(INK);
-                value.draw(g, left + labels + gap, baseline);
-                y += ROW;
-            }
-            return y;
+            return -1;
         }
 
-        private void paintLinks(final Graphics2D g, final int w, final int y) {
-            final List<TextLayout> texts = new ArrayList<>();
-            final TextLayout dot = layout("·", VALUE);
-            final float spacing = 14;
-            float total = 0;
-            for (final Way l : content.links()) {
-                final TextLayout t = layout(l.text().toUpperCase(Locale.ROOT), LINK);
-                texts.add(t);
-                total += t.getAdvance();
+        /** Where each link is drawn; empty until the card is painted. */
+        List<Rectangle> linkBounds() {
+            return List.copyOf(linkBounds);
+        }
+
+        /** {@code text} cut in the middle with an ellipsis until it fits {@code width}, as a long path is. */
+        static String fit(final String text, final float width) {
+            if (layout(text, VALUE).getAdvance() <= width) {
+                return text;
             }
-            total += (texts.size() - 1) * (2 * spacing + dot.getAdvance());
-            float x = (w - total) / 2f;
-            final float baseline = y + 13;
-            linkBounds.clear();
-            for (int i = 0; i < texts.size(); i++) {
-                final TextLayout t = texts.get(i);
-                g.setColor(i == hovered ? Theme.tint().highlight : Theme.tint().body);
-                t.draw(g, x, baseline);
-                if (i == hovered) {
-                    g.fillRect(Math.round(x), Math.round(baseline + 3), Math.round(t.getAdvance()), 1);
+            int keep = text.length() - 1;
+            while (keep > 2) {
+                final String cut = text.substring(0, keep / 2) + "…"
+                        + text.substring(text.length() - (keep - keep / 2));
+                if (layout(cut, VALUE).getAdvance() <= width) {
+                    return cut;
                 }
-                linkBounds.add(new Rectangle(Math.round(x) - 4, y - 2, Math.round(t.getAdvance()) + 8, 22));
-                x += t.getAdvance();
-                if (i < texts.size() - 1) {
-                    x += spacing;
-                    g.setColor(MUTED);
-                    dot.draw(g, x, baseline);
-                    x += dot.getAdvance() + spacing;
-                }
+                keep--;
             }
+            return "…";
         }
 
         /** Draws {@code l} centred on the card, its top at {@code y}; returns the y below it. */
-        private static int centred(final Graphics2D g, final TextLayout l, final Color color, final int w, final int y) {
+        private static int centred(final Graphics2D g, final TextLayout l, final Color color, final int w,
+                final int y) {
             g.setColor(color);
             l.draw(g, (w - l.getAdvance()) / 2f, y + l.getAscent());
             return y + lineHeight(l);
-        }
-
-        // ---- the icon: drawn from its 1024-pixel picture at the screen's scale, over a soft shadow
-
-        private void paintIcon(final Graphics2D g, final int x, final int y) {
-            final double scale = g.getTransform().getScaleX();
-            final int pixels = (int) Math.round(ICON * Math.max(1, scale));
-            if (icon == null || iconPixels != pixels) {
-                final BufferedImage source = AppIcon.load();
-                if (source == null) {
-                    return;
-                }
-                icon = scaled(source, pixels);
-                shadow = shadowOf(icon);
-                iconPixels = pixels;
-            }
-            final Graphics2D s = (Graphics2D) g.create();
-            s.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            s.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.42f));
-            s.drawImage(shadow, x - 18, y - 4, ICON + 36, ICON + 36, null);
-            s.dispose();
-            final Graphics2D i = (Graphics2D) g.create();
-            i.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            i.drawImage(icon, x, y, ICON, ICON, null);
-            i.dispose();
         }
 
         /** {@code source} at {@code pixels} a side, halved step by step so the downscale keeps its detail. */
@@ -569,20 +478,112 @@ final class About {
             return out;
         }
 
-        /** {@code text} cut in the middle with an ellipsis until it fits {@code width}, as a long path is. */
-        static String fit(final String text, final float width) {
-            if (layout(text, VALUE).getAdvance() <= width) {
-                return text;
+        private void hover(final int i) {
+            if (i != hovered) {
+                hovered = i;
+                setCursor(Cursor.getPredefinedCursor(i >= 0 ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+                repaint();
             }
-            int keep = text.length() - 1;
-            while (keep > 2) {
-                final String cut = text.substring(0, keep / 2) + "…" + text.substring(text.length() - (keep - keep / 2));
-                if (layout(cut, VALUE).getAdvance() <= width) {
-                    return cut;
+        }
+
+        // ---- layout: the same steps paint follows
+
+        private int layoutHeight() {
+            int y = 44 + ICON + 26;
+            y += lineHeight(NAME) + 6;
+            for (final TextLayout l : tagline) {
+                y += lineHeight(l);
+            }
+            y += 22 + 1 + 22;
+            y += content.rows().size() * ROW;
+            y += content.rows().isEmpty() ? 0 : 20;
+            y += content.links().isEmpty() ? 0 : 18 + 26;
+            y += content.footer().isEmpty() ? 0 : lineHeight(FOOTER);
+            return y + 34;
+        }
+
+        private int paintRows(final Graphics2D g, final int w, int y) {
+            if (content.rows().isEmpty()) {
+                return y;
+            }
+            float labels = 0;
+            float values = 0;
+            for (final Row r : content.rows()) {
+                labels = Math.max(labels, layout(r.label().toUpperCase(Locale.ROOT), LABEL).getAdvance());
+                values = Math.max(values, layout(r.value(), VALUE).getAdvance());
+            }
+            final float gap = 16;
+            final float valueMax = w - 2 * SIDE - labels - gap;
+            final float block = labels + gap + Math.min(values, valueMax);
+            final float left = (w - block) / 2f;
+            for (final Row r : content.rows()) {
+                final TextLayout label = layout(r.label().toUpperCase(Locale.ROOT), LABEL);
+                final TextLayout value = layout(fit(r.value(), valueMax), VALUE);
+                final float baseline = y + ROW / 2f + value.getAscent() / 2f - 1;
+                g.setColor(MUTED);
+                label.draw(g, left + labels - label.getAdvance(), baseline - 0.5f);
+                g.setColor(INK);
+                value.draw(g, left + labels + gap, baseline);
+                y += ROW;
+            }
+            return y;
+        }
+
+        private void paintLinks(final Graphics2D g, final int w, final int y) {
+            final List<TextLayout> texts = new ArrayList<>();
+            final TextLayout dot = layout("·", VALUE);
+            final float spacing = 14;
+            float total = 0;
+            for (final Way l : content.links()) {
+                final TextLayout t = layout(l.text().toUpperCase(Locale.ROOT), LINK);
+                texts.add(t);
+                total += t.getAdvance();
+            }
+            total += (texts.size() - 1) * (2 * spacing + dot.getAdvance());
+            float x = (w - total) / 2f;
+            final float baseline = y + 13;
+            linkBounds.clear();
+            for (int i = 0; i < texts.size(); i++) {
+                final TextLayout t = texts.get(i);
+                g.setColor(i == hovered ? Theme.tint().highlight : Theme.tint().body);
+                t.draw(g, x, baseline);
+                if (i == hovered) {
+                    g.fillRect(Math.round(x), Math.round(baseline + 3), Math.round(t.getAdvance()), 1);
                 }
-                keep--;
+                linkBounds.add(new Rectangle(Math.round(x) - 4, y - 2, Math.round(t.getAdvance()) + 8, 22));
+                x += t.getAdvance();
+                if (i < texts.size() - 1) {
+                    x += spacing;
+                    g.setColor(MUTED);
+                    dot.draw(g, x, baseline);
+                    x += dot.getAdvance() + spacing;
+                }
             }
-            return "…";
+        }
+
+        // ---- the icon: drawn from its 1024-pixel picture at the screen's scale, over a soft shadow
+
+        private void paintIcon(final Graphics2D g, final int x, final int y) {
+            final double scale = g.getTransform().getScaleX();
+            final int pixels = (int) Math.round(ICON * Math.max(1, scale));
+            if (icon == null || iconPixels != pixels) {
+                final BufferedImage source = AppIcon.load();
+                if (source == null) {
+                    return;
+                }
+                icon = scaled(source, pixels);
+                shadow = shadowOf(icon);
+                iconPixels = pixels;
+            }
+            final Graphics2D s = (Graphics2D) g.create();
+            s.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            s.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.42f));
+            s.drawImage(shadow, x - 18, y - 4, ICON + 36, ICON + 36, null);
+            s.dispose();
+            final Graphics2D i = (Graphics2D) g.create();
+            i.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            i.drawImage(icon, x, y, ICON, ICON, null);
+            i.dispose();
         }
     }
 }

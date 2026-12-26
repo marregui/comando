@@ -1,6 +1,7 @@
 package dev.marregui.comando.ui.panels;
 
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
@@ -9,9 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -23,9 +23,12 @@ import javax.swing.border.Border;
 import org.junit.jupiter.api.Test;
 
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.model.PanelId;
+import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
@@ -45,11 +48,13 @@ import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.panels.views.TabLook;
 import dev.marregui.comando.ui.panels.views.ViewTabs;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// [Workspace] with its right-hand partition, a [SidePane]: one strip in the main tabs' look holding the side panels,
 /// then the side views.
 /// - a side panel renders in the partition, before its views, and moves back as the same component
+/// - a panel behind another tab, in either strip, is drawn when it is shown, with the state of that moment
 /// - `focused()` is the state's focused panel in either strip; the partition shows it when the focus moves there
 /// - ⌘n counts the main tabs, then the partition's panels
 /// - the tab menus move a panel or a view to the other strip by an intent
@@ -61,58 +66,6 @@ class WorkspacePartitionTest {
     private static final PanelId B = new PanelId("b");
     private static final PanelId C = new PanelId("c");
     private static final PanelId D = new PanelId("d");
-
-    private static PanelState panel(final PanelId id, final boolean side) {
-        return new PanelState(id, id.value(), "", "").withSide(side);
-    }
-
-    private static ViewState sideView(final long id) {
-        return new ViewState(id, "View " + id, new ViewSpec.Markdown("# " + id), Placement.SIDE, false, "", 1L);
-    }
-
-    private static List<Component> components(final JTabbedPane tabs) {
-        final List<Component> out = new ArrayList<>();
-        for (int i = 0; i < tabs.getTabCount(); i++) {
-            out.add(tabs.getComponentAt(i));
-        }
-        return out;
-    }
-
-    private static JMenuItem item(final JPopupMenu menu, final String text) {
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem m && m.getText().equals(text)) {
-                return m;
-            }
-        }
-        throw new AssertionError("no menu item [text=" + text + ']');
-    }
-
-    private static List<String> items(final JPopupMenu menu) {
-        final List<String> out = new ArrayList<>();
-        for (final Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem m) {
-                out.add(m.getText());
-            }
-        }
-        return out;
-    }
-
-    /// What `read` returns, read on the EDT; its failure is thrown here.
-    private static <T> T onEdt(final Callable<T> read) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(read.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
-        });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
-    }
 
     /// A side panel sits in the partition before its side view and the partition shows; placed back in the main tabs,
     /// the same component sits there at its place and the partition, holding only the view, still shows; without the
@@ -171,6 +124,35 @@ class WorkspacePartitionTest {
 
         f.render(onB.withFocused(A));
         assertThat(onEdt(f.workspace::focused)).isSameAs(a);
+    }
+
+    /// Two panels behind the front tab of their strip, one a side panel behind a view, do not draw the connection that
+    /// opens meanwhile; the click that brings each forward draws it, and so does the state's focus.
+    @Test
+    void aPanelBehindAnotherTabIsDrawnWhenItIsShown() throws Exception {
+        final ConnectionState closed = ConnectionState.closed(ConnectionSpec.questDbDefaults("local"));
+        final PanelState b = new PanelState(B, "b", "local", "");
+        final PanelState c = new PanelState(C, "c", "local", "").withSide(true);
+        final PanelState d = new PanelState(D, "d", "local", "");
+        final List<PanelState> panels = List.of(panel(A, false), b, c, d);
+        final AppState before = AppState.initial(panels, List.of(closed), List.of()).withViews(List.of(sideView(7)));
+        final AppState opened = AppState.initial(panels, List.of(closed.with(Status.OPEN, "")), List.of())
+                .withViews(before.views());
+        final String tip = onEdt(() -> drawnTip(b, opened));
+        assertThat(tip).isNotEqualTo(onEdt(() -> drawnTip(b, before)));
+        final Fixture f = Fixture.of(Map.of());
+        f.render(before);
+        f.render(opened);
+        for (final PanelId id : List.of(B, C, D)) {
+            assertThat(onEdt(() -> connectionTip(f.workspace.panel(id)))).as("hidden [panel=%s]", id).isNotEqualTo(tip);
+        }
+
+        SwingUtilities.invokeAndWait(() -> f.main().setSelectedComponent(f.workspace.panel(B)));
+        assertThat(onEdt(() -> connectionTip(f.workspace.panel(B)))).as("its tab was clicked").isEqualTo(tip);
+        SwingUtilities.invokeAndWait(() -> f.strip().setSelectedComponent(f.workspace.panel(C)));
+        assertThat(onEdt(() -> connectionTip(f.workspace.panel(C)))).as("a side panel's tab").isEqualTo(tip);
+        f.render(opened.withFocused(D));
+        assertThat(onEdt(() -> connectionTip(f.workspace.panel(D)))).as("the state focused it").isEqualTo(tip);
     }
 
     /// ⌘n goes to the main tabs left to right, then the partition's panels, whatever their order among all panels;
@@ -234,7 +216,7 @@ class WorkspacePartitionTest {
         final List<Boolean> icons = new CopyOnWriteArrayList<>();
         SwingUtilities.invokeAndWait(() -> {
             final WidgetRegistry registry = new WidgetRegistry();
-            registry.register("markdown", ViewSpec.Markdown.class, _ -> new Label());
+            registry.register(ViewSpec.Markdown.class, _ -> new Label());
             final WidgetContext context = new WidgetContext(intents::add, new ActionRegistry());
             final ViewTabs side = new ViewTabs(new JTabbedPane(), 0, Placement.SIDE, registry, context);
             final ViewTabs lower = new ViewTabs(new JTabbedPane(), 4, Placement.LOWER, registry, context);
@@ -351,6 +333,104 @@ class WorkspacePartitionTest {
                 .isEqualTo(false);
     }
 
+    /// Under a plain theme the side pane's frame, kept through a look and feel update, leaves every part of the
+    /// strip at the bounds it has with the strip's own border; under a console theme the tab shown lays out
+    /// inside the frame, 3 px in at the sides and the bottom.
+    @Test
+    void theSidePaneFrameTakesRoomOnlyUnderAConsoleTheme() throws Exception {
+        final List<List<Rectangle>> bounds = new ArrayList<>();
+        final Rectangle[] shown = new Rectangle[2];
+        final Border[] kept = new Border[1];
+        final Style[] style = new Style[1];
+        SwingUtilities.invokeAndWait(() -> {
+            final JTabbedPane tabs = new SidePane(new WidgetContext(_ -> { }, new ActionRegistry()),
+                    new WidgetRegistry()).strip();
+            tabs.addTab("Body", new JLabel("body"));
+            tabs.setSelectedIndex(tabs.getTabCount() - 1);
+            SwingUtilities.updateComponentTreeUI(tabs);
+            kept[0] = tabs.getBorder();
+            style[0] = Theme.style();
+            bounds.add(ConsoleChecks.laidOut(tabs));
+            shown[0] = tabs.getSelectedComponent().getBounds();
+            tabs.setBorder(new JTabbedPane().getBorder());
+            bounds.add(ConsoleChecks.laidOut(tabs));
+            tabs.setBorder(kept[0]);
+            final Ground ground = Theme.groundChosen();
+            final Tint tint = Theme.tint();
+            Theme.choose(NamedTheme.CONSOLE_AMBER.ground, NamedTheme.CONSOLE_AMBER.tint);
+            try {
+                ConsoleChecks.laidOut(tabs);
+                shown[1] = tabs.getSelectedComponent().getBounds();
+            } finally {
+                Theme.choose(ground, tint);
+            }
+        });
+        assertThat(style[0]).isEqualTo(Style.PLAIN);
+        assertThat(kept[0]).isInstanceOf(BracketBorder.class);
+        assertThat(bounds.get(0)).as("plain: as with no frame").isEqualTo(bounds.get(1));
+        assertThat(shown[1].x).as("console: left").isEqualTo(shown[0].x + BracketBorder.INSET);
+        assertThat(shown[1].width).as("console: width").isEqualTo(shown[0].width - 2 * BracketBorder.INSET);
+        assertThat(shown[1].y + shown[1].height).as("console: bottom")
+                .isEqualTo(shown[0].y + shown[0].height - BracketBorder.INSET);
+    }
+
+    private static PanelState panel(final PanelId id, final boolean side) {
+        return new PanelState(id, id.value(), "", "").withSide(side);
+    }
+
+    private static ViewState sideView(final long id) {
+        return new ViewState(id, "View " + id, new ViewSpec.Markdown("# " + id), Placement.SIDE, false, "", 1L);
+    }
+
+    private static List<Component> components(final JTabbedPane tabs) {
+        final List<Component> out = new ArrayList<>();
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            out.add(tabs.getComponentAt(i));
+        }
+        return out;
+    }
+
+    private static JMenuItem item(final JPopupMenu menu, final String text) {
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem m && m.getText().equals(text)) {
+                return m;
+            }
+        }
+        throw new AssertionError("no menu item [text=" + text + ']');
+    }
+
+    /** What the panel's connection toggle says; its text follows the connection's status. */
+    private static String connectionTip(final Container c) {
+        for (final Component child : c.getComponents()) {
+            if (child instanceof AbstractButton b
+                    && "Connect or disconnect".equals(b.getAccessibleContext().getAccessibleName())) {
+                return b.getToolTipText();
+            }
+            final String tip = child instanceof Container k ? connectionTip(k) : null;
+            if (tip != null) {
+                return tip;
+            }
+        }
+        return null;
+    }
+
+    /** What the connection toggle of {@code p} says once drawn with {@code s}. */
+    private static String drawnTip(final PanelState p, final AppState s) {
+        final EditorPanel alone = new EditorPanel(p, _ -> { }, new SchemaRegistry());
+        alone.render(p, s);
+        return connectionTip(alone);
+    }
+
+    private static List<String> items(final JPopupMenu menu) {
+        final List<String> out = new ArrayList<>();
+        for (final Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem m) {
+                out.add(m.getText());
+            }
+        }
+        return out;
+    }
+
     /** Panel text in memory, each panel's file from a map. */
     private static final class Texts implements PanelTexts {
         private final Map<PanelId, Path> files;
@@ -402,47 +482,6 @@ class WorkspacePartitionTest {
         }
     }
 
-    /// Under a plain theme the side pane's frame, kept through a look and feel update, leaves every part of the
-    /// strip at the bounds it has with the strip's own border; under a console theme the tab shown lays out
-    /// inside the frame, 3 px in at the sides and the bottom.
-    @Test
-    void theSidePaneFrameTakesRoomOnlyUnderAConsoleTheme() throws Exception {
-        final List<List<Rectangle>> bounds = new ArrayList<>();
-        final Rectangle[] shown = new Rectangle[2];
-        final Border[] kept = new Border[1];
-        final Style[] style = new Style[1];
-        SwingUtilities.invokeAndWait(() -> {
-            final JTabbedPane tabs = new SidePane(new WidgetContext(_ -> { }, new ActionRegistry()),
-                    new WidgetRegistry()).strip();
-            tabs.addTab("Body", new JLabel("body"));
-            tabs.setSelectedIndex(tabs.getTabCount() - 1);
-            SwingUtilities.updateComponentTreeUI(tabs);
-            kept[0] = tabs.getBorder();
-            style[0] = Theme.style();
-            bounds.add(ConsoleChecks.laidOut(tabs));
-            shown[0] = tabs.getSelectedComponent().getBounds();
-            tabs.setBorder(new JTabbedPane().getBorder());
-            bounds.add(ConsoleChecks.laidOut(tabs));
-            tabs.setBorder(kept[0]);
-            final Ground ground = Theme.groundChosen();
-            final Tint tint = Theme.tint();
-            Theme.choose(NamedTheme.CONSOLE_AMBER.ground, NamedTheme.CONSOLE_AMBER.tint);
-            try {
-                ConsoleChecks.laidOut(tabs);
-                shown[1] = tabs.getSelectedComponent().getBounds();
-            } finally {
-                Theme.choose(ground, tint);
-            }
-        });
-        assertThat(style[0]).isEqualTo(Style.PLAIN);
-        assertThat(kept[0]).isInstanceOf(BracketBorder.class);
-        assertThat(bounds.get(0)).as("plain: as with no frame").isEqualTo(bounds.get(1));
-        assertThat(shown[1].x).as("console: left").isEqualTo(shown[0].x + BracketBorder.INSET);
-        assertThat(shown[1].width).as("console: width").isEqualTo(shown[0].width - 2 * BracketBorder.INSET);
-        assertThat(shown[1].y + shown[1].height).as("console: bottom")
-                .isEqualTo(shown[0].y + shown[0].height - BracketBorder.INSET);
-    }
-
     /** A workspace handing its side panels to a partition, both built on the EDT, recording the intents sent. */
     private static final class Fixture {
         final List<Intent> intents = new CopyOnWriteArrayList<>();
@@ -453,7 +492,7 @@ class WorkspacePartitionTest {
             final Fixture f = new Fixture();
             SwingUtilities.invokeAndWait(() -> {
                 final WidgetRegistry registry = new WidgetRegistry();
-                registry.register("markdown", ViewSpec.Markdown.class, _ -> new Label());
+                registry.register(ViewSpec.Markdown.class, _ -> new Label());
                 f.side = new SidePane(new WidgetContext(f.intents::add, new ActionRegistry()), registry);
                 f.workspace = new Workspace(f.intents::add, new Texts(files), new SchemaRegistry());
                 f.workspace.partition(f.side);

@@ -24,6 +24,17 @@ public final class KeyText {
         return text == null || Platform.macKeys() ? text : other(text);
     }
 
+    /** A key as a chord on the other desktops names it: Enter, Tab, Esc, Backspace, else itself. */
+    public static String name(final String key) {
+        return switch (key) {
+            case "⏎" -> "Enter";
+            case "⇥" -> "Tab";
+            case "⎋" -> "Esc";
+            case "⌫" -> "Backspace";
+            default -> key;
+        };
+    }
+
     /** {@code text} with its keys named as the desktops other than macOS name them. */
     static String other(final String text) {
         final StringBuilder out = new StringBuilder(text.length() + 16);
@@ -48,7 +59,8 @@ public final class KeyText {
     }
 
     private static boolean isKey(final char c) {
-        return !Character.isWhitespace(c) && c != ',' && c != ';' && c != ')' && c != '(' && c != '|' && c != '–' && c != '…';
+        return !Character.isWhitespace(c) && c != ',' && c != ';' && c != ')' && c != '(' && c != '|' && c != '–'
+                && c != '…';
     }
 
     private static String chord(final String mods, final String key) {
@@ -80,16 +92,5 @@ public final class KeyText {
             parts.add(name(key));
         }
         return String.join("+", parts);
-    }
-
-    /** A key as a chord on the other desktops names it: Enter, Tab, Esc, Backspace, else itself. */
-    public static String name(final String key) {
-        return switch (key) {
-            case "⏎" -> "Enter";
-            case "⇥" -> "Tab";
-            case "⎋" -> "Esc";
-            case "⌫" -> "Backspace";
-            default -> key;
-        };
     }
 }

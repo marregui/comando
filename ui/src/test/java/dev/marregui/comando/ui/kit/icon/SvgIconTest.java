@@ -157,7 +157,7 @@ class SvgIconTest {
     @Test
     void everyIconOfTheSetIsFoundAndPaintsVisiblePixels() throws IOException {
         final List<Path> svgs;
-        try (Stream<Path> files = Files.walk(ICONS)) {
+        try (final Stream<Path> files = Files.walk(ICONS)) {
             svgs = files.filter(p -> p.toString().endsWith(".svg")).sorted().toList();
         }
         assertThat(svgs).hasSizeGreaterThanOrEqualTo(100);

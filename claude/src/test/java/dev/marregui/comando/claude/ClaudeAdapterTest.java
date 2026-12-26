@@ -33,6 +33,7 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.testkit.RecordingSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,8 +48,6 @@ class ClaudeAdapterTest {
 
     private static final Duration WAIT = Duration.ofSeconds(15);
 
-    @TempDir
-    Path tmp;
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
     private final List<String> registered = new ArrayList<>();
@@ -71,6 +70,8 @@ class ClaudeAdapterTest {
             }
         }
     };
+    @TempDir
+    Path tmp;
     private ClaudeAdapter adapter;
     private Path runDir;
 
@@ -84,17 +85,6 @@ class ClaudeAdapterTest {
         if (adapter != null) {
             adapter.close();
         }
-    }
-
-    private ClaudeAdapter adapter(final String script) throws IOException {
-        final Path exe = tmp.resolve(script);
-        try (final InputStream in = getClass().getResourceAsStream("/" + script)) {
-            Files.write(exe, in.readAllBytes());
-        }
-        exe.toFile().setExecutable(true);
-        adapter = new ClaudeAdapter(sink, transcripts, gateway,
-                new ClaudeSettings(exe.toString(), runDir, tmp.resolve("projects"), UiInstructions.text("")));
-        return adapter;
     }
 
     /// A start that fails after its configuration was written and its ticket registered, here on a launch that is
@@ -141,19 +131,6 @@ class ClaudeAdapterTest {
         }
     }
 
-    private List<Block> blocks(final String session) {
-        return blocks(transcripts, session);
-    }
-
-    private static List<Block> blocks(final TranscriptRegistry transcripts, final String session) {
-        final Transcript t = transcripts.of(session);
-        final List<Block> out = new ArrayList<>();
-        for (int i = 0; i < t.size(); i++) {
-            out.add(t.get(i));
-        }
-        return out;
-    }
-
     /// A started `work` session writes an owner-only configuration with its bearer token, answers two prompts on one
     /// process (`pong 1`, `pong 2`), and after a clean stop leaves no configuration and no registration.
     @Test
@@ -177,11 +154,13 @@ class ClaudeAdapterTest {
         assertThat(end.contextTokens()).isEqualTo(100L);
 
         a.send("work", "ping again", "panel one");
-        sink.await(Intent.SessionTurnEnded.class, e -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
+        sink.await(Intent.SessionTurnEnded.class, _ -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
         assertThat(blocks("work")).filteredOn(Block.AssistantText.class::isInstance)
                 .extracting(b -> ((Block.AssistantText) b).text()).containsExactly("pong 1", "pong 2");
-        assertThat(blocks("work")).filteredOn(Block.UserPrompt.class::isInstance).usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis")
-                .containsExactly(new Block.UserPrompt("ping", "panel one", ""), new Block.UserPrompt("ping again", "panel one", ""));
+        assertThat(blocks("work")).filteredOn(Block.UserPrompt.class::isInstance)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis")
+                .containsExactly(new Block.UserPrompt("ping", "panel one", ""),
+                new Block.UserPrompt("ping again", "panel one", ""));
 
         a.stop("work");
         final Intent.SessionExited exit = sink.await(Intent.SessionExited.class, WAIT);
@@ -222,7 +201,7 @@ class ClaudeAdapterTest {
 
         adapter.stop("on");
         adapter.stop("off");
-        sink.await(Intent.SessionExited.class, e -> sink.of(Intent.SessionExited.class).size() == 2, WAIT);
+        sink.await(Intent.SessionExited.class, _ -> sink.of(Intent.SessionExited.class).size() == 2, WAIT);
     }
 
     /// Esc and Stop turn reach the live process: an interrupt is a control request on its input, sent while the turn
@@ -266,7 +245,7 @@ class ClaudeAdapterTest {
         a.clearTranscript("work");
         Awaitility.await("the clear").atMost(WAIT).until(() -> transcripts.of("work").size() == 0);
         a.send("work", "ping again", "panel one");
-        sink.await(Intent.SessionTurnEnded.class, e -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
+        sink.await(Intent.SessionTurnEnded.class, _ -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
 
         assertThat(blocks("work")).filteredOn(Block.AssistantText.class::isInstance)
                 .extracting(b -> ((Block.AssistantText) b).text()).containsExactly("pong 2");
@@ -285,9 +264,11 @@ class ClaudeAdapterTest {
         sink.await(Intent.SessionTurnEnded.class, WAIT);
 
         a.send("work", "go on", "panel one", "Context carried over: the summary\n\n---\n\n");
-        sink.await(Intent.SessionTurnEnded.class, e -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
-        assertThat(blocks("work")).filteredOn(Block.UserPrompt.class::isInstance).usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis")
-                .containsExactly(new Block.UserPrompt("ping", "panel one", ""), new Block.UserPrompt("go on", "panel one", ""));
+        sink.await(Intent.SessionTurnEnded.class, _ -> sink.of(Intent.SessionTurnEnded.class).size() == 2, WAIT);
+        assertThat(blocks("work")).filteredOn(Block.UserPrompt.class::isInstance)
+                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("atMillis")
+                .containsExactly(new Block.UserPrompt("ping", "panel one", ""),
+                new Block.UserPrompt("go on", "panel one", ""));
         a.stop("work");
         sink.await(Intent.SessionExited.class, WAIT);
     }
@@ -341,11 +322,11 @@ class ClaudeAdapterTest {
             final CountDownLatch held = new CountDownLatch(1);
             subagents.execute(() -> {
                 held.countDown();
-                final long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500);
-                while (end - System.nanoTime() > 0) {
+                final long endNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500);
+                while (endNanos - System.nanoTime() > 0) {
                     try {
                         Thread.sleep(20);
-                    } catch (final InterruptedException e) {
+                    } catch (final InterruptedException _) {
                         // a directory scan does not answer an interrupt either
                     }
                 }
@@ -357,7 +338,8 @@ class ClaudeAdapterTest {
             adapter.send("work", "late prompt", "panel one");
             assertThat(closer.join(Duration.ofSeconds(20))).isTrue();
 
-            assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).as("claude process alive after close returned").isFalse();
+            assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false))
+                    .as("claude process alive after close returned").isFalse();
             assertThat(registered).containsExactly("+work", "-work");
             try (final Stream<Path> files = Files.list(runDir)) {
                 assertThat(files).as("no configuration with its bearer token").isEmpty();
@@ -365,20 +347,6 @@ class ClaudeAdapterTest {
         } finally {
             ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly);
         }
-    }
-
-    /** Whether the platform thread named {@code name} is inside a native read under a {@link java.io.BufferedReader}. */
-    private static boolean readingStdout(final String name) {
-        return Thread.getAllStackTraces().entrySet().stream()
-                .filter(e -> e.getKey().getName().equals(name))
-                .anyMatch(e -> e.getValue().length > 0 && e.getValue()[0].isNativeMethod()
-                        && Arrays.stream(e.getValue()).anyMatch(f -> f.getClassName().equals("java.io.BufferedReader")));
-    }
-
-    private static Field field(final String name) throws NoSuchFieldException {
-        final Field f = ClaudeAdapter.class.getDeclaredField(name);
-        f.setAccessible(true);
-        return f;
     }
 
     /// A process that exits while a child still holds its output open has its exit handled only once the output closes
@@ -417,18 +385,20 @@ class ClaudeAdapterTest {
             final Path pidFile = tmp.resolve("first.pid");
             Awaitility.await().atMost(WAIT).until(() -> Files.exists(pidFile) && !Files.readString(pidFile).isBlank());
             final long pid = Long.parseLong(Files.readString(pidFile).strip());
-            Awaitility.await("the stdout reader blocked in a read").atMost(WAIT).until(() -> readingStdout("claude-out-work"));
+            Awaitility.await("the stdout reader blocked in a read").atMost(WAIT)
+                    .until(() -> readingStdout("claude-out-work"));
             Files.writeString(tmp.resolve("go"), "");
             Awaitility.await().atMost(WAIT).until(() -> ProcessHandle.of(pid).map(h -> !h.isAlive()).orElse(true));
 
             adapter.start(spec); // the child still holds the first process's output: its exit is not handled yet
-            sink.await(Intent.SessionStarted.class, e -> sink.of(Intent.SessionStarted.class).size() == 2, WAIT);
+            sink.await(Intent.SessionStarted.class, _ -> sink.of(Intent.SessionStarted.class).size() == 2, WAIT);
             assertThat(revoked).as("the first exit is still pending").doesNotContain("token-work");
 
             Files.writeString(release, "");
             Awaitility.await().atMost(WAIT).untilAsserted(() -> assertThat(revoked).contains("token-work"));
             assertThat(revoked).as("the newer process keeps its token").doesNotContain("token-work-2");
-            assertThat(sink.of(Intent.SessionExited.class)).as("the replaced process says nothing to the window").isEmpty();
+            assertThat(sink.of(Intent.SessionExited.class)).as("the replaced process says nothing to the window")
+                    .isEmpty();
         } finally {
             Files.writeString(release, ""); // the child never outlives the test
         }
@@ -614,10 +584,7 @@ class ClaudeAdapterTest {
                 {"type":"assistant","message":{"id":"m0","content":[{"type":"text","text":"earlier answer"}]}}
                 """);
         a.loadHistory(SessionSpec.imported("old", tmp.toString(), "abc"));
-        final long deadline = System.nanoTime() + WAIT.toNanos();
-        while (transcripts.of("old").size() < 3 && deadline - System.nanoTime() > 0) {
-            Thread.sleep(20);
-        }
+        Await.until("the history read", () -> transcripts.of("old").size() >= 3);
         assertThat(blocks("old")).startsWith(new Block.UserPrompt("earlier question", "", ""),
                 new Block.AssistantText("m0", 0, "earlier answer", false, ""));
         assertThat(sink.of(Intent.SessionStarted.class)).isEmpty();
@@ -720,35 +687,6 @@ class ClaudeAdapterTest {
         assertThat(tmp.resolve("delivered")).as("loading writes no record").doesNotExist();
     }
 
-    /// One stored user line of `text` written at `atMillis`, with an assistant's answer ending the turn.
-    private static String storedPrompt(final String text, final long atMillis) {
-        final ObjectNode user = Json.object();
-        user.put("type", "user");
-        user.put("timestamp", Instant.ofEpochMilli(atMillis).toString());
-        user.putObject("message").put("role", "user").put("content", text);
-        return user + "\n{\"type\":\"assistant\",\"message\":{\"id\":\"m" + atMillis
-                + "\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n";
-    }
-
-    /// The prompts of `session`'s loaded stored conversation, once its load has ended.
-    private List<Block.UserPrompt> storedPrompts(final String session) {
-        Awaitility.await("the load").atMost(WAIT).until(() -> blocks(session).stream()
-                .anyMatch(b -> b instanceof Block.Note n && n.text().startsWith("Stored conversation")));
-        return blocks(session).stream().filter(Block.UserPrompt.class::isInstance).map(Block.UserPrompt.class::cast)
-                .toList();
-    }
-
-    private ClaudeAdapter adapterAt(final String executable, final Path run) {
-        adapter = new ClaudeAdapter(sink, transcripts, gateway,
-                new ClaudeSettings(executable, run, tmp.resolve("projects"), UiInstructions.text("")));
-        return adapter;
-    }
-
-    private List<Block.Note> errorNotes(final String session) {
-        return blocks(session).stream().filter(Block.Note.class::isInstance).map(Block.Note.class::cast)
-                .filter(n -> n.kind() == Block.NoteKind.ERROR).toList();
-    }
-
     /// A prompt queued after an executable-not-found startup failure gets the single `session could not start` turn
     /// error and an informational transcript note, without adding another error note.
     @Test
@@ -793,7 +731,8 @@ class ClaudeAdapterTest {
                 while IFS= read -r line; do
                   case "$line" in
                     *'"type":"user"'*)
-                      printf '%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 99"}}]}}'
+                      printf '%s\\n' '{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1",\
+                "content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 99"}}]}}'
                       exit 0 ;;
                   esac
                 done
@@ -822,15 +761,81 @@ class ClaudeAdapterTest {
         final Path project = Files.createDirectories(tmp.resolve("projects/-w"));
         Files.writeString(project.resolve("abd.jsonl"), """
                 {"type":"user","cwd":"/w","message":{"role":"user","content":"build it"}}
-                {"type":"assistant","message":{"id":"m0","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"./gradlew build"}}]}}
+                {"type":"assistant","message":{"id":"m0","content":[{"type":"tool_use","id":"t1","name":"Bash",\
+                "input":{"command":"./gradlew build"}}]}}
                 """);
         a.loadHistory(SessionSpec.imported("old", tmp.toString(), "abd"));
-        final long deadline = System.nanoTime() + WAIT.toNanos();
-        while (transcripts.of("old").size() < 3 && deadline - System.nanoTime() > 0) {
-            Thread.sleep(20);
-        }
+        Await.until("the history read", () -> transcripts.of("old").size() >= 3);
 
         assertThat(blocks("old")).filteredOn(Block.ToolCall.class::isInstance).singleElement()
                 .satisfies(b -> assertThat(((Block.ToolCall) b).status()).isEqualTo(Block.ToolStatus.ERROR));
+    }
+
+    private static List<Block> blocks(final TranscriptRegistry transcripts, final String session) {
+        final Transcript t = transcripts.of(session);
+        final List<Block> out = new ArrayList<>();
+        for (int i = 0; i < t.size(); i++) {
+            out.add(t.get(i));
+        }
+        return out;
+    }
+
+    /** Whether the platform thread named {@code name} is inside a native read under a {@link ChildLines}. */
+    private static boolean readingStdout(final String name) {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .filter(e -> e.getKey().getName().equals(name))
+                .anyMatch(e -> e.getValue().length > 0 && e.getValue()[0].isNativeMethod()
+                        && Arrays.stream(e.getValue())
+                                .anyMatch(f -> f.getClassName().equals(ChildLines.class.getName())));
+    }
+
+    private static Field field(final String name) throws NoSuchFieldException {
+        final Field f = ClaudeAdapter.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+
+    /// One stored user line of `text` written at `atMillis`, with an assistant's answer ending the turn.
+    private static String storedPrompt(final String text, final long atMillis) {
+        final ObjectNode user = Json.object();
+        user.put("type", "user");
+        user.put("timestamp", Instant.ofEpochMilli(atMillis).toString());
+        user.putObject("message").put("role", "user").put("content", text);
+        return user + "\n{\"type\":\"assistant\",\"message\":{\"id\":\"m" + atMillis
+                + "\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n";
+    }
+
+    private ClaudeAdapter adapter(final String script) throws IOException {
+        final Path exe = tmp.resolve(script);
+        try (final InputStream in = getClass().getResourceAsStream("/" + script)) {
+            Files.write(exe, in.readAllBytes());
+        }
+        exe.toFile().setExecutable(true);
+        adapter = new ClaudeAdapter(sink, transcripts, gateway,
+                new ClaudeSettings(exe.toString(), runDir, tmp.resolve("projects"), UiInstructions.text("")));
+        return adapter;
+    }
+
+    private List<Block> blocks(final String session) {
+        return blocks(transcripts, session);
+    }
+
+    /// The prompts of `session`'s loaded stored conversation, once its load has ended.
+    private List<Block.UserPrompt> storedPrompts(final String session) {
+        Awaitility.await("the load").atMost(WAIT).until(() -> blocks(session).stream()
+                .anyMatch(b -> b instanceof Block.Note n && n.text().startsWith("Stored conversation")));
+        return blocks(session).stream().filter(Block.UserPrompt.class::isInstance).map(Block.UserPrompt.class::cast)
+                .toList();
+    }
+
+    private ClaudeAdapter adapterAt(final String executable, final Path run) {
+        adapter = new ClaudeAdapter(sink, transcripts, gateway,
+                new ClaudeSettings(executable, run, tmp.resolve("projects"), UiInstructions.text("")));
+        return adapter;
+    }
+
+    private List<Block.Note> errorNotes(final String session) {
+        return blocks(session).stream().filter(Block.Note.class::isInstance).map(Block.Note.class::cast)
+                .filter(n -> n.kind() == Block.NoteKind.ERROR).toList();
     }
 }

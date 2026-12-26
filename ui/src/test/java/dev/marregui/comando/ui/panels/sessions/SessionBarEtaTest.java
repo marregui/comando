@@ -289,7 +289,8 @@ class SessionBarEtaTest {
         final JLabel[] eta = new JLabel[1];
         SwingUtilities.invokeAndWait(() -> {
             final SessionBar bar = new SessionBar(_ -> { });
-            final AppState s = AppState.initial(List.of(new PanelState(id, "work", "", "work")), List.of(), List.of(stopped));
+            final AppState s = AppState.initial(List.of(new PanelState(id, "work", "", "work")), List.of(),
+                    List.of(stopped));
             bar.render(s);
             eta[0] = label(bar);
             shown[0] = eta[0].isVisible();

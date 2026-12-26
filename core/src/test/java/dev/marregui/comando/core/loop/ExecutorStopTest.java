@@ -60,7 +60,8 @@ class ExecutorStopTest {
         final Logger log = Logger.getLogger(ExecutorStop.class.getName());
         log.addHandler(capture);
         try {
-            assertThat(ExecutorStop.now("test", Duration.ofMillis(200), Map.of("deaf-strand", deaf, "quick-strand", quick)))
+            assertThat(ExecutorStop.now("test", Duration.ofMillis(200), Map.of("deaf-strand", deaf, "quick-strand",
+                    quick)))
                     .isFalse();
             assertThat(warnings).singleElement().asString()
                     .contains("owner=test", "running=[deaf-strand]")
@@ -94,7 +95,8 @@ class ExecutorStopTest {
 
         assertThat(ExecutorStop.drain("test", Duration.ofMillis(500), strands)).isTrue();
 
-        assertThat(Duration.ofNanos(System.nanoTime() - startNanos)).isBetween(Duration.ofMillis(500), Duration.ofMillis(2_000));
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos)).isBetween(Duration.ofMillis(500),
+                Duration.ofMillis(2_000));
         assertThat(interrupted).isTrue();
         assertThat(strands.values()).allMatch(ExecutorService::isTerminated);
     }
@@ -110,12 +112,12 @@ class ExecutorStopTest {
             started.countDown();
             try {
                 Thread.sleep(Duration.ofMinutes(1));
-            } catch (final InterruptedException e) {
-                // the cleanup a cut task does before it ends: a sleep, not a spin, on a strand's virtual thread (G-16.12);
-                // the interrupt was consumed by the catch, so it does not cut this sleep short
+            } catch (final InterruptedException _) {
+                // the cleanup a cut task does before it ends: a sleep, not a spin, on a strand's virtual thread
+                // (G-16.12); the interrupt was consumed by the catch, so it does not cut this sleep short
                 try {
                     Thread.sleep(300);
-                } catch (final InterruptedException again) {
+                } catch (final InterruptedException _) {
                     Thread.currentThread().interrupt();
                     return;
                 }
@@ -143,7 +145,7 @@ class ExecutorStopTest {
             while (waiting) {
                 try {
                     waiting = !release.await(10, TimeUnit.SECONDS);
-                } catch (final InterruptedException e) {
+                } catch (final InterruptedException _) {
                     // ignored on purpose: a task deaf to the stop
                 }
             }
@@ -187,7 +189,7 @@ class ExecutorStopTest {
         while (waiting) {
             try {
                 waiting = !release.await(10, TimeUnit.SECONDS);
-            } catch (final InterruptedException e) {
+            } catch (final InterruptedException _) {
                 // ignored on purpose
             }
         }
@@ -196,7 +198,7 @@ class ExecutorStopTest {
     private static void pause(final long millis, final AtomicBoolean interrupted) {
         try {
             Thread.sleep(millis);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             interrupted.set(true);
         }
     }
