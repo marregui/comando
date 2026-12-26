@@ -16,7 +16,8 @@ class FakeResultTest {
     /// formatted in UTC, a number as written, a SQL NULL as `null`.
     @Test
     void getTextAnswersAsTheRealResultDoes() {
-        final FakeResult r = new FakeResult(1L, List.of("label", "ts", "n"), List.of(ColumnKind.TEXT, ColumnKind.TIMESTAMP, ColumnKind.LONG),
+        final FakeResult r = new FakeResult(1L, List.of("label", "ts", "n"),
+                List.of(ColumnKind.TEXT, ColumnKind.TIMESTAMP, ColumnKind.LONG),
                 List.of(List.of("a", 1_000_000L, 7L), Arrays.asList(null, null, null)));
         assertThat(r.getText(0, 0)).isEqualTo("a");
         assertThat(r.getText(1, 0)).as("a TEXT cell's SQL NULL").isNull();

@@ -166,7 +166,7 @@ final class CdbResultView implements ResultView {
 
     private void checkRow(final int row) {
         if (row < 0 || row >= result.rowCount()) {
-            throw new IndexOutOfBoundsException("row " + row + ", rows " + result.rowCount());
+            throw new IndexOutOfBoundsException("row out of range [row=" + row + ", rows=" + result.rowCount() + ']');
         }
     }
 }

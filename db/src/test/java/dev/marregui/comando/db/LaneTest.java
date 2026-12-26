@@ -45,19 +45,20 @@ class LaneTest {
             final ScheduledExecutorService timer = Threads.timedStrand("lane-test-timer");
             final ExecutorService cancellers = Threads.strand("lane-test-cancel");
             final DbSettings settings = new DbSettings(0, 1_000, 500, 60, 1_000L);
-            final Lane lane = new Lane("stalled", new RecordingSink(), new ResultRegistry(), settings, timer,
-                    cancellers, stopped -> {
+            final Lane lane = new Lane("stalled", new RecordingSink(), new Requests(new ResultRegistry()), settings,
+                    timer, cancellers, _ -> {
                     }, UnaryOperator.identity(), QUERY_SECONDS, DESCRIBE_SECONDS);
             final ConnectionSpec spec =
                     new ConnectionSpec("stalled", "127.0.0.1", server.port(), "db", "u", "p", false, "disable");
             try {
-                final long bound = QUERY_SECONDS + Lane.QUERY_MARGIN_SECONDS;
+                final long boundSeconds = QUERY_SECONDS + Lane.QUERY_MARGIN_SECONDS;
                 final CompletableFuture<QueryPort.Rows> first = new CompletableFuture<>();
-                final long start = System.nanoTime();
+                final long startNanos = System.nanoTime();
                 assertThat(lane.query(spec, "SELECT 1", 10, first, () -> true)).isTrue();
-                assertThatThrownBy(() -> first.get(bound + 5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class);
-                final long took = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start);
-                assertThat(took).isBetween((long) QUERY_SECONDS, bound + 1);
+                assertThatThrownBy(() -> first.get(boundSeconds + 5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class);
+                final long tookSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos);
+                assertThat(tookSeconds).isBetween((long) QUERY_SECONDS, boundSeconds + 1);
                 assertThat(server.stalled()).isNotEmpty();
 
                 final CompletableFuture<QueryPort.Rows> second = new CompletableFuture<>();
@@ -80,8 +81,8 @@ class LaneTest {
             final ScheduledExecutorService timer = Threads.timedStrand("lane-test-timer");
             final ExecutorService cancellers = Threads.strand("lane-test-cancel");
             final DbSettings settings = new DbSettings(0, 1_000, 500, 60, 1_000L);
-            final Lane lane = new Lane("stalled", new RecordingSink(), new ResultRegistry(), settings, timer,
-                    cancellers, stopped -> {
+            final Lane lane = new Lane("stalled", new RecordingSink(), new Requests(new ResultRegistry()), settings,
+                    timer, cancellers, _ -> {
                     }, UnaryOperator.identity(), QUERY_SECONDS, DESCRIBE_SECONDS);
             final ConnectionSpec spec =
                     new ConnectionSpec("stalled", "127.0.0.1", server.port(), "db", "u", "p", false, "disable");
@@ -129,6 +130,14 @@ class LaneTest {
             Threads.fork("pg-stub", this::accept);
         }
 
+        @Override
+        public void close() throws IOException {
+            socket.close();
+            for (final Socket s : accepted) {
+                s.close();
+            }
+        }
+
         int port() {
             return socket.getLocalPort();
         }
@@ -140,71 +149,6 @@ class LaneTest {
         /** The messages of the stalled query left unanswered, by type. */
         List<String> stalled() {
             return stalled;
-        }
-
-        private void accept() {
-            while (!socket.isClosed()) {
-                try {
-                    final Socket s = socket.accept();
-                    accepted.add(s);
-                    Threads.fork("pg-stub-conn", () -> serve(s));
-                } catch (final IOException e) {
-                    return; // closed
-                }
-            }
-        }
-
-        private void serve(final Socket s) {
-            try (s) {
-                final DataInputStream in = new DataInputStream(s.getInputStream());
-                final DataOutputStream out = new DataOutputStream(s.getOutputStream());
-                int len = in.readInt();
-                int code = in.readInt();
-                while (code == SSL_REQUEST || code == GSS_REQUEST) {
-                    in.readNBytes(len - 8);
-                    out.writeByte('N');
-                    out.flush();
-                    len = in.readInt();
-                    code = in.readInt();
-                }
-                in.readNBytes(len - 8);
-                if (code == CANCEL_REQUEST) {
-                    return; // ignored, as by a server the cancel never reaches
-                }
-                final boolean stall = startups.incrementAndGet() == 1;
-                out.writeByte('R');
-                out.writeInt(8);
-                out.writeInt(0);
-                param(out, "server_version", "16.0");
-                param(out, "client_encoding", "UTF8");
-                param(out, "DateStyle", "ISO, MDY");
-                param(out, "integer_datetimes", "on");
-                param(out, "standard_conforming_strings", "on");
-                out.writeByte('K');
-                out.writeInt(12);
-                out.writeInt(42);
-                out.writeInt(7);
-                ready(out);
-                out.flush();
-                while (true) {
-                    final int type = in.read();
-                    if (type < 0) {
-                        return;
-                    }
-                    final byte[] body = in.readNBytes(in.readInt() - 4);
-                    if (type == 'Q') { // a setup statement during connect
-                        complete(out);
-                        ready(out);
-                    } else if (stall) {
-                        stalled.add(String.valueOf((char) type));
-                    } else {
-                        answer(out, type, body);
-                    }
-                    out.flush();
-                }
-            } catch (final IOException e) {
-                // the client went
-            }
         }
 
         /** The extended protocol's answers for a statement that returns no rows. */
@@ -259,11 +203,68 @@ class LaneTest {
             out.writeByte(0);
         }
 
-        @Override
-        public void close() throws IOException {
-            socket.close();
-            for (final Socket s : accepted) {
-                s.close();
+        private void accept() {
+            while (!socket.isClosed()) {
+                try {
+                    final Socket s = socket.accept();
+                    accepted.add(s);
+                    Threads.fork("pg-stub-conn", () -> serve(s));
+                } catch (final IOException _) {
+                    return; // closed
+                }
+            }
+        }
+
+        private void serve(final Socket s) {
+            try (s) {
+                final DataInputStream in = new DataInputStream(s.getInputStream());
+                final DataOutputStream out = new DataOutputStream(s.getOutputStream());
+                int len = in.readInt();
+                int code = in.readInt();
+                while (code == SSL_REQUEST || code == GSS_REQUEST) {
+                    in.readNBytes(len - 8);
+                    out.writeByte('N');
+                    out.flush();
+                    len = in.readInt();
+                    code = in.readInt();
+                }
+                in.readNBytes(len - 8);
+                if (code == CANCEL_REQUEST) {
+                    return; // ignored, as by a server the cancel never reaches
+                }
+                final boolean stall = startups.incrementAndGet() == 1;
+                out.writeByte('R');
+                out.writeInt(8);
+                out.writeInt(0);
+                param(out, "server_version", "16.0");
+                param(out, "client_encoding", "UTF8");
+                param(out, "DateStyle", "ISO, MDY");
+                param(out, "integer_datetimes", "on");
+                param(out, "standard_conforming_strings", "on");
+                out.writeByte('K');
+                out.writeInt(12);
+                out.writeInt(42);
+                out.writeInt(7);
+                ready(out);
+                out.flush();
+                while (true) {
+                    final int type = in.read();
+                    if (type < 0) {
+                        return;
+                    }
+                    final byte[] body = in.readNBytes(in.readInt() - 4);
+                    if (type == 'Q') { // a setup statement during connect
+                        complete(out);
+                        ready(out);
+                    } else if (stall) {
+                        stalled.add(String.valueOf((char) type));
+                    } else {
+                        answer(out, type, body);
+                    }
+                    out.flush();
+                }
+            } catch (final IOException _) {
+                // the client went
             }
         }
     }

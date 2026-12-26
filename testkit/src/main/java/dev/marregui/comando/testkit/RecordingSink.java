@@ -28,8 +28,12 @@ public final class RecordingSink implements IntentSink {
     }
 
     /** Waits until an intent of {@code type} matching {@code match} arrives; fails after {@code timeout}. */
-    public synchronized <T extends Intent> T await(final Class<T> type, final Predicate<T> match, final Duration timeout) {
-        final long deadline = System.nanoTime() + timeout.toNanos();
+    public synchronized <T extends Intent> T await(
+            final Class<T> type,
+            final Predicate<T> match,
+            final Duration timeout
+    ) {
+        final long deadlineNanos = System.nanoTime() + timeout.toNanos();
         int seen = 0;
         while (true) {
             for (; seen < intents.size(); seen++) {
@@ -38,12 +42,13 @@ public final class RecordingSink implements IntentSink {
                     return type.cast(i);
                 }
             }
-            final long left = deadline - System.nanoTime();
-            if (left <= 0) {
-                throw new AssertionError("no " + type.getSimpleName() + " within " + timeout + "; got " + intents);
+            final long leftNanos = deadlineNanos - System.nanoTime();
+            if (leftNanos <= 0) {
+                throw new AssertionError("no intent arrived in time [type=" + type.getSimpleName()
+                        + ", timeout=" + timeout + ", got=" + intents + ']');
             }
             try {
-                wait(Math.max(1, left / 1_000_000L));
+                wait(Math.max(1, leftNanos / 1_000_000L));
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("interrupted", e);
@@ -52,7 +57,7 @@ public final class RecordingSink implements IntentSink {
     }
 
     public <T extends Intent> T await(final Class<T> type, final Duration timeout) {
-        return await(type, x -> true, timeout);
+        return await(type, _ -> true, timeout);
     }
 
     public synchronized void clear() {

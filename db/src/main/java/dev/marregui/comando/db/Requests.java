@@ -1,0 +1,92 @@
+package dev.marregui.comando.db;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import dev.marregui.comando.core.result.ResultRegistry;
+import dev.marregui.comando.core.result.ResultView;
+
+/**
+ * The requests an adapter has accepted and not ended, and what the user has said about each since: cancelled, released,
+ * or both, in either order. The adapter queues a request, its connection's thread starts and ends it, and any thread
+ * cancels or releases it.
+ *
+ * <p>A request released while it is live (its panel closed) keeps its cancel, so it never runs if it was still queued,
+ * and a result it brings later is not kept. One lock orders all of it: a cancel comes either before the start, which
+ * then refuses, or after it, and then stops the statement.</p>
+ */
+final class Requests {
+
+    private final Map<Long, Request> live = new HashMap<>(); // guarded by this
+    private final ResultRegistry results;
+
+    Requests(final ResultRegistry results) {
+        this.results = results;
+    }
+
+    /** Makes the request live; called before its work is queued, so that a cancel always finds it. */
+    synchronized void queue(final long id) {
+        live.putIfAbsent(id, new Request());
+    }
+
+    /**
+     * Says the request is about to run its statement: from now on a cancel runs {@code stop}, on the caller's thread.
+     * False when it was cancelled before this, and it must not run.
+     */
+    synchronized boolean start(final long id, final Runnable stop) {
+        final Request request = live.computeIfAbsent(id, _ -> new Request());
+        request.stop = stop;
+        return !request.cancelled;
+    }
+
+    synchronized boolean isCancelled(final long id) {
+        final Request request = live.get(id);
+        return request != null && request.cancelled;
+    }
+
+    /** Cancels a live request; one that ended, or never was, is left alone. */
+    void cancel(final long id) {
+        final Runnable stop;
+        synchronized (this) {
+            final Request request = live.get(id);
+            if (request == null) {
+                return;
+            }
+            request.cancelled = true;
+            stop = request.stop;
+        }
+        if (stop != null) {
+            stop.run(); // outside the lock: it reaches the driver's or the database's own locks
+        }
+    }
+
+    /** Drops the request's result, and the one it may still bring when it is live. */
+    synchronized void release(final long id) {
+        final Request request = live.get(id);
+        if (request != null) {
+            request.released = true;
+        }
+        results.release(id);
+    }
+
+    /** Keeps {@code result} for its request, unless that was released. */
+    synchronized void publish(final ResultView result) {
+        final Request request = live.get(result.requestId());
+        if (request == null || !request.released) {
+            results.put(result);
+        }
+    }
+
+    /** Forgets the request: it completed, failed, was cancelled or was refused. */
+    synchronized void end(final long id) {
+        live.remove(id);
+    }
+
+    /** What is known of one live request. */
+    private static final class Request {
+        private boolean cancelled;
+        private boolean released;
+        /** Stops the statement the request runs; null before it runs one. */
+        private Runnable stop;
+    }
+}

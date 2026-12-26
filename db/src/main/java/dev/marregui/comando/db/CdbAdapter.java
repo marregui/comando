@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +17,7 @@ import java.util.function.BooleanSupplier;
 import dev.marregui.cdb.Cdb;
 import dev.marregui.cdb.CdbCancel;
 import dev.marregui.cdb.CdbResult;
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
@@ -54,19 +54,13 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
     static final int MAX_DESCRIBE_ROWS = 10_000;
     private static final System.Logger LOG = System.getLogger(CdbAdapter.class.getName());
 
-    /** Requests cancelled before they ended; a run takes its id out when it ends. */
-    private final Set<Long> cancelled = ConcurrentHashMap.newKeySet();
     /** Each connection's count of closes and forgets, so a schema load can tell it was overtaken. */
     private final ConcurrentHashMap<String, AtomicLong> changes = new ConcurrentHashMap<>();
     /** The open databases by folder, with their users; guarded by itself. */
     private final Map<Path, Shared> databases = new HashMap<>();
     private final Path defaultRoot;
-    /** Requests queued or running: a cancel is kept only for one of them. */
-    private final Set<Long> pending = ConcurrentHashMap.newKeySet();
-    private final ResultRegistry results;
+    private final Requests requests;
     private final Runner runner;
-    /** The cancel of each request whose query has begun to run; a run takes its id out when it ends. */
-    private final ConcurrentHashMap<Long, CdbCancel> running = new ConcurrentHashMap<>();
     private final SchemaRegistry schemas;
     private final DbSettings settings;
     private final IntentSink sink;
@@ -96,7 +90,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             final Runner runner
     ) {
         this.sink = sink;
-        this.results = results;
+        this.requests = new Requests(results);
         this.schemas = schemas;
         this.settings = settings;
         this.defaultRoot = defaultRoot.toAbsolutePath().normalize();
@@ -141,29 +135,21 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
 
     @Override
     public void execute(final long requestId, final ConnectionSpec spec, final String sql) {
-        pending.add(requestId);
+        requests.queue(requestId);
         if (!onStrand(spec.name(), strand -> strand.execute(requestId, spec, sql))) {
-            pending.remove(requestId);
+            requests.end(requestId);
             sink.dispatch(new Intent.SqlCancelled(requestId));
         }
     }
 
     @Override
     public void cancel(final long requestId) {
-        if (pending.contains(requestId)) {
-            cancelled.add(requestId);
-            // after the flag, as a run registers its cancel before it reads the flag: one of the two sees the other
-            final CdbCancel query = running.get(requestId);
-            if (query != null) {
-                query.cancel();
-            }
-        }
+        requests.cancel(requestId);
     }
 
     @Override
     public void release(final long requestId) {
-        cancelled.remove(requestId);
-        results.release(requestId);
+        requests.release(requestId);
     }
 
     @Override
@@ -290,6 +276,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
     }
 
     /** Strands alive now; a closed connection's strand leaves at once. */
+    @TestOnly
     int strandCount() {
         return strands.size();
     }
@@ -313,6 +300,13 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             t = t.getCause();
         }
         return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+    }
+
+    /** Throws {@code e} on when it is an {@link Error}: its caller was answered, and the thread's handler logs it. */
+    private static void rethrowError(final Throwable e) {
+        if (e instanceof final Error error) {
+            throw error;
+        }
     }
 
     private static long millisSince(final long startNanos) {
@@ -360,13 +354,13 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
     }
 
     private long changes(final String name) {
-        return changes.computeIfAbsent(name, n -> new AtomicLong()).get();
+        return changes.computeIfAbsent(name, _ -> new AtomicLong()).get();
     }
 
     /** Under the lock of {@link #changes}, so a load's last check and its keeping are one step against it. */
     private void changed(final String name) {
         synchronized (changes) {
-            changes.computeIfAbsent(name, n -> new AtomicLong()).incrementAndGet();
+            changes.computeIfAbsent(name, _ -> new AtomicLong()).incrementAndGet();
         }
     }
 
@@ -444,8 +438,9 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             return submit(() -> {
                 try {
                     ensureOpen(spec);
-                } catch (final RuntimeException e) {
+                } catch (final RuntimeException | Error e) {
                     sink.dispatch(new Intent.ConnectionFailed(name, message(e)));
+                    rethrowError(e);
                 }
             });
         }
@@ -458,8 +453,9 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
                             || (!Files.exists(folder) && writableAncestor(folder));
                     sink.dispatch(new Intent.ConnectionTested(name, ok, ok ? "reachable"
                             : "not a folder comando can use: " + folder));
-                } catch (final RuntimeException e) {
+                } catch (final RuntimeException | Error e) {
                     sink.dispatch(new Intent.ConnectionTested(name, false, message(e)));
+                    rethrowError(e);
                 }
             });
         }
@@ -488,8 +484,9 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
                 }
                 try {
                     out.complete(call.apply(ensureOpen(spec)));
-                } catch (final RuntimeException e) {
+                } catch (final RuntimeException | Error e) {
                     out.completeExceptionally(new IllegalStateException(message(e), e));
+                    rethrowError(e);
                 }
             });
         }
@@ -546,34 +543,35 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
         private void run(final long requestId, final ConnectionSpec spec, final String sql) {
             final long start = System.nanoTime();
             final CdbCancel cancel = new CdbCancel();
-            running.put(requestId, cancel);
             try {
-                if (cancelled.remove(requestId)) {
+                if (!requests.start(requestId, cancel::cancel)) {
                     sink.dispatch(new Intent.SqlCancelled(requestId));
                     return;
                 }
                 final Cdb opened;
                 try {
                     opened = ensureOpen(spec);
-                } catch (final RuntimeException e) {
+                } catch (final RuntimeException | Error e) {
                     sink.dispatch(new Intent.ConnectionFailed(name, message(e)));
                     sink.dispatch(new Intent.SqlFailed(requestId, message(e), millisSince(start)));
+                    rethrowError(e);
                     return;
                 }
                 sink.dispatch(new Intent.SqlStarted(requestId));
                 final CdbResult result;
                 try {
                     result = runner.run(opened, sql, settings.maxRows(), cancel);
-                } catch (final RuntimeException e) {
-                    if (cancelled.remove(requestId)) {
+                } catch (final RuntimeException | Error e) {
+                    if (requests.isCancelled(requestId)) {
                         sink.dispatch(new Intent.SqlCancelled(requestId));
                     } else {
                         sink.dispatch(new Intent.SqlFailed(requestId, message(e), millisSince(start)));
                     }
+                    rethrowError(e);
                     return;
                 }
                 final long execMillis = millisSince(start);
-                if (cancelled.remove(requestId)) {
+                if (requests.isCancelled(requestId)) {
                     sink.dispatch(new Intent.SqlCancelled(requestId));
                     return;
                 }
@@ -584,14 +582,12 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
                     return;
                 }
                 final long fetchStart = System.nanoTime();
-                results.put(new CdbResultView(requestId, result));
+                requests.publish(new CdbResultView(requestId, result));
                 final long total = millisSince(start);
                 sink.dispatch(new Intent.SqlCompleted(requestId, result.rowCount(), -1L, result.truncated(), execMillis,
                         millisSince(fetchStart), total));
             } finally {
-                running.remove(requestId);
-                pending.remove(requestId);
-                cancelled.remove(requestId);
+                requests.end(requestId);
             }
         }
     }

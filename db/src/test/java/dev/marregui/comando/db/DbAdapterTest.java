@@ -44,6 +44,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - Closing a connection, a failed open or the adapter itself leaves no lane behind.
 class DbAdapterTest {
 
+    /** The bound on each wait, which a passing test ends early; a choice, generous for a loaded CI runner. */
     private static final Duration WAIT = Duration.ofSeconds(30);
     /**
      * How long the proxy holds a cancel: well past the 500 ms bound a cancel call must return in, and under pgjdbc's
@@ -88,7 +89,8 @@ class DbAdapterTest {
         final SchemaRegistry schemas = new SchemaRegistry();
         db.close();
         db = new DbAdapter(sink, results, schemas, new DbSettings(0, 1_000, 500, 60, 1_000L));
-        db.query(spec, "CREATE TABLE IF NOT EXISTS overtaken_probe (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1).get();
+        db.query(spec, "CREATE TABLE IF NOT EXISTS overtaken_probe (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1)
+                .get(WAIT.toSeconds(), TimeUnit.SECONDS);
         db.close("local");
         sink.await(Intent.ConnectionClosed.class, WAIT);
         sink.clear();
@@ -101,7 +103,8 @@ class DbAdapterTest {
         db.forgetSchema("local");
         sink.await(Intent.ConnectionClosed.class, WAIT);
 
-        assertThat(lane.join(WAIT)).as("what the load left on the lane does not open the connection again: the lane ends").isTrue();
+        assertThat(lane.join(WAIT))
+                .as("what the load left on the lane does not open the connection again: the lane ends").isTrue();
         assertThat(sink.of(Intent.ConnectionOpened.class)).as("the user's Connect only").hasSize(1);
         assertThat(sink.of(Intent.ShowView.class)).as("the overtaken load shows nothing").isEmpty();
         assertThat(sink.of(Intent.Notify.class)).as("nor reports an error the user caused").isEmpty();
@@ -162,7 +165,8 @@ class DbAdapterTest {
     /// A null is recorded per cell, so a null and a value in the same column or row read back separately.
     @Test
     void nullsAreKeptPerCell() {
-        db.execute(2L, spec, "SELECT CASE WHEN x = 2 THEN NULL ELSE x END n, CASE WHEN x = 1 THEN NULL ELSE 'v' END s FROM long_sequence(2)");
+        db.execute(2L, spec, "SELECT CASE WHEN x = 2 THEN NULL ELSE x END n, "
+                + "CASE WHEN x = 1 THEN NULL ELSE 'v' END s FROM long_sequence(2)");
         sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
         final ResultView r = results.get(2L);
         assertThat(r.isNull(0, 0)).isFalse();
@@ -171,11 +175,12 @@ class DbAdapterTest {
         assertThat(r.getText(1, 1)).isEqualTo("v");
     }
 
-    /// A query for Claude hands SQL NULL over as a `null` cell, apart from the text `null`, so its text form can say which.
+    /// A query for Claude hands SQL NULL over as a `null` cell, apart from the text `null`, so its text form can say
+    /// which.
     @Test
     void aQueryForClaudeKeepsSqlNullApartFromTheTextNull() throws Exception {
-        final QueryPort.Rows rows = db.query(spec, "SELECT CASE WHEN x = 1 THEN NULL ELSE 'null' END s FROM long_sequence(2)", 10)
-                .get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        final String sql = "SELECT CASE WHEN x = 1 THEN NULL ELSE 'null' END s FROM long_sequence(2)";
+        final QueryPort.Rows rows = db.query(spec, sql, 10).get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
         assertThat(rows.rows()).containsExactly(Arrays.asList((String) null), List.of("null"));
     }
 
@@ -192,7 +197,8 @@ class DbAdapterTest {
     /// A DDL statement completes with zero rows and stores no result.
     @Test
     void ddlReportsNoRows() {
-        db.execute(4L, spec, "CREATE TABLE IF NOT EXISTS ddl_probe (ts TIMESTAMP, v LONG) TIMESTAMP(ts) PARTITION BY DAY");
+        db.execute(4L, spec,
+                "CREATE TABLE IF NOT EXISTS ddl_probe (ts TIMESTAMP, v LONG) TIMESTAMP(ts) PARTITION BY DAY");
         final Intent.SqlCompleted done = sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 4L, WAIT);
         assertThat(done.rows()).isZero();
         assertThat(results.get(4L)).isNull();
@@ -217,11 +223,11 @@ class DbAdapterTest {
             db.execute(6L, slow, "SELECT sum(x) FROM long_sequence(100000000000)");
             sink.await(Intent.SqlStarted.class, s -> s.requestId() == 6L, WAIT);
             sleep(300);
-            final long start = System.nanoTime();
+            final long startNanos = System.nanoTime();
             db.cancel(6L);
-            final long callMillis = (System.nanoTime() - start) / 1_000_000L;
+            final long callMillis = (System.nanoTime() - startNanos) / 1_000_000L;
             sink.await(Intent.SqlCancelled.class, c -> c.requestId() == 6L, Duration.ofSeconds(15));
-            final long tookMillis = (System.nanoTime() - start) / 1_000_000L;
+            final long tookMillis = (System.nanoTime() - startNanos) / 1_000_000L;
             assertThat(proxy.cancels()).as("the cancel went through the proxy").isEqualTo(1);
             assertThat(tookMillis).as("the cancel was held").isGreaterThanOrEqualTo(CANCEL_HOLD.toMillis());
             // a cancel made on the caller's thread waits as long as the cancel takes to land, the proxy's hold; handed
@@ -257,7 +263,8 @@ class DbAdapterTest {
             final ConnectionSpec stuck = local("probe", silent.getLocalPort());
             final ConnectionSpec real = local("probe", cdb.pgPort());
             db.execute(10L, stuck, "SELECT 1");
-            final CompletableFuture<QueryPort.Rows> queued = db.query(real, "CREATE TABLE closing_probe (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1);
+            final CompletableFuture<QueryPort.Rows> queued =
+                    db.query(real, "CREATE TABLE closing_probe (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1);
             db.close();
             assertThatThrownBy(() -> queued.get(WAIT.toSeconds(), TimeUnit.SECONDS)).as("its caller is answered")
                     .hasMessageContaining("did not run");
@@ -265,7 +272,9 @@ class DbAdapterTest {
 
         final DbAdapter after = new DbAdapter(sink, results, new DbSettings(0, 1_000, 500, 60, 1_000L));
         try {
-            final QueryPort.Rows tables = after.query(spec, "SELECT count() FROM tables() WHERE table_name = 'closing_probe'", 1).get();
+            final QueryPort.Rows tables = after
+                    .query(spec, "SELECT count() FROM tables() WHERE table_name = 'closing_probe'", 1)
+                    .get(WAIT.toSeconds(), TimeUnit.SECONDS);
             assertThat(tables.rows().getFirst().getFirst()).as("the queued write never ran").isEqualTo("0");
         } finally {
             after.close();
@@ -310,13 +319,15 @@ class DbAdapterTest {
     /// description lists each column with its type.
     @Test
     void queryForClaudeReturnsCappedTextRows() throws Exception {
-        final var rows = db.query(spec, "SELECT x, x * 2 y FROM long_sequence(10)", 4).get();
+        final QueryPort.Rows rows = db.query(spec, "SELECT x, x * 2 y FROM long_sequence(10)", 4)
+                .get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(rows.columns()).containsExactly("x", "y");
         assertThat(rows.rows()).hasSize(4).first().isEqualTo(List.of("1", "2"));
         assertThat(rows.truncated()).isTrue();
 
-        db.query(spec, "CREATE TABLE IF NOT EXISTS described (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1).get();
-        final var described = db.describe(spec, "described").get();
+        db.query(spec, "CREATE TABLE IF NOT EXISTS described (ts TIMESTAMP, v DOUBLE) TIMESTAMP(ts)", 1)
+                .get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        final QueryPort.Rows described = db.describe(spec, "described").get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(described.columns()).contains("column", "type");
         assertThat(described.rows()).extracting(r -> r.getFirst()).containsExactly("ts", "v");
     }
@@ -328,10 +339,13 @@ class DbAdapterTest {
         final SchemaRegistry schemas = new SchemaRegistry();
         db.close();
         db = new DbAdapter(sink, results, schemas, new DbSettings(0, 1_000, 500, 60, 1_000L));
-        db.query(spec, "CREATE TABLE IF NOT EXISTS schema_probe (ts TIMESTAMP, \"Mixed Case\" SYMBOL, v DOUBLE) TIMESTAMP(ts)", 1).get();
+        final String create = "CREATE TABLE IF NOT EXISTS schema_probe "
+                + "(ts TIMESTAMP, \"Mixed Case\" SYMBOL, v DOUBLE) TIMESTAMP(ts)";
+        db.query(spec, create, 1).get(WAIT.toSeconds(), TimeUnit.SECONDS);
         db.loadSchema(spec, true);
         final Intent.ShowView view = sink.await(Intent.ShowView.class, WAIT);
-        final Schema.Table probe = schemas.of("local").tables().stream().filter(t -> t.name().equals("schema_probe")).findFirst().orElseThrow();
+        final Schema.Table probe = schemas.of("local").tables().stream()
+                .filter(t -> t.name().equals("schema_probe")).findFirst().orElseThrow();
         assertThat(probe.columns()).extracting(Schema.Column::name).containsExactly("ts", "Mixed Case", "v");
         // the catalogue's own type names, not the PostgreSQL names its information schema maps them to
         assertThat(probe.columns()).extracting(Schema.Column::type).containsExactly("TIMESTAMP", "SYMBOL", "DOUBLE");
@@ -348,11 +362,13 @@ class DbAdapterTest {
         final SchemaRegistry schemas = new SchemaRegistry();
         db.close();
         db = new DbAdapter(sink, results, schemas, new DbSettings(0, 1_000, 500, 60, 1_000L), 0);
-        db.query(spec, "CREATE TABLE IF NOT EXISTS wide_probe (ts TIMESTAMP, s SYMBOL) TIMESTAMP(ts)", 1).get();
+        db.query(spec, "CREATE TABLE IF NOT EXISTS wide_probe (ts TIMESTAMP, s SYMBOL) TIMESTAMP(ts)", 1)
+                .get(WAIT.toSeconds(), TimeUnit.SECONDS);
         db.loadSchema(spec, true);
         sink.await(Intent.ShowView.class, WAIT);
 
-        final Schema.Table probe = schemas.of("local").tables().stream().filter(t -> t.name().equals("wide_probe")).findFirst().orElseThrow();
+        final Schema.Table probe = schemas.of("local").tables().stream()
+                .filter(t -> t.name().equals("wide_probe")).findFirst().orElseThrow();
         assertThat(probe.columns()).extracting(Schema.Column::name).containsExactly("ts", "s");
         // the information schema's PostgreSQL names: one query, not one per table
         assertThat(probe.columns()).extracting(Schema.Column::type)
@@ -382,7 +398,8 @@ class DbAdapterTest {
         final ConnectionSpec tls =
                 new ConnectionSpec("tls", "127.0.0.1", cdb.pgPort(), "cdb", "admin", cdb.password(), false, "require");
         db.open(tls);
-        final Intent.ConnectionFailed failed = sink.await(Intent.ConnectionFailed.class, f -> f.name().equals("tls"), WAIT);
+        final Intent.ConnectionFailed failed =
+                sink.await(Intent.ConnectionFailed.class, f -> f.name().equals("tls"), WAIT);
 
         db.test(tls);
         final Intent.ConnectionTested tested = sink.await(Intent.ConnectionTested.class, WAIT);
@@ -406,7 +423,8 @@ class DbAdapterTest {
         sink.clear();
         db.open(released);
         sink.await(Intent.ConnectionOpened.class, o -> o.name().equals("released"), WAIT);
-        assertThat(db.query(released, "SELECT 1 x", 1).get().rows()).containsExactly(List.of("1"));
+        assertThat(db.query(released, "SELECT 1 x", 1).get(WAIT.toSeconds(), TimeUnit.SECONDS).rows())
+                .containsExactly(List.of("1"));
     }
 
     /// After the adapter is closed, open, execute and test make no lane and send no intent, and query and describe
@@ -453,7 +471,7 @@ class DbAdapterTest {
     private static void sleep(final long millis) {
         try {
             Thread.sleep(millis);
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
         }
     }

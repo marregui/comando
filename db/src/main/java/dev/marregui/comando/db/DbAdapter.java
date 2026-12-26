@@ -10,13 +10,14 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
@@ -41,10 +42,21 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
 
+
+    /** Rows kept of a schema query, one a column; the rest are left out. A choice, not measured. */
+    static final int MAX_SCHEMA_ROWS = 50_000;
+    /**
+     * QuestDB's own catalogue costs one statement per table on the connection's single lane, where the user's next
+     * statement waits; above this many tables the schema comes from one information-schema query instead.
+     */
+    static final int MAX_CATALOGUE_TABLES = 50;
+    static final String COLUMNS_SQL = "SELECT table_name, column_name, data_type FROM information_schema.columns "
+            + "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_name, ordinal_position";
+
     private static final System.Logger LOG = System.getLogger(DbAdapter.class.getName());
 
     private final IntentSink sink;
-    private final ResultRegistry results;
+    private final Requests requests;
     private final SchemaRegistry schemas;
     private final DbSettings settings;
     /** The spec each connect uses, from the one asked for; see the constructor that takes it. */
@@ -53,18 +65,23 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
     private final ConcurrentHashMap<String, Lane> lanes = new ConcurrentHashMap<>();
     /** Each connection's count of closes and forgets, so a schema load can tell it was overtaken. */
     private final ConcurrentHashMap<String, AtomicLong> changes = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Long, Lane> laneOfRequest = new ConcurrentHashMap<>();
     private final ScheduledExecutorService timer;
     /** Connection tests: one blocking connect per gesture, named, interrupted and waited for at close. */
     private final Errands testers = new Errands("db");
-    private final ExecutorService cancellers = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService cancellers = Threads.perTask("db-cancel");
+    /** Written by the thread that closes the adapter; read by every thread that asks for work, before it is queued. */
     private volatile boolean closed;
 
     public DbAdapter(final IntentSink sink, final ResultRegistry results, final DbSettings settings) {
         this(sink, results, new SchemaRegistry(), settings);
     }
 
-    public DbAdapter(final IntentSink sink, final ResultRegistry results, final SchemaRegistry schemas, final DbSettings settings) {
+    public DbAdapter(
+            final IntentSink sink,
+            final ResultRegistry results,
+            final SchemaRegistry schemas,
+            final DbSettings settings
+    ) {
         this(sink, results, schemas, settings, UnaryOperator.identity());
     }
 
@@ -83,7 +100,14 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
         this(sink, results, schemas, settings, credentials, MAX_CATALOGUE_TABLES);
     }
 
-    DbAdapter(final IntentSink sink, final ResultRegistry results, final SchemaRegistry schemas, final DbSettings settings, final int maxCatalogueTables) {
+    @TestOnly
+    DbAdapter(
+            final IntentSink sink,
+            final ResultRegistry results,
+            final SchemaRegistry schemas,
+            final DbSettings settings,
+            final int maxCatalogueTables
+    ) {
         this(sink, results, schemas, settings, UnaryOperator.identity(), maxCatalogueTables);
     }
 
@@ -96,46 +120,14 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
             final int maxCatalogueTables
     ) {
         this.sink = sink;
-        this.results = results;
+        this.requests = new Requests(results);
         this.schemas = schemas;
         this.settings = settings;
         this.credentials = credentials;
         this.maxCatalogueTables = maxCatalogueTables;
         this.timer = Threads.timedStrand("db-timer");
-        final long period = settings.healthPeriodSeconds();
-        timer.scheduleWithFixedDelay(this::checkHealth, period, period, TimeUnit.SECONDS);
-    }
-
-    /**
-     * Queues work on the lane of {@code name}; a lane that has stopped refuses it and a new lane takes it. Once the
-     * adapter is closed no lane is made and nothing is queued: answers false.
-     */
-    private boolean onLane(final String name, final Predicate<Lane> work) {
-        if (closed) {
-            return false;
-        }
-        Lane lane = lanes.computeIfAbsent(name, this::newLane);
-        while (!work.test(lane)) {
-            lanes.remove(name, lane);
-            if (closed) {
-                return false;
-            }
-            lane = lanes.computeIfAbsent(name, this::newLane);
-        }
-        if (closed) {
-            lane.close(); // made while close walked the lanes: it would hold a connection nobody closes
-        }
-        return true;
-    }
-
-    private Lane newLane(final String name) {
-        return new Lane(name, sink, results, settings, timer, cancellers, stopped -> lanes.remove(name, stopped),
-                credentials);
-    }
-
-    /** Lanes alive now; a closed connection's lane leaves once its last task ends. */
-    int laneCount() {
-        return lanes.size();
+        final long periodSeconds = settings.healthPeriodSeconds();
+        timer.scheduleWithFixedDelay(this::checkHealth, periodSeconds, periodSeconds, TimeUnit.SECONDS);
     }
 
     @Override
@@ -170,32 +162,31 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
                     Lane.driverProperties(credentials.apply(spec)))) {
                 final boolean ok = c.isValid(10);
                 sink.dispatch(new Intent.ConnectionTested(spec.name(), ok, ok ? "reachable" : "not valid"));
-            } catch (final SQLException e) {
+            } catch (final SQLException | RuntimeException | Error e) {
                 sink.dispatch(new Intent.ConnectionTested(spec.name(), false, Lane.message(e)));
+                if (e instanceof final Error error) {
+                    throw error;
+                }
             }
         });
     }
 
     @Override
     public void execute(final long requestId, final ConnectionSpec spec, final String sql) {
-        onLane(spec.name(), lane -> {
-            laneOfRequest.put(requestId, lane); // before the run is queued, so a cancel always finds its lane
-            return lane.execute(requestId, spec, sql);
-        });
-    }
-
-    @Override
-    public void cancel(final long requestId) {
-        final Lane lane = laneOfRequest.get(requestId);
-        if (lane != null) {
-            lane.cancel(requestId);
+        requests.queue(requestId);
+        if (!onLane(spec.name(), lane -> lane.execute(requestId, spec, sql))) {
+            requests.end(requestId);
         }
     }
 
     @Override
+    public void cancel(final long requestId) {
+        requests.cancel(requestId);
+    }
+
+    @Override
     public void release(final long requestId) {
-        laneOfRequest.remove(requestId);
-        results.release(requestId);
+        requests.release(requestId);
     }
 
     @Override
@@ -203,53 +194,10 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
         return query(spec, sql, maxRows, () -> true);
     }
 
-    private CompletableFuture<Rows> query(final ConnectionSpec spec, final String sql, final int maxRows, final BooleanSupplier wanted) {
-        final CompletableFuture<Rows> out = new CompletableFuture<>();
-        if (!onLane(spec.name(), lane -> lane.query(spec, sql, maxRows, out, wanted))) {
-            out.completeExceptionally(closedError());
-        }
-        return out;
-    }
-
     @Override
     public CompletableFuture<Rows> describe(final ConnectionSpec spec, final String table) {
         return describe(spec, table, () -> true);
     }
-
-    private CompletableFuture<Rows> describe(final ConnectionSpec spec, final String table, final BooleanSupplier wanted) {
-        final CompletableFuture<Rows> out = new CompletableFuture<>();
-        if (!onLane(spec.name(), lane -> lane.describe(spec, table, out, wanted))) {
-            out.completeExceptionally(closedError());
-        }
-        return out;
-    }
-
-    private static IllegalStateException closedError() {
-        return new IllegalStateException("comando is closing; the database is no longer reached");
-    }
-
-    /** The connection's count of closes and forgets: a schema load started before one of them is overtaken by it. */
-    private long changes(final String name) {
-        return changes.computeIfAbsent(name, n -> new AtomicLong()).get();
-    }
-
-    /** Under the lock of {@link #changes}, so a load's last check and its publishing are one step against it. */
-    private void changed(final String name) {
-        synchronized (changes) {
-            changes.computeIfAbsent(name, n -> new AtomicLong()).incrementAndGet();
-        }
-    }
-
-    // ---- schema
-
-    static final int MAX_SCHEMA_ROWS = 50_000;
-    /**
-     * QuestDB's own catalogue costs one statement per table on the connection's single lane, where the user's next
-     * statement waits; above this many tables the schema comes from one information-schema query instead.
-     */
-    static final int MAX_CATALOGUE_TABLES = 50;
-    static final String COLUMNS_SQL = "SELECT table_name, column_name, data_type FROM information_schema.columns "
-            + "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_name, ordinal_position";
 
     /**
      * QuestDB's own catalogue first, so the explorer and completion show its types ({@code SYMBOL}, {@code TIMESTAMP})
@@ -270,8 +218,8 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
                         return;
                     }
                     if (e != null) {
-                        sink.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot read the schema of " + spec.name() + ": "
-                                + rootMessage(e), e));
+                        sink.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                                "Cannot read the schema of " + spec.name() + ": " + rootMessage(e), e));
                         return;
                     }
                     // checked and kept as one step against a close or forget: an overtaken load keeps nothing
@@ -282,17 +230,49 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
                         schemas.put(spec.name(), schema);
                     }
                     if (show) {
-                        sink.dispatch(new Intent.ShowView("", Effect.LoadSchema.viewTitle(spec.name()), new ViewSpec.Tree(tree(spec.name(), schema)),
-                                Placement.SIDE));
+                        sink.dispatch(new Intent.ShowView("", Effect.LoadSchema.viewTitle(spec.name()),
+                                new ViewSpec.Tree(tree(spec.name(), schema)), Placement.SIDE));
                     }
                 });
+    }
+
+    /**
+     * Closes every lane and stops the timer. Idempotent. Every lane begins its close before any is waited for, so the
+     * statements are cancelled together and the whole close waits one lane's bound, not one per lane.
+     */
+    @Override
+    public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        // one snapshot for both passes: a lane made meanwhile sees closed and closes itself (onLane)
+        final List<Lane> closing = List.copyOf(lanes.values());
+        for (final Lane lane : closing) {
+            lane.beginClose();
+        }
+        final long deadlineNanos = System.nanoTime() + Lane.CLOSE_WAIT_NANOS;
+        for (final Lane lane : closing) {
+            lane.finishClose(deadlineNanos);
+        }
+        lanes.clear();
+        ExecutorStop.now("db", Map.of("db-timer", timer));
+        testers.close();
+        // a cancel the lanes' close handed over is let finish, so the server stops the statement it was sent for
+        ExecutorStop.drain("db", ExecutorStop.WAIT, Map.of("db-cancel", cancellers));
+    }
+
+    /** Lanes alive now; a closed connection's lane leaves once its last task ends. */
+    @TestOnly
+    int laneCount() {
+        return lanes.size();
     }
 
     /** Rows of (table, column, type), in table order, grouped into tables. */
     static Schema fromColumns(final QueryPort.Rows rows) {
         final Map<String, List<Schema.Column>> tables = new LinkedHashMap<>();
         for (final List<String> r : rows.rows()) {
-            tables.computeIfAbsent(r.get(0), k -> new ArrayList<>()).add(new Schema.Column(r.get(1), r.get(2)));
+            tables.computeIfAbsent(r.get(0), _ -> new ArrayList<>()).add(new Schema.Column(r.get(1), r.get(2)));
         }
         if (tables.isEmpty()) {
             throw new IllegalStateException("the information schema lists no columns");
@@ -302,34 +282,22 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
         return new Schema(out);
     }
 
-    /** QuestDB's own catalogue: {@code tables()}, then the columns of each; fails above the table limit. */
-    private CompletableFuture<Schema> questDbSchema(final ConnectionSpec spec, final BooleanSupplier wanted) {
-        return query(spec, "SELECT table_name FROM tables() ORDER BY table_name", MAX_SCHEMA_ROWS, wanted).thenCompose(t -> {
-            final List<String> names = t.rows().stream().map(List::getFirst).toList();
-            if (names.size() > maxCatalogueTables) {
-                return CompletableFuture.failedFuture(new IllegalStateException(names.size() + " tables: the information schema answers"));
-            }
-            final List<CompletableFuture<Schema.Table>> each = new ArrayList<>();
-            for (final String name : names) {
-                each.add(describe(spec, name, wanted).thenApply(d -> new Schema.Table(name,
-                        d.rows().stream().map(r -> new Schema.Column(r.get(0), r.size() > 1 ? r.get(1) : "")).toList())));
-            }
-            return CompletableFuture.allOf(each.toArray(CompletableFuture[]::new))
-                    .thenApply(v -> new Schema(each.stream().map(CompletableFuture::join).toList()));
-        });
-    }
-
     static ViewSpec.TreeNode tree(final String connection, final Schema schema) {
         final List<ViewSpec.TreeNode> tables = new ArrayList<>();
         for (final Schema.Table t : schema.tables()) {
             final List<ViewSpec.TreeNode> columns = new ArrayList<>();
             for (final Schema.Column c : t.columns()) {
-                columns.add(new ViewSpec.TreeNode(c.name(), c.type(), "comando-insert:" + quoteIfNeeded(c.name()), List.of()));
+                columns.add(new ViewSpec.TreeNode(c.name(), c.type(), "comando-insert:" + quoteIfNeeded(c.name()),
+                        List.of()));
             }
             tables.add(new ViewSpec.TreeNode(t.name(), count(t.columns().size(), "column"),
                     "comando-insert:SELECT * FROM " + quoteIfNeeded(t.name()) + " LIMIT 100;", columns));
         }
         return new ViewSpec.TreeNode(connection, count(schema.tables().size(), "table"), tables);
+    }
+
+    private static IllegalStateException closedError() {
+        return new IllegalStateException("comando is closing; the database is no longer reached");
     }
 
     private static String count(final int n, final String noun) {
@@ -357,35 +325,94 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
         return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
     }
 
+    /**
+     * Queues work on the lane of {@code name}; a lane that has stopped refuses it and a new lane takes it. Once the
+     * adapter is closed no lane is made and nothing is queued: answers false.
+     */
+    private boolean onLane(final String name, final Predicate<Lane> work) {
+        if (closed) {
+            return false;
+        }
+        Lane lane = lanes.computeIfAbsent(name, this::newLane);
+        while (!work.test(lane)) {
+            lanes.remove(name, lane);
+            if (closed) {
+                return false;
+            }
+            lane = lanes.computeIfAbsent(name, this::newLane);
+        }
+        if (closed) {
+            lane.close(); // made while close walked the lanes: it would hold a connection nobody closes
+        }
+        return true;
+    }
+
+    private Lane newLane(final String name) {
+        return new Lane(name, sink, requests, settings, timer, cancellers, stopped -> lanes.remove(name, stopped),
+                credentials);
+    }
+
+    private CompletableFuture<Rows> query(
+            final ConnectionSpec spec,
+            final String sql,
+            final int maxRows,
+            final BooleanSupplier wanted
+    ) {
+        final CompletableFuture<Rows> out = new CompletableFuture<>();
+        if (!onLane(spec.name(), lane -> lane.query(spec, sql, maxRows, out, wanted))) {
+            out.completeExceptionally(closedError());
+        }
+        return out;
+    }
+
+    private CompletableFuture<Rows> describe(
+            final ConnectionSpec spec,
+            final String table,
+            final BooleanSupplier wanted
+    ) {
+        final CompletableFuture<Rows> out = new CompletableFuture<>();
+        if (!onLane(spec.name(), lane -> lane.describe(spec, table, out, wanted))) {
+            out.completeExceptionally(closedError());
+        }
+        return out;
+    }
+
+    /** The connection's count of closes and forgets: a schema load started before one of them is overtaken by it. */
+    private long changes(final String name) {
+        return changes.computeIfAbsent(name, _ -> new AtomicLong()).get();
+    }
+
+    /** Under the lock of {@link #changes}, so a load's last check and its publishing are one step against it. */
+    private void changed(final String name) {
+        synchronized (changes) {
+            changes.computeIfAbsent(name, _ -> new AtomicLong()).incrementAndGet();
+        }
+    }
+
+    /** QuestDB's own catalogue: {@code tables()}, then the columns of each; fails above the table limit. */
+    private CompletableFuture<Schema> questDbSchema(final ConnectionSpec spec, final BooleanSupplier wanted) {
+        final String sql = "SELECT table_name FROM tables() ORDER BY table_name";
+        return query(spec, sql, MAX_SCHEMA_ROWS, wanted).thenCompose(t -> {
+            final List<String> names = t.rows().stream().map(List::getFirst).toList();
+            if (names.size() > maxCatalogueTables) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "too many tables for the catalogue, the information schema answers [tables=" + names.size()
+                                + ", limit=" + maxCatalogueTables + ']'));
+            }
+            final List<CompletableFuture<Schema.Table>> each = new ArrayList<>();
+            for (final String name : names) {
+                each.add(describe(spec, name, wanted).thenApply(d -> new Schema.Table(name, d.rows().stream()
+                        .map(r -> new Schema.Column(r.get(0), r.size() > 1 ? r.get(1) : ""))
+                        .toList())));
+            }
+            return CompletableFuture.allOf(each.toArray(CompletableFuture[]::new))
+                    .thenApply(_ -> new Schema(each.stream().map(CompletableFuture::join).toList()));
+        });
+    }
+
     private void checkHealth() {
         for (final Lane lane : lanes.values()) {
             lane.checkHealth();
         }
-    }
-
-    /**
-     * Closes every lane and stops the timer. Idempotent. Every lane begins its close before any is waited for, so the
-     * statements are cancelled together and the whole close waits one lane's bound, not one per lane.
-     */
-    @Override
-    public void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
-        // one snapshot for both passes: a lane made meanwhile sees closed and closes itself (onLane)
-        final List<Lane> closing = List.copyOf(lanes.values());
-        for (final Lane lane : closing) {
-            lane.beginClose();
-        }
-        final long deadline = System.nanoTime() + Lane.CLOSE_WAIT_NANOS;
-        for (final Lane lane : closing) {
-            lane.finishClose(deadline);
-        }
-        lanes.clear();
-        ExecutorStop.now("db", Map.of("db-timer", timer));
-        testers.close();
-        // a cancel the lanes' close handed over is let finish, so the server stops the statement it was sent for
-        ExecutorStop.drain("db", ExecutorStop.WAIT, Map.of("db-cancel", cancellers));
     }
 }
