@@ -20,8 +20,6 @@ import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
-
-
 /**
  * The panels' Terminals as agents reach them (record 148). Terminals are created, started, typed into and looked at on
  * the EDT, each hop bounded by {@link #EDT_BOUND}; a page and the job checks are read on the calling thread. A shell an
@@ -60,27 +58,14 @@ public final class TerminalAccess implements TerminalPort {
                 shells.put(x.panel().id(), x.shell());
             }
         }
-        final Map<PanelId, String> jobs = shells.isEmpty() ? Map.of() : TerminalWidget.foregroundJobs(shells, TerminalTabs.CHECK_MILLIS);
+        final Map<PanelId, String> jobs = shells.isEmpty() ? Map.of()
+                : TerminalWidget.foregroundJobs(shells, TerminalTabs.CHECK_MILLIS);
         final List<Terminal> out = new ArrayList<>(seen.size());
         for (final Seen x : seen) {
             final PanelId id = x.panel().id();
-            out.add(new Terminal(id, x.panel().title(), x.started(), x.shell() != null, x.shell() == null ? -1 : x.shell().pid(),
+            out.add(new Terminal(id, x.panel().title(), x.started(), x.shell() != null,
+                    x.shell() == null ? -1 : x.shell().pid(),
                     jobs.getOrDefault(id, ""), x.directory(), x.next(), x.alternate()));
-        }
-        return out;
-    }
-
-    /** Every editor panel's terminal as the EDT sees it; on the EDT. */
-    private List<Seen> seen(final TerminalTabs t) {
-        final AppState s = state.get();
-        final List<Seen> out = new ArrayList<>(s.panels().size());
-        for (final PanelState p : s.panels()) {
-            final TerminalWidget w = t == null ? null : t.terminal(p.id());
-            if (w == null) {
-                out.add(new Seen(p, false, null, TerminalTabs.directory(s, p), 0, false));
-            } else {
-                out.add(new Seen(p, w.isStarted(), w.shell().orElse(null), w.directory(), w.nextLine(), w.alternateScreen()));
-            }
         }
         return out;
     }
@@ -112,8 +97,10 @@ public final class TerminalAccess implements TerminalPort {
     public String send(final PanelId panel, final String text, final boolean enter) {
         return answer(t -> switch (reach(t, panel)) {
             case Refused(final String refusal) -> refusal;
-            case Running(final String title, final TerminalWidget widget, final TerminalWidget.Shell _) -> widget.type(enter ? text + '\r' : text)
-                    ? "typed " + text.length() + " characters" + (enter ? " and Enter" : "") + " into the Terminal of " + title
+            case Running(final String title, final TerminalWidget widget, final TerminalWidget.Shell _) ->
+                    widget.type(enter ? text + '\r' : text)
+                    ? "typed " + text.length() + " characters" + (enter ? " and Enter" : "") + " into the Terminal of "
+                            + title
                     : notRunning(title);
         });
     }
@@ -126,12 +113,76 @@ public final class TerminalAccess implements TerminalPort {
         }
         return switch (reached.get()) {
             case Refused(final String refusal) -> refusal;
-            case Running(final String title, final TerminalWidget widget, final TerminalWidget.Shell shell) -> interrupt(panel, title, widget, shell);
+            case Running(final String title, final TerminalWidget widget, final TerminalWidget.Shell shell) ->
+                    interrupt(panel, title, widget, shell);
         };
     }
 
+    @Override
+    public String stop(final PanelId panel) {
+        return answer(t -> {
+            final Optional<PanelState> p = state.get().panel(panel);
+            if (p.isEmpty()) {
+                return unknown(panel);
+            }
+            final TerminalWidget w = t.terminal(panel);
+            final boolean running = w != null && w.isRunning();
+            t.stop(panel);
+            return running ? "stopped the shell of " + p.get().title()
+                    : "the shell of " + p.get().title() + " was not running";
+        });
+    }
+
+    @Override
+    public Optional<Page> read(final PanelId panel, final long since, final int lines, final int maxChars) {
+        return widget(panel).flatMap(w -> w.page(since, lines, maxChars));
+    }
+
+    @Override
+    public Optional<Long> lastOutputNanos(final PanelId panel) {
+        return onEdt(t -> t == null ? Optional.<Long>empty()
+                : Optional.ofNullable(t.terminal(panel)).flatMap(TerminalWidget::lastOutputNanos))
+                .orElseThrow(TerminalAccess::noAnswer);
+    }
+
+    /** The job {@code shell} runs in front, checked on the calling thread. */
+    private static Optional<String> job(final PanelId panel, final TerminalWidget.Shell shell) {
+        return Optional.ofNullable(TerminalWidget.foregroundJobs(Map.of(panel, shell), TerminalTabs.CHECK_MILLIS)
+                .get(panel));
+    }
+
+    private static IllegalStateException noAnswer() {
+        return new IllegalStateException("cannot reach the terminals, the window did not answer [boundMillis="
+                + EDT_BOUND.toMillis() + ']');
+    }
+
+    private static String unknown(final PanelId panel) {
+        return "refused: no such panel [panel=" + panel.value() + ']';
+    }
+
+    private static String notRunning(final String title) {
+        return "refused: the shell of " + title + " is not running";
+    }
+
+    /** Every editor panel's terminal as the EDT sees it; on the EDT. */
+    private List<Seen> seen(final TerminalTabs t) {
+        final AppState s = state.get();
+        final List<Seen> out = new ArrayList<>(s.panels().size());
+        for (final PanelState p : s.panels()) {
+            final TerminalWidget w = t == null ? null : t.terminal(p.id());
+            if (w == null) {
+                out.add(new Seen(p, false, null, TerminalTabs.directory(s, p), 0, false));
+            } else {
+                out.add(new Seen(p, w.isStarted(), w.shell().orElse(null), w.directory(), w.nextLine(),
+                        w.alternateScreen()));
+            }
+        }
+        return out;
+    }
+
     /** Ctrl-C to the job {@code shell} runs in front, when it runs one, then whether the job ended within the wait. */
-    private String interrupt(final PanelId panel, final String title, final TerminalWidget widget, final TerminalWidget.Shell shell) {
+    private String interrupt(final PanelId panel, final String title, final TerminalWidget widget,
+            final TerminalWidget.Shell shell) {
         final Optional<String> job = job(panel, shell);
         if (job.isEmpty()) {
             return "refused: no job runs in the Terminal of " + title;
@@ -151,41 +202,18 @@ public final class TerminalAccess implements TerminalPort {
                 Thread.sleep(INTERRUPT_POLL_MILLIS);
                 still = job(panel, shell);
             }
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return sent + "; interrupted before it was seen to end";
         }
-        return still.isEmpty() ? sent + "; it ended" : sent + "; it still runs after " + INTERRUPT_WAIT_MILLIS / 1_000 + " s: " + still.get();
-    }
-
-    @Override
-    public String stop(final PanelId panel) {
-        return answer(t -> {
-            final Optional<PanelState> p = state.get().panel(panel);
-            if (p.isEmpty()) {
-                return unknown(panel);
-            }
-            final TerminalWidget w = t.terminal(panel);
-            final boolean running = w != null && w.isRunning();
-            t.stop(panel);
-            return running ? "stopped the shell of " + p.get().title() : "the shell of " + p.get().title() + " was not running";
-        });
-    }
-
-    @Override
-    public Optional<Page> read(final PanelId panel, final long since, final int lines, final int maxChars) {
-        return widget(panel).flatMap(w -> w.page(since, lines, maxChars));
-    }
-
-    @Override
-    public Optional<Long> lastOutputNanos(final PanelId panel) {
-        return onEdt(t -> t == null ? Optional.<Long>empty() : Optional.ofNullable(t.terminal(panel)).flatMap(TerminalWidget::lastOutputNanos))
-                .orElseThrow(TerminalAccess::noAnswer);
+        return still.isEmpty() ? sent + "; it ended"
+                : sent + "; it still runs after " + INTERRUPT_WAIT_MILLIS / 1_000 + " s: " + still.get();
     }
 
     /** The panel's terminal, empty when it has none or the window is not built. */
     private Optional<TerminalWidget> widget(final PanelId panel) {
-        return onEdt(t -> Optional.ofNullable(t == null ? null : t.terminal(panel))).orElseThrow(TerminalAccess::noAnswer);
+        return onEdt(t -> Optional.ofNullable(t == null ? null : t.terminal(panel)))
+                .orElseThrow(TerminalAccess::noAnswer);
     }
 
     /** The panel's running shell, or the refusal; on the EDT. */
@@ -196,12 +224,8 @@ public final class TerminalAccess implements TerminalPort {
         }
         final TerminalWidget w = t.terminal(panel);
         final Optional<TerminalWidget.Shell> shell = w == null ? Optional.empty() : w.shell();
-        return shell.isEmpty() ? new Refused(notRunning(p.get().title())) : new Running(p.get().title(), w, shell.get());
-    }
-
-    /** The job {@code shell} runs in front, checked on the calling thread. */
-    private static Optional<String> job(final PanelId panel, final TerminalWidget.Shell shell) {
-        return Optional.ofNullable(TerminalWidget.foregroundJobs(Map.of(panel, shell), TerminalTabs.CHECK_MILLIS).get(panel));
+        return shell.isEmpty() ? new Refused(notRunning(p.get().title()))
+                : new Running(p.get().title(), w, shell.get());
     }
 
     /** {@code task}'s answer over the built window's terminals, on the EDT. */
@@ -221,20 +245,9 @@ public final class TerminalAccess implements TerminalPort {
         return Optional.of(out.get());
     }
 
-    private static IllegalStateException noAnswer() {
-        return new IllegalStateException("cannot reach the terminals, the window did not answer [boundMillis=" + EDT_BOUND.toMillis() + ']');
-    }
-
-    private static String unknown(final PanelId panel) {
-        return "refused: no such panel [panel=" + panel.value() + ']';
-    }
-
-    private static String notRunning(final String title) {
-        return "refused: the shell of " + title + " is not running";
-    }
-
     /** One panel's terminal as the EDT saw it; {@code shell} null when no shell runs. */
-    private record Seen(PanelState panel, boolean started, TerminalWidget.Shell shell, Path directory, long next, boolean alternate) {
+    private record Seen(PanelState panel, boolean started, TerminalWidget.Shell shell, Path directory, long next,
+            boolean alternate) {
     }
 
     /** A panel's running shell, or why an action cannot reach it. */

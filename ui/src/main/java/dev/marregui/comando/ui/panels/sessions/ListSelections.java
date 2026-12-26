@@ -13,8 +13,6 @@ import javax.swing.ListSelectionModel;
 
 import dev.marregui.comando.core.state.SessionState;
 
-
-
 /**
  * A sidebar list's selection: kept by name while the list's rows change under it, and the band put on one row.
  */

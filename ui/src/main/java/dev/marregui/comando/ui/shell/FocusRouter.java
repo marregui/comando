@@ -22,12 +22,6 @@ import dev.marregui.comando.ui.panels.lower.LowerPanel;
  */
 final class FocusRouter {
 
-    /**
-     * What gives the keyboard away once the lower tab holding {@code shown} shows, after the render that selects it.
-     */
-    private record FocusAfterRender(Component shown, Runnable focus) {
-    }
-
     private final ComandoUi.Dependencies deps;
     private final ShellParts parts;
     private final LayoutKeeper layout;
@@ -82,7 +76,8 @@ final class FocusRouter {
         final Component keyboard = focusOwnerInFrame();
         final Set<String> openNow = openKeys(s);
         back = focusOrigins.onRender(openNow, originAt(keyboard, renderedFront), placeOf(s, keyboard),
-                o -> o.owner().isDisplayable() && (o.ownerKey() == null ? !inLower(o.owner()) || o.front() == null || openNow.contains(o.front())
+                o -> o.owner().isDisplayable() && (o.ownerKey() == null
+                        ? !inLower(o.owner()) || o.front() == null || openNow.contains(o.front())
                         : openNow.contains(o.ownerKey())));
         renderedFront = "panel:" + s.focused().value();
         rendering = true;
@@ -130,84 +125,8 @@ final class FocusRouter {
      * front, or nowhere, counts as the panel in front, whose text or page takes it back.
      */
     FocusOrigins.Origin originNow() {
-        return originAt(focusOwnerInFrame(), deps.state().get() == null ? null : "panel:" + deps.state().get().focused().value());
-    }
-
-    /**
-     * Where the keyboard at {@code c} is, with {@code front} the panel in front: a keyboard left in a panel that is not
-     * in front, or nowhere, counts as that panel, whose text or page takes it back.
-     */
-    private FocusOrigins.Origin originAt(Component c, final String front) {
-        String key = keyOf(c);
-        if (c == null || key != null && key.startsWith("panel:") && !key.equals(front)) {
-            final EditorPanel p = front == null ? null : parts.workspace().panel(new PanelId(front.substring("panel:".length())));
-            if (p == null) {
-                return null;
-            }
-            c = p.focusTarget();
-            key = front;
-        }
-        return new FocusOrigins.Origin(c, key, renderedLowerTab, front);
-    }
-
-    /** The place the user is at: a view the keyboard is in, else the panel in front. */
-    private String placeOf(final AppState s, final Component keyboard) {
-        final String key = keyOf(keyboard);
-        return key != null && key.startsWith("view:") ? key : "panel:" + s.focused().value();
-    }
-
-    private boolean inLower(final Component c) {
-        return SwingUtilities.isDescendingFrom(c, parts.lower().component());
-    }
-
-    /** The panels and views open, as {@link FocusOrigins} keys them. */
-    private static Set<String> openKeys(final AppState s) {
-        final Set<String> keys = new HashSet<>();
-        s.panels().forEach(p -> keys.add("panel:" + p.id().value()));
-        s.views().forEach(v -> keys.add("view:" + v.id()));
-        return keys;
-    }
-
-    /** The panel or view that holds {@code c}, as {@link FocusOrigins} keys it; null outside both. */
-    private String keyOf(final Component c) {
-        if (c == null) {
-            return null;
-        }
-        if (SwingUtilities.getAncestorOfClass(EditorPanel.class, c) instanceof EditorPanel p) {
-            return "panel:" + p.panel().id().value();
-        }
-        long view = parts.lower().viewHolding(c);
-        if (view < 0) {
-            view = parts.side().viewHolding(c);
-        }
-        return view < 0 ? null : "view:" + view;
-    }
-
-    /**
-     * Gives the keyboard back to where it was when the panel or view that held it opened: the panel the keyboard was
-     * in, else the panel in front then, whose session the lower tabs (Session, Approvals, Terminal, Results) showed,
-     * comes forward; then that lower tab or view; and the component takes the keyboard once it shows.
-     */
-    private void giveKeyboardBack(final FocusOrigins.Origin back, final AppState s) {
-        final String key = back.ownerKey();
-        final String panel = key != null && key.startsWith("panel:") ? key : back.front();
-        if (panel != null && panel.startsWith("panel:")) {
-            final PanelId id = new PanelId(panel.substring("panel:".length()));
-            if (!s.focused().equals(id) && s.panel(id).isPresent()) {
-                deps.intents().dispatch(new Intent.FocusPanel(id));
-            }
-        }
-        if (key != null && key.startsWith("view:")) {
-            final long id = Long.parseLong(key.substring("view:".length()));
-            final boolean lowerView = s.views().stream().anyMatch(v -> v.id() == id && v.placement() == Placement.LOWER);
-            if (lowerView && !s.lowerTab().equals(LowerTab.view(id))) {
-                deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.view(id)));
-            }
-        } else if (SwingUtilities.isDescendingFrom(back.owner(), parts.lower().component()) && !s.lowerTab().equals(back.lowerTab())) {
-            deps.intents().dispatch(new Intent.SelectLowerTab(back.lowerTab()));
-        }
-        focusBack = back.owner();
-        focusBackRenders = 3;
+        return originAt(focusOwnerInFrame(),
+                deps.state().get() == null ? null : "panel:" + deps.state().get().focused().value());
     }
 
     // ---- the view a command means
@@ -284,5 +203,91 @@ final class FocusRouter {
         }
         focusAfterRender = new FocusAfterRender(shown, focus);
         deps.intents().dispatch(new Intent.SelectLowerTab(tab));
+    }
+
+    /** The panels and views open, as {@link FocusOrigins} keys them. */
+    private static Set<String> openKeys(final AppState s) {
+        final Set<String> keys = new HashSet<>();
+        s.panels().forEach(p -> keys.add("panel:" + p.id().value()));
+        s.views().forEach(v -> keys.add("view:" + v.id()));
+        return keys;
+    }
+
+    /**
+     * Where the keyboard at {@code c} is, with {@code front} the panel in front: a keyboard left in a panel that is not
+     * in front, or nowhere, counts as that panel, whose text or page takes it back.
+     */
+    private FocusOrigins.Origin originAt(Component c, final String front) {
+        String key = keyOf(c);
+        if (c == null || key != null && key.startsWith("panel:") && !key.equals(front)) {
+            final EditorPanel p = front == null ? null
+                    : parts.workspace().panel(new PanelId(front.substring("panel:".length())));
+            if (p == null) {
+                return null;
+            }
+            c = p.focusTarget();
+            key = front;
+        }
+        return new FocusOrigins.Origin(c, key, renderedLowerTab, front);
+    }
+
+    /** The place the user is at: a view the keyboard is in, else the panel in front. */
+    private String placeOf(final AppState s, final Component keyboard) {
+        final String key = keyOf(keyboard);
+        return key != null && key.startsWith("view:") ? key : "panel:" + s.focused().value();
+    }
+
+    private boolean inLower(final Component c) {
+        return SwingUtilities.isDescendingFrom(c, parts.lower().component());
+    }
+
+    /** The panel or view that holds {@code c}, as {@link FocusOrigins} keys it; null outside both. */
+    private String keyOf(final Component c) {
+        if (c == null) {
+            return null;
+        }
+        if (SwingUtilities.getAncestorOfClass(EditorPanel.class, c) instanceof EditorPanel p) {
+            return "panel:" + p.panel().id().value();
+        }
+        long view = parts.lower().viewHolding(c);
+        if (view < 0) {
+            view = parts.side().viewHolding(c);
+        }
+        return view < 0 ? null : "view:" + view;
+    }
+
+    /**
+     * Gives the keyboard back to where it was when the panel or view that held it opened: the panel the keyboard was
+     * in, else the panel in front then, whose session the lower tabs (Session, Approvals, Terminal, Results) showed,
+     * comes forward; then that lower tab or view; and the component takes the keyboard once it shows.
+     */
+    private void giveKeyboardBack(final FocusOrigins.Origin back, final AppState s) {
+        final String key = back.ownerKey();
+        final String panel = key != null && key.startsWith("panel:") ? key : back.front();
+        if (panel != null && panel.startsWith("panel:")) {
+            final PanelId id = new PanelId(panel.substring("panel:".length()));
+            if (!s.focused().equals(id) && s.panel(id).isPresent()) {
+                deps.intents().dispatch(new Intent.FocusPanel(id));
+            }
+        }
+        if (key != null && key.startsWith("view:")) {
+            final long id = Long.parseLong(key.substring("view:".length()));
+            final boolean lowerView = s.views().stream()
+                    .anyMatch(v -> v.id() == id && v.placement() == Placement.LOWER);
+            if (lowerView && !s.lowerTab().equals(LowerTab.view(id))) {
+                deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.view(id)));
+            }
+        } else if (SwingUtilities.isDescendingFrom(back.owner(), parts.lower().component())
+                && !s.lowerTab().equals(back.lowerTab())) {
+            deps.intents().dispatch(new Intent.SelectLowerTab(back.lowerTab()));
+        }
+        focusBack = back.owner();
+        focusBackRenders = 3;
+    }
+
+    /**
+     * What gives the keyboard away once the lower tab holding {@code shown} shows, after the render that selects it.
+     */
+    private record FocusAfterRender(Component shown, Runnable focus) {
     }
 }

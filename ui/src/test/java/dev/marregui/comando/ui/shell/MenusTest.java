@@ -29,32 +29,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Separators sit only between entries.
 class MenusTest {
 
-    private static void walk(final MenuEntry.Menu m, final Consumer<MenuEntry.Menu> visit) {
-        visit.accept(m);
-        for (final MenuEntry e : m.entries()) {
-            if (e instanceof MenuEntry.Menu sub) {
-                walk(sub, visit);
-            }
-        }
-    }
-
-    private static List<String> ids(final List<MenuEntry.Menu> bar) {
-        final List<String> ids = new ArrayList<>();
-        bar.forEach(m -> walk(m, x -> x.entries().stream().filter(MenuEntry.Item.class::isInstance)
-                .forEach(i -> ids.add(((MenuEntry.Item) i).id()))));
-        return ids;
-    }
-
-    private static List<MenuEntry.Menu> submenus(final List<MenuEntry.Menu> bar) {
-        final List<MenuEntry.Menu> subs = new ArrayList<>();
-        bar.forEach(top -> walk(top, m -> {
-            if (m != top) {
-                subs.add(m);
-            }
-        }));
-        return subs;
-    }
-
     /// A folder tab's menu gains the folders window, the Kit tab's also the kit jobs window; no other tab gains either
     /// (record 152).
     @Test
@@ -93,7 +67,7 @@ class MenusTest {
         for (final String id : ids(Menus.bar())) {
             actions.register(Command.of(id, id, null, null, "", () -> ran.add(id)));
         }
-        final JMenuBar bar = actions.menuBar(Menus.bar(), Menus::tip, title -> null);
+        final JMenuBar bar = actions.menuBar(Menus.bar(), Menus::tip, _ -> null);
         final JMenu help = bar.getMenu(bar.getMenuCount() - 1);
         assertThat(help.getText()).isEqualTo("Help");
         final List<JMenuItem> items = new ArrayList<>();
@@ -128,15 +102,19 @@ class MenusTest {
         Menus.corner(true).forEach(placed::addAll);
         for (final String id : placed) {
             assertThat(Menus.icon(id)).as(id + " has an icon").isNotNull();
-            assertThat(MenusTest.class.getResource("/icons/" + Menus.icon(id) + ".svg")).as(id + "'s icon is a resource").isNotNull();
+            assertThat(MenusTest.class.getResource("/icons/" + Menus.icon(id) + ".svg"))
+                    .as(id + "'s icon is a resource").isNotNull();
             assertThat(Menus.tip(id)).as(id + " has a tooltip").isNotBlank().hasSizeLessThanOrEqualTo(80);
         }
-        assertThat(Menus.bar()).as("the bar's own titles are words, as macOS draws them").allMatch(m -> m.icon() == null);
-        assertThat(Menus.TIPS.keySet()).as("no tooltip for an item or button that is gone").isEqualTo(new HashSet<>(placed));
+        assertThat(Menus.bar()).as("the bar's own titles are words, as macOS draws them")
+                .allMatch(m -> m.icon() == null);
+        assertThat(Menus.TIPS.keySet()).as("no tooltip for an item or button that is gone")
+                .isEqualTo(new HashSet<>(placed));
         // the window asks for the areas once the theme files are read, which paints the themes' swatches
         Menus.areas();
         for (final NamedTheme t : NamedTheme.values()) {
-            assertThat(Icons.get(Menus.icon(t.commandId()))).as(t + "'s icon in the palette is its swatch").isInstanceOf(GroundIcon.class);
+            assertThat(Icons.get(Menus.icon(t.commandId()))).as(t + "'s icon in the palette is its swatch")
+                    .isInstanceOf(GroundIcon.class);
         }
     }
 
@@ -151,12 +129,14 @@ class MenusTest {
                 .containsKeys(Menus.corner(true).stream().flatMap(List::stream).toArray(String[]::new));
         assertThat(Menus.areas()).containsEntry("run", "Run").containsEntry("session.model.opus", "Session ▸ Model")
                 .containsEntry("session.model.sol", "Session ▸ Model")
-                .containsEntry("panel.9", "Panels").containsEntry("theme.slate_silver", "Theme").containsEntry("view.results.alt", "Window").doesNotContainKey("view.lastPrompt");
+                .containsEntry("panel.9", "Panels").containsEntry("theme.slate_silver", "Theme")
+                .containsEntry("view.results.alt", "Window").doesNotContainKey("view.lastPrompt");
         assertThat(Menus.areas()).as("the session bar's and the session menu's acts, in the palette too")
                 .containsEntry("session.reflect", "Session").containsEntry("session.compact", "Session")
                 .containsEntry("session.clearConversation", "Session").doesNotContainKey("session.checkpoint")
                 .containsEntry("session.fresh", "Session").containsEntry("session.rewrite", "Session")
-                .containsEntry("session.copyDetails", "Session").containsEntry("session.clone", "Session").containsEntry("session.remove", "Session");
+                .containsEntry("session.copyDetails", "Session").containsEntry("session.clone", "Session")
+                .containsEntry("session.remove", "Session");
         assertThat(Menus.areas()).as("the connection menu's acts, in the palette too")
                 .containsEntry("connection.test", "Connection").containsEntry("connection.copyDetails", "Connection")
                 .containsEntry("connection.clone", "Connection").containsEntry("connection.remove", "Connection");
@@ -177,5 +157,31 @@ class MenusTest {
                         .as(m.title() + " has no double line").isFalse();
             }
         }));
+    }
+
+    private static void walk(final MenuEntry.Menu m, final Consumer<MenuEntry.Menu> visit) {
+        visit.accept(m);
+        for (final MenuEntry e : m.entries()) {
+            if (e instanceof MenuEntry.Menu sub) {
+                walk(sub, visit);
+            }
+        }
+    }
+
+    private static List<String> ids(final List<MenuEntry.Menu> bar) {
+        final List<String> ids = new ArrayList<>();
+        bar.forEach(m -> walk(m, x -> x.entries().stream().filter(MenuEntry.Item.class::isInstance)
+                .forEach(i -> ids.add(((MenuEntry.Item) i).id()))));
+        return ids;
+    }
+
+    private static List<MenuEntry.Menu> submenus(final List<MenuEntry.Menu> bar) {
+        final List<MenuEntry.Menu> subs = new ArrayList<>();
+        bar.forEach(top -> walk(top, m -> {
+            if (m != top) {
+                subs.add(m);
+            }
+        }));
+        return subs;
     }
 }

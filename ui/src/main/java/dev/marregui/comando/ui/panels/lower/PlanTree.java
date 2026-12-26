@@ -14,18 +14,6 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 final class PlanTree {
 
-    /** A node while its children are still being read. */
-    private static final class Open {
-        final int indent;
-        final String label;
-        final List<ViewSpec.TreeNode> children = new ArrayList<>();
-
-        Open(final int indent, final String label) {
-            this.indent = indent;
-            this.label = label;
-        }
-    }
-
     private PlanTree() {
     }
 
@@ -66,5 +54,17 @@ final class PlanTree {
     private static void close(final Deque<Open> stack) {
         final Open done = stack.pop();
         stack.peek().children.add(new ViewSpec.TreeNode(done.label, "", List.copyOf(done.children)));
+    }
+
+    /** A node while its children are still being read. */
+    private static final class Open {
+        final int indent;
+        final String label;
+        final List<ViewSpec.TreeNode> children = new ArrayList<>();
+
+        Open(final int indent, final String label) {
+            this.indent = indent;
+            this.label = label;
+        }
     }
 }

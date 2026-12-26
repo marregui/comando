@@ -5,6 +5,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.HierarchyEvent;
 import java.awt.geom.Rectangle2D;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
@@ -37,7 +38,8 @@ final class LogView {
     private JViewport watched;
     /** The log entry's time to scroll to once the text holds it, {@link Long#MIN_VALUE} when none waits. EDT only. */
     private long pendingEntry = Long.MIN_VALUE;
-    private long pendingEntryUntil;
+    /** When that wait ends, on {@link System#nanoTime}'s clock. */
+    private long pendingEntryUntilNanos;
 
     LogView(final CommandEditor editor, final BooleanSupplier isLog) {
         this.editor = editor;
@@ -86,10 +88,10 @@ final class LogView {
         }
     }
 
-    /** Shows the entry written at {@code atMillis} once the text holds it, waiting until {@code untilMillis}. */
-    void showEntry(final long atMillis, final long untilMillis) {
+    /** Shows the entry written at {@code atMillis} once the text holds it, waiting at most {@code waitMillis}. */
+    void showEntry(final long atMillis, final long waitMillis) {
         pendingEntry = atMillis;
-        pendingEntryUntil = untilMillis;
+        pendingEntryUntilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
         showPendingEntry();
     }
 
@@ -97,7 +99,7 @@ final class LogView {
         if (pendingEntry == Long.MIN_VALUE) {
             return;
         }
-        if (System.currentTimeMillis() > pendingEntryUntil) {
+        if (System.nanoTime() - pendingEntryUntilNanos > 0) {
             pendingEntry = Long.MIN_VALUE;
             return;
         }
@@ -116,7 +118,7 @@ final class LogView {
             final Rectangle2D line = area.modelToView2D(at);
             final int height = port.getExtentSize().height;
             area.scrollRectToVisible(new Rectangle(0, Math.max(0, (int) line.getY() - height / 3), 1, height));
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return; // the offset was just found in this text
         }
         Flash.line(area, at);
@@ -161,7 +163,7 @@ final class LogView {
         }
         watched = v;
         final Dimension[] extent = {v.getExtentSize()};
-        v.addChangeListener(e -> {
+        v.addChangeListener(_ -> {
             final Dimension now = v.getExtentSize();
             // laid out with a size: a tab never shown has none, and nothing scrolls it
             if (reloading || !isLog.getAsBoolean() || now.height <= 0) {

@@ -38,8 +38,9 @@ public final class FoldersDialog {
     private final ResourceActions.Questions questions;
     private final String title;
 
-    private FoldersDialog(final Window owner, final List<FolderRoot> folders, final RepoChanges repos, final IntentSink intents,
-                          final List<FolderRoot> kitFolders, final List<Path> roots, final List<Path> indexRoots) {
+    private FoldersDialog(final Window owner, final List<FolderRoot> folders, final RepoChanges repos,
+            final IntentSink intents, final List<FolderRoot> kitFolders, final List<Path> roots,
+            final List<Path> indexRoots) {
         this.intents = intents;
         this.questions = ResourceActions.Questions.MODAL;
         this.title = title();
@@ -56,8 +57,8 @@ public final class FoldersDialog {
         });
         dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
         final JButton cancel = new JButton("Cancel");
-        cancel.addActionListener(e -> cancel());
-        save.addActionListener(e -> save());
+        cancel.addActionListener(_ -> cancel());
+        save.addActionListener(_ -> save());
         editor.onChange(() -> save.setEnabled(saveOffered(editor)));
         save.setEnabled(saveOffered(editor));
         final JPanel south = FormRows.south(cancel, save);
@@ -65,7 +66,7 @@ public final class FoldersDialog {
             // the kit's folders back at the top, as comando set them at the first start on the kit; the user's stay
             final JButton kit = new JButton(USE_KIT);
             kit.setToolTipText("Put the kit's folders the list lacks at its top; the others stay");
-            kit.addActionListener(e -> editor.addFirst(kitFolders));
+            kit.addActionListener(_ -> editor.addFirst(kitFolders));
             south.add(kit, BorderLayout.WEST);
         }
         FormRows.frame(dialog, owner, editor.component(), south, this::cancel);
@@ -85,8 +86,9 @@ public final class FoldersDialog {
      * Save creates an index file named but missing only inside one of {@code indexRoots}: the kit's folder and the
      * brain, none without a kit.
      */
-    public static void show(final Window owner, final List<FolderRoot> folders, final RepoChanges repos, final IntentSink intents,
-                            final List<FolderRoot> kitFolders, final List<Path> roots, final List<Path> indexRoots) {
+    public static void show(final Window owner, final List<FolderRoot> folders, final RepoChanges repos,
+            final IntentSink intents, final List<FolderRoot> kitFolders, final List<Path> roots,
+            final List<Path> indexRoots) {
         new FoldersDialog(owner, folders, repos, intents, kitFolders, roots, indexRoots).dialog.setVisible(true);
     }
 

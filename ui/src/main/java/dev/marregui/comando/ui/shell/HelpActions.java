@@ -43,7 +43,8 @@ final class HelpActions {
      * side pane even when the user hid it; {@code commands} lists every command, for the keyboard sheet.
      */
     HelpActions(final ComandoUi.Dependencies deps, final Supplier<JFrame> frame, final Consumer<Path> openFile,
-                final Consumer<String> runCommand, final Runnable showSidePane, final Supplier<List<Command>> commands) {
+            final Consumer<String> runCommand, final Runnable showSidePane,
+            final Supplier<List<Command>> commands) {
         this.deps = deps;
         this.frame = frame;
         this.openFile = openFile;
@@ -77,7 +78,8 @@ final class HelpActions {
                 final Path file = HelpFiles.writeTutorial(home);
                 Edt.later(() -> openFile.accept(file));
             } catch (final IOException | RuntimeException e) {
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot show the tutorial: " + e.getMessage(), e));
+                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                        "Cannot show the tutorial: " + e.getMessage(), e));
             }
         });
     }
@@ -92,7 +94,8 @@ final class HelpActions {
             return;
         }
         final String claude = claudeVersion(deps.state().get().sessions());
-        about = About.show(frame.get(), About.load(About.facts(deps.version(), deps.home(), claude)), this::followAbout);
+        about = About.show(frame.get(), About.load(About.facts(deps.version(), deps.home(), claude)),
+                this::followAbout);
     }
 
     /**
@@ -103,6 +106,57 @@ final class HelpActions {
         return sessions.stream()
                 .filter(s -> Engine.of(s.spec().model()) == Engine.CLAUDE && !s.info().cliVersion().isEmpty())
                 .max(Comparator.comparingLong(SessionState::startedMillis)).map(s -> s.info().cliVersion()).orElse("");
+    }
+
+    /** Every command with a key, by menu, as a table in the side pane. */
+    void showKeys() {
+        showSidePane.run();
+        deps.intents().dispatch(new Intent.ShowView("", "Keyboard shortcuts",
+                new ViewSpec.Markdown(Keys.markdown(commands.get())), Placement.SIDE));
+    }
+
+    /** The Markdown sheet in the side pane, as the keyboard shortcuts are, to keep beside the editor. */
+    void showMarkdownSheet() {
+        showSidePane.run();
+        deps.intents().dispatch(new Intent.ShowView("", "Markdown", new ViewSpec.Markdown(MarkdownSheet.markdown()),
+                Placement.SIDE));
+    }
+
+    /** Opens {@code dir} in the desktop's file manager, off the EDT; a failure is a notice. */
+    void reveal(final Path dir) {
+        UiErrands.start("reveal", () -> {
+            try {
+                Desktop.getDesktop().open(dir.toFile());
+            } catch (final IOException | RuntimeException e) {
+                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                        "Cannot open " + dir + ": " + e.getMessage(), e));
+            }
+        });
+    }
+
+    /**
+     * The log {@code server} writes now, in this instance's data root, in a panel as comando's own is shown; a notice
+     * naming where it would be when there is none yet.
+     */
+    void showLog(final ServerToggle server) {
+        final Path log = server.log();
+        if (log != null && Files.isRegularFile(log)) {
+            openFile.accept(log);
+        } else {
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN,
+                    log == null ? server.name() + " keeps no log comando knows of"
+                    : "No " + server.name() + " log yet at " + log + "; start " + server.name() + " first", false));
+        }
+    }
+
+    /** The log comando writes now, in a panel, as a document: read-only, following its end, reloaded as it grows. */
+    void showLog() {
+        final Path log = HelpFiles.log(deps.logDir());
+        if (Files.isRegularFile(log)) {
+            openFile.accept(log);
+        } else {
+            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "No log yet at " + log, false));
+        }
     }
 
     /** A link of the About card: the tutorial, the data root, or a page in the browser. */
@@ -119,53 +173,6 @@ final class HelpActions {
                     Browser.open(target);
                 }
             }
-        }
-    }
-
-    /** Every command with a key, by menu, as a table in the side pane. */
-    void showKeys() {
-        showSidePane.run();
-        deps.intents().dispatch(new Intent.ShowView("", "Keyboard shortcuts", new ViewSpec.Markdown(Keys.markdown(commands.get())), Placement.SIDE));
-    }
-
-    /** The Markdown sheet in the side pane, as the keyboard shortcuts are, to keep beside the editor. */
-    void showMarkdownSheet() {
-        showSidePane.run();
-        deps.intents().dispatch(new Intent.ShowView("", "Markdown", new ViewSpec.Markdown(MarkdownSheet.markdown()), Placement.SIDE));
-    }
-
-    /** Opens {@code dir} in the desktop's file manager, off the EDT; a failure is a notice. */
-    void reveal(final Path dir) {
-        UiErrands.start("reveal", () -> {
-            try {
-                Desktop.getDesktop().open(dir.toFile());
-            } catch (final IOException | RuntimeException e) {
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot open " + dir + ": " + e.getMessage(), e));
-            }
-        });
-    }
-
-    /**
-     * The log {@code server} writes now, in this instance's data root, in a panel as comando's own is shown; a notice
-     * naming where it would be when there is none yet.
-     */
-    void showLog(final ServerToggle server) {
-        final Path log = server.log();
-        if (log != null && Files.isRegularFile(log)) {
-            openFile.accept(log);
-        } else {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, log == null ? server.name() + " keeps no log comando knows of"
-                    : "No " + server.name() + " log yet at " + log + "; start " + server.name() + " first", false));
-        }
-    }
-
-    /** The log comando writes now, in a panel, as a document: read-only, following its end, reloaded as it grows. */
-    void showLog() {
-        final Path log = HelpFiles.log(deps.logDir());
-        if (Files.isRegularFile(log)) {
-            openFile.accept(log);
-        } else {
-            deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "No log yet at " + log, false));
         }
     }
 }

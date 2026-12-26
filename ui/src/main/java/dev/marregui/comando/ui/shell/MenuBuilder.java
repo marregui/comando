@@ -29,7 +29,7 @@ final class MenuBuilder {
     }
 
     JMenuBar menuBar() {
-        return actions.menuBar(Menus.bar(), Menus::tip, id -> null);
+        return actions.menuBar(Menus.bar(), Menus::tip, _ -> null);
     }
 
     /**
@@ -70,7 +70,8 @@ final class MenuBuilder {
         final KitRoot root = deps.setup().root();
         final Path p = Path.of(folder.path());
         final List<String> ids = root.brain().filter(b -> inside(p, b)).isPresent() ? List.of("kit.backup")
-                : root.kit().isPresent() && inside(p, root.dir()) && inside(root.dir(), p) ? List.of("kit.backupKit", "kit.upgrade") : List.of();
+                : root.kit().isPresent() && inside(p, root.dir()) && inside(root.dir(), p)
+                        ? List.of("kit.backupKit", "kit.upgrade") : List.of();
         boolean first = true;
         for (final String id : ids) {
             final Command c = actions.get(id);
@@ -96,7 +97,7 @@ final class MenuBuilder {
         try {
             a = a.toRealPath();
             b = b.toRealPath();
-        } catch (final IOException | RuntimeException e) {
+        } catch (final IOException | RuntimeException _) {
             // as written: a folder not there yet is compared by its path
         }
         return a.startsWith(b);

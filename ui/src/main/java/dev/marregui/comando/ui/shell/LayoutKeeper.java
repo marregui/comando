@@ -27,6 +27,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -40,8 +41,16 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 final class LayoutKeeper {
 
-    private static final System.Logger LOG = System.getLogger(LayoutKeeper.class.getName());
+    /** How long without a key counts as typing paused; a judgement, not a measurement. */
     static final long TYPING_PAUSE_MILLIS = 2_000;
+    /** The client property macOS reads for a window's title bar, its own appearance rather than the application's. */
+    static final String WINDOW_APPEARANCE = "apple.awt.windowAppearance";
+    /**
+     * How long a theme chosen fades in over the one before: the eye follows the change of ground rather than meeting
+     * it at once, and the fade ends before the next action.
+     */
+    static final int THEME_FADE_MILLIS = 500;
+    private static final System.Logger LOG = System.getLogger(LayoutKeeper.class.getName());
     /**
      * The narrowest a stored partition divider leaves either side; one narrower is not put back. 200 px is a
      * judgement, not a measurement: room for a view's header, a short title beside its icon buttons.
@@ -51,9 +60,6 @@ final class LayoutKeeper {
     private static final double SIDE_SHARE = 0.55;
     /** The panels' share of a window's growth, the lower area taking the rest; set by hand with the first window. */
     private static final double PANELS_SHARE = 0.45;
-
-    private record LayoutSnapshot(boolean sidebar, boolean sidePaneHidden, int lowerDivider, boolean transcriptAbove) {
-    }
 
     private final ComandoUi.Dependencies deps;
     private final WindowLayout windowLayout;
@@ -71,15 +77,26 @@ final class LayoutKeeper {
     private final JPanel top;
     /** Each panel's lower divider, as last set while it was in front; brought back when it comes to the front. */
     private final Map<PanelId, Integer> panelDividers = new HashMap<>();
-    /** The panel whose divider the window shows; null before the first render. */
-    private PanelId dividerPanel;
     /** The lower divider's width as the look and feel draws it; none while the lower area is hidden. */
     private final int verticalDividerSize;
-    /** The lower area sits above the panels: a session panel is in front and the user keeps it there (record 144). */
-    private boolean lowerAbove;
     /** The documents whose lower area the user asked for, while they were in front, in this window. */
     private final Set<PanelId> lowerAskedFor = new HashSet<>();
-    /** The main tabs' front panel at the last {@link #lowerFor}: a tab is asked for only on the panel that stayed there. */
+    /** The types of the side views reopened at the start that have not shown yet: they leave a hidden pane hidden. */
+    private final Set<String> reopening = new HashSet<>();
+    private final AWTEventListener keyClock;
+    /** Puts each window opened in the mode of the theme chosen, as {@link #paintIn} puts those already open. */
+    private final AWTEventListener windowLook = e -> {
+        if (e.getID() == WindowEvent.WINDOW_OPENED && e.getSource() instanceof Window w) {
+            appearance(w);
+        }
+    };
+    /** The panel whose divider the window shows; null before the first render. */
+    private PanelId dividerPanel;
+    /** The lower area sits above the panels: a session panel is in front and the user keeps it there (record 144). */
+    private boolean lowerAbove;
+    /**
+     * The main tabs' front panel at the last {@link #lowerFor}: a tab is asked for only on the panel that stayed there.
+     */
     private PanelId lastFront;
     /** The lower divider while the lower area last showed: where it comes back when a panel has none of its own. */
     private int shownDivider = -1;
@@ -97,8 +114,6 @@ final class LayoutKeeper {
     private Map<Long, Long> sideVersions = Map.of();
     /** The panels in the partition at the last render; null before the first, whose panels were there at the start. */
     private Set<PanelId> sidePanels;
-    /** The types of the side views reopened at the start that have not shown yet: they leave a hidden pane hidden. */
-    private final Set<String> reopening = new HashSet<>();
     /** The side panel focused at the last render; null when the focus was in the main tabs. */
     private PanelId sideFocused;
     /** The panes as they were before a session last arranged them; Restore layout puts them back. */
@@ -109,23 +124,16 @@ final class LayoutKeeper {
     private Timer layoutSaver;
     /** When the user last pressed a key in the window; a session's layout change waits until typing pauses. */
     private long lastKeyNanos;
-    private final AWTEventListener keyClock;
-    /** Puts each window opened in the mode of the theme chosen, as {@link #paintIn} puts those already open. */
-    private final AWTEventListener windowLook = e -> {
-        if (e.getID() == WindowEvent.WINDOW_OPENED && e.getSource() instanceof Window w) {
-            appearance(w);
-        }
-    };
-    /** The client property macOS reads for a window's title bar, its own appearance rather than the application's. */
-    static final String WINDOW_APPEARANCE = "apple.awt.windowAppearance";
 
-    LayoutKeeper(final ComandoUi.Dependencies deps, final WindowLayout windowLayout, final ShellParts parts, final Runnable render) {
+    LayoutKeeper(final ComandoUi.Dependencies deps, final WindowLayout windowLayout, final ShellParts parts,
+            final Runnable render) {
         this.deps = deps;
         this.windowLayout = windowLayout;
         this.parts = parts;
         this.render = render;
         this.keyClock = e -> {
-            if (e.getID() == KeyEvent.KEY_PRESSED && e.getSource() instanceof Component c && SwingUtilities.getWindowAncestor(c) == parts.frame()) {
+            if (e.getID() == KeyEvent.KEY_PRESSED && e.getSource() instanceof Component c
+                    && SwingUtilities.getWindowAncestor(c) == parts.frame()) {
                 lastKeyNanos = System.nanoTime();
             }
         };
@@ -146,7 +154,7 @@ final class LayoutKeeper {
         vertical.setBorder(BorderFactory.createEmptyBorder());
         verticalDividerSize = vertical.getDividerSize();
         // a move of the divider, by the user, an arrangement or the window's resize, is the panel in front's
-        vertical.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, e -> {
+        vertical.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, _ -> {
             // a hidden lower area gives the panels the whole height: that is no height the user chose
             if (dividerPanel != null && vertical.getDividerLocation() > 0 && parts.lower().component().isVisible()) {
                 panelDividers.put(dividerPanel, divider());
@@ -185,7 +193,7 @@ final class LayoutKeeper {
 
     /** Saves the layout a second after the window last moved or changed size. */
     void saveOnMove() {
-        layoutSaver = new Timer(1_000, e -> saveQuietly());
+        layoutSaver = new Timer(1_000, _ -> saveQuietly());
         layoutSaver.setRepeats(false);
         parts.frame().addComponentListener(new ComponentAdapter() {
             @Override
@@ -211,12 +219,6 @@ final class LayoutKeeper {
     }
 
     /**
-     * How long a theme chosen fades in over the one before: the eye follows the change of ground rather than meeting
-     * it at once, and the fade ends before the next action.
-     */
-    static final int THEME_FADE_MILLIS = 500;
-
-    /**
      * Every window in {@code theme} now, its ground and tint applied in one pass: what listens to the tint (the
      * transcript, the tab card, rendered Markdown) lays itself out or recolours in it, and the rest (icons, the folder
      * tabs, About) read it as they repaint.
@@ -226,28 +228,14 @@ final class LayoutKeeper {
         titleBars();
     }
 
-    /** Every window in {@code theme}, but for its title bar. */
-    private static void recolour(final NamedTheme theme) {
-        Theme.choose(theme.ground, theme.tint);
-        for (final Window w : Window.getWindows()) {
-            w.repaint();
-        }
-    }
-
-    /** Every window's title bar in the mode of the theme chosen. */
-    private static void titleBars() {
-        for (final Window w : Window.getWindows()) {
-            appearance(w);
-        }
-    }
-
     /**
      * {@code w}'s title bar in the mode of the theme chosen (record 127): light over a light theme, dark over a dark
      * one. The application starts dark, which its menus and the native file dialogs keep; each window takes its own.
      */
     static void appearance(final Window w) {
         if (w instanceof RootPaneContainer r) {
-            r.getRootPane().putClientProperty(WINDOW_APPEARANCE, Theme.light() ? "NSAppearanceNameAqua" : "NSAppearanceNameDarkAqua");
+            r.getRootPane().putClientProperty(WINDOW_APPEARANCE,
+                    Theme.light() ? "NSAppearanceNameAqua" : "NSAppearanceNameDarkAqua");
         }
     }
 
@@ -301,7 +289,7 @@ final class LayoutKeeper {
     void sidePane(final AppState s, final boolean hasSide) {
         final String mine = s.focusedPanel().session();
         final Map<Long, Long> versions = new HashMap<>();
-        for (final var v : s.views()) {
+        for (final ViewState v : s.views()) {
             if (v.placement() == Placement.SIDE) {
                 versions.put(v.id(), v.version());
                 final Long before = sideVersions.get(v.id());
@@ -333,33 +321,6 @@ final class LayoutKeeper {
         }
     }
 
-    /**
-     * Shows the partition at its saved width, or collapses it with no divider to drag; it never leaves the window, so
-     * it is on the theme chosen while hidden too.
-     */
-    private void showSidePane(final boolean show) {
-        if (sidePaneShown && !show) {
-            sideDivider = editorAndSide.getDividerLocation();
-        }
-        sidePaneShown = show;
-        parts.side().component().setVisible(show);
-        editorAndSide.setDividerSize(show ? sideDividerSize : 0);
-        if (show) {
-            // place the divider once the split has a size; a stored position that would hide either side is ignored
-            Edt.later(() -> {
-                final int width = editorAndSide.getWidth();
-                final int saved = sideDivider > 0 ? sideDivider : windowLayout.sideDivider();
-                if (width > 0 && saved >= MIN_SIDE_WIDTH && saved <= width - MIN_SIDE_WIDTH) {
-                    editorAndSide.setDividerLocation(saved);
-                } else {
-                    editorAndSide.setDividerLocation(SIDE_SHARE);
-                }
-            });
-        }
-        editorAndSide.revalidate();
-        top.repaint();
-    }
-
     // ---- the sidebar
 
     void toggleSidebar() {
@@ -367,17 +328,6 @@ final class LayoutKeeper {
             windowLayout.sidebarDivider(outer.getDividerLocation());
         }
         showSidebar(!parts.sidebar().isShown());
-    }
-
-    /**
-     * Shows the sidebar at its saved width, or collapses it to its rail with no divider to drag. The split keeps
-     * both sides visible: a hidden side keeps its old width when the split's size changes in the same layout.
-     */
-    private void showSidebar(final boolean shown) {
-        parts.sidebar().show(shown);
-        outer.setDividerSize(shown ? outerDividerSize : 0);
-        outer.setDividerLocation(shown ? windowLayout.sidebarDivider() : parts.sidebar().railWidth());
-        outer.revalidate();
     }
 
     // ---- the lower area
@@ -426,6 +376,158 @@ final class LayoutKeeper {
         } else {
             dividerPanel = front.id();
         }
+    }
+
+    /** Turns the transcript above the prompt on or off (record 144), kept for the next start. */
+    void transcriptAbove(final boolean above) {
+        windowLayout.transcriptAbove(above);
+        render.run();
+    }
+
+    boolean transcriptAbove() {
+        return windowLayout.transcriptAbove();
+    }
+
+    // ---- a session's arrangement
+
+    /** Applies a session's layout once the user has not typed for two seconds, so panes never move under the keys. */
+    void arrangeWhenIdle(final Layout layout) {
+        final long idle = (System.nanoTime() - lastKeyNanos) / 1_000_000;
+        if (lastKeyNanos != 0 && idle < TYPING_PAUSE_MILLIS) {
+            // one layout waits for the pause: a newer one replaces it, so an older never lands after it
+            final boolean waiting = pendingLayout != null;
+            pendingLayout = layout;
+            if (!waiting) {
+                final Timer later = new Timer((int) (TYPING_PAUSE_MILLIS - idle) + 50, _ -> {
+                    final Layout next = pendingLayout;
+                    pendingLayout = null;
+                    if (next != null) {
+                        arrangeWhenIdle(next);
+                    }
+                });
+                later.setRepeats(false);
+                later.start();
+            }
+            return;
+        }
+        // a layout applied now is newer than one still waiting for the pause, which then never lands
+        pendingLayout = null;
+        if (beforeArrange == null) {
+            // Restore layout goes back to before the first arrangement the user has not undone
+            beforeArrange = new LayoutSnapshot(parts.sidebar().isShown(), sidePaneHidden, divider(),
+                    windowLayout.transcriptAbove());
+        }
+        applyLayout(layout);
+    }
+
+    boolean arranged() {
+        return beforeArrange != null;
+    }
+
+    /** Puts the panes back as they were before a session last arranged them. */
+    void restoreArranged() {
+        final LayoutSnapshot b = beforeArrange;
+        if (b == null) {
+            return;
+        }
+        beforeArrange = null;
+        if (parts.sidebar().isShown() != b.sidebar()) {
+            toggleSidebar();
+        }
+        sidePaneHidden = b.sidePaneHidden();
+        windowLayout.transcriptAbove(b.transcriptAbove());
+        render.run();
+        divider(b.lowerDivider());
+        deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Restored the layout", false));
+    }
+
+    // ---- kept across restarts
+
+    /**
+     * Puts back the window's bounds, its dividers, the sidebar, the side pane and its Search and Changes views, the
+     * theme and Linear's site.
+     */
+    void restore() {
+        final int h = windowLayout.restoreBounds(parts.frame());
+        parts.sidebar().selectTab(windowLayout.sidebarTab());
+        parts.sidebar().manualOrder(windowLayout.manualOrder());
+        final NamedTheme theme = windowLayout.theme();
+        paintIn(theme);
+        parts.workspace().linear(windowLayout.linearSite(), windowLayout::linearSite);
+        showSidebar(windowLayout.sidebarShown());
+        vertical.setDividerLocation(windowLayout.lowerDivider(h));
+        shownDivider = windowLayout.lowerDivider(h);
+        panelDividers.putAll(windowLayout.panelDividers());
+        sidePaneHidden = windowLayout.sidePaneHidden();
+        // the Search and the Changes views the right side held at the last quit open there again, the pane as it was
+        for (final String type : windowLayout.sideViews()) {
+            reopening.add(type);
+            deps.intents().dispatch(type.equals("search")
+                    ? new Intent.ShowView("", ViewSpec.Search.TITLE, new ViewSpec.Search(), Placement.SIDE)
+                    : new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
+        }
+    }
+
+    /** Saves the layout; a failure is logged, not thrown. */
+    void saveQuietly() {
+        try {
+            save();
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot save the window layout", e);
+        }
+    }
+
+    /** Every window in {@code theme}, but for its title bar. */
+    private static void recolour(final NamedTheme theme) {
+        Theme.choose(theme.ground, theme.tint);
+        for (final Window w : Window.getWindows()) {
+            w.repaint();
+        }
+    }
+
+    /** Every window's title bar in the mode of the theme chosen. */
+    private static void titleBars() {
+        for (final Window w : Window.getWindows()) {
+            appearance(w);
+        }
+    }
+
+    /**
+     * Shows the partition at its saved width, or collapses it with no divider to drag; it never leaves the window, so
+     * it is on the theme chosen while hidden too.
+     */
+    private void showSidePane(final boolean show) {
+        if (sidePaneShown && !show) {
+            sideDivider = editorAndSide.getDividerLocation();
+        }
+        sidePaneShown = show;
+        parts.side().component().setVisible(show);
+        editorAndSide.setDividerSize(show ? sideDividerSize : 0);
+        if (show) {
+            // place the divider once the split has a size; a stored position that would hide either side is ignored
+            Edt.later(() -> {
+                final int width = editorAndSide.getWidth();
+                final int saved = sideDivider > 0 ? sideDivider : windowLayout.sideDivider();
+                if (width > 0 && saved >= MIN_SIDE_WIDTH && saved <= width - MIN_SIDE_WIDTH) {
+                    editorAndSide.setDividerLocation(saved);
+                } else {
+                    editorAndSide.setDividerLocation(SIDE_SHARE);
+                }
+            });
+        }
+        editorAndSide.revalidate();
+        top.repaint();
+    }
+
+    /**
+     * Shows the sidebar at its saved width, or collapses it to its rail with no divider to drag. The split keeps
+     * both sides visible: a hidden side keeps its old width when the split's size changes in the same layout.
+     */
+    private void showSidebar(final boolean shown) {
+        parts.sidebar().show(shown);
+        outer.setDividerSize(shown ? outerDividerSize : 0);
+        outer.setDividerLocation(shown ? windowLayout.sidebarDivider() : parts.sidebar().railWidth());
+        outer.revalidate();
     }
 
     /**
@@ -486,16 +588,6 @@ final class LayoutKeeper {
         return vertical.getHeight() > 0 ? vertical.getHeight() : parts.frame().getContentPane().getHeight();
     }
 
-    /** Turns the transcript above the prompt on or off (record 144), kept for the next start. */
-    void transcriptAbove(final boolean above) {
-        windowLayout.transcriptAbove(above);
-        render.run();
-    }
-
-    boolean transcriptAbove() {
-        return windowLayout.transcriptAbove();
-    }
-
     /**
      * The panel {@code front} came to the front: the lower divider goes where it was when that panel was last in
      * front; a panel never in front keeps the divider as it is, or takes the last one shown when the lower area was
@@ -517,40 +609,9 @@ final class LayoutKeeper {
         }
     }
 
-    // ---- a session's arrangement
-
-    /** Applies a session's layout once the user has not typed for two seconds, so panes never move under the keys. */
-    void arrangeWhenIdle(final Layout layout) {
-        final long idle = (System.nanoTime() - lastKeyNanos) / 1_000_000;
-        if (lastKeyNanos != 0 && idle < TYPING_PAUSE_MILLIS) {
-            // one layout waits for the pause: a newer one replaces it, so an older never lands after it
-            final boolean waiting = pendingLayout != null;
-            pendingLayout = layout;
-            if (!waiting) {
-                final Timer later = new Timer((int) (TYPING_PAUSE_MILLIS - idle) + 50, e -> {
-                    final Layout next = pendingLayout;
-                    pendingLayout = null;
-                    if (next != null) {
-                        arrangeWhenIdle(next);
-                    }
-                });
-                later.setRepeats(false);
-                later.start();
-            }
-            return;
-        }
-        // a layout applied now is newer than one still waiting for the pause, which then never lands
-        pendingLayout = null;
-        if (beforeArrange == null) {
-            // Restore layout goes back to before the first arrangement the user has not undone
-            beforeArrange = new LayoutSnapshot(parts.sidebar().isShown(), sidePaneHidden, divider(),
-                    windowLayout.transcriptAbove());
-        }
-        applyLayout(layout);
-    }
-
     private void applyLayout(final Layout layout) {
-        if (layout.sidebar() != Layout.Toggle.KEEP && parts.sidebar().isShown() != (layout.sidebar() == Layout.Toggle.SHOW)) {
+        if (layout.sidebar() != Layout.Toggle.KEEP
+                && parts.sidebar().isShown() != (layout.sidebar() == Layout.Toggle.SHOW)) {
             toggleSidebar();
         }
         if (layout.sidePane() != Layout.Toggle.KEEP) {
@@ -569,54 +630,6 @@ final class LayoutKeeper {
         }
     }
 
-    boolean arranged() {
-        return beforeArrange != null;
-    }
-
-    /** Puts the panes back as they were before a session last arranged them. */
-    void restoreArranged() {
-        final LayoutSnapshot b = beforeArrange;
-        if (b == null) {
-            return;
-        }
-        beforeArrange = null;
-        if (parts.sidebar().isShown() != b.sidebar()) {
-            toggleSidebar();
-        }
-        sidePaneHidden = b.sidePaneHidden();
-        windowLayout.transcriptAbove(b.transcriptAbove());
-        render.run();
-        divider(b.lowerDivider());
-        deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Restored the layout", false));
-    }
-
-    // ---- kept across restarts
-
-    /**
-     * Puts back the window's bounds, its dividers, the sidebar, the side pane and its Search and Changes views, the
-     * theme and Linear's site.
-     */
-    void restore() {
-        final int h = windowLayout.restoreBounds(parts.frame());
-        parts.sidebar().selectTab(windowLayout.sidebarTab());
-        parts.sidebar().manualOrder(windowLayout.manualOrder());
-        final NamedTheme theme = windowLayout.theme();
-        paintIn(theme);
-        parts.workspace().linear(windowLayout.linearSite(), windowLayout::linearSite);
-        showSidebar(windowLayout.sidebarShown());
-        vertical.setDividerLocation(windowLayout.lowerDivider(h));
-        shownDivider = windowLayout.lowerDivider(h);
-        panelDividers.putAll(windowLayout.panelDividers());
-        sidePaneHidden = windowLayout.sidePaneHidden();
-        // the Search and the Changes views the right side held at the last quit open there again, the pane as it was
-        for (final String type : windowLayout.sideViews()) {
-            reopening.add(type);
-            deps.intents().dispatch(type.equals("search")
-                    ? new Intent.ShowView("", ViewSpec.Search.TITLE, new ViewSpec.Search(), Placement.SIDE)
-                    : new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
-        }
-    }
-
     private void save() {
         // the dividers of panels that are open or can be reopened; a panel gone for good takes its own with it
         final AppState s = deps.state().get();
@@ -626,17 +639,12 @@ final class LayoutKeeper {
         windowLayout.sideViews(s.views().stream().filter(v -> v.placement() == Placement.SIDE).map(v -> v.spec().type())
                 .filter(WindowLayout.KEPT_SIDE_VIEWS::contains).distinct().toList());
         windowLayout.save(parts.frame(), new WindowLayout.Saved(parts.sidebar().isShown(),
-                parts.sidebar().isShown() ? outer.getDividerLocation() : -1, parts.sidebar().selectedTab(), parts.sidebar().manualOrder(),
+                parts.sidebar().isShown() ? outer.getDividerLocation() : -1, parts.sidebar().selectedTab(),
+                parts.sidebar().manualOrder(),
                 sidePaneHidden, divider(),
                 sidePaneShown ? editorAndSide.getDividerLocation() : sideDivider));
     }
 
-    /** Saves the layout; a failure is logged, not thrown. */
-    void saveQuietly() {
-        try {
-            save();
-        } catch (final RuntimeException e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot save the window layout", e);
-        }
+    private record LayoutSnapshot(boolean sidebar, boolean sidePaneHidden, int lowerDivider, boolean transcriptAbove) {
     }
 }

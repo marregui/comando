@@ -32,11 +32,6 @@ public enum TabStatus {
     /** No session; the panel is text and perhaps a connection. */
     NONE;
 
-    /** Whether the user should look at the tab. */
-    public boolean wantsAttention() {
-        return this == NEEDS_YOU || this == ERROR;
-    }
-
     /**
      * The status of {@code p}'s tab in {@code s} at {@code nowMillis}. A session's unread outcome is the session's own
      * ({@link Attention#unread}), the one answer the Sessions tab and the work list read; {@code unseen} says a query
@@ -49,7 +44,8 @@ public enum TabStatus {
         if (session.isPresent() && s.pendingApprovals(session.get().name()) > 0) {
             return NEEDS_YOU;
         }
-        if (unread && (session.map(TabStatus::failed).orElse(false) || run.map(r -> r == RunStatus.FAILED).orElse(false))) {
+        if (unread && (session.map(TabStatus::failed).orElse(false)
+                || run.map(r -> r == RunStatus.FAILED).orElse(false))) {
             return ERROR;
         }
         if (unread) {
@@ -64,10 +60,6 @@ public enum TabStatus {
         return session.isPresent() ? IDLE : NONE;
     }
 
-    private static boolean failed(final SessionState ss) {
-        return ss.status() == Status.FAILED || !ss.lastTurnError().isEmpty();
-    }
-
     /** The tab's tooltip suffix, with the reason; empty for IDLE and NONE. */
     public static String describe(final PanelState p, final AppState s, final TabStatus status, final long nowMillis) {
         final Optional<SessionState> session = p.session().isEmpty() ? Optional.empty() : s.session(p.session());
@@ -76,22 +68,28 @@ public enum TabStatus {
                 final int n = s.pendingApprovals(session.orElseThrow().name());
                 yield " · needs you: " + n + (n == 1 ? " request" : " requests");
             }
-            case ERROR -> " · failed" + session.map(ss -> ss.status() == Status.FAILED ? ": " + ss.error() : ": " + ss.lastTurnError())
+            case ERROR -> " · failed"
+                    + session.map(ss -> ss.status() == Status.FAILED ? ": " + ss.error() : ": " + ss.lastTurnError())
                     .filter(m -> m.length() > 2).orElse("");
             case DONE -> " · finished";
             case WORKING -> {
                 final String what = session.filter(SessionState::isBusy).map(TabStatus::working)
                         .orElse("running");
-                final long since = session.map(SessionState::turnStartedMillis).orElse(0L);
-                yield " · " + what + (since > 0 ? " · turn " + Labels.elapsed(nowMillis - since) : "");
+                final long sinceMillis = session.map(SessionState::turnStartedMillis).orElse(0L);
+                yield " · " + what + (sinceMillis > 0 ? " · turn " + Labels.elapsed(nowMillis - sinceMillis) : "");
             }
             case WAITING -> {
                 final SessionState ss = session.orElseThrow();
-                final long since = ss.waitingSinceMillis();
-                yield " · " + waiting(ss) + (since > 0 ? " " + Labels.elapsed(nowMillis - since) : "");
+                final long sinceMillis = ss.waitingSinceMillis();
+                yield " · " + waiting(ss) + (sinceMillis > 0 ? " " + Labels.elapsed(nowMillis - sinceMillis) : "");
             }
             case IDLE, NONE -> "";
         };
+    }
+
+    /** Whether the user should look at the tab. */
+    public boolean wantsAttention() {
+        return this == NEEDS_YOU || this == ERROR;
     }
 
     /** What a session in a turn does, for every place that shows it: its tool's activity, else "working". */
@@ -102,5 +100,9 @@ public enum TabStatus {
     /** What a waiting session waits on, for every place that shows it: "waiting on review agent". */
     static String waiting(final SessionState ss) {
         return "waiting on " + ss.waitingFor();
+    }
+
+    private static boolean failed(final SessionState ss) {
+        return ss.status() == Status.FAILED || !ss.lastTurnError().isEmpty();
     }
 }

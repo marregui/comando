@@ -5,13 +5,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.state.SessionSubject;
 import dev.marregui.comando.ui.kit.format.Labels;
-
-
 
 /**
  * What a card says above its summary (record 90): a title, the panel's or the headless session's name, and the facts,
@@ -21,9 +21,6 @@ import dev.marregui.comando.ui.kit.format.Labels;
  * Copy details copies more, for a clipboard ({@link SessionRow#details}).
  */
 public record CardFacts(String title, List<Fact> facts) {
-
-    public record Fact(String label, String value) {
-    }
 
     /**
      * The facts of {@code panel} (empty for a headless session) and {@code session} (empty for a panel without one);
@@ -46,13 +43,16 @@ public record CardFacts(String title, List<Fact> facts) {
         session.ifPresent(s -> {
             final String turn = s.status().isUsable() ? s.info().turnModel() : "";
             final String reported = !turn.isBlank() ? turn : s.status().isUsable() ? s.info().model() : "";
-            add(facts, "Model", (!reported.isBlank() ? reported : SessionRow.modelName(s)) + " · effort " + SessionRow.effortName(s));
+            add(facts, "Model", (!reported.isBlank() ? reported : SessionRow.modelName(s)) + " · effort "
+                    + SessionRow.effortName(s));
             final String context = SessionRow.contextText(s);
             if (!context.isEmpty()) {
-                add(facts, "Context", context + " · " + Labels.tokens(s.contextTokens()) + " of " + Labels.tokens(s.contextWindow())
+                add(facts, "Context", context + " · " + Labels.tokens(s.contextTokens()) + " of "
+                        + Labels.tokens(s.contextWindow())
                         + (s.reflection().due() && SessionBar.showsReflect(s) ? " · checkpoint due" : ""));
             }
-            add(facts, "Folder", Labels.shortPath(s.spec().workDir()) + (s.branch().isEmpty() ? "" : " · " + s.branch()));
+            add(facts, "Folder", Labels.shortPath(s.spec().workDir())
+                    + (s.branch().isEmpty() ? "" : " · " + s.branch()));
             final SessionSubject subject = s.subject();
             if (subject.isKnown()) {
                 add(facts, "Repository", Labels.shortPath(subject.repository()));
@@ -64,7 +64,8 @@ public record CardFacts(String title, List<Fact> facts) {
             add(facts, "Conversation", id.substring(0, Math.min(8, id.length())));
             if (!SessionRow.cliText(s).isEmpty()) {
                 add(facts, SessionRow.cliName(s), s.info().cliVersion()
-                        + (SessionRow.olderCli(s, newestCli) ? " · older than " + newestCli + "; start again to update" : ""));
+                        + (SessionRow.olderCli(s, newestCli) ? " · older than " + newestCli + "; start again to update"
+                                : ""));
             }
         });
         panel.ifPresent(p -> {
@@ -79,8 +80,19 @@ public record CardFacts(String title, List<Fact> facts) {
         return new CardFacts(title, List.copyOf(facts));
     }
 
+    /** The facts as text, "Label: value" a line; for tests. */
+    @TestOnly
+    String text() {
+        final StringBuilder sb = new StringBuilder();
+        for (final Fact f : facts) {
+            sb.append(f.label()).append(": ").append(f.value()).append('\n');
+        }
+        return sb.toString().strip();
+    }
+
     /** "running · working: Bash 12 s · up 1 h 4 m"; a failed session's error; "no panel" for a headless one. */
-    private static String sessionState(final SessionState s, final String doing, final boolean headless, final long nowMillis) {
+    private static String sessionState(final SessionState s, final String doing, final boolean headless,
+            final long nowMillis) {
         final List<String> parts = new ArrayList<>();
         parts.add(switch (s.status()) {
             case OPEN -> "running";
@@ -89,7 +101,8 @@ public record CardFacts(String title, List<Fact> facts) {
             case FAILED -> s.error().isEmpty() ? "failed" : "failed: " + s.error();
             case CLOSED -> "stopped";
         });
-        final String what = headless ? (s.isBusy() ? TabStatus.working(s) : s.isWaiting() ? TabStatus.waiting(s) : "") : doing;
+        final String what = headless ? (s.isBusy() ? TabStatus.working(s) : s.isWaiting() ? TabStatus.waiting(s) : "")
+                : doing;
         if (!what.isEmpty() && s.status() != Status.FAILED) {
             parts.add(what);
         }
@@ -108,12 +121,6 @@ public record CardFacts(String title, List<Fact> facts) {
         }
     }
 
-    /** The facts as text, "Label: value" a line; for tests. */
-    String text() {
-        final StringBuilder sb = new StringBuilder();
-        for (final Fact f : facts) {
-            sb.append(f.label()).append(": ").append(f.value()).append('\n');
-        }
-        return sb.toString().strip();
+    public record Fact(String label, String value) {
     }
 }

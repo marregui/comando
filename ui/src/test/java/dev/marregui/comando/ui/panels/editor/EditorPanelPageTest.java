@@ -23,6 +23,8 @@ import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.Await;
+import dev.marregui.comando.testkit.Swing;
 import dev.marregui.comando.ui.kit.desktop.Browser;
 import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.web.FakePageView;
@@ -43,34 +45,6 @@ class EditorPanelPageTest {
 
     @TempDir
     Path root;
-
-    /// A panel whose page views `pages` makes, set up by `setUp` on the EDT.
-    private static EditorPanel panel(final Supplier<PageView> pages, final Consumer<EditorPanel> setUp)
-            throws Exception {
-        final EditorPanel[] p = new EditorPanel[1];
-        SwingUtilities.invokeAndWait(() -> {
-            p[0] = new EditorPanel(new PanelState(new PanelId("report"), "report", "", ""), intent -> {
-            }, new SchemaRegistry(), pages);
-            setUp.accept(p[0]);
-        });
-        return p[0];
-    }
-
-    /// An HTML panel opened on `file`, its page view `page`.
-    private static EditorPanel opened(final FakePageView page, final Path file) throws Exception {
-        return panel(() -> page, p -> {
-            p.editor().load(HTML);
-            p.file(file, true);
-        });
-    }
-
-    /// Lets the EDT run what was queued on it, twice: a task queued by a queued task runs too.
-    private static void settle() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-        });
-        SwingUtilities.invokeAndWait(() -> {
-        });
-    }
 
     /// A page in a folder the Files tab lists runs its scripts; a page elsewhere, a sibling folder whose name only
     /// begins like the listed one included, loads with its scripts off.
@@ -118,18 +92,6 @@ class EditorPanelPageTest {
         SwingUtilities.invokeAndWait(() -> panel.render(report, s));
         settle();
         assertThat(page.scripts()).containsExactly(false, true);
-    }
-
-    /// Whether the loads of a panel rendered with `s` and opened on the HTML file `file` ran the page's scripts.
-    private static List<Boolean> scriptsOf(final PanelState p, final AppState s, final String file) throws Exception {
-        final FakePageView page = new FakePageView();
-        panel(() -> page, x -> {
-            x.render(p, s);
-            x.editor().load(HTML);
-            x.file(Path.of(file), true);
-        });
-        settle();
-        return page.scripts();
     }
 
     /// An HTML document opens rendered: the page view loads the file and is the card shown, the keyboard's target and
@@ -268,7 +230,7 @@ class EditorPanelPageTest {
         assertThat(p.shownPage()).isEmpty();
         assertThat(p.previewing()).isTrue();
         assertThat(p.focusTarget()).isSameAs(p.rendered());
-        assertThat(p.rendered().getText()).contains("Notes");
+        Await.until("the rendered notes", () -> Swing.onEdt(() -> p.rendered().getText().contains("Notes")));
     }
 
     /// With no page renderer (headless, or the toolkit failed) an HTML document stays as its editable text, with no
@@ -303,7 +265,7 @@ class EditorPanelPageTest {
         Links.browseWith(browsed::add);
         try {
             final EditorPanel p = panel(() -> page, x -> {
-                x.onOpenFile((f, heading) -> opened.add(f));
+                x.onOpenFile((f, _) -> opened.add(f));
                 x.editor().load(HTML);
                 x.file(root.resolve("index.html"), true);
             });
@@ -318,5 +280,45 @@ class EditorPanelPageTest {
         } finally {
             Links.browseWith(Browser::open);
         }
+    }
+
+    /// A panel whose page views `pages` makes, set up by `setUp` on the EDT.
+    private static EditorPanel panel(final Supplier<PageView> pages, final Consumer<EditorPanel> setUp)
+            throws Exception {
+        final EditorPanel[] p = new EditorPanel[1];
+        SwingUtilities.invokeAndWait(() -> {
+            p[0] = new EditorPanel(new PanelState(new PanelId("report"), "report", "", ""), _ -> {
+            }, new SchemaRegistry(), pages);
+            setUp.accept(p[0]);
+        });
+        return p[0];
+    }
+
+    /// An HTML panel opened on `file`, its page view `page`.
+    private static EditorPanel opened(final FakePageView page, final Path file) throws Exception {
+        return panel(() -> page, p -> {
+            p.editor().load(HTML);
+            p.file(file, true);
+        });
+    }
+
+    /// Lets the EDT run what was queued on it, twice: a task queued by a queued task runs too.
+    private static void settle() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+        });
+        SwingUtilities.invokeAndWait(() -> {
+        });
+    }
+
+    /// Whether the loads of a panel rendered with `s` and opened on the HTML file `file` ran the page's scripts.
+    private static List<Boolean> scriptsOf(final PanelState p, final AppState s, final String file) throws Exception {
+        final FakePageView page = new FakePageView();
+        panel(() -> page, x -> {
+            x.render(p, s);
+            x.editor().load(HTML);
+            x.file(Path.of(file), true);
+        });
+        settle();
+        return page.scripts();
     }
 }

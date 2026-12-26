@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.JComponent;
@@ -78,18 +79,18 @@ final class TabCards {
     private final TabCard card = new TabCard(key -> readTopic(key, true));
     /** The hover's wait; final fields come before plain ones, so the index it reads is named through {@code this}. */
     private final Timer hover =
-            new Timer(ToolTipManager.sharedInstance().getInitialDelay(), e -> showCard(this.hoverIndex));
+            new Timer(ToolTipManager.sharedInstance().getInitialDelay(), _ -> showCard(this.hoverIndex));
     /** Reads the panels' topics; none until the shell gives one. */
     private TopicPort topics = TopicPort.NONE;
     /** A session's transcript by name, which a session panel's topic is read from. */
-    private Function<String, Transcript> transcripts = name -> null;
+    private Function<String, Transcript> transcripts = _ -> null;
     /** The tab the pointer rests on, whose card shows when the hover timer fires; -1 when none. */
     private int hoverIndex = -1;
     /** The tab a mouse press landed on: no card for it until the pointer leaves it; -1 when none. */
     private int pressedIndex = -1;
     /** Linear's workspace and team keys as learnt so far, and where they are kept. */
     private LinearTickets.Site site = LinearTickets.Site.NONE;
-    private Consumer<LinearTickets.Site> keepSite = s -> { };
+    private Consumer<LinearTickets.Site> keepSite = _ -> { };
     /** The outline last read, of which session's transcript at which version, with which running background tasks. */
     private String delegationOf = "";
     private long delegationAt = -1;
@@ -333,10 +334,16 @@ final class TabCards {
             for (final String key : keys) {
                 topicOf.remove(key);
                 topicAsked.remove(key);
+                topicReading.remove(key);
                 updateCardOf(key);
             }
         }
         conversationOf.keySet().retainAll(names);
+        final Predicate<String> removed = key -> key.startsWith(Workspace.SESSION_KEY)
+                && !names.contains(key.substring(Workspace.SESSION_KEY.length()));
+        topicOf.keySet().removeIf(removed);
+        topicAsked.keySet().removeIf(removed);
+        topicReading.removeIf(removed);
     }
 
     /** Drops what the card knows of the removed panel {@code id}, and its card when it shows. */
@@ -438,7 +445,10 @@ final class TabCards {
              t != null && i >= last; i--) {
             final String said = switch (t.get(i)) {
                 case Block.AssistantText a -> a.text();
-                case Block.ToolCall c -> c.inputJson() + '\n' + c.resultText();
+                case Block.ToolCall c -> {
+                    learnt = LinearTickets.learn(learnt, c.inputJson());
+                    yield c.resultText();
+                }
                 case Block.UserPrompt u -> u.text();
                 case null, default -> "";
             };
@@ -472,14 +482,25 @@ final class TabCards {
         topicAsked.put(key, source);
         topicReading.add(key);
         updateCardOf(key);
+        final String conversation = conversation(key);
         topics.read(key, source, force || key.equals(card.shown()), topic -> Edt.later(() -> {
             if (!exists(key)) {
                 return; // closed or removed while it was read
             }
-            topicReading.remove(key);
-            topicOf.put(key, topic);
+            if (conversation.equals(conversation(key))) {
+                topicReading.remove(key);
+                topicOf.put(key, topic);
+            } else if (source.equals(topicAsked.get(key))) {
+                topicReading.remove(key); // the answer is about the conversation before, and nothing was asked since
+            }
             updateCardOf(key);
         }));
+    }
+
+    /** The conversation card {@code key} is about: its session's now; empty without one. */
+    private String conversation(final String key) {
+        final AppState shown = state.get();
+        return shown == null ? "" : shown.session(sessionOfCard(key)).map(x -> x.spec().claudeSessionId()).orElse("");
     }
 
     /** Whether card {@code key}'s panel is open, or its headless session still configured. */
@@ -547,8 +568,8 @@ final class TabCards {
         }
         final boolean reading = topicReading.contains(key);
         final Topic topic = topicOf.get(key);
-        String line;
-        boolean muted;
+        final String line;
+        final boolean muted;
         if (topic != null && !topic.line().isEmpty()) {
             line = topic.line();
             muted = false;

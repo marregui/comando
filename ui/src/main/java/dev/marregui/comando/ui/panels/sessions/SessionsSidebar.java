@@ -59,8 +59,6 @@ import dev.marregui.comando.ui.panels.files.FilesShelf;
 import dev.marregui.comando.ui.panels.files.FilesTab;
 import dev.marregui.comando.ui.panels.files.FolderWatch;
 
-
-
 /**
  * The left column, three tabs in one row of icons: Sessions (every session as one row, its state icon and its name,
  * the rest in its card and its menu; under them, the panels of comando's own that belong to no session:
@@ -149,9 +147,11 @@ public final class SessionsSidebar {
     LongSupplier clock = System::currentTimeMillis;
 
     /** Adds the window's own commands to a tab's menu, before Hide the sidebar. */
-    private BiConsumer<Integer, JPopupMenu> moreForTab = (tab, menu) -> {
+    private BiConsumer<Integer, JPopupMenu> moreForTab = (_, _) -> {
     };
     private AppState state;
+    /** The state last drawn whole; null before the first draw. */
+    private AppState drawn;
     /** The sessions are listed in their stored order, which a drag sets, rather than running first, then by name. */
     private boolean manualOrder;
     /** The focus the bands were last put on; null before the first render. */
@@ -168,7 +168,8 @@ public final class SessionsSidebar {
     private Consumer<String> onReport = _ -> { };
 
     /** {@code toggle} hides or shows the sidebar, as ⌘B does; the owner calls {@link #show}. */
-    public SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle) {
+    public SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts,
+            final Runnable toggle) {
         this(intents, dialogs, texts, toggle, ResourceActions.Questions.MODAL);
     }
 
@@ -176,11 +177,13 @@ public final class SessionsSidebar {
         this(intents, dialogs, NO_TEXTS, toggle, ResourceActions.Questions.MODAL);
     }
 
-    SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final Runnable toggle, final ResourceActions.Questions questions) {
+    SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final Runnable toggle,
+            final ResourceActions.Questions questions) {
         this(intents, dialogs, NO_TEXTS, toggle, questions);
     }
 
-    SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle, final ResourceActions.Questions questions) {
+    SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle,
+            final ResourceActions.Questions questions) {
         this.intents = intents;
         this.dialogs = dialogs;
         EmptyText.over(sessions,
@@ -279,7 +282,8 @@ public final class SessionsSidebar {
         folderTabs = List.copyOf(made);
         files = folderTabs.get(FilesShelf.KIT.ordinal());
         sessionActions = new ResourceActions<>(sessions,
-                ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop", () -> state),
+                ResourceActions.Rows.of(SessionKind.INSTANCE, SessionState::name, SessionState::status, "Stop",
+                        () -> state),
                 dialogs.sessions(), name -> intents.dispatch(new Intent.RemoveSession(name)), questions);
         order(false);
         // one row of icons: the resources, then the documents; a click moves nothing. No bar of
@@ -287,7 +291,8 @@ public final class SessionsSidebar {
         // so the panels have no tab of their own: those without a session sit under the sessions (record 91)
         final JPanel sessionsTab = section(new JScrollPane(sessions));
         sessionsTab.add(loosePanels.component(), BorderLayout.SOUTH);
-        tabs.add("Sessions", "session", "Claude Code sessions and panels; right-click to add, import or sort", sessionsTab);
+        tabs.add("Sessions", "session", "Claude Code sessions and panels; right-click to add, import or sort",
+                sessionsTab);
         // the sidebar's look (record 98): the transcript's ground, ivory names, the tint for headers and the selection
         SidebarLook.list(sessions);
         for (final FilesShelf shelf : FilesShelf.values()) {
@@ -414,13 +419,21 @@ public final class SessionsSidebar {
         return rail.getPreferredSize().width;
     }
 
+    /** Shows the sessions and folders; draws nothing while every part of the state it reads is as last drawn. */
     public void render(final AppState s) {
+        final AppState before = drawn;
         state = s;
+        if (before != null && before.sessions() == s.sessions() && before.panels() == s.panels()
+                && before.closed() == s.closed() && before.focused() == s.focused()
+                && before.approvals() == s.approvals() && before.folders() == s.folders()) {
+            return;
+        }
         showSessions(pointerOnList ? heldRows(s) : grouped(s));
         rowViews.render(s);
         loosePanels.render(s);
         followFocus(s);
         folderTabs.forEach(t -> t.render(s));
+        drawn = s;
     }
 
     /** Once a second: a session whose reading turn never came moves to To read with no state change to say so. */
@@ -518,7 +531,8 @@ public final class SessionsSidebar {
      * wants of the user decides its group, not a drag.
      */
     void drop(final int from, final int gap) {
-        if (from < 0 || from >= sessionModel.size() || gap < 0 || gap > sessionModel.size() || gap == from || gap == from + 1) {
+        if (from < 0 || from >= sessionModel.size() || gap < 0 || gap > sessionModel.size() || gap == from
+                || gap == from + 1) {
             return;
         }
         final List<SessionState> shown = new ArrayList<>(Collections.list(sessionModel.elements()));
@@ -541,7 +555,8 @@ public final class SessionsSidebar {
         intents.dispatch(new Intent.OrderSessions(order));
     }
 
-    /** Turns the wheel once; the timer's tick, and for tests. */
+    /** Turns the wheel once, as the timer's tick does; for tests. */
+    @TestOnly
     void spinRows() {
         rowViews.spin();
     }
@@ -596,6 +611,7 @@ public final class SessionsSidebar {
     }
 
     /** Shows the card of the row the pointer rests on now, without the wait. */
+    @TestOnly
     void showCardNow() {
         card.showNow();
     }
@@ -653,8 +669,8 @@ public final class SessionsSidebar {
 
     /** {@code s}'s sessions in the rows held under the pointer: each in its group as shown, a new one in its own. */
     private List<SessionState> heldRows(final AppState s) {
-        final long now = clock.getAsLong();
-        return groups.held(s, Collections.list(sessionModel.elements()), now);
+        final long nowMillis = clock.getAsLong();
+        return groups.held(s, Collections.list(sessionModel.elements()), nowMillis);
     }
 
     /**

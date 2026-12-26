@@ -14,8 +14,6 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.icon.IconMenus;
 
-
-
 /**
  * The menu of a selection of several sessions in the Sessions tab. Each item acts on every selected session it applies
  * to and skips the rest, so choosing it twice changes nothing the second time; it says how many it applies to, and is

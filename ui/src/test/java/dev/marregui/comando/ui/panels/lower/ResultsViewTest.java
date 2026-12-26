@@ -25,7 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - with no run or no rows yet there is nothing to copy
 class ResultsViewTest {
 
-    private static final String EMPTY = KeyText.of("Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎.");
+    private static final String EMPTY =
+            KeyText.of("Run SQL from the editor: select it, or put the caret in its block, and press ⌘⏎.");
 
     /// After a running statement is replaced by no run, the tick keeps the empty-state text instead of the running
     /// text.
@@ -33,7 +34,8 @@ class ResultsViewTest {
     void theTickDoesNotPaintARunThePanelDoesNotHave() {
         onEdt(() -> {
             final ResultsView rv = new ResultsView(new ResultRegistry());
-            final SqlRun running = SqlRun.queued(7, PanelId.random(), "tutorial", "select 1").started(System.currentTimeMillis() - 42_000);
+            final SqlRun running = SqlRun.queued(7, PanelId.random(), "tutorial", "select 1")
+                    .started(System.currentTimeMillis() - 42_000);
             rv.render(Optional.of(running));
             assertThat(overlay(rv).messageText()).startsWith("Running on tutorial");
             rv.render(Optional.empty());
@@ -49,7 +51,8 @@ class ResultsViewTest {
         onEdt(() -> {
             final ResultsView rv = new ResultsView(new ResultRegistry());
             final String error = "ERROR: table does not exist [table=nope]\n  Position: 16";
-            final SqlRun failed = SqlRun.queued(8, PanelId.random(), "tutorial", "insert into t1 values (99); select * From nope")
+            final SqlRun failed = SqlRun.queued(8, PanelId.random(), "tutorial",
+                    "insert into t1 values (99); select * From nope")
                     .started(System.currentTimeMillis()).failed(error, 5);
             rv.render(Optional.of(failed));
             assertThat(overlay(rv).errorText()).isEqualTo(error);
@@ -65,12 +68,14 @@ class ResultsViewTest {
             final Copyable copy = Capabilities.at(rv.component(), Copyable.class);
             assertThat(copy).isNotNull();
             final String error = "ERROR: table does not exist [table=nope]";
-            final SqlRun run = SqlRun.queued(9, PanelId.random(), "tutorial", "select * From nope").started(System.currentTimeMillis());
+            final SqlRun run = SqlRun.queued(9, PanelId.random(), "tutorial", "select * From nope")
+                    .started(System.currentTimeMillis());
             rv.render(Optional.of(run.failed(error, 5)));
             assertThat(copy.copyText()).isEqualTo(error);
             rv.render(Optional.of(run.completed(0, 0, false, 1, 1, 2)));
             assertThat(copy.copyText()).isEqualTo(rv.grid().copyText());
-            assertThat(Capabilities.at(rv.grid().component(), Copyable.class)).as("the grid keeps its own owner").isSameAs(rv.grid());
+            assertThat(Capabilities.at(rv.grid().component(), Copyable.class)).as("the grid keeps its own owner")
+                    .isSameAs(rv.grid());
         });
     }
 
@@ -82,7 +87,8 @@ class ResultsViewTest {
             final Copyable copy = Capabilities.at(rv.component(), Copyable.class);
             rv.render(Optional.empty());
             assertThat(copy.canCopy()).isFalse();
-            final SqlRun run = SqlRun.queued(3, PanelId.random(), "tutorial", "select 1").started(System.currentTimeMillis());
+            final SqlRun run = SqlRun.queued(3, PanelId.random(), "tutorial", "select 1")
+                    .started(System.currentTimeMillis());
             rv.render(Optional.of(run));
             assertThat(copy.canCopy()).as("running, no rows yet").isFalse();
             rv.render(Optional.of(run.failed("ERROR: boom", 5)));

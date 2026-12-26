@@ -51,8 +51,6 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.ThemePreview;
 
-
-
 /**
  * The theme chooser (record 128): a popover under the swatch that opened it, right-aligned with it, with a Dark | Light
  * toggle over a grid of cards of that mode's themes, three to a row, scrolling past four rows. Each light theme lies in
@@ -79,7 +77,6 @@ public final class ThemeChooser {
     private final Component anchor;
     private final JRootPane root;
     private final Component previousGlass;
-    private Component previousFocus;
     private final JPanel content = new JPanel(new BorderLayout(0, Theme.GAP));
     private final Glass glass;
     private final AWTEventListener dismiss = this::dismiss;
@@ -87,6 +84,7 @@ public final class ThemeChooser {
     private final ModeSwitch mode;
     private final Consumer<NamedTheme> chosen;
     private final List<Card> cards = new ArrayList<>();
+    private Component previousFocus;
     /** The mode whose cards the grid shows. */
     private boolean shownLight;
     private boolean closed;
@@ -114,7 +112,7 @@ public final class ThemeChooser {
         close.setFocusable(false);
         close.setToolTipText("Close (Esc); the theme last chosen stays");
         close.getAccessibleContext().setAccessibleName("Close the theme chooser");
-        close.addActionListener(e -> close());
+        close.addActionListener(_ -> close());
         final JPanel top = new JPanel(new BorderLayout());
         // a spacer as wide as the button on the left keeps the toggle in the middle
         top.add(Box.createHorizontalStrut(close.getPreferredSize().width), BorderLayout.WEST);
@@ -138,10 +136,13 @@ public final class ThemeChooser {
         keys(content);
         show(lightNow);
         // as wide as three cards, as tall as four rows of them and the toggle; the grid scrolls past that
-        final Dimension card = cards.isEmpty() ? new Dimension(PREVIEW_W, PREVIEW_H) : cards.getFirst().getPreferredSize();
+        final Dimension card = cards.isEmpty() ? new Dimension(PREVIEW_W, PREVIEW_H)
+                : cards.getFirst().getPreferredSize();
         final Insets in = grid.getInsets();
-        final int rows = Math.min(ROWS_SHOWN, Math.max(1, (slots(List.of(NamedTheme.values()), false).size() + COLUMNS - 1) / COLUMNS));
-        scroll.getViewport().setPreferredSize(new Dimension(COLUMNS * card.width + (COLUMNS - 1) * Theme.SPACE_M + in.left + in.right,
+        final int rows = Math.min(ROWS_SHOWN,
+                Math.max(1, (slots(List.of(NamedTheme.values()), false).size() + COLUMNS - 1) / COLUMNS));
+        scroll.getViewport().setPreferredSize(new Dimension(COLUMNS * card.width + (COLUMNS - 1) * Theme.SPACE_M
+                + in.left + in.right,
                 rows * card.height + (rows - 1) * Theme.SPACE_M + in.top + in.bottom));
         glass = new Glass(anchor, content);
     }
@@ -184,42 +185,6 @@ public final class ThemeChooser {
         }
         previousFocus = null;
         mode.finish();
-    }
-
-    private void install() {
-        // The fade photographs the layered pane. The glass keeps the live chooser above both pictures.
-        root.setGlassPane(glass);
-        glass.setVisible(true);
-        root.validate();
-        focusCard(-1);
-        glass.addHierarchyListener(e -> {
-            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !glass.isShowing()) {
-                // setGlassPane may still be swapping in the quit cover. Finish after the hierarchy change.
-                SwingUtilities.invokeLater(this::close);
-            }
-        });
-        Toolkit.getDefaultToolkit().addAWTEventListener(dismiss,
-                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK);
-    }
-
-    private void dismiss(final AWTEvent event) {
-        if (!open()) {
-            return;
-        }
-        final Window owner = SwingUtilities.getWindowAncestor(root);
-        if (event instanceof WindowEvent window && window.getID() == WindowEvent.WINDOW_LOST_FOCUS
-                && window.getWindow() == owner) {
-            close();
-        } else if (event instanceof MouseEvent mouse && mouse.getID() == MouseEvent.MOUSE_PRESSED) {
-            final Component from = mouse.getComponent();
-            if (from != owner && SwingUtilities.getWindowAncestor(from) != owner) {
-                close();
-            } else if (!glass.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), glass))
-                    && !anchor.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), anchor))) {
-                // The swatch handles its own click. Leave every outside press to its original target.
-                close();
-            }
-        }
     }
 
     /**
@@ -270,93 +235,17 @@ public final class ThemeChooser {
     }
 
     /**
-     * Turns the whole window to the mode: the theme in the slot of the theme chosen, its twin, is chosen, with the fade,
-     * and the grid shows the mode's cards; the chooser stays open. A theme chosen in no slot, or a slot the mode leaves
-     * empty, takes the mode's first theme. The mode shown already changes nothing.
-     */
-    private void flip(final boolean onLight) {
-        if (shownLight == onLight) {
-            return;
-        }
-        flipped(List.of(NamedTheme.values()), NamedTheme.chosen(), onLight).ifPresent(chosen);
-        if (open()) {
-            show(onLight);
-        }
-    }
-
-    /**
      * The theme of the mode {@code onLight} in the slot {@code now} holds in the other: its twin; the mode's first
      * theme when {@code now} is in no slot or the mode leaves that slot empty; none when the mode has no theme.
      */
-    static Optional<NamedTheme> flipped(final List<NamedTheme> themes, final Optional<NamedTheme> now, final boolean onLight) {
+    static Optional<NamedTheme> flipped(final List<NamedTheme> themes, final Optional<NamedTheme> now,
+            final boolean onLight) {
         final List<NamedTheme> to = slots(themes, onLight);
         if (to.isEmpty()) {
             return Optional.empty();
         }
         final int slot = now.map(slots(themes, !onLight)::indexOf).orElse(-1);
         return Optional.of(slot >= 0 && slot < to.size() ? to.get(slot) : to.getFirst());
-    }
-
-    /** Fills the grid with the cards of the mode, the focus on the card in the slot it was in, or the theme chosen. */
-    private void show(final boolean onLight) {
-        shownLight = onLight;
-        final int slot = cards.stream().filter(Component::isFocusOwner).findFirst().map(cards::indexOf).orElse(-1);
-        cards.clear();
-        grid.removeAll();
-        final Optional<NamedTheme> now = NamedTheme.chosen();
-        for (final NamedTheme t : slots(List.of(NamedTheme.values()), onLight)) {
-            final Card card = new Card(t, now.map(n -> n == t).orElse(false));
-            card.addActionListener(e -> {
-                chosen.accept(t);
-                // the chooser stays open to try the next: the cards again, the ring on the theme just chosen
-                show(shownLight);
-            });
-            cards.add(card);
-            grid.add(card);
-        }
-        grid.revalidate();
-        grid.repaint();
-        focusCard(slot);
-    }
-
-    private void focusCard(final int slot) {
-        final Card focus = slot >= 0 && slot < cards.size() ? cards.get(slot)
-                : cards.stream().filter(c -> c.chosen).findFirst().orElse(cards.isEmpty() ? null : cards.getFirst());
-        if (focus != null) {
-            focus.requestFocusInWindow();
-        }
-    }
-
-    /** Esc closes; D and L flip the toggle; the arrows move between cards; ⏎ chooses the card with the focus. */
-    private void keys(final JComponent pane) {
-        bind(pane, KeyEvent.VK_ESCAPE, "close", this::close);
-        bind(pane, KeyEvent.VK_D, "dark", () -> mode.go(false));
-        bind(pane, KeyEvent.VK_L, "light", () -> mode.go(true));
-        bind(pane, KeyEvent.VK_LEFT, "left", () -> move(-1));
-        bind(pane, KeyEvent.VK_RIGHT, "right", () -> move(1));
-        bind(pane, KeyEvent.VK_UP, "up", () -> move(-COLUMNS));
-        bind(pane, KeyEvent.VK_DOWN, "down", () -> move(COLUMNS));
-        bind(pane, KeyEvent.VK_ENTER, "choose", () -> cards.stream().filter(Component::isFocusOwner).findFirst().ifPresent(Card::doClick));
-    }
-
-    private static void bind(final JComponent pane, final int key, final String name, final Runnable r) {
-        pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, 0), name);
-        pane.getActionMap().put(name, new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        });
-    }
-
-    private void move(final int by) {
-        final int at = cards.stream().filter(Component::isFocusOwner).findFirst().map(cards::indexOf).orElse(-1);
-        final int to = at < 0 ? 0 : Math.clamp(at + by, 0, cards.size() - 1);
-        if (to < cards.size()) {
-            final Card c = cards.get(to);
-            c.requestFocusInWindow();
-            c.scrollRectToVisible(new Rectangle(c.getSize()));
-        }
     }
 
     /**
@@ -398,6 +287,120 @@ public final class ThemeChooser {
             return SwingUtilities.convertPoint(overlay, x, above, source);
         }
         return SwingUtilities.convertPoint(overlay, x, below, source);
+    }
+
+    private static void bind(final JComponent pane, final int key, final String name, final Runnable r) {
+        pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, 0), name);
+        pane.getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                r.run();
+            }
+        });
+    }
+
+    private void install() {
+        // The fade photographs the layered pane. The glass keeps the live chooser above both pictures.
+        root.setGlassPane(glass);
+        glass.setVisible(true);
+        root.validate();
+        focusCard(-1);
+        glass.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !glass.isShowing()) {
+                // setGlassPane may still be swapping in the quit cover. Finish after the hierarchy change.
+                SwingUtilities.invokeLater(this::close);
+            }
+        });
+        Toolkit.getDefaultToolkit().addAWTEventListener(dismiss,
+                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.WINDOW_FOCUS_EVENT_MASK);
+    }
+
+    private void dismiss(final AWTEvent event) {
+        if (!open()) {
+            return;
+        }
+        final Window owner = SwingUtilities.getWindowAncestor(root);
+        if (event instanceof WindowEvent window && window.getID() == WindowEvent.WINDOW_LOST_FOCUS
+                && window.getWindow() == owner) {
+            close();
+        } else if (event instanceof MouseEvent mouse && mouse.getID() == MouseEvent.MOUSE_PRESSED) {
+            final Component from = mouse.getComponent();
+            if (from != owner && SwingUtilities.getWindowAncestor(from) != owner) {
+                close();
+            } else if (!glass.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), glass))
+                    && !anchor.contains(SwingUtilities.convertPoint(from, mouse.getPoint(), anchor))) {
+                // The swatch handles its own click. Leave every outside press to its original target.
+                close();
+            }
+        }
+    }
+
+    /**
+     * Turns the whole window to the mode: the theme in the slot of the theme chosen, its twin, is chosen, with the
+     * fade, and the grid shows the mode's cards; the chooser stays open. A theme chosen in no slot, or a slot the mode
+     * leaves empty, takes the mode's first theme. The mode shown already changes nothing.
+     */
+    private void flip(final boolean onLight) {
+        if (shownLight == onLight) {
+            return;
+        }
+        flipped(List.of(NamedTheme.values()), NamedTheme.chosen(), onLight).ifPresent(chosen);
+        if (open()) {
+            show(onLight);
+        }
+    }
+
+    /** Fills the grid with the cards of the mode, the focus on the card in the slot it was in, or the theme chosen. */
+    private void show(final boolean onLight) {
+        shownLight = onLight;
+        final int slot = cards.stream().filter(Component::isFocusOwner).findFirst().map(cards::indexOf).orElse(-1);
+        cards.clear();
+        grid.removeAll();
+        final Optional<NamedTheme> now = NamedTheme.chosen();
+        for (final NamedTheme t : slots(List.of(NamedTheme.values()), onLight)) {
+            final Card card = new Card(t, now.map(n -> n == t).orElse(false));
+            card.addActionListener(_ -> {
+                chosen.accept(t);
+                // the chooser stays open to try the next: the cards again, the ring on the theme just chosen
+                show(shownLight);
+            });
+            cards.add(card);
+            grid.add(card);
+        }
+        grid.revalidate();
+        grid.repaint();
+        focusCard(slot);
+    }
+
+    private void focusCard(final int slot) {
+        final Card focus = slot >= 0 && slot < cards.size() ? cards.get(slot)
+                : cards.stream().filter(c -> c.chosen).findFirst().orElse(cards.isEmpty() ? null : cards.getFirst());
+        if (focus != null) {
+            focus.requestFocusInWindow();
+        }
+    }
+
+    /** Esc closes; D and L flip the toggle; the arrows move between cards; ⏎ chooses the card with the focus. */
+    private void keys(final JComponent pane) {
+        bind(pane, KeyEvent.VK_ESCAPE, "close", this::close);
+        bind(pane, KeyEvent.VK_D, "dark", () -> mode.go(false));
+        bind(pane, KeyEvent.VK_L, "light", () -> mode.go(true));
+        bind(pane, KeyEvent.VK_LEFT, "left", () -> move(-1));
+        bind(pane, KeyEvent.VK_RIGHT, "right", () -> move(1));
+        bind(pane, KeyEvent.VK_UP, "up", () -> move(-COLUMNS));
+        bind(pane, KeyEvent.VK_DOWN, "down", () -> move(COLUMNS));
+        bind(pane, KeyEvent.VK_ENTER, "choose",
+                () -> cards.stream().filter(Component::isFocusOwner).findFirst().ifPresent(Card::doClick));
+    }
+
+    private void move(final int by) {
+        final int at = cards.stream().filter(Component::isFocusOwner).findFirst().map(cards::indexOf).orElse(-1);
+        final int to = at < 0 ? 0 : Math.clamp(at + by, 0, cards.size() - 1);
+        if (to < cards.size()) {
+            final Card c = cards.get(to);
+            c.requestFocusInWindow();
+            c.scrollRectToVisible(new Rectangle(c.getSize()));
+        }
     }
 
     private static final class Glass extends JPanel {
@@ -455,7 +458,8 @@ public final class ThemeChooser {
             setToolTipText(tip(theme.file.map(f -> theme.label + ", from " + f.getFileName()).orElse(theme.label)
                     + (chosen ? "; the theme chosen" : "; click to choose it"), theme));
             final FontMetrics m = getFontMetrics(getFont());
-            setPreferredSize(new Dimension(PREVIEW_W + 2 * RING, PREVIEW_H + 2 * RING + Theme.SPACE_XS + m.getHeight()));
+            setPreferredSize(new Dimension(PREVIEW_W + 2 * RING,
+                    PREVIEW_H + 2 * RING + Theme.SPACE_XS + m.getHeight()));
         }
 
         @Override

@@ -30,12 +30,16 @@ class WorkedInTest {
         Files.writeString(doc, "# Workbench\n");
         final Path loose = Files.createDirectories(tmp.resolve("loose"));
         final Transcript t = new Transcript();
-        t.append(new Block.ToolCall("1", "Read", "{\"file_path\":\"" + loose.resolve("a.txt") + "\"}", "", Block.ToolStatus.DONE, ""));
-        t.append(new Block.ToolCall("2", "Edit", "{\"file_path\":\"" + repo.resolve("ui/src/X.java") + "\"}", "", Block.ToolStatus.DONE, ""));
-        t.append(new Block.ToolCall("3", "Grep", "{\"pattern\":\"x\",\"path\":\"relative/not/taken\"}", "", Block.ToolStatus.DONE, ""));
+        t.append(new Block.ToolCall("1", "Read", "{\"file_path\":\"" + loose.resolve("a.txt") + "\"}", "",
+                Block.ToolStatus.DONE, ""));
+        t.append(new Block.ToolCall("2", "Edit", "{\"file_path\":\"" + repo.resolve("ui/src/X.java") + "\"}", "",
+                Block.ToolStatus.DONE, ""));
+        t.append(new Block.ToolCall("3", "Grep", "{\"pattern\":\"x\",\"path\":\"relative/not/taken\"}", "",
+                Block.ToolStatus.DONE, ""));
         t.append(new Block.ToolCall("4", "Bash", "{\"command\":\"ls\"}", "", Block.ToolStatus.DONE, ""));
 
-        assertThat(WorkedIn.roots(t, WorkedIn.MAX_ROOTS)).as("the repository's top, the latest first; a folder outside one as it is")
+        assertThat(WorkedIn.roots(t, WorkedIn.MAX_ROOTS))
+                .as("the repository's top, the latest first; a folder outside one as it is")
                 .containsExactly(repo, loose);
         assertThat(WorkedIn.roots(t, 1)).containsExactly(repo);
         assertThat(FileSearch.bySuffix("docs/workbench.md", WorkedIn.roots(t, WorkedIn.MAX_ROOTS))).contains(doc);

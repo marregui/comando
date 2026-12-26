@@ -4,7 +4,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
@@ -17,6 +16,8 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.testkit.Await;
+import dev.marregui.comando.testkit.Swing;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [TerminalTabs] keeps one terminal per panel, started in the bound session's directory.
 /// - a terminal not started follows its panel's directory on every render, shown or not
 /// - an exited shell restarts where its panel is bound now
-/// - a session directory that does not exist falls back to home
+/// - a session directory that does not exist falls back to home, looked for as the binding changes and a shell starts
 /// - terminals without shells run no jobs; a job is named with its panel
 /// - a shell the user stopped stays stopped at the next render, and starts when its tab is shown again
 /// - a terminal made for a panel not focused is not shown; a panel's shell is stopped without focusing it
@@ -44,7 +45,8 @@ class TerminalTabsTest {
                 SessionState.closed(SessionSpec.fresh("lane2", lane2.toString())));
         final TerminalTabs tabs = new TerminalTabs();
 
-        final AppState unbound = AppState.initial(List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "")), List.of(), sessions);
+        final AppState unbound = AppState.initial(List.of(new PanelState(P1, "one", "", ""),
+                new PanelState(P2, "two", "", "")), List.of(), sessions);
         tabs.render(unbound, false);
         assertThat(tabs.terminal(P1).directory()).isEqualTo(HOME);
 
@@ -55,7 +57,8 @@ class TerminalTabsTest {
 
         final AppState focusTwo = bound.withFocused(P2);
         tabs.render(focusTwo, false);
-        final AppState rebound = AppState.initial(List.of(new PanelState(P1, "one", "", "lane2"), new PanelState(P2, "two", "", "")), List.of(), sessions)
+        final AppState rebound = AppState.initial(List.of(new PanelState(P1, "one", "", "lane2"),
+                new PanelState(P2, "two", "", "")), List.of(), sessions)
                 .withFocused(P2);
         tabs.render(rebound, false);
         assertThat(tabs.terminal(P1).directory()).as("not only the shown terminal").isEqualTo(lane2);
@@ -87,18 +90,11 @@ class TerminalTabsTest {
             assertThat(atRebind.get()).as("a running shell keeps its directory").isEqualTo(eden);
 
             final TerminalWidget t = tabs.terminal(P1);
-            final AtomicReference<Path> dir = new AtomicReference<>(eden);
-            final AtomicBoolean running = new AtomicBoolean(true);
-            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
-            while (System.nanoTime() - deadline < 0 && (running.get() || !dir.get().equals(lane2))) {
-                Thread.sleep(50);
-                SwingUtilities.invokeAndWait(() -> {
-                    running.set(t.isRunning());
-                    dir.set(t.directory());
-                });
-            }
-            assertThat(running).as("the shell exited").isFalse();
-            assertThat(dir.get()).as("the exit bar names the directory the panel is bound to now").isEqualTo(lane2);
+            final AtomicReference<Path> dir = new AtomicReference<>();
+            final AtomicBoolean running = new AtomicBoolean();
+            Await.until("the shell's exit", () -> !Swing.onEdt(t::isRunning));
+            Await.until("the directory the panel is bound to now, in the exit bar",
+                    () -> Swing.onEdt(t::directory).equals(lane2));
 
             SwingUtilities.invokeAndWait(() -> {
                 t.restart();
@@ -120,6 +116,33 @@ class TerminalTabsTest {
         assertThat(TerminalTabs.directory(s)).isEqualTo(HOME);
     }
 
+    /// A render asks the disk for a directory only when the panel's binding changes: a directory removed meanwhile is
+    /// still the terminal's after the next render, and the shell started then opens at home.
+    @Test
+    void aRenderLeavesTheDiskAloneAndTheStartLooksForTheDirectory(@TempDir final Path root) throws Exception {
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final AppState s = AppState.initial(List.of(new PanelState(P1, "one", "", "eden")), List.of(),
+                List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString()))));
+        final TerminalTabs tabs =
+                new TerminalTabs(dir -> new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 30")));
+        final AtomicReference<Path> rendered= new AtomicReference<>();
+        final AtomicReference<Path> started = new AtomicReference<>();
+        try {
+            SwingUtilities.invokeAndWait(() -> tabs.render(s, false));
+            Files.delete(eden);
+            SwingUtilities.invokeAndWait(() -> {
+                tabs.render(s, false);
+                rendered.set(tabs.terminal(P1).directory());
+                tabs.render(s, true);
+                started.set(tabs.terminal(P1).directory());
+            });
+            assertThat(rendered.get()).as("not looked for by a render").isEqualTo(eden);
+            assertThat(started.get()).as("looked for as the shell starts").isEqualTo(HOME);
+        } finally {
+            SwingUtilities.invokeAndWait(tabs::closeAll);
+        }
+    }
+
     /// Terminals that never started a shell report no running job, also for a panel without a terminal; the
     /// asynchronous check answers at once, empty, when there is no shell to ask.
     @Test
@@ -137,7 +160,8 @@ class TerminalTabsTest {
     /// [TerminalTabs#jobLine] names the job with the panel's possessive, an apostrophe alone after a trailing `s`.
     @Test
     void aJobIsNamedWithThePanelWhoseTerminalTabRunsIt() {
-        assertThat(TerminalTabs.jobLine("man cat", "comando developer")).isEqualTo("man cat in comando developer's Terminal tab");
+        assertThat(TerminalTabs.jobLine("man cat", "comando developer"))
+                .isEqualTo("man cat in comando developer's Terminal tab");
         assertThat(TerminalTabs.jobLine("vim x", "notes")).isEqualTo("vim x in notes' Terminal tab");
     }
 
@@ -146,7 +170,8 @@ class TerminalTabsTest {
     @Test
     void aShellStoppedByTheUserStaysStoppedUntilItsTabIsShownAgain() throws Exception {
         final AppState s = AppState.initial(List.of(new PanelState(P1, "one", "", "")), List.of(), List.of());
-        final TerminalTabs tabs = new TerminalTabs(dir -> new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 30")));
+        final TerminalTabs tabs =
+                new TerminalTabs(dir -> new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 30")));
         final AtomicBoolean afterStop = new AtomicBoolean();
         final AtomicBoolean afterRender = new AtomicBoolean();
         final AtomicBoolean afterShowing = new AtomicBoolean();
@@ -170,8 +195,8 @@ class TerminalTabsTest {
         }
     }
 
-    /// A terminal made for the panel not focused opens where its panel is bound, and leaves the focused panel's terminal
-    /// the one in front; a second call gives the same terminal.
+    /// A terminal made for the panel not focused opens where its panel is bound, and leaves the focused panel's
+    /// terminal the one in front; a second call gives the same terminal.
     @Test
     void aTerminalMadeForAPanelNotFocusedIsNotShown(@TempDir final Path root) throws Exception {
         final Path eden = Files.createDirectory(root.resolve("eden"));
@@ -209,8 +234,10 @@ class TerminalTabsTest {
     /// terminal is left as it is.
     @Test
     void aStopEndsTheShellOfThePanelNamed() throws Exception {
-        final AppState s = AppState.initial(List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "")), List.of(), List.of());
-        final TerminalTabs tabs = new TerminalTabs(dir -> new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 30")));
+        final AppState s = AppState.initial(List.of(new PanelState(P1, "one", "", ""),
+                new PanelState(P2, "two", "", "")), List.of(), List.of());
+        final TerminalTabs tabs =
+                new TerminalTabs(dir -> new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 30")));
         final AtomicBoolean focusedRunning = new AtomicBoolean();
         final AtomicBoolean otherRunning = new AtomicBoolean(true);
         try {

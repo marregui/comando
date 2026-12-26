@@ -31,8 +31,6 @@ import dev.marregui.comando.ui.kit.text.SourceLinks;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
-
-
 /**
  * What the Files tab's rows do when asked: a node's context menu and its items, a file or the jobs' row activated,
  * and a top-level row's changes shown on a double click.
@@ -61,7 +59,7 @@ final class FilesMenu {
     private Runnable applyJobs = () -> {
     };
     /** Adds the window's own items to a folder row's menu: the brain's backup, or the kit's backup and upgrade. */
-    private BiConsumer<FolderRoot, JPopupMenu> folderMenu = (f, m) -> {
+    private BiConsumer<FolderRoot, JPopupMenu> folderMenu = (_, _) -> {
     };
 
     FilesMenu(

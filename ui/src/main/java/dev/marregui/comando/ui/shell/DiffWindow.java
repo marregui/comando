@@ -11,6 +11,7 @@ import java.awt.event.KeyEvent;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -21,12 +22,15 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
+import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ChangeAsk;
 import dev.marregui.comando.core.model.ChangeTexts;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.port.IntentSink;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.ui.kit.action.ResourceActions;
 import dev.marregui.comando.ui.kit.desktop.Platform;
+import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.text.SplitDiff;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.widgets.changes.ChangeEditor;
@@ -50,6 +54,8 @@ final class DiffWindow {
     private static final System.Logger LOG = System.getLogger(DiffWindow.class.getName());
 
     private final Window owner;
+    private final IntentSink intents;
+    private final ResourceActions.Questions questions;
     private final Timer reread;
     private final ChangeEditor editor;
     /** Stops hearing the theme chosen. */
@@ -60,8 +66,11 @@ final class DiffWindow {
      * {@code reread} asks for the file shown again, every {@link #REREAD_MILLIS} while the window shows;
      * {@code writer} writes the file edited.
      */
-    DiffWindow(final Window owner, final Runnable reread, final IntentSink intents, final ChangeEditor.Writer writer, final ResourceActions.Questions questions) {
+    DiffWindow(final Window owner, final Runnable reread, final IntentSink intents, final ChangeEditor.Writer writer,
+            final ResourceActions.Questions questions) {
         this.owner = owner;
+        this.intents = intents;
+        this.questions = questions;
         this.editor = new ChangeEditor(intents, writer, questions);
         editor.onGone(this::close);
         // macOS draws the window's close button with a dot while its document has unsaved changes
@@ -70,7 +79,7 @@ final class DiffWindow {
                 dialog.getRootPane().putClientProperty("Window.documentModified", m);
             }
         });
-        this.reread = new Timer(REREAD_MILLIS, e -> {
+        this.reread = new Timer(REREAD_MILLIS, _ -> {
             if (isShowing()) {
                 reread.run();
             }
@@ -85,7 +94,8 @@ final class DiffWindow {
 
     /** Whether the comparison on screen is of {@code path} in {@code root}. */
     boolean shows(final String root, final String path) {
-        return isShowing() && Objects.equals(editor.root(), root) && editor.change() != null && editor.change().path().equals(path);
+        return isShowing() && Objects.equals(editor.root(), root) && editor.change() != null
+                && editor.change().path().equals(path);
     }
 
     String root() {
@@ -147,30 +157,51 @@ final class DiffWindow {
 
     /**
      * Drops the window's edits of {@code paths} in {@code root}, changed elsewhere, and closes it when it shows one of
-     * them.
+     * them. Completes, on any thread, once their writes under way have answered: a file removed or rolled back before
+     * then can be written again by one of them.
      */
-    void drop(final String root, final Collection<String> paths) {
-        editor.forget(root, paths);
+    CompletableFuture<Void> drop(final String root, final Collection<String> paths) {
+        final CompletableFuture<Void> answered = editor.forget(root, paths);
         if (editor.change() != null && Objects.equals(editor.root(), root) && paths.contains(editor.change().path())) {
             editor.discard();
             close();
         }
+        return answered;
     }
 
     /**
-     * Writes the window's edits, those of files it showed before among them, waiting at most {@link #SAVE_AT_QUIT}; for
-     * quitting.
+     * Writes the window's edits, those of files it showed before among them, waiting at most {@link #SAVE_AT_QUIT}.
+     * Edits not written by then are logged and told in a notice, whose text this returns; null when all were written,
+     * or when the wait was interrupted.
      */
-    void saveNow() {
+    String saveNow() {
+        String problem;
         try {
             final String reason = editor.saveAll().get(SAVE_AT_QUIT.toMillis(), TimeUnit.MILLISECONDS);
-            if (reason != null) {
-                LOG.log(System.Logger.Level.WARNING, "cannot save the comparison window's edits [reason=" + reason + ']');
+            if (reason == null) {
+                return null;
             }
-        } catch (final InterruptedException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot save the comparison window's edits [reason=" + reason + ']');
+            problem = "Cannot save the comparison window's edits: " + reason;
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
+            return null;
         } catch (final ExecutionException | TimeoutException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot save the comparison window's edits in time", e);
+            problem = "The comparison window's edits were not saved in time, and may be lost";
+        }
+        intents.dispatch(new Intent.Notify(Notice.Level.ERROR, problem, false));
+        return problem;
+    }
+
+    /**
+     * {@link #saveNow} for a quit the user asked for: edits not written are also told in a dialog, which the quit waits
+     * for, as the closing window shows no more notices.
+     */
+    void saveAtQuit() {
+        final String problem = saveNow();
+        if (problem != null) {
+            questions.ask(owner, Plain.text(problem), "Edits not saved", new Object[] {"Quit"});
         }
     }
 
@@ -182,6 +213,16 @@ final class DiffWindow {
             dialog.dispose();
             dialog = null;
         }
+    }
+
+    private static void bind(final JComponent c, final KeyStroke key, final String name, final Runnable r) {
+        c.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, name);
+        c.getActionMap().put(name, new AbstractAction() {
+            @Override
+            public void actionPerformed(final ActionEvent e) {
+                r.run();
+            }
+        });
     }
 
     private JDialog dialog() {
@@ -203,21 +244,13 @@ final class DiffWindow {
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "close", this::close);
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_W, shortcut), "close", this::close);
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_S, shortcut), "save", editor::save);
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_M, shortcut | KeyEvent.SHIFT_DOWN_MASK), "rendered", editor::toggleRendered);
+        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_M, shortcut | KeyEvent.SHIFT_DOWN_MASK), "rendered",
+                editor::toggleRendered);
         bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F7, 0), "next", editor.diff()::next);
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F7, KeyEvent.SHIFT_DOWN_MASK), "previous", editor.diff()::previous);
+        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F7, KeyEvent.SHIFT_DOWN_MASK), "previous",
+                editor.diff()::previous);
         dialog = d;
         return d;
-    }
-
-    private static void bind(final JComponent c, final KeyStroke key, final String name, final Runnable r) {
-        c.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, name);
-        c.getActionMap().put(name, new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        });
     }
 
     /** The first time: most of comando's window, centred on it. Later the user's own size and place stay. */

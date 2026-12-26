@@ -12,8 +12,6 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.SourceLinks;
 
-
-
 /**
  * Which icon a node of the Files tab shows: a folder row's as configured, a folder's or a file's by its name and kind.
  */

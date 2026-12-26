@@ -28,7 +28,8 @@ class PlanTreeTest {
         assertThat(plan.detail()).isEqualTo("6 lines");
         final ViewSpec.TreeNode top = plan.children().getFirst();
         assertThat(top.label()).isEqualTo("Async Group By workers: 1");
-        assertThat(top.children()).extracting(ViewSpec.TreeNode::label).containsExactly("keys: [symbol]", "filter: null");
+        assertThat(top.children()).extracting(ViewSpec.TreeNode::label)
+                .containsExactly("keys: [symbol]", "filter: null");
         assertThat(top.children().get(1).children().getFirst().children()).extracting(ViewSpec.TreeNode::label)
                 .containsExactly("Row forward scan", "Frame forward scan on: trades");
     }
@@ -37,7 +38,8 @@ class PlanTreeTest {
     /// prefixes; [PlanTree#isExplain] accepts `explain` after leading blanks.
     @Test
     void postgresArrowsAreDropped() {
-        final ViewSpec.TreeNode plan = PlanTree.parse(List.of("Hash Join  (cost=1.0..2.0)\n  ->  Seq Scan on a\n  ->  Hash\n        ->  Seq Scan on b"));
+        final ViewSpec.TreeNode plan = PlanTree.parse(
+                List.of("Hash Join  (cost=1.0..2.0)\n  ->  Seq Scan on a\n  ->  Hash\n        ->  Seq Scan on b"));
         final ViewSpec.TreeNode join = plan.children().getFirst();
         assertThat(join.children()).extracting(ViewSpec.TreeNode::label).containsExactly("Seq Scan on a", "Hash");
         assertThat(join.children().get(1).children().getFirst().label()).isEqualTo("Seq Scan on b");

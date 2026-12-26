@@ -82,7 +82,7 @@ class CheckpointLockTest {
         final EditorPanel[] p = new EditorPanel[1];
         final PanelState own = state(true).panel(OWN).orElseThrow();
         SwingUtilities.invokeAndWait(() -> {
-            p[0] = new EditorPanel(own, i -> { }, new SchemaRegistry());
+            p[0] = new EditorPanel(own, _ -> { }, new SchemaRegistry());
             p[0].editor().load("some notes");
             p[0].render(own, state(true));
         });
@@ -110,9 +110,9 @@ class CheckpointLockTest {
         final Workspace[] w = new Workspace[1];
         final LowerPanel[] lower = new LowerPanel[1];
         SwingUtilities.invokeAndWait(() -> {
-            w[0] = new Workspace(i -> { }, TEXTS, new SchemaRegistry());
+            w[0] = new Workspace(_ -> { }, TEXTS, new SchemaRegistry());
             w[0].render(state(true));
-            lower[0] = new LowerPanel(new WidgetContext(i -> { }, new ActionRegistry()), new ResultRegistry(),
+            lower[0] = new LowerPanel(new WidgetContext(_ -> { }, new ActionRegistry()), new ResultRegistry(),
                     new TranscriptRegistry(), new WidgetRegistry());
             lower[0].render(state(true));
         });
@@ -138,7 +138,7 @@ class CheckpointLockTest {
     void theSessionBarKeepsOnlyThePlugAndSaysHowToCarryOn() throws Exception {
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             bar[0].render(state(true));
         });
         for (final String name : List.of("Session", "Model", "Effort", "Reflect", "Compact the conversation",
@@ -156,7 +156,8 @@ class CheckpointLockTest {
             assertThat(button(bar[0].component(), name).isEnabled()).as(name).isTrue();
         }
         assertThat(label(bar[0].component(), "ETA").getText()).doesNotContain(SessionBar.LOCKED_HINT);
-        assertThat(label(bar[0].component(), "ETA").getForeground()).as("the checkpoint's colour gone").isNotEqualTo(Theme.THINKING);
+        assertThat(label(bar[0].component(), "ETA").getForeground()).as("the checkpoint's colour gone")
+                .isNotEqualTo(Theme.THINKING);
     }
 
     /// The sidebar's menu for the locked session keeps what leaves it or only reads it, Open, Stop, Interrupt, Copy
@@ -166,7 +167,7 @@ class CheckpointLockTest {
         final SessionsSidebar[] s = new SessionsSidebar[1];
         final JPopupMenu[] menus = new JPopupMenu[2];
         SwingUtilities.invokeAndWait(() -> {
-            s[0] = new SessionsSidebar(i -> { }, new NoDialogs(), TEXTS, () -> { });
+            s[0] = new SessionsSidebar(_ -> { }, new NoDialogs(), TEXTS, () -> { });
             s[0].render(state(true));
             menus[0] = s[0].sessionMenu(state(true).session("work").orElseThrow());
             menus[1] = s[0].sessionMenu(state(true).session("other").orElseThrow());
@@ -193,10 +194,10 @@ class CheckpointLockTest {
         final JPopupMenu[] menu = new JPopupMenu[1];
         final SessionBar[] bar = new SessionBar[1];
         SwingUtilities.invokeAndWait(() -> {
-            final SessionsSidebar s = new SessionsSidebar(i -> { }, new NoDialogs(), TEXTS, () -> { });
+            final SessionsSidebar s = new SessionsSidebar(_ -> { }, new NoDialogs(), TEXTS, () -> { });
             s.render(stopping);
             menu[0] = s.sessionMenu(stopping.session("work").orElseThrow());
-            bar[0] = new SessionBar(i -> { });
+            bar[0] = new SessionBar(_ -> { });
             bar[0].render(stopping);
         });
         assertThat(item(menu[0], "Reflect").isEnabled()).as("the menu").isFalse();
@@ -245,7 +246,7 @@ class CheckpointLockTest {
                 return i;
             }
         }
-        throw new AssertionError("no item " + text);
+        throw new AssertionError("no item [text=" + text + ']');
     }
 
     private static <T extends Component> void collect(final Component c, final Class<T> type, final Predicate<T> which,

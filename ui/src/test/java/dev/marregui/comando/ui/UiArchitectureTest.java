@@ -64,7 +64,8 @@ class UiArchitectureTest {
     @Test
     void theContractDependsOnNoWidget() {
         noClasses().that().resideInAPackage("..ui.contract..")
-                .should().dependOnClassesThat().resideInAnyPackage("..ui.widgets..", "..ui.panels..", "..ui.dialogs..", "..ui.shell..")
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("..ui.widgets..", "..ui.panels..", "..ui.dialogs..", "..ui.shell..")
                 .orShould().dependOnClassesThat().haveFullyQualifiedName(PANEL_TEXTS)
                 .check(ui);
     }
@@ -93,7 +94,8 @@ class UiArchitectureTest {
     /// No UI class depends on the `db`, `claude`, `mcp` or `tools` modules or on `java.sql`.
     @Test
     void theUiCallsNoAdapter() {
-        noClasses().should().dependOnClassesThat().resideInAnyPackage("dev.marregui.comando.db..", "dev.marregui.comando.claude..",
+        noClasses().should().dependOnClassesThat()
+                .resideInAnyPackage("dev.marregui.comando.db..", "dev.marregui.comando.claude..",
                 "dev.marregui.comando.mcp..", "dev.marregui.comando.tools..", "java.sql..").check(ui);
     }
 }

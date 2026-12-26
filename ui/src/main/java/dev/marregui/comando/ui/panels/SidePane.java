@@ -17,8 +17,6 @@ import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.panels.views.TabLook;
 import dev.marregui.comando.ui.panels.views.ViewTabs;
 
-
-
 /**
  * The workspace's right-hand partition: one strip, in the main tabs' look, holding the side panels the workspace hands
  * it, first, then the views placed beside the editor (files Claude opened, diffs, plots, the Changes view). Hidden when

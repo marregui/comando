@@ -41,7 +41,7 @@ public final class FindBar extends JPanel {
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.CARD_BORDER));
         text.putClientProperty("JTextField.leadingIcon", Icons.get("search"));
         text.putClientProperty("JTextField.placeholderText", "Find");
-        text.addActionListener(e -> {
+        text.addActionListener(_ -> {
             typing.stop();
             find(true);
         });
@@ -81,7 +81,7 @@ public final class FindBar extends JPanel {
         close.getAccessibleContext().setAccessibleName("Close the find bar");
         text.getAccessibleContext().setAccessibleName("Find");
         close.putClientProperty("JButton.buttonType", "toolBarButton");
-        close.addActionListener(e -> close());
+        close.addActionListener(_ -> close());
         count.setForeground(Theme.MUTED);
         add(text);
         add(count);
@@ -126,13 +126,6 @@ public final class FindBar extends JPanel {
         find(forward);
     }
 
-    private void find(final boolean forward) {
-        if (target != null && !text.getText().isEmpty()) {
-            final int n = target.find(text.getText(), forward);
-            count.setText(n == 0 ? "no matches" : n + (n == 1 ? " match" : " matches"));
-        }
-    }
-
     /** Clears the target's highlights and hides the bar. */
     public void close() {
         typing.stop();
@@ -142,6 +135,15 @@ public final class FindBar extends JPanel {
         target = null;
         setVisible(false);
         revalidateParent();
+    }
+
+    private void find(final boolean forward) {
+        if (target != null && !text.getText().isEmpty()) {
+            final int n = target.find(text.getText(), forward);
+            final String scope = target.findScope();
+            count.setText((n == 0 ? "no matches" : n + (n == 1 ? " match" : " matches"))
+                    + (scope.isEmpty() ? "" : " " + scope));
+        }
     }
 
     private void revalidateParent() {

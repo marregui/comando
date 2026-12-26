@@ -43,28 +43,8 @@ class TerminalAccessTest {
         }
     }
 
-    /// Two panels, the first focused; the second bound to a session working in `eden`.
-    private AppState state(final Path eden) {
-        return AppState.initial(
-                List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "eden")), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString()))));
-    }
-
-    /// Terminals whose shell runs `command`, shown for the focused panel as the lower panel's render does.
-    private TerminalAccess access(final AppState s, final List<String> command) throws Exception {
-        tabs = new TerminalTabs(dir -> new TerminalWidget(dir, command));
-        SwingUtilities.invokeAndWait(() -> tabs.render(s, false));
-        return new TerminalAccess(() -> tabs, () -> s);
-    }
-
-    private boolean running(final PanelId panel) throws Exception {
-        final AtomicBoolean running = new AtomicBoolean();
-        SwingUtilities.invokeAndWait(() -> running.set(tabs.terminal(panel) != null && tabs.terminal(panel).isRunning()));
-        return running.get();
-    }
-
-    /// A start on the panel that is not focused starts its shell in the panel's folder; the focused panel's terminal stays
-    /// in front, not started. A second start leaves the running shell as it is and says so.
+    /// A start on the panel that is not focused starts its shell in the panel's folder; the focused panel's terminal
+    /// stays in front, not started. A second start leaves the running shell as it is and says so.
     @Test
     void aStartOnAPanelNotFocusedStartsItsShellInThePanelsFolder() throws Exception {
         final Path eden = Files.createDirectory(root.resolve("eden"));
@@ -161,5 +141,26 @@ class TerminalAccessTest {
         assertThat(access.read(P1, -1, 10, 1_000)).isEmpty();
         assertThat(access.lastOutputNanos(P1)).isEmpty();
         assertThat(access.list()).extracting(TerminalPort.Terminal::started).containsExactly(false, false);
+    }
+
+    /// Two panels, the first focused; the second bound to a session working in `eden`.
+    private AppState state(final Path eden) {
+        return AppState.initial(
+                List.of(new PanelState(P1, "one", "", ""), new PanelState(P2, "two", "", "eden")), List.of(),
+                List.of(SessionState.closed(SessionSpec.fresh("eden", eden.toString()))));
+    }
+
+    /// Terminals whose shell runs `command`, shown for the focused panel as the lower panel's render does.
+    private TerminalAccess access(final AppState s, final List<String> command) throws Exception {
+        tabs = new TerminalTabs(dir -> new TerminalWidget(dir, command));
+        SwingUtilities.invokeAndWait(() -> tabs.render(s, false));
+        return new TerminalAccess(() -> tabs, () -> s);
+    }
+
+    private boolean running(final PanelId panel) throws Exception {
+        final AtomicBoolean running = new AtomicBoolean();
+        SwingUtilities.invokeAndWait(() ->
+                running.set(tabs.terminal(panel) != null && tabs.terminal(panel).isRunning()));
+        return running.get();
     }
 }

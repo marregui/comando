@@ -17,16 +17,14 @@ import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
-
-
 /**
  * The Files tab's search by name: the filter's tree of the matches and the folders leading to them, and the reads
  * that let it search the closed folders too.
  */
 final class NameFilter {
 
-    /** Rows of the filter's tree expanded at most, so a filter of one letter stays quick. */
-    private static final int MAX_FOUND_ROWS = 2_000;
+    /** Matches collected and rows expanded at most, so a filter of one letter stays quick. */
+    static final int MAX_FOUND_ROWS = 2_000;
 
     private final IntentSink intents;
     private final FolderRows rows;
@@ -55,14 +53,24 @@ final class NameFilter {
         this.partlyRead = partlyRead;
     }
 
-    /** {@code nodes} cut to the name matches of {@code q} and the folders above them; a match keeps its entries. */
-    static List<ViewSpec.TreeNode> matches(final List<ViewSpec.TreeNode> nodes, final String q) {
+    /**
+     * {@code nodes} cut to the name matches of {@code q} and the folders above them; a match keeps its entries. It
+     * stops at the first match past the {@code left}, one counter for the whole search, it may give: that one is left
+     * out, and the counter below zero says there are more.
+     */
+    static List<ViewSpec.TreeNode> matches(final List<ViewSpec.TreeNode> nodes, final String q, final int[] left) {
         final List<ViewSpec.TreeNode> out = new ArrayList<>();
         for (final ViewSpec.TreeNode n : nodes) {
+            if (left[0] < 0) {
+                break;
+            }
             if (matches(n.label(), q)) {
-                out.add(n);
+                left[0]--;
+                if (left[0] >= 0) {
+                    out.add(n);
+                }
             } else if (!n.children().isEmpty()) {
-                final List<ViewSpec.TreeNode> kids = matches(n.children(), q);
+                final List<ViewSpec.TreeNode> kids = matches(n.children(), q, left);
                 if (!kids.isEmpty()) {
                     out.add(new ViewSpec.TreeNode(n.label(), n.detail(), n.link(), kids));
                 }
@@ -109,13 +117,19 @@ final class NameFilter {
      */
     void refilter(final String text, final boolean reset, final KitJobs jobs) {
         final String q = text.strip().toLowerCase(Locale.ROOT);
+        final int[] left = {MAX_FOUND_ROWS};
         final List<ViewSpec.TreeNode> matched = rows.rows(f -> {
             final ViewSpec.TreeNode t = read.get(f.name());
-            return t == null ? List.of() : matches(t.children(), q);
+            return t == null ? List.of() : matches(t.children(), q, left);
         }, false, jobs);
         final Set<String> opening = new HashSet<>(matched.stream().map(ViewSpec.TreeNode::label).toList());
-        final ViewSpec.TreeNode root = new ViewSpec.TreeNode("Found", "",
-                matched.isEmpty() ? List.of(FolderRows.placeholder(FilesTab.NO_MATCH)) : matched);
+        final List<ViewSpec.TreeNode> shown = new ArrayList<>(matched);
+        if (matched.isEmpty()) {
+            shown.add(FolderRows.placeholder(FilesTab.NO_MATCH));
+        } else if (left[0] < 0) {
+            shown.add(FolderRows.placeholder("The first " + MAX_FOUND_ROWS + " matches: type more of the name"));
+        }
+        final ViewSpec.TreeNode root = new ViewSpec.TreeNode("Found", "", shown);
         if (reset) {
             found.setRoot(root, 1);
         } else {

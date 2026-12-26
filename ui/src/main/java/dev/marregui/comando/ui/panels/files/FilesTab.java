@@ -54,8 +54,6 @@ import dev.marregui.comando.ui.kit.tree.TreeView;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 
-
-
 /**
  * One of the sidebar's folder tabs (Kit, Brain; {@link FilesShelf} says which holds which folder), both this
  * component: the folders the tab takes of those the user configured ({@link FolderRoot}) as a navigator of their
@@ -215,7 +213,7 @@ public final class FilesTab {
             });
             t.colors(this::colorOf);
             // a repository's top folder: its own icon with git's mark on it, in git's colours
-            t.nodeIcons(n -> FolderRows.isGroupNode(n) ? null : marks.repoAt(n).map(r -> (Icon) new OverlayIcon(
+            t.nodeIcons(n -> FolderRows.isGroupNode(n) ? null : marks.repoAt(n).map(_ -> (Icon) new OverlayIcon(
                     FileIcons.icon(n.getUserObject() instanceof ViewSpec.TreeNode node
                             ? rows.rowIcon(node).orElse("folder") : "folder"),
                     Icons.get(Icons.GIT_BADGE))).orElse(null));
@@ -223,7 +221,7 @@ public final class FilesTab {
             t.trailing(this::marks);
             // one click opens or closes a folder; a double click on a top-level row shows its changes instead
             t.toggleOnClick(true);
-            t.sidebar(t == tree ? this::header : n -> null);
+            t.sidebar(t == tree ? this::header : _ -> null);
             t.tree().addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseClicked(final MouseEvent e) {
@@ -288,7 +286,8 @@ public final class FilesTab {
                 filterChanged();
             }
         });
-        filter.registerKeyboardAction(e -> filter.setText(""), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED);
+        filter.registerKeyboardAction(_ -> filter.setText(""), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_FOCUSED);
 
         center.add(tree.component(), "tree");
         center.add(found.component(), "found");
@@ -307,7 +306,8 @@ public final class FilesTab {
                 if (body.isShowing() && !hearingWindows) {
                     hearingWindows = true;
                     // the tab lives as long as the window: the listener is never removed
-                    KeyboardFocusManager.getCurrentKeyboardFocusManager().addPropertyChangeListener("activeWindow", w -> attend());
+                    KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                            .addPropertyChangeListener("activeWindow", _ -> attend());
                 }
                 if (body.isShowing()) {
                     showing();
@@ -359,14 +359,15 @@ public final class FilesTab {
             if (before.stream().anyMatch(b -> b.name().equals(f.name()))) {
                 continue;
             }
-            before.stream().filter(old -> !nowNames.contains(old.name()) && old.withName(f.name()).equals(f)).findFirst().ifPresent(old -> {
-                rename(old.name(), f.name());
-                renamed.add(f.name());
-                final TreePath row = folderRow(old.name());
-                if (row != null && tree.tree().isExpanded(row)) {
-                    reopen.add(f.name());
-                }
-            });
+            before.stream().filter(old -> !nowNames.contains(old.name()) && old.withName(f.name()).equals(f))
+                    .findFirst().ifPresent(old -> {
+                        rename(old.name(), f.name());
+                        renamed.add(f.name());
+                        final TreePath row = folderRow(old.name());
+                        if (row != null && tree.tree().isExpanded(row)) {
+                            reopen.add(f.name());
+                        }
+                    });
         }
         final List<FolderRoot> allBefore = rows.all();
         rows.set(now);
@@ -424,14 +425,16 @@ public final class FilesTab {
             return;
         }
         final String name = folder.name();
-        read.put(name, folderTree);
+        final boolean same = folderTree.equals(read.put(name, folderTree));
         if (partial(folderTree)) {
             partlyRead.add(name);
         } else {
             partlyRead.remove(name);
         }
         search.arrived(name);
-        rebuild();
+        if (!same) { // read again with nothing changed: the rows are already these
+            rebuild();
+        }
         openNewestDay(name);
         reveal.next();
         if (searching()) {
@@ -591,7 +594,7 @@ public final class FilesTab {
 
     @TestOnly
     static List<ViewSpec.TreeNode> matches(final List<ViewSpec.TreeNode> nodes, final String q) {
-        return NameFilter.matches(nodes, q);
+        return NameFilter.matches(nodes, q, new int[] {NameFilter.MAX_FOUND_ROWS});
     }
 
     @TestOnly
@@ -710,7 +713,8 @@ public final class FilesTab {
         TreePath newest = null;
         for (int i = 0; i < node.getChildCount(); i++) {
             final DefaultMutableTreeNode c = (DefaultMutableTreeNode) node.getChildAt(i);
-            if (c.getUserObject() instanceof ViewSpec.TreeNode n && n.label().matches("\\d{4}-\\d{2}-\\d{2}") && !n.children().isEmpty()) {
+            if (c.getUserObject() instanceof ViewSpec.TreeNode n && n.label().matches("\\d{4}-\\d{2}-\\d{2}")
+                    && !n.children().isEmpty()) {
                 newest = row.pathByAddingChild(c);
             }
         }
@@ -755,15 +759,15 @@ public final class FilesTab {
             watchPending = true;
             SwingUtilities.invokeLater(() -> {
                 watchPending = false;
+                if (searching()) {
+                    search.readUnread(watching::open);
+                    search.refilter(filter.getText(), true, jobs);
+                    cards.show(center, "found");
+                } else {
+                    cards.show(center, "tree");
+                }
                 watchOpen(false);
             });
-        }
-        if (searching()) {
-            search.readUnread(watching::open);
-            search.refilter(filter.getText(), true, jobs);
-            cards.show(center, "found");
-        } else {
-            cards.show(center, "tree");
         }
     }
 

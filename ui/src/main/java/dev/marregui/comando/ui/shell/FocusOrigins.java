@@ -23,13 +23,6 @@ final class FocusOrigins {
     /** How many arrivals are remembered, the latest first. */
     static final int KEPT = 256;
 
-    /**
-     * Where the keyboard was: the component, the panel or view that held it ({@code null} outside both), the lower tab
-     * in front then, and the panel in front then, whose session the lower tabs showed.
-     */
-    record Origin(Component owner, String ownerKey, LowerTab lowerTab, String front) {
-    }
-
     private final Map<String, Origin> cameFrom = new LinkedHashMap<>(16, 0.75f, false) {
         @Override
         protected boolean removeEldestEntry(final Map.Entry<String, Origin> eldest) {
@@ -97,5 +90,12 @@ final class FocusOrigins {
     /** Where {@code key} was last arrived at from; for tests. */
     Origin of(final String key) {
         return cameFrom.get(key);
+    }
+
+    /**
+     * Where the keyboard was: the component, the panel or view that held it ({@code null} outside both), the lower tab
+     * in front then, and the panel in front then, whose session the lower tabs showed.
+     */
+    record Origin(Component owner, String ownerKey, LowerTab lowerTab, String front) {
     }
 }

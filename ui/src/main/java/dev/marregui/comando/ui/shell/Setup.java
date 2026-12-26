@@ -16,6 +16,24 @@ import dev.marregui.comando.core.model.KitVersion;
  */
 public interface Setup {
 
+    /** For a window without a kit (the replay tests): the root comando would use, no version, no backup. */
+    Setup NONE = new Setup() {
+        @Override
+        public KitRoot root() {
+            return KitRoot.current();
+        }
+
+        @Override
+        public Status status() {
+            return Status.NONE;
+        }
+
+        @Override
+        public String backUpBrain() throws IOException {
+            throw new IOException("no kit in this window");
+        }
+    };
+
     /** The root comando starts its sessions on. */
     KitRoot root();
 
@@ -34,8 +52,8 @@ public interface Setup {
 
     /**
      * Rewrites the kit's {@code comando-kit.json} without the entries comando left out at the start
-     * ({@link KitRoot#problems}), keeping the rest and the old file beside it; answers what it took out. Throws when the
-     * file is refused whole, which dropping entries cannot repair. Takes effect at the next start.
+     * ({@link KitRoot#problems}), keeping the rest and the old file beside it; answers what it took out. Throws when
+     * the file is refused whole, which dropping entries cannot repair. Takes effect at the next start.
      */
     default List<String> repairKit() throws IOException {
         throw new IOException("no kit in this window");
@@ -83,22 +101,4 @@ public interface Setup {
             this(version, canBackUp, false);
         }
     }
-
-    /** For a window without a kit (the replay tests): the root comando would use, no version, no backup. */
-    Setup NONE = new Setup() {
-        @Override
-        public KitRoot root() {
-            return KitRoot.current();
-        }
-
-        @Override
-        public Status status() {
-            return Status.NONE;
-        }
-
-        @Override
-        public String backUpBrain() throws IOException {
-            throw new IOException("no kit in this window");
-        }
-    };
 }

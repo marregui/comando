@@ -42,21 +42,26 @@ class ThemeChooserTest {
     void aDarkThemeAndItsTwinShareASlot() {
         final List<NamedTheme> darkSlots = ThemeChooser.slots(NamedTheme.builtIn(), false);
         final List<NamedTheme> lightSlots = ThemeChooser.slots(NamedTheme.builtIn(), true);
-        assertThat(darkSlots).extracting(t -> t.id).containsExactly("graphite_gold", "espresso_champagne", "aubergine_gold",
+        assertThat(darkSlots).extracting(t -> t.id)
+                .containsExactly("graphite_gold", "espresso_champagne", "aubergine_gold",
                 "midnight_blue", "evergreen_forest", "slate_silver", "console_amber", "console_cyan");
-        assertThat(lightSlots).extracting(t -> t.id).containsExactly("paper_ochre", "cream_bronze", "lilac_gold", "ice_navy",
+        assertThat(lightSlots).extracting(t -> t.id)
+                .containsExactly("paper_ochre", "cream_bronze", "lilac_gold", "ice_navy",
                 "mint_forest", "fog_slate");
-        assertThat(ThemeChooser.flipped(NamedTheme.builtIn(), Optional.of(NamedTheme.CONSOLE_AMBER), true)).as("no twin")
+        assertThat(ThemeChooser.flipped(NamedTheme.builtIn(), Optional.of(NamedTheme.CONSOLE_AMBER), true))
+                .as("no twin")
                 .contains(NamedTheme.PAPER_OCHRE);
         for (int i = 0; i < lightSlots.size(); i++) {
             assertThat(lightSlots.get(i).twin).as("slot " + i).contains(darkSlots.get(i).id);
         }
     }
 
-    /// The pairs come first in both modes; a dark theme without its twin, and a light one whose twin is missing, follow.
+    /// The pairs come first in both modes; a dark theme without its twin, and a light one whose twin is missing,
+    /// follow.
     @Test
     void aThemeWithoutATwinFollowsThePairs() {
-        final List<NamedTheme> some = List.of(NamedTheme.MIDNIGHT_BLUE, NamedTheme.GRAPHITE_GOLD, NamedTheme.FOG_SLATE, NamedTheme.PAPER_OCHRE);
+        final List<NamedTheme> some = List.of(NamedTheme.MIDNIGHT_BLUE, NamedTheme.GRAPHITE_GOLD, NamedTheme.FOG_SLATE,
+                NamedTheme.PAPER_OCHRE);
         assertThat(ThemeChooser.slots(some, false)).containsExactly(NamedTheme.GRAPHITE_GOLD, NamedTheme.MIDNIGHT_BLUE);
         assertThat(ThemeChooser.slots(some, true)).containsExactly(NamedTheme.PAPER_OCHRE, NamedTheme.FOG_SLATE);
     }
@@ -67,10 +72,13 @@ class ThemeChooserTest {
     void thePopoverLiesUnderTheAnchorRightAligned() {
         final Rectangle screen = new Rectangle(0, 25, 1500, 900);
         final Dimension size = new Dimension(640, 500);
-        assertThat(ThemeChooser.place(new Rectangle(1400, 40, 20, 20), size, Optional.of(screen))).isEqualTo(new Point(780, 64));
-        assertThat(ThemeChooser.place(new Rectangle(100, 40, 20, 20), size, Optional.of(screen))).as("kept on the screen")
+        assertThat(ThemeChooser.place(new Rectangle(1400, 40, 20, 20), size, Optional.of(screen)))
+                .isEqualTo(new Point(780, 64));
+        assertThat(ThemeChooser.place(new Rectangle(100, 40, 20, 20), size, Optional.of(screen)))
+                .as("kept on the screen")
                 .isEqualTo(new Point(0, 64));
-        assertThat(ThemeChooser.place(new Rectangle(1400, 800, 20, 20), size, Optional.of(screen))).as("above, no room below")
+        assertThat(ThemeChooser.place(new Rectangle(1400, 800, 20, 20), size, Optional.of(screen)))
+                .as("above, no room below")
                 .isEqualTo(new Point(780, 296));
         assertThat(ThemeChooser.place(new Rectangle(-4000, 40, 20, 20), size, Optional.empty())).as("on no screen")
                 .isEqualTo(new Point(-4620, 64));
@@ -81,13 +89,18 @@ class ThemeChooserTest {
     @Test
     void theToggleChoosesTheTwinOfTheThemeChosen() {
         final List<NamedTheme> all = NamedTheme.builtIn();
-        assertThat(ThemeChooser.flipped(all, Optional.of(NamedTheme.MIDNIGHT_BLUE), true)).contains(NamedTheme.ICE_NAVY);
-        assertThat(ThemeChooser.flipped(all, Optional.of(NamedTheme.FOG_SLATE), false)).contains(NamedTheme.SLATE_SILVER);
-        assertThat(ThemeChooser.flipped(all, Optional.empty(), true)).as("no theme chosen").contains(NamedTheme.PAPER_OCHRE);
-        final List<NamedTheme> some = List.of(NamedTheme.GRAPHITE_GOLD, NamedTheme.MIDNIGHT_BLUE, NamedTheme.PAPER_OCHRE);
+        assertThat(ThemeChooser.flipped(all, Optional.of(NamedTheme.MIDNIGHT_BLUE), true))
+                .contains(NamedTheme.ICE_NAVY);
+        assertThat(ThemeChooser.flipped(all, Optional.of(NamedTheme.FOG_SLATE), false))
+                .contains(NamedTheme.SLATE_SILVER);
+        assertThat(ThemeChooser.flipped(all, Optional.empty(), true)).as("no theme chosen")
+                .contains(NamedTheme.PAPER_OCHRE);
+        final List<NamedTheme> some = List.of(NamedTheme.GRAPHITE_GOLD, NamedTheme.MIDNIGHT_BLUE,
+                NamedTheme.PAPER_OCHRE);
         assertThat(ThemeChooser.flipped(some, Optional.of(NamedTheme.MIDNIGHT_BLUE), true)).as("a slot left empty")
                 .contains(NamedTheme.PAPER_OCHRE);
-        assertThat(ThemeChooser.flipped(List.of(NamedTheme.GRAPHITE_GOLD), Optional.of(NamedTheme.GRAPHITE_GOLD), true)).isEmpty();
+        assertThat(ThemeChooser.flipped(List.of(NamedTheme.GRAPHITE_GOLD), Optional.of(NamedTheme.GRAPHITE_GOLD), true))
+                .isEmpty();
     }
 
     /// A user's dark theme naming a light one as its twin, which names none, pairs with it as a light theme naming its
@@ -105,7 +118,8 @@ class ThemeChooserTest {
         final NamedTheme parchment = read.themes().get(2);
         final List<NamedTheme> dark = ThemeChooser.slots(all, false);
         final List<NamedTheme> light = ThemeChooser.slots(all, true);
-        assertThat(dark.indexOf(pine)).as("pine and its twin in one slot").isEqualTo(light.indexOf(parchment)).isEqualTo(6);
+        assertThat(dark.indexOf(pine)).as("pine and its twin in one slot").isEqualTo(light.indexOf(parchment))
+                .isEqualTo(6);
         assertThat(ThemeChooser.flipped(all, Optional.of(pine), true)).contains(parchment);
         assertThat(ThemeChooser.flipped(all, Optional.of(parchment), false)).contains(pine);
     }

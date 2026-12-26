@@ -14,8 +14,6 @@ import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.panels.files.FilesShelf;
 
-
-
 /**
  * Builds the rail the hidden sidebar collapses to: its first button shows the sidebar again at its width, and one
  * button per tab, in the tabs' icons, shows it at that tab.

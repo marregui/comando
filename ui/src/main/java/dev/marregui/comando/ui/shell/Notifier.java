@@ -23,12 +23,14 @@ import dev.marregui.comando.ui.kit.desktop.Platform;
  */
 final class Notifier {
 
-    private static final System.Logger LOG = System.getLogger(Notifier.class.getName());
     /** How long {@code osascript} may take to post a notification before it is stopped. */
     static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final System.Logger LOG = System.getLogger(Notifier.class.getName());
+    /** Where a notification's text is cut; a judgement, not a measurement. */
     private static final int MAX_CHARS = 200;
 
     private final Window window;
+    private TrayIcon trayIcon;
 
     Notifier(final Window window) {
         this.window = window;
@@ -42,7 +44,8 @@ final class Notifier {
             tray(title, text);
             return;
         }
-        final String script = "display notification \"" + escape(text) + "\" with title \"comando\" subtitle \"" + escape(title) + "\"";
+        final String script = "display notification \"" + escape(text) + "\" with title \"comando\" subtitle \""
+                + escape(title) + "\"";
         UiErrands.start("notify", () -> run(List.of("osascript", "-e", script), TIMEOUT));
     }
 
@@ -53,14 +56,15 @@ final class Notifier {
     static boolean run(final List<String> command, final Duration bound) {
         try {
             if (Processes.run(command, bound, 0).timedOut()) {
-                LOG.log(System.Logger.Level.DEBUG, "notification not posted in time [seconds=" + bound.toSeconds() + ']');
+                LOG.log(System.Logger.Level.DEBUG,
+                        "notification not posted in time [seconds=" + bound.toSeconds() + ']');
                 return false;
             }
             return true;
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.DEBUG, "notification failed [cause=" + e.getMessage() + ']');
             return false;
-        } catch (final InterruptedException e) {
+        } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -83,7 +87,10 @@ final class Notifier {
         }
     }
 
-    private TrayIcon trayIcon;
+    /** {@code s} cut to its first 200 characters and escaped for an AppleScript string, on one line. */
+    static String escape(final String s) {
+        return Clip.keepStart(s, MAX_CHARS).replace("\\", "\\\\").replace("\"", "\\\"").replace('\n', ' ');
+    }
 
     /** Elsewhere: a tray balloon, where the desktop has a tray; nothing otherwise. */
     private void tray(final String title, final String text) {
@@ -101,10 +108,5 @@ final class Notifier {
         } catch (final AWTException | RuntimeException e) {
             LOG.log(System.Logger.Level.DEBUG, "notification failed [cause=" + e.getMessage() + ']');
         }
-    }
-
-    /** {@code s} cut to its first 200 characters and escaped for an AppleScript string, on one line. */
-    static String escape(final String s) {
-        return Clip.keepStart(s, MAX_CHARS).replace("\\", "\\\\").replace("\"", "\\\"").replace('\n', ' ');
     }
 }

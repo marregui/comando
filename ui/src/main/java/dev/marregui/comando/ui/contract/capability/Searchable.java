@@ -6,6 +6,14 @@ public interface Searchable {
     /** Moves to the next (or previous) match of {@code text}; returns the number of matches. */
     int find(String text, boolean forward);
 
+    /**
+     * Which part of the content a find looks at, as the words after its count ({@code in the first 200,000 rows});
+     * empty, the default, when it looks at all of it.
+     */
+    default String findScope() {
+        return "";
+    }
+
     /** Removes match highlights. */
     void clearFind();
 

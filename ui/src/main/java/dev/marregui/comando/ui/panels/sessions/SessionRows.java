@@ -16,8 +16,6 @@ import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
 import dev.marregui.comando.ui.kit.icon.SpinnerIcon;
 
-
-
 /**
  * Paints the session list's rows: one row component per session, the ⓘ on the row the pointer is over, the heading on
  * the first row of each group, and the working sessions' icon turning while any session works.
@@ -140,7 +138,7 @@ final class SessionRows {
     }
 
     private SessionRow row(final SessionState s) {
-        return rows.computeIfAbsent(s.name(), name -> {
+        return rows.computeIfAbsent(s.name(), _ -> {
             final SessionRow r = new SessionRow();
             r.working(spinner);
             return r;

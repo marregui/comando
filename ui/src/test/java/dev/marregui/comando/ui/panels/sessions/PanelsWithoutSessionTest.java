@@ -46,7 +46,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - remove asks naming the file, and closes an open panel first
 class PanelsWithoutSessionTest {
 
+    private static final PanelId MAIN = new PanelId("m");
+    private static final PanelId REVIEWS = new PanelId("r");
+    private static final PanelId DOC = new PanelId("d");
+    private static final PanelId NOTES = new PanelId("n");
+    private static final PanelId SCRATCH = new PanelId("s");
+    private static final PanelId GHOST = new PanelId("g");
+    private static final List<SessionState> SESSIONS = List.of(SessionState.closed(SessionSpec.fresh("standard", "/w")),
+            SessionState.closed(SessionSpec.fresh("reviews", "/w")));
     private static LookAndFeel previous;
+
+    private final List<Intent> intents = new CopyOnWriteArrayList<>();
+    private final List<String> asked = new CopyOnWriteArrayList<>();
+    private final List<String> newSessions = new CopyOnWriteArrayList<>();
+    private final AtomicInteger answer = new AtomicInteger();
+    private final Texts texts = new Texts();
 
     @BeforeAll
     static void flatLaf() throws Exception {
@@ -59,75 +73,14 @@ class PanelsWithoutSessionTest {
         UIManager.setLookAndFeel(previous);
     }
 
-    private static final PanelId MAIN = new PanelId("m");
-    private static final PanelId REVIEWS = new PanelId("r");
-    private static final PanelId DOC = new PanelId("d");
-    private static final PanelId NOTES = new PanelId("n");
-    private static final PanelId SCRATCH = new PanelId("s");
-    private static final PanelId GHOST = new PanelId("g");
-
-    /** Texts in memory, with a file per panel named after its id. */
-    private static final class Texts implements PanelTexts {
-        final Map<PanelId, String> texts = new ConcurrentHashMap<>();
-
-        @Override
-        public String load(final PanelId panel) {
-            return texts.getOrDefault(panel, "");
-        }
-
-        @Override
-        public void changed(final PanelId panel, final String text) {
-            texts.put(panel, text);
-        }
-
-        @Override
-        public void forget(final PanelId panel) {
-        }
-
-        @Override
-        public Optional<Path> file(final PanelId panel) {
-            return Optional.of(Path.of("/data/panels", panel.value() + ".md"));
-        }
-    }
-
-    private final List<Intent> intents = new CopyOnWriteArrayList<>();
-    private final List<String> asked = new CopyOnWriteArrayList<>();
-    private final List<String> newSessions = new CopyOnWriteArrayList<>();
-    private final AtomicInteger answer = new AtomicInteger();
-    private final Texts texts = new Texts();
-
-    private static final List<SessionState> SESSIONS = List.of(SessionState.closed(SessionSpec.fresh("standard", "/w")),
-            SessionState.closed(SessionSpec.fresh("reviews", "/w")));
-
-    /** Two sessions' own panels, a document, a sessionless panel open, one closed, and one whose session is gone. */
-    private static AppState state() {
-        return AppState.initial(List.of(new PanelState(MAIN, "main", "local", "standard"), new PanelState(DOC, "PLAN", "", "", true),
-                        new PanelState(NOTES, "notes", "", "")), List.of(), SESSIONS)
-                .withClosed(List.of(new PanelState(REVIEWS, "reviews", "local", "reviews"), new PanelState(SCRATCH, "scratch", "local", ""),
-                        new PanelState(GHOST, "ghost", "", "gone")));
-    }
-
-    private PanelsWithoutSession section(final AppState state) throws Exception {
-        final PanelsWithoutSession[] t = new PanelsWithoutSession[1];
-        SwingUtilities.invokeAndWait(() -> {
-            t[0] = new PanelsWithoutSession(intents::add, texts, newSessions::add, (parent, text, title, options) -> {
-                asked.add(title + ": " + text + " " + List.of(options));
-                return answer.get();
-            });
-            t[0].render(state);
-            t[0].list().setSize(260, 400);
-            t[0].list().doLayout();
-        });
-        return t[0];
-    }
-
     /// The list holds, sorted by title, the panel whose session is gone, the open panel without a session and the
     /// closed one; a closed row names its state, connection and file.
     @Test
     void comandosOwnPanelsWithoutASessionOpenAndClosedByTitle() throws Exception {
         final PanelsWithoutSession section = section(state());
         final JList<PanelsWithoutSession.Row> list = section.list();
-        assertThat(rows(list)).as("no session's own panel, no document; a session that is gone counts as none").containsExactly(
+        assertThat(rows(list)).as("no session's own panel, no document; a session that is gone counts as none")
+                .containsExactly(
                 new PanelsWithoutSession.Row(new PanelState(GHOST, "ghost", "", "gone"), false),
                 new PanelsWithoutSession.Row(new PanelState(NOTES, "notes", "", ""), true),
                 new PanelsWithoutSession.Row(new PanelState(SCRATCH, "scratch", "local", ""), false));
@@ -143,7 +96,8 @@ class PanelsWithoutSessionTest {
     /// panel has no session.
     @Test
     void theSectionHidesWhileEveryPanelIsASessionsOwn() throws Exception {
-        final AppState owned = AppState.initial(List.of(new PanelState(MAIN, "main", "local", "standard"), new PanelState(DOC, "PLAN", "", "", true)),
+        final AppState owned = AppState.initial(List.of(new PanelState(MAIN, "main", "local", "standard"),
+                new PanelState(DOC, "PLAN", "", "", true)),
                 List.of(), SESSIONS).withClosed(List.of(new PanelState(REVIEWS, "reviews", "local", "reviews")));
         final PanelsWithoutSession section = section(state());
         SwingUtilities.invokeAndWait(() -> section.render(owned));
@@ -184,7 +138,8 @@ class PanelsWithoutSessionTest {
         final PanelsWithoutSession section = s[0].loosePanels();
         final JPanel tab = (JPanel) section.component().getParent();
         assertThat(((BorderLayout) tab.getLayout()).getConstraints(section.component())).isEqualTo(BorderLayout.SOUTH);
-        final JScrollPane above = (JScrollPane) ((BorderLayout) tab.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        final JScrollPane above =
+                (JScrollPane) ((BorderLayout) tab.getLayout()).getLayoutComponent(BorderLayout.CENTER);
         assertThat(above.getViewport().getView().getAccessibleContext().getAccessibleName()).isEqualTo("Sessions");
         SwingUtilities.invokeAndWait(() -> rowItem(section, 2, "New session scratch…"));
         assertThat(newSessions).as("the sidebar's dialog, named after the panel").containsExactly("scratch");
@@ -221,7 +176,8 @@ class PanelsWithoutSessionTest {
         final PanelsWithoutSession section = section(state());
         assertThat(section.question(section.list().getModel().getElementAt(1)))
                 .isEqualTo("Remove panel notes? Its file n.md is deleted. The panel closes first.");
-        assertThat(section.question(section.list().getModel().getElementAt(2))).isEqualTo("Remove panel scratch? Its file s.md is deleted.");
+        assertThat(section.question(section.list().getModel().getElementAt(2)))
+                .isEqualTo("Remove panel scratch? Its file s.md is deleted.");
 
         answer.set(1);
         SwingUtilities.invokeAndWait(() -> rowItem(section, 1, "Remove…"));
@@ -234,6 +190,16 @@ class PanelsWithoutSessionTest {
         assertThat(intents).containsExactly(new Intent.RemovePanel(SCRATCH));
     }
 
+    /** Two sessions' own panels, a document, a sessionless panel open, one closed, and one whose session is gone. */
+    private static AppState state() {
+        return AppState.initial(List.of(new PanelState(MAIN, "main", "local", "standard"),
+                new PanelState(DOC, "PLAN", "", "", true),
+                        new PanelState(NOTES, "notes", "", "")), List.of(), SESSIONS)
+                .withClosed(List.of(new PanelState(REVIEWS, "reviews", "local", "reviews"),
+                        new PanelState(SCRATCH, "scratch", "local", ""),
+                        new PanelState(GHOST, "ghost", "", "gone")));
+    }
+
     private static List<PanelsWithoutSession.Row> rows(final JList<PanelsWithoutSession.Row> list) {
         final List<PanelsWithoutSession.Row> rows = new ArrayList<>();
         for (int i = 0; i < list.getModel().getSize(); i++) {
@@ -244,20 +210,59 @@ class PanelsWithoutSessionTest {
 
     /** Clicks the item named {@code text} in the menu of row {@code index}, as a right click on that row offers it. */
     private static void rowItem(final PanelsWithoutSession section, final int index, final String text) {
-        for (final var c : section.menu(section.list().getModel().getElementAt(index)).getComponents()) {
+        for (final Component c : section.menu(section.list().getModel().getElementAt(index)).getComponents()) {
             if (c instanceof AbstractButton item && text.equals(item.getText())) {
                 item.doClick();
                 return;
             }
         }
-        throw new AssertionError("no item " + text);
+        throw new AssertionError("no item [text=" + text + ']');
     }
 
     private static void doubleClick(final JList<?> list, final int index) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             final Rectangle r = list.getCellBounds(index, index);
-            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 10, r.y + r.height / 2, 2, false,
+            list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 10, r.y + r.height / 2, 2,
+                    false,
                     MouseEvent.BUTTON1));
         });
+    }
+
+    private PanelsWithoutSession section(final AppState state) throws Exception {
+        final PanelsWithoutSession[] t = new PanelsWithoutSession[1];
+        SwingUtilities.invokeAndWait(() -> {
+            t[0] = new PanelsWithoutSession(intents::add, texts, newSessions::add, (_, text, title, options) -> {
+                asked.add(title + ": " + text + " " + List.of(options));
+                return answer.get();
+            });
+            t[0].render(state);
+            t[0].list().setSize(260, 400);
+            t[0].list().doLayout();
+        });
+        return t[0];
+    }
+
+    /** Texts in memory, with a file per panel named after its id. */
+    private static final class Texts implements PanelTexts {
+        final Map<PanelId, String> texts = new ConcurrentHashMap<>();
+
+        @Override
+        public String load(final PanelId panel) {
+            return texts.getOrDefault(panel, "");
+        }
+
+        @Override
+        public void changed(final PanelId panel, final String text) {
+            texts.put(panel, text);
+        }
+
+        @Override
+        public void forget(final PanelId panel) {
+        }
+
+        @Override
+        public Optional<Path> file(final PanelId panel) {
+            return Optional.of(Path.of("/data/panels", panel.value() + ".md"));
+        }
     }
 }

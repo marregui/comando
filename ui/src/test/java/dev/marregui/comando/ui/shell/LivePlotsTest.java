@@ -31,7 +31,8 @@ class LivePlotsTest {
         SwingUtilities.invokeAndWait(() -> {
             final LivePlots plots = new LivePlots(sink, new ResultRegistry());
             plots.start(States.P1, "select * from gone", "live · one", 60);
-            final AppState s = States.twoPanels().withRun(SqlRun.queued(5, States.P1, "local", "select * from gone").started(1)
+            final AppState s = States.twoPanels()
+                    .withRun(SqlRun.queued(5, States.P1, "local", "select * from gone").started(1)
                     .failed("ERROR: table does not exist", 2));
             plots.onState(s);
             assertThat(plots.size()).isZero();
@@ -76,10 +77,6 @@ class LivePlotsTest {
         });
     }
 
-    private static SqlRun done(final long requestId, final String sql) {
-        return SqlRun.queued(requestId, States.P1, "local", sql).started(1).completed(1, 0, false, 1, 1, 2);
-    }
-
     /// A period of 3 000 000 s is clamped to [LivePlots#MAX_SECONDS].
     @Test
     void aRefreshPeriodBeyondADayIsADay() throws Exception {
@@ -89,5 +86,9 @@ class LivePlotsTest {
             assertThat(plots.periodMillis(States.P1)).isEqualTo(LivePlots.MAX_SECONDS * 1000);
             plots.stopAll();
         });
+    }
+
+    private static SqlRun done(final long requestId, final String sql) {
+        return SqlRun.queued(requestId, States.P1, "local", sql).started(1).completed(1, 0, false, 1, 1, 2);
     }
 }

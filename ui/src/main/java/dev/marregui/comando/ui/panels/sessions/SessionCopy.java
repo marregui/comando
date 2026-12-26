@@ -10,8 +10,6 @@ import javax.swing.TransferHandler;
 
 import dev.marregui.comando.core.state.SessionState;
 
-
-
 /**
  * What ⌘C, and Edit ▸ Copy, which forwards it, copy from the session list: the selected sessions' details, one block
  * each.

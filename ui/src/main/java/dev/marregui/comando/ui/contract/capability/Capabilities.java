@@ -29,6 +29,9 @@ public final class Capabilities {
 
     /** Client property a widget's root component carries to name its capabilities' owner. */
     public static final String OWNER = "comando.capabilities";
+    /** The root each owner marked, weakly, so the find bar can tell when the view it searches is gone. */
+    private static final Map<Object, WeakReference<JComponent>> ROOTS =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     private Capabilities() {
     }
@@ -72,10 +75,6 @@ public final class Capabilities {
         return null;
     }
 
-    /** The root each owner marked, weakly, so the find bar can tell when the view it searches is gone. */
-    private static final Map<Object, WeakReference<JComponent>> ROOTS =
-            Collections.synchronizedMap(new WeakHashMap<>());
-
     /** Makes {@code owner} the capability owner of {@code root} and everything under it. */
     public static void mark(final JComponent root, final Object owner) {
         root.putClientProperty(OWNER, owner);
@@ -103,7 +102,8 @@ public final class Capabilities {
      * {@code export} errand; {@code outcome} then gets the file and null, or the file and the error, on the EDT.
      * Nothing happens when the user cancels.
      */
-    public static void export(final Component parent, final Exportable e, final Path dir, final BiConsumer<Path, String> outcome) {
+    public static void export(final Component parent, final Exportable e, final Path dir,
+            final BiConsumer<Path, String> outcome) {
         final Optional<Path> chosen = FileChoosers.save(parent, "Export", dir, e.exportName());
         if (chosen.isEmpty()) {
             return;

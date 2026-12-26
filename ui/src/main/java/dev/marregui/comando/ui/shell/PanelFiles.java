@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
@@ -55,17 +56,18 @@ final class PanelFiles {
     private final Set<Path> openingFiles = new HashSet<>();
     /** The panels whose close is being checked or asked about. */
     private final Set<PanelId> closingPanels = new HashSet<>();
+    /** Previews asked to stay while their file is read: each arrives as a tab that stays, previewed since or not. */
+    private final Set<Path> pinOnArrival = new HashSet<>();
+    /** Files reopened with ⌘⇧T from the right-hand partition, which they open in again once read (record 141). */
+    private final Set<Path> sideOnArrival = new HashSet<>();
     /** The file asked for the preview tab last, until its read answers; null when none is being read. */
     private Path previewing;
     /** What {@link #previewing} marks as it arrives: the latest hit asked for it, with the keyboard when asked. */
     private HitMarks previewMarks = HitMarks.NONE;
     private boolean previewKeyboard;
-    /** Previews asked to stay while their file is read: each arrives as a tab that stays, previewed since or not. */
-    private final Set<Path> pinOnArrival = new HashSet<>();
-    /** Files reopened with ⌘⇧T from the right-hand partition, which they open in again once read (record 141). */
-    private final Set<Path> sideOnArrival = new HashSet<>();
 
-    PanelFiles(final ComandoUi.Dependencies deps, final ShellParts parts, final FocusRouter focus, final LayoutKeeper layout, final WindowLayout windowLayout,
+    PanelFiles(final ComandoUi.Dependencies deps, final ShellParts parts, final FocusRouter focus,
+            final LayoutKeeper layout, final WindowLayout windowLayout,
             final OpenedFiles openedFiles, final Runnable render, final IndexFirst dayIndex) {
         this.deps = deps;
         this.parts = parts;
@@ -84,87 +86,6 @@ final class PanelFiles {
      */
     void openFile(final Path chosen) {
         openFile(chosen, false);
-    }
-
-    /** {@link #openFile(Path)}, the new panel moved to the right-hand partition when {@code side}. */
-    private void openFile(final Path chosen, final boolean side) {
-        final Path file = chosen.toAbsolutePath().normalize();
-        openedFiles.add(file);
-        // what the file opens from, read now, at the request: closing it gives the keyboard back there (record 112)
-        final FocusOrigins.Origin from = focus.originNow();
-        // the kit's day index is regenerated first: a panel then loads the new text once, never the old text first
-        dayIndex.open(file, () -> openRead(file, side, from));
-    }
-
-    /** {@link #openFile(Path, boolean)} once {@code file} is as it opens, {@code from} read at the request. */
-    private void openRead(final Path file, final boolean side, final FocusOrigins.Origin from) {
-        final Optional<PanelState> open = panelOf(file);
-        if (open.isPresent()) {
-            focus.opened("panel:" + open.get().id().value(), from);
-            // a file opened on purpose stays: its preview tab is pinned, as IntelliJ's is (record 141)
-            if (open.get().preview()) {
-                deps.intents().dispatch(new Intent.PinPanel(open.get().id()));
-            }
-            deps.intents().dispatch(new Intent.FocusPanel(open.get().id()));
-            bringForward(open.get().id());
-            return;
-        }
-        // the file of a closed panel: the panel comes back, with its bindings
-        for (final PanelState p : deps.state().get().closed()) {
-            if (deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
-                focus.opened("panel:" + p.id().value(), from);
-                deps.intents().dispatch(new Intent.ReopenPanel(p.id()));
-                return;
-            }
-        }
-        if (!openingFiles.add(file)) {
-            return;
-        }
-        if (side) {
-            sideOnArrival.add(file);
-        }
-        UiErrands.start("open-file", () -> {
-            if (!OpenFiles.isText(file)) {
-                deps.intents().dispatch(new Intent.OpenFile("", file.toString(), 0));
-                Edt.later(() -> openingFiles.remove(file));
-                return;
-            }
-            final PanelId id = PanelId.random();
-            Edt.run(() -> focus.opened("panel:" + id.value(), from));
-            deps.texts().open(id, file).thenAccept(opened -> {
-                switch (opened.kind()) {
-                    case BOUND -> {
-                        // a file elsewhere keeps its extension, so it never takes a session's or a panel's name; a file
-                        // of the panels' folder is named after its panel's title, so it takes the title without .md
-                        final boolean document = deps.texts().document(id);
-                        final String title = document ? PanelTexts.documentTitle(file, deps.state().get()::titleTaken) : PanelTexts.titleOf(file);
-                        deps.intents().dispatch(new Intent.AddPanel(id, title, document));
-                        Edt.run(() -> {
-                            if (sideOnArrival.remove(file)) {
-                                deps.intents().dispatch(new Intent.PlacePanel(id, true));
-                            }
-                        });
-                    }
-                    // a click racing the first one's panel, which comes forward on its own
-                    case ALREADY_OPEN -> { }
-                    case REFUSED -> deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR, opened.reason(), false));
-                }
-                Edt.later(() -> {
-                    openingFiles.remove(file);
-                    sideOnArrival.remove(file);
-                });
-            });
-        });
-    }
-
-    /**
-     * Brings {@code id}'s tab forward where it is, over a view the user brought forward in the partition, which then
-     * shows; a focus that did not change renders nothing that would.
-     */
-    private void bringForward(final PanelId id) {
-        if (parts.workspace().bringForward(id)) {
-            layout.revealSidePane();
-        }
     }
 
     /**
@@ -204,87 +125,18 @@ final class PanelFiles {
                 return;
             }
             final PanelId id = PanelId.random();
-            deps.texts().open(id, file).thenAccept(opened -> Edt.later(() -> arrived(id, file, opened, from)));
-        });
-    }
-
-    /**
-     * The read of a file to preview answered: it becomes the preview tab with the latest hit asked for it, unless
-     * another file was previewed since; one asked to stay meanwhile arrives as a tab that stays either way, the
-     * keyboard in it only while it is still the file asked for.
-     */
-    private void arrived(
-            final PanelId id,
-            final Path file,
-            final PanelTexts.Opened opened,
-            final FocusOrigins.Origin from
-    ) {
-        final boolean wanted = file.equals(previewing);
-        final boolean pinned = pinOnArrival.remove(file);
-        final HitMarks marks = wanted ? previewMarks : HitMarks.NONE;
-        final boolean takeKeyboard = wanted && (previewKeyboard || pinned);
-        if (wanted) {
-            previewing = null;
-            previewMarks = HitMarks.NONE;
-        }
-        switch (opened.kind()) {
-            case BOUND -> {
-                if (!wanted && !pinned) {
-                    deps.texts().forget(id);
+            deps.texts().open(id, file).whenComplete((opened, failure) -> Edt.later(() -> {
+                if (failure == null) {
+                    arrived(id, file, opened, from);
                     return;
                 }
-                final boolean document = deps.texts().document(id);
-                final String title = document
-                        ? PanelTexts.documentTitle(file, deps.state().get()::titleTaken)
-                        : PanelTexts.titleOf(file);
-                focus.opened("panel:" + id.value(), from);
-                showHits(id, marks, takeKeyboard);
-                deps.intents().dispatch(new Intent.AddPanel(id, title, document, !pinned));
-            }
-            // a panel opened the file meanwhile, or holds it closed: it shows the hits
-            case ALREADY_OPEN -> {
-                if (wanted || pinned) {
-                    showInPanelOf(file, marks, takeKeyboard, pinned);
+                pinOnArrival.remove(file);
+                if (file.equals(previewing)) {
+                    previewing = null;
+                    previewMarks = HitMarks.NONE;
+                    readFailed(file, failure);
                 }
-            }
-            case REFUSED -> {
-                if (wanted || pinned) {
-                    deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR, opened.reason(), false));
-                }
-            }
-        }
-    }
-
-    /**
-     * The panel that holds {@code file} shows {@code marks}: an open one comes forward, pinned when {@code pin}; a
-     * closed one comes back; none, nothing.
-     */
-    private void showInPanelOf(final Path file, final HitMarks marks, final boolean takeKeyboard, final boolean pin) {
-        final Optional<PanelState> open = panelOf(file);
-        if (open.isPresent()) {
-            if (pin && open.get().preview()) {
-                deps.intents().dispatch(new Intent.PinPanel(open.get().id()));
-            }
-            showHits(open.get().id(), marks, takeKeyboard);
-            deps.intents().dispatch(new Intent.FocusPanel(open.get().id()));
-            return;
-        }
-        for (final PanelState p : deps.state().get().closed()) {
-            if (deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
-                showHits(p.id(), marks, takeKeyboard);
-                deps.intents().dispatch(new Intent.ReopenPanel(p.id()));
-                return;
-            }
-        }
-    }
-
-    /** The panel {@code id}, once it shows, marks {@code marks}; with the keyboard when asked. */
-    private void showHits(final PanelId id, final HitMarks marks, final boolean takeKeyboard) {
-        parts.workspace().whenShown(id, p -> {
-            p.showHits(marks);
-            if (takeKeyboard) {
-                focus.focusOnceShown(p.focusTarget());
-            }
+            }));
         });
     }
 
@@ -309,13 +161,6 @@ final class PanelFiles {
         } else {
             openFile(file);
         }
-    }
-
-    /** The open panel bound to {@code file}. */
-    private Optional<PanelState> panelOf(final Path file) {
-        return deps.state().get().panels().stream()
-                .filter(p -> deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false))
-                .findFirst();
     }
 
     /**
@@ -351,32 +196,10 @@ final class PanelFiles {
             } catch (final IOException | RuntimeException e) {
                 // a path that is no path (a NUL in it) is told like a file that cannot be read
                 final String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot open " + path + ": " + why, e));
+                deps.intents()
+                        .dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot open " + path + ": " + why, e));
             }
         });
-    }
-
-    /**
-     * The file {@code path} names, read from {@code baseDir}; a relative one that is not there is looked for under
-     * that folder's tree, then under the repositories of the files {@code session}'s own tool calls named, the latest
-     * first, then under the folder tabs' folders (record 111). Off the EDT.
-     */
-    private Path located(final String session, final String path, final String baseDir) {
-        final Path p = FileView.resolve(path, baseDir);
-        if (Files.exists(p) || Path.of(HomeDir.expand(path)).isAbsolute()) {
-            return p;
-        }
-        final List<Path> roots = new ArrayList<>();
-        if (baseDir != null && !baseDir.isBlank()) {
-            roots.add(Path.of(baseDir));
-        }
-        if (session != null && !session.isEmpty()) {
-            roots.addAll(WorkedIn.roots(deps.transcripts().of(session), WorkedIn.MAX_ROOTS));
-        }
-        for (final FolderRoot f : deps.state().get().folders()) {
-            roots.add(Path.of(HomeDir.expand(f.path())));
-        }
-        return FileSearch.bySuffix(path, roots).orElse(p);
     }
 
     /** Files ▸ Open file…: a file chosen anywhere, starting in the panels' folder. */
@@ -441,32 +264,18 @@ final class PanelFiles {
         });
     }
 
-    /**
-     * Asks, when the panel's shell runs {@code job}, then closes; a panel gone meanwhile is closed without a question.
-     */
-    private void answerClose(final PanelId id, final String job) {
-        if (job != null && deps.state().get().panel(id).isPresent()) {
-            final String title = deps.state().get().panel(id).map(x -> x.title()).orElse("the panel");
-            final String why = job.equals(TerminalWidget.UNCHECKED_JOB)
-                    ? "comando cannot tell whether the shell in its Terminal tab is running a program; closing the panel ends anything it runs."
-                    : "The shell in its Terminal tab is running " + job + "; closing the panel ends it.";
-            if (!confirm(parts.frame(), "Close " + title + "?", why, "Close panel")) {
-                return;
-            }
-        }
-        deps.intents().dispatch(new Intent.ClosePanel(id));
-    }
-
     /** A yes-or-no question with the action named on the button; Cancel is the default. */
     static boolean confirm(final JFrame frame, final String title, final String message, final String action) {
         final Object[] options = {action, "Cancel"};
-        return JOptionPane.showOptionDialog(frame, Plain.text(message), title, JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+        return JOptionPane.showOptionDialog(frame, Plain.text(message), title, JOptionPane.DEFAULT_OPTION,
+                JOptionPane.WARNING_MESSAGE,
                 null, options, options[1]) == 0;
     }
 
     /** The panel in front shows a log, which is read-only: says that nothing was written. */
     void refuseReadOnly() {
-        deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "The panel shows a log, which is read-only; nothing was written", false));
+        deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN,
+                "The panel shows a log, which is read-only; nothing was written", false));
     }
 
     /** Exports the view the user means to a file chosen in the folder of the last export. */
@@ -481,8 +290,252 @@ final class PanelFiles {
                 windowLayout.exportDir(file.toAbsolutePath().getParent());
                 deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Exported to " + file, false));
             } else {
-                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot export to " + file + ": " + error, null));
+                deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                        "Cannot export to " + file + ": " + error, null));
             }
         });
+    }
+
+    /** {@link #openFile(Path)}, the new panel moved to the right-hand partition when {@code side}. */
+    private void openFile(final Path chosen, final boolean side) {
+        final Path file = chosen.toAbsolutePath().normalize();
+        openedFiles.add(file);
+        // what the file opens from, read now, at the request: closing it gives the keyboard back there (record 112)
+        final FocusOrigins.Origin from = focus.originNow();
+        // the kit's day index is regenerated first: a panel then loads the new text once, never the old text first
+        dayIndex.open(file, () -> openRead(file, side, from));
+    }
+
+    /** {@link #openFile(Path, boolean)} once {@code file} is as it opens, {@code from} read at the request. */
+    private void openRead(final Path file, final boolean side, final FocusOrigins.Origin from) {
+        final Optional<PanelState> open = panelOf(file);
+        if (open.isPresent()) {
+            focus.opened("panel:" + open.get().id().value(), from);
+            // a file opened on purpose stays: its preview tab is pinned, as IntelliJ's is (record 141)
+            if (open.get().preview()) {
+                deps.intents().dispatch(new Intent.PinPanel(open.get().id()));
+            }
+            deps.intents().dispatch(new Intent.FocusPanel(open.get().id()));
+            bringForward(open.get().id());
+            return;
+        }
+        // the file of a closed panel: the panel comes back, with its bindings
+        for (final PanelState p : deps.state().get().closed()) {
+            if (deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
+                focus.opened("panel:" + p.id().value(), from);
+                deps.intents().dispatch(new Intent.ReopenPanel(p.id()));
+                return;
+            }
+        }
+        if (!openingFiles.add(file)) {
+            return;
+        }
+        if (side) {
+            sideOnArrival.add(file);
+        }
+        UiErrands.start("open-file", () -> {
+            if (!OpenFiles.isText(file)) {
+                deps.intents().dispatch(new Intent.OpenFile("", file.toString(), 0));
+                Edt.later(() -> {
+                    openingFiles.remove(file);
+                    sideOnArrival.remove(file);
+                });
+                return;
+            }
+            final PanelId id = PanelId.random();
+            Edt.run(() -> focus.opened("panel:" + id.value(), from));
+            deps.texts().open(id, file).thenAccept(opened -> {
+                switch (opened.kind()) {
+                    case BOUND -> {
+                        // a file elsewhere keeps its extension, so it never takes a session's or a panel's name; a file
+                        // of the panels' folder is named after its panel's title, so it takes the title without .md
+                        final boolean document = deps.texts().document(id);
+                        final String title = document ? PanelTexts.documentTitle(file, deps.state().get()::titleTaken)
+                                : PanelTexts.titleOf(file);
+                        deps.intents().dispatch(new Intent.AddPanel(id, title, document));
+                        Edt.run(() -> {
+                            if (sideOnArrival.remove(file)) {
+                                deps.intents().dispatch(new Intent.PlacePanel(id, true));
+                            }
+                        });
+                    }
+                    // a click racing the first one's panel, which comes forward on its own, or one being removed
+                    case ALREADY_OPEN -> Edt.later(() -> {
+                        if (panelOf(file).isEmpty() && closedPanelOf(file).isEmpty()) {
+                            heldByNoPanel(file);
+                        }
+                    });
+                    case REFUSED ->
+                            deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR, opened.reason(), false));
+                }
+            }).whenComplete((_, failure) -> {
+                if (failure != null) {
+                    readFailed(file, failure);
+                }
+                Edt.later(() -> {
+                    openingFiles.remove(file);
+                    sideOnArrival.remove(file);
+                });
+            });
+        });
+    }
+
+    /** The closed panel that holds {@code file}. */
+    private Optional<PanelState> closedPanelOf(final Path file) {
+        return deps.state().get().closed().stream()
+                .filter(p -> deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false))
+                .findFirst();
+    }
+
+    /** Says why nothing opened: a panel on its way in or out still holds {@code file}, and none can come forward. */
+    private void heldByNoPanel(final Path file) {
+        deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN,
+                file.getFileName() + " is held by a panel still opening or closing: open it again", false));
+    }
+
+    private void readFailed(final Path file, final Throwable failure) {
+        // a stage after the one that failed gets the failure wrapped
+        final Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        final String why = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+        deps.intents().dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                "Cannot open " + file.getFileName() + ": " + why, cause));
+    }
+
+    /**
+     * Brings {@code id}'s tab forward where it is, over a view the user brought forward in the partition, which then
+     * shows; a focus that did not change renders nothing that would.
+     */
+    private void bringForward(final PanelId id) {
+        if (parts.workspace().bringForward(id)) {
+            layout.revealSidePane();
+        }
+    }
+
+    /**
+     * The read of a file to preview answered: it becomes the preview tab with the latest hit asked for it, unless
+     * another file was previewed since; one asked to stay meanwhile arrives as a tab that stays either way, the
+     * keyboard in it only while it is still the file asked for.
+     */
+    private void arrived(
+            final PanelId id,
+            final Path file,
+            final PanelTexts.Opened opened,
+            final FocusOrigins.Origin from
+    ) {
+        final boolean wanted = file.equals(previewing);
+        final boolean pinned = pinOnArrival.remove(file);
+        final HitMarks marks = wanted ? previewMarks : HitMarks.NONE;
+        final boolean takeKeyboard = wanted && (previewKeyboard || pinned);
+        if (wanted) {
+            previewing = null;
+            previewMarks = HitMarks.NONE;
+        }
+        switch (opened.kind()) {
+            case BOUND -> {
+                if (!wanted && !pinned) {
+                    deps.texts().forget(id);
+                    return;
+                }
+                final boolean document = deps.texts().document(id);
+                final String title = document
+                        ? PanelTexts.documentTitle(file, deps.state().get()::titleTaken)
+                        : PanelTexts.titleOf(file);
+                focus.opened("panel:" + id.value(), from);
+                showHits(id, marks, takeKeyboard);
+                deps.intents().dispatch(new Intent.AddPanel(id, title, document, !pinned));
+            }
+            // a panel opened the file meanwhile, or holds it closed: it shows the hits
+            case ALREADY_OPEN -> {
+                if (wanted || pinned) {
+                    showInPanelOf(file, marks, takeKeyboard, pinned);
+                }
+            }
+            case REFUSED -> {
+                if (wanted || pinned) {
+                    deps.intents().dispatch(new Intent.Notify(Notice.Level.ERROR, opened.reason(), false));
+                }
+            }
+        }
+    }
+
+    /**
+     * The panel that holds {@code file} shows {@code marks}: an open one comes forward, pinned when {@code pin}; a
+     * closed one comes back; with none, a notice says so.
+     */
+    private void showInPanelOf(final Path file, final HitMarks marks, final boolean takeKeyboard, final boolean pin) {
+        final Optional<PanelState> open = panelOf(file);
+        if (open.isPresent()) {
+            if (pin && open.get().preview()) {
+                deps.intents().dispatch(new Intent.PinPanel(open.get().id()));
+            }
+            showHits(open.get().id(), marks, takeKeyboard);
+            deps.intents().dispatch(new Intent.FocusPanel(open.get().id()));
+            return;
+        }
+        final Optional<PanelState> closed = closedPanelOf(file);
+        if (closed.isEmpty()) {
+            heldByNoPanel(file);
+            return;
+        }
+        showHits(closed.get().id(), marks, takeKeyboard);
+        deps.intents().dispatch(new Intent.ReopenPanel(closed.get().id()));
+    }
+
+    /** The panel {@code id}, once it shows, marks {@code marks}; with the keyboard when asked. */
+    private void showHits(final PanelId id, final HitMarks marks, final boolean takeKeyboard) {
+        parts.workspace().whenShown(id, p -> {
+            p.showHits(marks);
+            if (takeKeyboard) {
+                focus.focusOnceShown(p.focusTarget());
+            }
+        });
+    }
+
+    /** The open panel bound to {@code file}. */
+    private Optional<PanelState> panelOf(final Path file) {
+        return deps.state().get().panels().stream()
+                .filter(p -> deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false))
+                .findFirst();
+    }
+
+    /**
+     * The file {@code path} names, read from {@code baseDir}; a relative one that is not there is looked for under
+     * that folder's tree, then under the repositories of the files {@code session}'s own tool calls named, the latest
+     * first, then under the folder tabs' folders (record 111). Off the EDT.
+     */
+    private Path located(final String session, final String path, final String baseDir) {
+        final Path p = FileView.resolve(path, baseDir);
+        if (Files.exists(p) || Path.of(HomeDir.expand(path)).isAbsolute()) {
+            return p;
+        }
+        final List<Path> roots = new ArrayList<>();
+        if (baseDir != null && !baseDir.isBlank()) {
+            roots.add(Path.of(baseDir));
+        }
+        if (session != null && !session.isEmpty()) {
+            roots.addAll(WorkedIn.roots(deps.transcripts().of(session), WorkedIn.MAX_ROOTS));
+        }
+        for (final FolderRoot f : deps.state().get().folders()) {
+            roots.add(Path.of(HomeDir.expand(f.path())));
+        }
+        return FileSearch.bySuffix(path, roots).orElse(p);
+    }
+
+    /**
+     * Asks, when the panel's shell runs {@code job}, then closes; a panel gone meanwhile is closed without a question.
+     */
+    private void answerClose(final PanelId id, final String job) {
+        if (job != null && deps.state().get().panel(id).isPresent()) {
+            final String title = deps.state().get().panel(id).map(x -> x.title()).orElse("the panel");
+            final String why = job.equals(TerminalWidget.UNCHECKED_JOB)
+                    ? "comando cannot tell whether the shell in its Terminal tab is running a program; closing the "
+                            + "panel ends anything it runs."
+                    : "The shell in its Terminal tab is running " + job + "; closing the panel ends it.";
+            if (!confirm(parts.frame(), "Close " + title + "?", why, "Close panel")) {
+                return;
+            }
+        }
+        deps.intents().dispatch(new Intent.ClosePanel(id));
     }
 }

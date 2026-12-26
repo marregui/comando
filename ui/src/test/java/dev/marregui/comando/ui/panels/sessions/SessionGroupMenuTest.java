@@ -14,7 +14,6 @@ import javax.swing.LookAndFeel;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,11 +45,6 @@ class SessionGroupMenuTest {
     private static final PanelId FOCUSED = new PanelId("main");
 
     private final List<Intent> sent = new ArrayList<>();
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
 
     @BeforeEach
     void clearSent() {
@@ -268,7 +262,7 @@ class SessionGroupMenuTest {
 
     private static JMenuItem item(final JPopupMenu m, final String text) {
         return items(m).stream().filter(i -> i.getText().equals(text)).findFirst()
-                .orElseThrow(() -> new AssertionError("no item " + text + " in " + texts(items(m))));
+                .orElseThrow(() -> new AssertionError("no item [text=" + text + ", items=" + texts(items(m)) + ']'));
     }
 
     private static JMenuItem item(final JMenu m, final String text) {

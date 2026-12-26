@@ -21,7 +21,7 @@ final class PanelLinks {
 
     private final CommandEditor editor;
     private final IntentSink intents;
-    private BiConsumer<Path, String> opener = (f, heading) -> {
+    private BiConsumer<Path, String> opener = (_, _) -> {
     };
 
     PanelLinks(final CommandEditor editor, final IntentSink intents) {
@@ -56,7 +56,7 @@ final class PanelLinks {
         final String text;
         try {
             text = editor.area().getText(line.getStartOffset(), line.getEndOffset() - line.getStartOffset());
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return false;
         }
         final TextLinks.Ref ref = TextLinks.at(text, offset - line.getStartOffset(), true);

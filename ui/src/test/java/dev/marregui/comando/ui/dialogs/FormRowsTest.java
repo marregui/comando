@@ -8,7 +8,6 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -24,18 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   outlined and red only when it is marked.
 @ExtendWith(OnEdt.class)
 class FormRowsTest {
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
-
-    private static JLabel captionOf(final FormRows form, final Component input) {
-        return Arrays.stream(form.panel().getComponents())
-                .filter(c -> c instanceof JLabel l && l.getLabelFor() == input)
-                .map(JLabel.class::cast)
-                .findFirst().orElseThrow();
-    }
 
     /// The label of a row points at its input, which takes the label as its accessible name and the tip as tooltip.
     @Test
@@ -89,13 +76,20 @@ class FormRowsTest {
         assertThat(message.getForeground()).isEqualTo(Theme.MUTED_STRONG);
         assertThat(path.getClientProperty("JComponent.outline")).isNull();
 
-        form.show(problems, why -> true, "not taken", "a note");
+        form.show(problems, _ -> true, "not taken", "a note");
         assertThat(form.messageShown()).isEqualTo("not taken");
         assertThat(message.getForeground()).isEqualTo(Theme.DANGER);
 
-        form.show(Map.of(), why -> true, "", "a note");
+        form.show(Map.of(), _ -> true, "", "a note");
         assertThat(form.messageShown()).isEqualTo("a note");
         assertThat(message.getForeground()).isEqualTo(Theme.MUTED_STRONG);
         assertThat(facts.getAccessibleContext().getAccessibleName()).isEqualTo("Facts");
+    }
+
+    private static JLabel captionOf(final FormRows form, final Component input) {
+        return Arrays.stream(form.panel().getComponents())
+                .filter(c -> c instanceof JLabel l && l.getLabelFor() == input)
+                .map(JLabel.class::cast)
+                .findFirst().orElseThrow();
     }
 }

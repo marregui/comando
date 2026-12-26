@@ -14,8 +14,6 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
-
-
 /**
  * Which of the Files tab's folders its watch reads ({@link Intent.WatchFolders}): those whose rows are open, each as
  * deep as it shows, sent only when they changed.

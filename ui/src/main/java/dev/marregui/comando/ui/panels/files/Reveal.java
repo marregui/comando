@@ -14,8 +14,6 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
-
-
 /**
  * The Files tab's walk down to a file a panel asked to be shown (record 119): every row and folder on its way opened,
  * a step at a time as their trees arrive, and the file selected, or a word beside the tree when it does not show.

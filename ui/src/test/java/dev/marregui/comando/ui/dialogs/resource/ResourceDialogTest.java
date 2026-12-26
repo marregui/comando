@@ -83,6 +83,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - A new session's folder and the folder chooser's start follow the focused panel, the last used, or home.
 class ResourceDialogTest {
 
+    /// `lab` at `h` with the stored password `s3cret`, beside `local`.
+    private static final AppState LAB = States.twoPanels().withConnections(List.of(ConnectionState.closed(States.LOCAL),
+            ConnectionState.closed(new ConnectionSpec("lab", "h", 5432, "sales", "app", "s3cret", false, "prefer"))));
     private static LookAndFeel previous;
 
     @BeforeAll
@@ -116,7 +119,8 @@ class ResourceDialogTest {
     @Test
     void aFieldTheUserChangedWinsOverTheStoredChange() {
         final Map<String, String> filled = Map.of("sessionId", "A");
-        assertThat(ResourceDialog.merge(Map.of("sessionId", "C"), filled, Map.of("sessionId", "B"))).containsEntry("sessionId", "C");
+        assertThat(ResourceDialog.merge(Map.of("sessionId", "C"), filled, Map.of("sessionId", "B")))
+                .containsEntry("sessionId", "C");
     }
 
     /// Under FlatLaf, a fresh session, an imported session and a connection show all their action buttons at the
@@ -126,9 +130,10 @@ class ResourceDialogTest {
         final ResourceDialog<SessionSpec> sessions = sessions(new RecordingSink());
         sessions.prepare(States.twoPanels(), "work");
         assertEveryButtonVisible(sessions.content(), "Start", "Open its panel", "Save", "…");
-        assertThat(all(sessions.content(), AbstractButton.class, b -> List.of("Add", "Clone", "Remove", "Import…").contains(b.getText())))
+        assertThat(all(sessions.content(), AbstractButton.class,
+                b -> List.of("Add", "Clone", "Remove", "Import…").contains(b.getText())))
                 .as("the sidebar adds, clones, removes and imports; the dialog edits one resource").isEmpty();
-        assertThat(all(sessions.content(), JList.class, l -> true)).as("no list of resources").isEmpty();
+        assertThat(all(sessions.content(), JList.class, _ -> true)).as("no list of resources").isEmpty();
 
         final AppState imported = AppState.initial(List.of(new PanelState(States.P1, "one", "", "imp")), List.of(),
                 List.of(SessionState.closed(SessionSpec.imported("imp", "/tmp", "c0ffee"))));
@@ -181,12 +186,6 @@ class ResourceDialogTest {
         assertThat(text(d, "name").getText()).isEqualTo("work");
         assertThat(d.isDirty()).isFalse();
         assertThat(sink.intents()).isEmpty();
-    }
-
-    private static AppState twoSessions() {
-        return AppState.initial(List.of(new PanelState(States.P1, "one", "", "eden")), List.of(),
-                List.of(SessionState.closed(SessionSpec.fresh("eden", "/tmp")),
-                        SessionState.closed(SessionSpec.fresh("lane2", "/var"))));
     }
 
     /// With unsaved edits, opening another session, a new one or a copy asks first: Keep editing keeps the edits,
@@ -306,7 +305,7 @@ class ResourceDialogTest {
         click(d, "Open its panel");
 
         assertThat(sink.intents()).hasSize(2);
-        assertThat(sink.intents().get(0)).isInstanceOfSatisfying(Intent.SaveSession.class, i -> {
+        assertThat(sink.intents().getFirst()).isInstanceOfSatisfying(Intent.SaveSession.class, i -> {
             assertThat(i.previousName()).isEmpty();
             assertThat(i.spec().name()).isEqualTo("fresh");
         });
@@ -346,7 +345,8 @@ class ResourceDialogTest {
         d.prepare(States.twoPanels(), "local");
         text(d, "host").setText("10.0.0.9");
         click(d, "Test");
-        assertThat(sink.of(Intent.TestConnection.class)).singleElement().satisfies(i -> assertThat(i.spec().host()).isEqualTo("10.0.0.9"));
+        assertThat(sink.of(Intent.TestConnection.class)).singleElement()
+                .satisfies(i -> assertThat(i.spec().host()).isEqualTo("10.0.0.9"));
         assertThat(sink.of(Intent.SaveConnection.class)).isEmpty();
     }
 
@@ -380,33 +380,8 @@ class ResourceDialogTest {
         d.prepare(LAB, "lab");
         text(d, "host").setText("elsewhere");
         click(d, "Save");
-        assertThat(sink.of(Intent.SaveConnection.class)).extracting(Intent.SaveConnection::passwordGiven).containsExactly(true, false);
-    }
-
-    /// `lab` at `h` with the stored password `s3cret`, beside `local`.
-    private static final AppState LAB = States.twoPanels().withConnections(List.of(ConnectionState.closed(States.LOCAL),
-            ConnectionState.closed(new ConnectionSpec("lab", "h", 5432, "sales", "app", "s3cret", false, "prefer"))));
-
-    /// The save the dialog sends when `lab` is pointed at `elsewhere`, its password typed again or left as filled.
-    private static Intent.SaveConnection retarget(final boolean retype) {
-        final RecordingSink sink = new RecordingSink();
-        final ResourceDialog<ConnectionSpec> d = connections(sink);
-        d.prepare(LAB, "lab");
-        assertThat(new String(((JPasswordField) text(d, "password")).getPassword())).as("filled with the stored password").isEqualTo("s3cret");
-        text(d, "host").setText("elsewhere");
-        if (retype) {
-            text(d, "password").setText("s3cret");
-        }
-        click(d, "Save");
-        final Intent.SaveConnection save = sink.of(Intent.SaveConnection.class).getFirst();
-        assertThat(save.spec().host()).isEqualTo("elsewhere");
-        assertThat(save.spec().password()).as("the form's text is the same either way").isEqualTo("s3cret");
-        return save;
-    }
-
-    /// The connection `save` leaves in the state, applied by the reducer.
-    private static ConnectionSpec applied(final Intent.SaveConnection save) {
-        return new Reducer(new FakeClock()).apply(LAB, save).state().connection("lab").orElseThrow().spec();
+        assertThat(sink.of(Intent.SaveConnection.class)).extracting(Intent.SaveConnection::passwordGiven)
+                .containsExactly(true, false);
     }
 
     /// Start on a dirty form sends SaveSession with the edit, then StartSession, and says `Saved and starting`.
@@ -418,7 +393,8 @@ class ResourceDialogTest {
         combo(d, "model").setSelectedItem("opus");
         click(d, "Start");
         assertThat(sink.intents()).hasSize(2);
-        assertThat(sink.intents().get(0)).isInstanceOfSatisfying(Intent.SaveSession.class, i -> assertThat(i.spec().model()).isEqualTo("opus"));
+        assertThat(sink.intents().getFirst())
+                .isInstanceOfSatisfying(Intent.SaveSession.class, i -> assertThat(i.spec().model()).isEqualTo("opus"));
         assertThat(sink.intents().get(1)).isEqualTo(new Intent.StartSession("work"));
         assertThat(message(d).getText()).isEqualTo("Saved and starting");
     }
@@ -432,20 +408,23 @@ class ResourceDialogTest {
         final AppState s = States.twoPanels();
         d.prepare(s, "local");
         click(d, "Connect");
-        final long now = System.currentTimeMillis();
+        final long nowMillis = System.currentTimeMillis();
         final String local = Notice.connection("local");
 
-        final Notice stale = new Notice(Notice.Level.ERROR, "Connection local failed: earlier", now - 600_000, local);
+        final Notice stale = new Notice(Notice.Level.ERROR, "Connection local failed: earlier", nowMillis - 600_000,
+                local);
         d.render(s.withNotices(stale, List.of(stale)));
         assertThat(message(d).getText()).isEqualTo("Connecting local");
 
-        final Notice failed = new Notice(Notice.Level.ERROR, "Connection local failed: password authentication failed", now + 1_000, local);
-        final Notice other = new Notice(Notice.Level.INFO, "Test lab: reachable", now + 2_000, Notice.connection("lab"));
+        final Notice failed = new Notice(Notice.Level.ERROR, "Connection local failed: password authentication failed",
+                nowMillis + 1_000, local);
+        final Notice other = new Notice(Notice.Level.INFO, "Test lab: reachable", nowMillis + 2_000,
+                Notice.connection("lab"));
         d.render(s.withNotices(other, List.of(stale, failed, other)));
         assertThat(message(d).getText()).isEqualTo("Connection local failed: password authentication failed");
         assertThat(message(d).getForeground()).isEqualTo(Theme.DANGER);
 
-        final Notice tested = new Notice(Notice.Level.INFO, "Test local: reachable", now + 3_000, local);
+        final Notice tested = new Notice(Notice.Level.INFO, "Test local: reachable", nowMillis + 3_000, local);
         d.render(s.withNotices(tested, List.of(stale, failed, other, tested)));
         assertThat(message(d).getText()).isEqualTo("Test local: reachable");
         assertThat(message(d).getForeground()).isEqualTo(Theme.MUTED);
@@ -456,7 +435,8 @@ class ResourceDialogTest {
     @Test
     void onlyTheModelTakesTypedValuesAndNewOnAStoredConversationWarns() {
         final AppState s = AppState.initial(List.of(new PanelState(States.P1, "one", "", "")), List.of(),
-                List.of(SessionState.closed(SessionSpec.imported("imp", "/tmp", "c0ffee")), SessionState.closed(SessionSpec.fresh("n", "/tmp"))));
+                List.of(SessionState.closed(SessionSpec.imported("imp", "/tmp", "c0ffee")),
+                        SessionState.closed(SessionSpec.fresh("n", "/tmp"))));
         final ResourceDialog<SessionSpec> d = sessions(new RecordingSink());
         d.prepare(s, "n");
         assertThat(combo(d, "model").isEditable()).isTrue();
@@ -467,7 +447,8 @@ class ResourceDialogTest {
         d.prepare(s, "imp");
         assertThat(isShownIn(picker(d), d.content())).isTrue();
         picker(d).setSelectedIndex(0);
-        assertThat(message(d).getText()).isEqualTo("The next start begins a new conversation; the one before stays on disk");
+        assertThat(message(d).getText())
+                .isEqualTo("The next start begins a new conversation; the one before stays on disk");
         picker(d).setSelectedIndex(1);
         assertThat(message(d).getText()).isBlank();
     }
@@ -478,102 +459,22 @@ class ResourceDialogTest {
     /// runs and the permission mode the kit sets, which it does not ask, asks no budget, and an edit keeps a stored
     /// budget.
     @Test
-    void aNewSessionStartsInTheKitsFolderAndTheFormSaysWhatItsDefaultsAre(@TempDir final Path kit) {
-        final KitRoot before = KitRoot.current();
-        KitRoot.use(KitRoot.plain(kit));
-        SessionKind.INSTANCE.defaults(new SessionKind.Defaults("", "medium", "bypassPermissions"));
-        SessionKind.INSTANCE.cliModel("claude-opus-5-5");
-        try {
-            final RecordingSink sink = new RecordingSink();
-            final ResourceDialog<SessionSpec> d = sessions(sink);
-            d.prepareNew(States.twoPanels());
-            assertThat(text(d, "workDir").getText()).isEqualTo(kit.toString());
-            assertThat(isShownIn(text(d, "workDir"), d.content())).as("More folded: the kit's folder needs no look").isFalse();
-            assertThat(one(d.content(), JLabel.class, l -> "context".equals(l.getName())).getText()).startsWith("Runs on folder ")
-                    .contains("instance ").as("the kit's permission mode, read-only (record 7)")
-                    .endsWith("permissions: bypassPermissions, runs every tool unasked (the kit's settings.json)");
-            final List<String> order = SessionKind.INSTANCE.attributes().stream().map(Attribute::key).toList();
-            assertThat(order.subList(0, 2)).as("the name first, then the conversation").containsExactly("name", "claudeSessionId");
-            assertThat(shown(combo(d, "effort"))).isEqualTo("medium · the kit's default");
-            assertThat(combo(d, "model").getClientProperty("JTextField.placeholderText")).as("an open choice shows it while empty")
-                    .isEqualTo("claude-opus-5-5 · Claude Code's default");
-            final JLabel name = one(d.content(), JLabel.class, l -> "about:name".equals(l.getName()));
-            assertThat(name.getIcon()).as("the ⓘ").isNotNull();
-            final JRootPane pane = new JRootPane();
-            pane.getContentPane().add(d.content());
-            pane.setSize(900, 700);
-            layout(pane);
-            final Attribute about = SessionKind.INSTANCE.attributes().getFirst();
-            d.explain(name, about);
-            assertThat(d.explainer().shown()).as("a click on the ⓘ shows the card").isEqualTo("name");
-            assertThat(one(pane.getLayeredPane(), JTextArea.class, t -> "tab-card-topic".equals(t.getName())).getText())
-                    .startsWith("A session is one ongoing line of work");
-            d.explain(name, about);
-            assertThat(d.explainer().shown()).as("a second click closes it").isNull();
-            assertThat(all(d.content(), JTextField.class, t -> "budgetUsd".equals(t.getName()))).as("no budget asked").isEmpty();
-
-            final AppState budgeted = States.twoPanels().withSessions(List.of(SessionState.closed(new SessionSpec("api", kit.toString(), "", "", 2.5, "", StartMode.NEW, SessionSpec.DEFAULT_CHECKPOINT, ""))));
-            d.prepare(budgeted, "api");
-            combo(d, "effort").setSelectedItem("high");
-            click(d, "Save");
-            assertThat(sink.of(Intent.SaveSession.class).getLast().spec().budgetUsd()).as("a stored budget is kept").isEqualTo(2.5);
-        } finally {
-            SessionKind.INSTANCE.defaults(SessionKind.Defaults.NONE);
-            SessionKind.INSTANCE.cliModel("");
-            KitRoot.use(before);
-        }
+    void aNewSessionStartsInTheKitsFolderAndTheFormSaysWhatItsDefaultsAre(@TempDir final Path kit) throws Exception {
+        SwingUtilities.invokeAndWait(() -> aNewSessionIn(kit));
     }
 
     /// Save closes the dialog once the form is saved, the ⓘ's card with it; a form Save refuses stays open, card and
     /// all, with the reason. (The tests run headless, without the window: the card is what shows the close.)
     @Test
-    void saveClosesTheDialogOnceSavedAndKeepsARefusedFormOpen() {
-        final RecordingSink sink = new RecordingSink();
-        final ResourceDialog<SessionSpec> d = sessions(sink);
-        final JRootPane pane = new JRootPane();
-        pane.getContentPane().add(d.content());
-        pane.setSize(900, 700);
-        layout(pane);
-        d.prepare(States.twoPanels(), "work");
-        final JLabel name = one(d.content(), JLabel.class, l -> "about:name".equals(l.getName()));
-        final Attribute about = SessionKind.INSTANCE.attributes().getFirst();
-
-        d.explain(name, about);
-        final String dir = text(d, "workDir").getText();
-        text(d, "workDir").setText("");
-        click(d, "Save");
-        assertThat(sink.of(Intent.SaveSession.class)).as("refused: nothing saved").isEmpty();
-        assertThat(d.explainer().shown()).as("a refused form stays open").isEqualTo("name");
-
-        text(d, "workDir").setText(dir);
-        click(d, "Save");
-        assertThat(sink.of(Intent.SaveSession.class)).hasSize(1);
-        assertThat(d.explainer().shown()).as("saved: the dialog closes, its card with it").isNull();
+    void saveClosesTheDialogOnceSavedAndKeepsARefusedFormOpen() throws Exception {
+        SwingUtilities.invokeAndWait(ResourceDialogTest::refusedThenSaved);
     }
 
     /// The connections' dialog, which lists them, stays open after Save, the ⓘ's card with it, the form on the saved
     /// connection and its row selected once the state holds it: Save closing it was a surprise (Miguel, 2026-12-09).
     @Test
-    void saveKeepsTheListingDialogOpenOnTheSavedConnection() {
-        final RecordingSink sink = new RecordingSink();
-        final ResourceDialog<ConnectionSpec> d = listed(sink);
-        final JRootPane pane = new JRootPane();
-        pane.getContentPane().add(d.content());
-        pane.setSize(1100, 700);
-        layout(pane);
-        d.prepare(LAB, "");
-        text(d, "name").setText("fresh");
-        text(d, "host").setText("h2 ");
-        final Attribute name = ConnectionKind.INSTANCE.attributes().stream().filter(a -> "name".equals(a.key()))
-                .findFirst().orElseThrow();
-        final JLabel label = one(d.content(), JLabel.class, l -> name.label().equals(l.getText()));
-        d.explain(label, name);
-        click(d, "Save");
-        assertThat(sink.of(Intent.SaveConnection.class)).hasSize(1);
-        assertThat(d.explainer().shown()).as("saved: the dialog stays open").isEqualTo("name");
-        assertThat(d.title()).isEqualTo("Connection fresh");
-        assertThat(text(d, "host").getText()).as("the form shows what was saved").isEqualTo("h2");
-        assertThat(d.isDirty()).as("saved: switching rows asks nothing").isFalse();
+    void saveKeepsTheListingDialogOpenOnTheSavedConnection() throws Exception {
+        SwingUtilities.invokeAndWait(ResourceDialogTest::savedWithTheListingDialogOpen);
     }
 
     /// A session whose checkpoint runs takes no save (record 130): Save keeps the form open with the reason and sends
@@ -584,7 +485,8 @@ class ResourceDialogTest {
                 .withStatus(Status.OPEN, "").withTurns(1, 1L).withCheckpointTurns(1);
         assertThat(work.isCheckpointing()).isTrue();
         final PanelId own = new PanelId("own");
-        final AppState s = AppState.initial(List.of(new PanelState(own, "work", "", "work")), List.of(), List.of(work)).withFocused(own);
+        final AppState s = AppState.initial(List.of(new PanelState(own, "work", "", "work")), List.of(), List.of(work))
+                .withFocused(own);
         final RecordingSink sink = new RecordingSink();
         final ResourceDialog<SessionSpec> d = sessions(sink);
         d.prepare(s, "work");
@@ -596,12 +498,13 @@ class ResourceDialogTest {
     }
 
     /// The session dialog's context names the kit's permission mode; under it, a working folder with its own
-    /// `.claude/settings.local.json` setting a mode is named, with that mode overriding the kit's (Claude Code reads the
-    /// project's settings on top of the kit's); another folder without them clears the line.
+    /// `.claude/settings.local.json` setting a mode is named, with that mode overriding the kit's (Claude Code reads
+    /// the project's settings on top of the kit's); another folder without them clears the line.
     @Test
     void aWorkingFoldersOwnSettingsAreNamedUnderTheContextLine(@TempDir final Path work) throws Exception {
         final Path claude = Files.createDirectories(work.resolve(".claude"));
-        Files.writeString(claude.resolve("settings.local.json"), "{\"permissions\": {\"defaultMode\": \"bypassPermissions\"}}");
+        Files.writeString(claude.resolve("settings.local.json"),
+                "{\"permissions\": {\"defaultMode\": \"bypassPermissions\"}}");
         final ResourceDialog<SessionSpec> d = sessions(new RecordingSink());
         d.prepare(States.twoPanels(), "work");
         SwingUtilities.invokeAndWait(() -> text(d, "workDir").setText(work.toString()));
@@ -621,17 +524,21 @@ class ResourceDialogTest {
     void aStoredConversationIsPickedByWhatItIsAndCopiedOrContinued() {
         final RecordingSink sink = new RecordingSink();
         final ResourceDialog<SessionSpec> d = sessions(sink);
-        final AppState s = States.twoPanels().withSessions(List.of(SessionState.closed(SessionSpec.imported("held", "/tmp", "held-1"))));
+        final AppState s = States.twoPanels()
+                .withSessions(List.of(SessionState.closed(SessionSpec.imported("held", "/tmp", "held-1"))));
         d.prepareNew(s);
-        final long hour = System.currentTimeMillis() - 3_600_000L;
-        d.offer(List.of(new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10),
-                new StoredConversation("held-1", "/tmp", "", "Held elsewhere", "", hour, 10),
-                new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy", hour, 10)));
+        final long hourAgoMillis = System.currentTimeMillis() - 3_600_000L;
+        d.offer(List.of(new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "",
+                hourAgoMillis, 10),
+                new StoredConversation("held-1", "/tmp", "", "Held elsewhere", "", hourAgoMillis, 10),
+                new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy", hourAgoMillis, 10)));
         assertThat(rows(d)).containsExactly(ConversationField.NEW_ONE,
                 ConversationField.label(
-                        new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10),
+                        new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "",
+                                hourAgoMillis, 10),
                         System.currentTimeMillis()),
-                ConversationField.label(new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy", hour, 10), System.currentTimeMillis()));
+                ConversationField.label(new StoredConversation("beef-2", "/work/jfrq", "", "", "why is the GC busy",
+                        hourAgoMillis, 10), System.currentTimeMillis()));
         assertThat(rows(d).get(1)).startsWith("Broker release notes · /work/app · ");
         assertThat(rows(d).get(2)).as("no title: its last prompt").startsWith("why is the GC busy · ");
         assertThat(isShownIn(combo(d, "startMode"), d.content())).as("nothing to continue or copy").isFalse();
@@ -649,7 +556,8 @@ class ResourceDialogTest {
 
         d.prepareNew(s);
         d.offer(List.of(
-                new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hour, 10)));
+                new StoredConversation("c0ffee-1", "/work/app", "main", "Broker release notes", "", hourAgoMillis,
+                        10)));
         text(d, "name").setText("notes 2");
         picker(d).setSelectedIndex(1);
         combo(d, "startMode").setSelectedItem(ConversationField.CONTINUE);
@@ -663,10 +571,12 @@ class ResourceDialogTest {
     void aSavedSessionShowsItsOwnConversationAndANewOneKeepsItsId() {
         final RecordingSink sink = new RecordingSink();
         final ResourceDialog<SessionSpec> d = sessions(sink);
-        final AppState s = States.twoPanels().withSessions(List.of(SessionState.closed(SessionSpec.imported("imp", "/tmp", "c0ffee"))));
+        final AppState s = States.twoPanels()
+                .withSessions(List.of(SessionState.closed(SessionSpec.imported("imp", "/tmp", "c0ffee"))));
         d.prepare(s, "imp");
         assertThat(String.valueOf(picker(d).getSelectedItem())).isEqualTo("Its own · stored conversation c0ffee");
-        assertThat(combo(d, "startMode").getSelectedItem()).as("an import copies at its first start").isEqualTo(ConversationField.COPY);
+        assertThat(combo(d, "startMode").getSelectedItem()).as("an import copies at its first start")
+                .isEqualTo(ConversationField.COPY);
         d.offer(List.of(new StoredConversation("c0ffee", "/tmp", "", "Broker release notes", "",
                 System.currentTimeMillis(), 10)));
         assertThat(String.valueOf(picker(d).getSelectedItem())).startsWith("Its own · Broker release notes · ");
@@ -893,6 +803,147 @@ class ResourceDialogTest {
         assertThat(sink.of(Intent.SaveConnection.class)).isEmpty();
     }
 
+    /// [ResourceDialog#chooserStart] takes the first non-blank entry of a path list; empty, separators only, or an
+    /// invalid path with a NUL start in `user.home`.
+    @Test
+    void theFolderChooserOpensOnTheFieldsFirstFolderOrHome() {
+        final String home = System.getProperty("user.home");
+        assertThat(ResourceDialog.chooserStart("")).isEqualTo(Path.of(home));
+        assertThat(ResourceDialog.chooserStart(File.pathSeparator)).as("separators only").isEqualTo(Path.of(home));
+        assertThat(ResourceDialog.chooserStart(" " + File.pathSeparator + "/w/b")).isEqualTo(Path.of("/w/b"));
+        assertThat(ResourceDialog.chooserStart("/w/a\0b")).as("no path").isEqualTo(Path.of(home));
+    }
+
+    private static AppState twoSessions() {
+        return AppState.initial(List.of(new PanelState(States.P1, "one", "", "eden")), List.of(),
+                List.of(SessionState.closed(SessionSpec.fresh("eden", "/tmp")),
+                        SessionState.closed(SessionSpec.fresh("lane2", "/var"))));
+    }
+
+    /// The save the dialog sends when `lab` is pointed at `elsewhere`, its password typed again or left as filled.
+    private static Intent.SaveConnection retarget(final boolean retype) {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = connections(sink);
+        d.prepare(LAB, "lab");
+        assertThat(new String(((JPasswordField) text(d, "password")).getPassword()))
+                .as("filled with the stored password").isEqualTo("s3cret");
+        text(d, "host").setText("elsewhere");
+        if (retype) {
+            text(d, "password").setText("s3cret");
+        }
+        click(d, "Save");
+        final Intent.SaveConnection save = sink.of(Intent.SaveConnection.class).getFirst();
+        assertThat(save.spec().host()).isEqualTo("elsewhere");
+        assertThat(save.spec().password()).as("the form's text is the same either way").isEqualTo("s3cret");
+        return save;
+    }
+
+    /// The connection `save` leaves in the state, applied by the reducer.
+    private static ConnectionSpec applied(final Intent.SaveConnection save) {
+        return new Reducer(new FakeClock()).apply(LAB, save).state().connection("lab").orElseThrow().spec();
+    }
+
+    private static void aNewSessionIn(final Path kit) {
+        final KitRoot before = KitRoot.current();
+        KitRoot.use(KitRoot.plain(kit));
+        SessionKind.INSTANCE.defaults(new SessionKind.Defaults("", "medium", "bypassPermissions"));
+        SessionKind.INSTANCE.cliModel("claude-opus-5-5");
+        try {
+            final RecordingSink sink = new RecordingSink();
+            final ResourceDialog<SessionSpec> d = sessions(sink);
+            d.prepareNew(States.twoPanels());
+            assertThat(text(d, "workDir").getText()).isEqualTo(kit.toString());
+            assertThat(isShownIn(text(d, "workDir"), d.content())).as("More folded: the kit's folder needs no look")
+                    .isFalse();
+            assertThat(one(d.content(), JLabel.class, l -> "context".equals(l.getName())).getText())
+                    .startsWith("Runs on folder ")
+                    .contains("instance ").as("the kit's permission mode, read-only (record 7)")
+                    .endsWith("permissions: bypassPermissions, runs every tool unasked (the kit's settings.json)");
+            final List<String> order = SessionKind.INSTANCE.attributes().stream().map(Attribute::key).toList();
+            assertThat(order.subList(0, 2)).as("the name first, then the conversation")
+                    .containsExactly("name", "claudeSessionId");
+            assertThat(shown(combo(d, "effort"))).isEqualTo("medium · the kit's default");
+            assertThat(combo(d, "model").getClientProperty("JTextField.placeholderText"))
+                    .as("an open choice shows it while empty")
+                    .isEqualTo("claude-opus-5-5 · Claude Code's default");
+            final JLabel name = one(d.content(), JLabel.class, l -> "about:name".equals(l.getName()));
+            assertThat(name.getIcon()).as("the ⓘ").isNotNull();
+            final JRootPane pane = new JRootPane();
+            pane.getContentPane().add(d.content());
+            pane.setSize(900, 700);
+            layout(pane);
+            final Attribute about = SessionKind.INSTANCE.attributes().getFirst();
+            d.explain(name, about);
+            assertThat(d.explainer().shown()).as("a click on the ⓘ shows the card").isEqualTo("name");
+            assertThat(one(pane.getLayeredPane(), JTextArea.class, t -> "tab-card-topic".equals(t.getName())).getText())
+                    .startsWith("A session is one ongoing line of work");
+            d.explain(name, about);
+            assertThat(d.explainer().shown()).as("a second click closes it").isNull();
+            assertThat(all(d.content(), JTextField.class, t -> "budgetUsd".equals(t.getName()))).as("no budget asked")
+                    .isEmpty();
+
+            final AppState budgeted = States.twoPanels()
+                    .withSessions(List.of(SessionState.closed(new SessionSpec("api", kit.toString(), "", "", 2.5, "",
+                            StartMode.NEW, SessionSpec.DEFAULT_CHECKPOINT, ""))));
+            d.prepare(budgeted, "api");
+            combo(d, "effort").setSelectedItem("high");
+            click(d, "Save");
+            assertThat(sink.of(Intent.SaveSession.class).getLast().spec().budgetUsd()).as("a stored budget is kept")
+                    .isEqualTo(2.5);
+        } finally {
+            SessionKind.INSTANCE.defaults(SessionKind.Defaults.NONE);
+            SessionKind.INSTANCE.cliModel("");
+            KitRoot.use(before);
+        }
+    }
+
+    private static void refusedThenSaved() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<SessionSpec> d = sessions(sink);
+        final JRootPane pane = new JRootPane();
+        pane.getContentPane().add(d.content());
+        pane.setSize(900, 700);
+        layout(pane);
+        d.prepare(States.twoPanels(), "work");
+        final JLabel name = one(d.content(), JLabel.class, l -> "about:name".equals(l.getName()));
+        final Attribute about = SessionKind.INSTANCE.attributes().getFirst();
+
+        d.explain(name, about);
+        final String dir = text(d, "workDir").getText();
+        text(d, "workDir").setText("");
+        click(d, "Save");
+        assertThat(sink.of(Intent.SaveSession.class)).as("refused: nothing saved").isEmpty();
+        assertThat(d.explainer().shown()).as("a refused form stays open").isEqualTo("name");
+
+        text(d, "workDir").setText(dir);
+        click(d, "Save");
+        assertThat(sink.of(Intent.SaveSession.class)).hasSize(1);
+        assertThat(d.explainer().shown()).as("saved: the dialog closes, its card with it").isNull();
+    }
+
+    // on the EDT whole: the card's own events there would lay out the tree this one is laying out
+    private static void savedWithTheListingDialogOpen() {
+        final RecordingSink sink = new RecordingSink();
+        final ResourceDialog<ConnectionSpec> d = listed(sink);
+        final JRootPane pane = new JRootPane();
+        pane.getContentPane().add(d.content());
+        pane.setSize(1100, 700);
+        layout(pane);
+        d.prepare(LAB, "");
+        text(d, "name").setText("fresh");
+        text(d, "host").setText("h2 ");
+        final Attribute name = ConnectionKind.INSTANCE.attributes().stream().filter(a -> "name".equals(a.key()))
+                .findFirst().orElseThrow();
+        final JLabel label = one(d.content(), JLabel.class, l -> name.label().equals(l.getText()));
+        d.explain(label, name);
+        click(d, "Save");
+        assertThat(sink.of(Intent.SaveConnection.class)).hasSize(1);
+        assertThat(d.explainer().shown()).as("saved: the dialog stays open").isEqualTo("name");
+        assertThat(d.title()).isEqualTo("Connection fresh");
+        assertThat(text(d, "host").getText()).as("the form shows what was saved").isEqualTo("h2");
+        assertThat(d.isDirty()).as("saved: switching rows asks nothing").isFalse();
+    }
+
     private static ResourceDialog<ConnectionSpec> listed(final RecordingSink sink) {
         return new ResourceDialog<>(null, connectionConfig(), new ResourceDialog.Listing(new DefaultListCellRenderer(),
                 Intent.RemoveConnection::new, "Disconnect"), sink);
@@ -944,17 +995,15 @@ class ResourceDialogTest {
                     s.sessions().forEach(x -> m.put(x.name(), x.status()));
                     return m;
                 },
-                (previous, spec, typed) -> new Intent.SaveSession(previous, spec),
+                (previous, spec, _) -> new Intent.SaveSession(previous, spec),
                 null,
                 Intent.StartSession::new,
                 Intent.StopSession::new,
                 (s, name) -> new Intent.BindSession(s.focused(), name)), sink);
     }
 
-    /**
-     * The keys bound with {@link JComponent#registerKeyboardAction}: the look binds action names, that call binds
-     * actions.
-     */
+    /// The keys bound with [JComponent#registerKeyboardAction]: the look binds action names, that call binds
+    /// actions.
     private static List<KeyStroke> registered(final JRootPane root) {
         final InputMap map = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         final KeyStroke[] keys = map.keys();
@@ -987,8 +1036,10 @@ class ResourceDialogTest {
         final List<AbstractButton> buttons = all(content, AbstractButton.class,
                 b -> b.getText() != null && !b.getText().isEmpty() && isShownIn(b, content));
         assertThat(buttons).extracting(AbstractButton::getText).contains(expected);
-        for (final JLabel hint : all(content, JLabel.class, l -> l.getName() != null && l.getName().startsWith("hint:") && isShownIn(l, content))) {
-            assertThat(hint.getFontMetrics(hint.getFont()).stringWidth(hint.getText())).as("width of hint %s", hint.getText())
+        for (final JLabel hint : all(content, JLabel.class,
+                l -> l.getName() != null && l.getName().startsWith("hint:") && isShownIn(l, content))) {
+            assertThat(hint.getFontMetrics(hint.getFont()).stringWidth(hint.getText()))
+                    .as("width of hint %s", hint.getText())
                     .isLessThanOrEqualTo(hint.getWidth());
         }
         for (final AbstractButton b : buttons) {
@@ -1008,7 +1059,7 @@ class ResourceDialogTest {
         }
     }
 
-    /** Visible here and in every parent up to {@code top}. */
+    /// Visible here and in every parent up to `top`.
     private static boolean isShownIn(final Component c, final Component top) {
         for (Component x = c; x != null; x = x.getParent()) {
             if (!x.isVisible()) {
@@ -1021,7 +1072,8 @@ class ResourceDialogTest {
         return false;
     }
 
-    private static <T extends Component> List<T> all(final Container root, final Class<T> type, final Predicate<T> match) {
+    private static <T extends Component> List<T> all(final Container root, final Class<T> type,
+            final Predicate<T> match) {
         final List<T> out = new ArrayList<>();
         for (final Component c : root.getComponents()) {
             if (type.isInstance(c) && match.test(type.cast(c))) {
@@ -1040,13 +1092,13 @@ class ResourceDialogTest {
         return found.getFirst();
     }
 
-    /** Clicks a button of the dialog outside the question row. */
+    /// Clicks a button of the dialog outside the question row.
     private static void click(final ResourceDialog<?> d, final String text) {
         final Container row = confirmRow(d);
         one(d.content(), JButton.class, b -> text.equals(b.getText()) && !isInside(b, row)).doClick(0);
     }
 
-    /** Clicks a button of the question row. */
+    /// Clicks a button of the question row.
     private static void click(final ResourceDialog<?> d, final String text, final Container row) {
         one(row, JButton.class, b -> text.equals(b.getText())).doClick(0);
     }
@@ -1077,18 +1129,7 @@ class ResourceDialogTest {
         return one(d.content(), Container.class, c -> "confirm".equals(c.getName()));
     }
 
-    /// [ResourceDialog#chooserStart] takes the first non-blank entry of a path list; empty, separators only, or an
-    /// invalid path with a NUL start in `user.home`.
-    @Test
-    void theFolderChooserOpensOnTheFieldsFirstFolderOrHome() {
-        final String home = System.getProperty("user.home");
-        assertThat(ResourceDialog.chooserStart("")).isEqualTo(Path.of(home));
-        assertThat(ResourceDialog.chooserStart(File.pathSeparator)).as("separators only").isEqualTo(Path.of(home));
-        assertThat(ResourceDialog.chooserStart(" " + File.pathSeparator + "/w/b")).isEqualTo(Path.of("/w/b"));
-        assertThat(ResourceDialog.chooserStart("/w/a\0b")).as("no path").isEqualTo(Path.of(home));
-    }
-
     private static JLabel label(final Container row) {
-        return all(row, JLabel.class, l -> true).getFirst();
+        return all(row, JLabel.class, _ -> true).getFirst();
     }
 }

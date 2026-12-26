@@ -26,15 +26,17 @@ class SessionTextsTest {
     @Test
     void aRunningSessionRowSaysForHowLongAndItsDetailsWhenItStarted() {
         final ZoneId utc = ZoneOffset.UTC;
-        final long started = Instant.parse("2026-10-16T09:12:30Z").toEpochMilli();
-        final SessionState running = SessionState.closed(States.WORK).withStatus(Status.OPEN, "").withStarted(started);
-        assertThat(SessionRow.details(running, started + (3 * 60 + 5) * 60_000L, utc, ""))
+        final long startedMillis = Instant.parse("2026-10-16T09:12:30Z").toEpochMilli();
+        final SessionState running = SessionState.closed(States.WORK).withStatus(Status.OPEN, "")
+                .withStarted(startedMillis);
+        assertThat(SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, utc, ""))
                 .contains("Uptime: 3 h 05 min, since 09:12\n");
-        assertThat(SessionRow.details(running, started + 26 * 3_600_000L, utc, ""))
+        assertThat(SessionRow.details(running, startedMillis + 26 * 3_600_000L, utc, ""))
                 .contains("Uptime: 1 d 2 h, since Oct 16 09:12\n");
-        assertThat(SessionRow.details(running, started + 30_000, utc, ""))
+        assertThat(SessionRow.details(running, startedMillis + 30_000, utc, ""))
                 .contains("Uptime: under a minute, since 09:12\n");
-        assertThat(SessionRow.details(running.withStatus(Status.CLOSED, ""), started + 60_000, utc, "")).as("stopped")
+        assertThat(SessionRow.details(running.withStatus(Status.CLOSED, ""), startedMillis + 60_000, utc, ""))
+                .as("stopped")
                 .doesNotContain("Uptime");
     }
 
@@ -63,12 +65,12 @@ class SessionTextsTest {
     /// keeps the session's name.
     @Test
     void aSessionWaitingOnBackgroundWorkSaysOnWhatAndSinceWhen() {
-        final long started = System.currentTimeMillis() - 5_000;
+        final long startedMillis = System.currentTimeMillis() - 5_000;
         final BackgroundTask agent = new BackgroundTask("a1", "local_agent", "review agent", 0L);
-        final SessionState one = SessionState.closed(States.WORK).withTasks(List.of(agent), started);
+        final SessionState one = SessionState.closed(States.WORK).withTasks(List.of(agent), startedMillis);
         assertThat(SessionBar.doingText(one)).startsWith("  waiting on review agent · ").endsWith(" s");
         final SessionState two = one.withTasks(List.of(agent, new BackgroundTask("b2", "local_bash",
-                "build in the background", 0L)), started);
+                "build in the background", 0L)), startedMillis);
         assertThat(SessionBar.doingText(two)).startsWith("  waiting on 2 background tasks · ");
         assertThat(SessionBar.chipText(two)).as("the chip keeps still; what it does is told elsewhere")
                 .isEqualTo("work");

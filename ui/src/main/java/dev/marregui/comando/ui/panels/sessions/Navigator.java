@@ -20,8 +20,6 @@ import javax.swing.tree.TreeSelectionModel;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.tree.TreeView;
 
-
-
 /**
  * A sidebar tab's tree of rows, as the Instances tab shows its own: the rows drawn by a {@link TreeView},
  * a row's card at a click that then follows the pointer ({@link CardFollower}) in place of a tooltip, a menu on a
@@ -120,26 +118,6 @@ final class Navigator<R> {
         return rowOf.apply(view.tree().getSelectionPath());
     }
 
-    /** The path of the row showing {@code n}, the selected one first, or null when no row shows it. */
-    private TreePath pathOf(final ViewSpec.TreeNode n) {
-        final JTree tree = view.tree();
-        final TreePath selected = tree.getSelectionPath();
-        if (shows(selected, n)) {
-            return selected;
-        }
-        for (int i = 0; i < tree.getRowCount(); i++) {
-            final TreePath p = tree.getPathForRow(i);
-            if (shows(p, n)) {
-                return p;
-            }
-        }
-        return null;
-    }
-
-    private static boolean shows(final TreePath p, final ViewSpec.TreeNode n) {
-        return p != null && p.getLastPathComponent() instanceof DefaultMutableTreeNode d && d.getUserObject() == n;
-    }
-
     /** The row shown now as {@code r}, the last of them, or null when it is gone. */
     R shown(final R r) {
         final JTree tree = view.tree();
@@ -156,5 +134,25 @@ final class Navigator<R> {
     /** The card shown, with what it says now for the row {@code now} gives; see {@link CardFollower#refresh}. */
     void refresh(final UnaryOperator<R> now) {
         follower.refresh(now);
+    }
+
+    private static boolean shows(final TreePath p, final ViewSpec.TreeNode n) {
+        return p != null && p.getLastPathComponent() instanceof DefaultMutableTreeNode d && d.getUserObject() == n;
+    }
+
+    /** The path of the row showing {@code n}, the selected one first, or null when no row shows it. */
+    private TreePath pathOf(final ViewSpec.TreeNode n) {
+        final JTree tree = view.tree();
+        final TreePath selected = tree.getSelectionPath();
+        if (shows(selected, n)) {
+            return selected;
+        }
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            final TreePath p = tree.getPathForRow(i);
+            if (shows(p, n)) {
+                return p;
+            }
+        }
+        return null;
     }
 }

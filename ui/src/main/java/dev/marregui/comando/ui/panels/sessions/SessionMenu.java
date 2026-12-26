@@ -27,8 +27,6 @@ import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
-
-
 /**
  * Builds a session's own menu, the one its row's right click and the palette open, and the Model and Effort choices
  * every menu that offers them shows.
@@ -176,7 +174,7 @@ final class SessionMenu {
      */
     private static JMenuItem choice(final String text, final String icon, final boolean current, final Runnable r) {
         final JCheckBoxMenuItem i = new JCheckBoxMenuItem(text, Icons.get(icon), current);
-        i.addActionListener(e -> r.run());
+        i.addActionListener(_ -> r.run());
         return i;
     }
 

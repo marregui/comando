@@ -2,6 +2,7 @@ package dev.marregui.comando.ui.panels.editor;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -23,6 +24,7 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
+import javax.swing.border.Border;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
@@ -37,10 +39,13 @@ import dev.marregui.comando.core.schema.Schema;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.ConnectionState;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.ui.PanelTexts;
 import dev.marregui.comando.ui.kit.async.Edt;
+import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.overlay.LockVeil;
 import dev.marregui.comando.ui.kit.text.Editors;
@@ -48,6 +53,7 @@ import dev.marregui.comando.ui.kit.text.HitMarks;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.LogLines;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
+import dev.marregui.comando.ui.kit.text.MarkdownPage;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.web.PageView;
@@ -58,11 +64,12 @@ import dev.marregui.comando.ui.widgets.editor.CommandEditor;
  * One editor panel: a header with its connection and its controls, and the command editor; its session is shown in the
  * session bar under the lower panel (record 105). A panel's own text is SQL and prompts; a panel opened on a file, such
  * as a document from the folder tabs (Kit, Brain), is coloured as the file's language, and a Markdown one
- * opens rendered. Such a panel switches between the editor and the rendered text with its header button, which names
- * the other view: Preview while editing, Edit while previewing. An HTML file opens rendered as a page, and switches to
- * its text the same way; a button opens it in the browser. Where no page can be rendered (no display, the renderer
- * failed) it shows as its text, with no switch. A link to a file on this machine, of any kind, double-clicked in the
- * rendered text or followed on the page, opens that file in a panel (record 94).
+ * opens rendered, unless it is longer than {@link #MAX_RENDERED_CHARS}. Such a panel switches between the editor and
+ * the rendered text with its header button, which names the other view: Preview while editing, Edit while previewing.
+ * An HTML file opens rendered as a page, and switches to its text the same way; a button opens it in the browser.
+ * Where no page can be rendered (no display, the renderer failed) it shows as its text, with no switch. A link to a
+ * file on this machine, of any kind, double-clicked in the rendered text or followed on the page, opens that file in a
+ * panel (record 94).
  * Rendered, there is no text to run: the connection, Run and Clear leave the header, and Stop stays while something
  * runs. A production connection frames the panel in red.
  */
@@ -74,12 +81,22 @@ public final class EditorPanel extends JPanel {
 
     /** What the Outline button says while it is on and the text has no headings for the pane to show. */
     static final String NO_HEADINGS = "No headings yet: the outline shows with the first; click to turn it off";
+    /** How long the outline waits for typing to pause; a judgement, not a measurement: a pause, not a gap in it. */
     static final int OUTLINE_WAIT_MILLIS = 250;
     static final int OUTLINE_WIDTH = 220;
     /** How long a log entry asked for waits for the text to hold it and the panel to be laid out. */
     static final long ENTRY_WAIT_MILLIS = 5_000;
-
+    /**
+     * A Markdown text longer than this shows as its text until the reader asks for the preview: its page is rendered
+     * off the EDT but laid out on it, and a document of a few hundred KB holds the window for longer than a click may
+     * take.
+     */
+    static final int MAX_RENDERED_CHARS = 200_000;
     private static final System.Logger LOG = System.getLogger(EditorPanel.class.getName());
+    private static final int FRAME_WIDTH = 2;
+    /** As wide as the production frame, so the panel's content does not move when it comes or goes. */
+    private static final Border PLAIN =
+            BorderFactory.createEmptyBorder(FRAME_WIDTH, FRAME_WIDTH, FRAME_WIDTH, FRAME_WIDTH);
 
     private static final String EDIT = "edit";
     private static final String PREVIEW = "preview";
@@ -115,11 +132,15 @@ public final class EditorPanel extends JPanel {
     private final ErrorMark errors = new ErrorMark(editor);
 
     private boolean previewing;
-
     /** Takes the panel to a heading, in the preview or in the text. */
     private final PanelHeadings headings = new PanelHeadings(editor, rendered, renderedScroll, () -> previewing);
-
-    private BiConsumer<Path, String> locator = (file, session) -> {
+    /** Counts the pages the preview asked for; only the newest is shown. */
+    private long previewsAsked;
+    /** The next page shown starts at its top: a render that asked for it may be passed over by a reload's. */
+    private boolean previewFromTop;
+    /** The colour of the production frame showing; null while the panel has none. */
+    private Color frameColor;
+    private BiConsumer<Path, String> locator = (_, _) -> {
     };
     /** The panel's session runs its checkpoint: the text reads only and nothing runs from it; Stop interrupts it. */
     private boolean locked;
@@ -131,6 +152,8 @@ public final class EditorPanel extends JPanel {
     private boolean document;
     private PanelState panel;
     private AppState state;
+    /** What the header, the frame and the editor's colours were last drawn from; null before the first draw. */
+    private Slices drawn;
     /** The text changes because the file changed on disk, not because the user edits it. EDT only. */
     private boolean reloadingText;
     /** The preview tab was asked to stay, for the user's first edit; asked once. EDT only. */
@@ -156,13 +179,13 @@ public final class EditorPanel extends JPanel {
         this.links = new PanelLinks(editor, intents);
         this.pages = new HtmlPage(pageViews, center, () -> file, () -> previewing, this::trusted,
                 uri -> links.open(uri.toString(), folder()), this::noRenderer);
-        header.browser().addActionListener(e -> {
+        header.browser().addActionListener(_ -> {
             if (file != null) {
                 Links.browsePage(file);
             }
         });
         showMode();
-        header.mode().addActionListener(e -> showPreview(!previewing));
+        header.mode().addActionListener(_ -> showPreview(!previewing));
         add(header.component(), BorderLayout.NORTH);
         rendered.setLinkHandler(href -> links.open(href, linkFolder()));
         // a link in the text itself, double-clicked as in the rendered page (record 94)
@@ -193,21 +216,21 @@ public final class EditorPanel extends JPanel {
         center.add(renderedScroll, PREVIEW);
         add(veil.component(), BorderLayout.CENTER);
 
-        header.run().addActionListener(e -> runSelection(Target.AUTO));
+        header.run().addActionListener(_ -> runSelection(Target.AUTO));
         // a block's gutter mark runs that block, or the selection inside it, where the mark says it goes
         editor.onMarkClicked(line -> {
             run(editor.runText(line), Target.AUTO);
             editor.requestFocus();
         });
-        header.stop().addActionListener(e -> intents.dispatch(new Intent.CancelRun(this.panel.id())));
-        header.locate().addActionListener(e -> {
+        header.stop().addActionListener(_ -> intents.dispatch(new Intent.CancelRun(this.panel.id())));
+        header.locate().addActionListener(_ -> {
             if (document && file != null) {
                 locator.accept(file, "");
             } else if (!this.panel.session().isEmpty()) {
                 locator.accept(null, this.panel.session());
             }
         });
-        header.clear().addActionListener(e -> {
+        header.clear().addActionListener(_ -> {
             editor.clear();
             editor.requestFocus();
         });
@@ -234,10 +257,10 @@ public final class EditorPanel extends JPanel {
         showClear();
         showLocate();
         final JButton connection = header.connection();
-        connection.addActionListener(e -> connectionMenu().show(connection, 0, connection.getHeight()));
+        connection.addActionListener(_ -> connectionMenu().show(connection, 0, connection.getHeight()));
         // without a connection, the icon opens the menu that binds one
         final JButton toggle = header.connectionToggle();
-        toggle.addActionListener(e -> connections.toggle(state, this.panel, toggle));
+        toggle.addActionListener(_ -> connections.toggle(state, this.panel, toggle));
         // a closed panel leaves its strip for good, a moved one is back in it within the same turn: the page's view is
         // released once the panel has been without a parent for a turn
         addHierarchyListener(e -> {
@@ -265,11 +288,15 @@ public final class EditorPanel extends JPanel {
      * few lines on what changed beyond wording.
      */
     public static String polishPrompt(final String title, final String text) {
-        return "Rewrite the text below, the whole text of the comando panel \"" + title + "\", as a professional Markdown "
-                + "document, and replace the panel's text with it (comando's ui_set_editor, panel \"" + title + "\"). Keep the "
-                + "author's intent and every fact; correct spelling and names, checking them where you can; give it a title "
+        return "Rewrite the text below, the whole text of the comando panel \"" + title
+                + "\", as a professional Markdown "
+                + "document, and replace the panel's text with it (comando's ui_set_editor, panel \"" + title
+                + "\"). Keep the "
+                + "author's intent and every fact; correct spelling and names, checking them where you can; give it a "
+                + "title "
                 + "and numbered sections, and tables where they make it denser; drop the sentences addressed to you as "
-                + "instructions; add nothing of your own but a short section of the questions the text leaves open. Then say in "
+                + "instructions; add nothing of your own but a short section of the questions the text leaves open. "
+                + "Then say in "
                 + "a few lines what changed beyond wording.\n\n" + text.strip();
     }
 
@@ -301,7 +328,7 @@ public final class EditorPanel extends JPanel {
         final int from = Math.max(0, d.getLength() - max);
         try {
             return d.getText(from, d.getLength() - from);
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return "";
         }
     }
@@ -311,7 +338,7 @@ public final class EditorPanel extends JPanel {
         final Document d = editor.area().getDocument();
         try {
             return d.getText(0, Math.min(max, d.getLength()));
-        } catch (final BadLocationException e) {
+        } catch (final BadLocationException _) {
             return "";
         }
     }
@@ -353,6 +380,10 @@ public final class EditorPanel extends JPanel {
         header.browser().setVisible(document && isHtml());
         if (!renders && previewing()) {
             showPreview(false);
+        } else if (renders && opened && !isHtml() && tooLongToRender(textLength())) {
+            if (previewing()) {
+                switchView(false);
+            }
         } else if (renders && opened && !hits.shown()) {
             showPreview(true);
         } else if (pageShown && previewing && pages.view() == null) {
@@ -494,6 +525,8 @@ public final class EditorPanel extends JPanel {
      * file's page reads the file again. A log whose caret was at its end stays at the end.
      */
     public void reload(final String text) {
+        // a preview of a text already too long was asked for, so it stays
+        final boolean outgrown = tooLongToRender(text.length()) && !tooLongToRender(textLength());
         reloadingText = true;
         try {
             if (isLog()) {
@@ -507,10 +540,10 @@ public final class EditorPanel extends JPanel {
         log.showPendingEntry();
         if (isHtml() && previewing() && pages.view() != null) {
             pages.load();
+        } else if (!isLog() && !isHtml() && previewing() && outgrown) {
+            switchView(false);
         } else if (!isLog() && previewing()) {
-            final int at = rendered.getCaretPosition();
-            rendered.setMarkdown(text, folder());
-            rendered.setCaretPosition(Math.min(at, rendered.getDocument().getLength()));
+            renderPreview(false);
         }
     }
 
@@ -521,7 +554,7 @@ public final class EditorPanel extends JPanel {
      * {@link #ENTRY_WAIT_MILLIS}.
      */
     public void showLogEntry(final long atMillis) {
-        log.showEntry(atMillis, System.currentTimeMillis() + ENTRY_WAIT_MILLIS);
+        log.showEntry(atMillis, ENTRY_WAIT_MILLIS);
     }
 
     public PanelState panel() {
@@ -540,25 +573,28 @@ public final class EditorPanel extends JPanel {
         }
     }
 
-    public void render(final PanelState p, final AppState s) {
+    /**
+     * Takes the state without drawing it, for a panel behind another tab; {@link #render} draws it once shown. The lock
+     * of a checkpoint and the mark of a failed run are set all the same: they change the text, not only its looks.
+     */
+    public void hold(final PanelState p, final AppState s) {
         panel = p;
         state = s;
-        showLocate();
-        final Optional<ConnectionState> c = p.connection().isEmpty() ? Optional.empty() : s.connection(p.connection());
-        final Optional<SessionState> x = p.session().isEmpty() ? Optional.empty() : s.session(p.session());
-        header.showConnection(c);
-        setBorder(c.isPresent() && c.get().spec().prod() ? BorderFactory.createLineBorder(Theme.DANGER, 2)
-                : BorderFactory.createEmptyBorder(2, 2, 2, 2));
-        editor.setSchema(p.connection().isEmpty() ? Schema.EMPTY : schemas.of(p.connection()));
-        // with no open database, the text is prompts and notes: nothing is coloured as SQL
-        editor.sqlLive(c.map(cs -> cs.status().isUsable()).orElse(false));
-        running = s.runOf(p.id()).map(r -> r.status().isActive()).orElse(false)
-                || x.map(SessionState::isBusy).orElse(false);
-        header.stop().setEnabled(running);
-        connectionNamed = c.isPresent();
-        showTextTools();
-        lock(x.map(SessionState::isCheckpointing).orElse(false));
+        lock(session(p, s).map(SessionState::isCheckpointing).orElse(false));
         errors.mark(s.runOf(p.id()));
+    }
+
+    /** Draws the panel, unless it was last drawn from the same panel, connection, session, query and schema. */
+    public void render(final PanelState p, final AppState s) {
+        final Optional<ConnectionState> c = p.connection().isEmpty() ? Optional.empty() : s.connection(p.connection());
+        final Optional<SessionState> x = session(p, s);
+        final Slices now = new Slices(p, c.orElse(null), x.orElse(null), s.runOf(p.id()).orElse(null),
+                p.connection().isEmpty() ? Schema.EMPTY : schemas.of(p.connection()));
+        hold(p, s);
+        if (!now.same(drawn)) {
+            draw(now, c, x);
+            drawn = now;
+        }
         pages.reloadWhenTrustChanged();
     }
 
@@ -593,6 +629,7 @@ public final class EditorPanel extends JPanel {
     }
 
     /** The outline; for tests. */
+    @TestOnly
     OutlinePane outlinePane() {
         return outlines.pane();
     }
@@ -625,33 +662,43 @@ public final class EditorPanel extends JPanel {
         return links.followAt(offset, linkFolder(), panel.session());
     }
 
+    @TestOnly
     boolean previewOffered() {
         return header.mode().isVisible();
     }
 
     /** The mode button's name: the view a click switches to; for tests. */
+    @TestOnly
     String modeLabel() {
         return header.mode().getAccessibleContext().getAccessibleName();
     }
 
     /** For tests. */
+    @TestOnly
     boolean browserOffered() {
         return header.browser().isVisible();
     }
 
     /** For tests: the Locate button. */
+    @TestOnly
     JButton locateButton() {
         return header.locate();
     }
 
     /** For tests: the Clear button's click. */
+    @TestOnly
     void clickClear() {
         header.clear().doClick();
     }
 
     /** The 1-based position a database error names ("Position: 38"), or 0. */
+    @TestOnly
     static int errorPosition(final String error) {
         return ErrorMark.position(error);
+    }
+
+    private static Optional<SessionState> session(final PanelState p, final AppState s) {
+        return p.session().isEmpty() ? Optional.empty() : s.session(p.session());
     }
 
     private static boolean markdownName(final Path file) {
@@ -662,6 +709,63 @@ public final class EditorPanel extends JPanel {
     private static String lowerName(final Path file) {
         final Path name = file.getFileName();
         return name == null ? "" : name.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean tooLongToRender(final int chars) {
+        return chars > MAX_RENDERED_CHARS;
+    }
+
+    /**
+     * Renders the text off the EDT and shows its page, from the top when {@code top}, else with the caret kept. Only
+     * the newest page is shown, and none once the preview is off; a text that cannot be rendered is said in a notice.
+     */
+    private void renderPreview(final boolean top) {
+        previewFromTop |= top;
+        final String text = editor.text();
+        final Path folder = folder();
+        final long mine = ++previewsAsked;
+        headings.awaitPage();
+        UiErrands.start("preview-render", () -> {
+            final MarkdownPage page;
+            try {
+                page = MarkdownPage.render(text, folder, MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+            } catch (final RuntimeException e) {
+                Edt.later(() -> {
+                    if (mine == previewsAsked) {
+                        headings.pageShown(); // no page comes: a heading asked for waits no longer
+                        intents.dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR,
+                                "Cannot render the preview of " + panel.title() + ": " + e, e));
+                    }
+                });
+                return;
+            }
+            Edt.later(() -> {
+                if (mine == previewsAsked) {
+                    showPage(page);
+                }
+            });
+        });
+    }
+
+    private void showPage(final MarkdownPage page) {
+        final int at = previewFromTop ? 0 : rendered.getCaretPosition();
+        previewFromTop = false;
+        preview.show(page);
+        rendered.setCaretPosition(Math.min(at, rendered.getDocument().getLength()));
+        headings.pageShown();
+    }
+
+    private void draw(final Slices now, final Optional<ConnectionState> c, final Optional<SessionState> x) {
+        showLocate();
+        header.showConnection(c);
+        frame(c.isPresent() && c.get().spec().prod() ? Theme.DANGER : null);
+        editor.setSchema(now.schema());
+        // with no open database, the text is prompts and notes: nothing is coloured as SQL
+        editor.sqlLive(c.map(cs -> cs.status().isUsable()).orElse(false));
+        running = now.run() != null && now.run().status().isActive() || x.map(SessionState::isBusy).orElse(false);
+        header.stop().setEnabled(running);
+        connectionNamed = c.isPresent();
+        showTextTools();
     }
 
     /**
@@ -699,6 +803,10 @@ public final class EditorPanel extends JPanel {
         return file == null || markdownName(file);
     }
 
+    private int textLength() {
+        return editor.area().getDocument().getLength();
+    }
+
     /** No page view can be made here: HTML files show as their text, the switch hidden, and the log says so once. */
     private void noRenderer(final UnsupportedOperationException e) {
         header.mode().setVisible(false);
@@ -719,6 +827,17 @@ public final class EditorPanel extends JPanel {
         return state != null && PageTrust.trusted(file, state);
     }
 
+    /**
+     * Frames the panel in {@code color}, or in nothing visible when null. The border is set only when it changes, which
+     * a theme's other red does too: setting one lays the panel out and paints it again.
+     */
+    private void frame(final Color color) {
+        if (color == null ? getBorder() != PLAIN : !color.equals(frameColor)) {
+            frameColor = color;
+            setBorder(color == null ? PLAIN : BorderFactory.createLineBorder(color, FRAME_WIDTH));
+        }
+    }
+
     private void showPreview(final boolean on) {
         switchView(on);
         if (!on) {
@@ -734,11 +853,13 @@ public final class EditorPanel extends JPanel {
         final boolean html = isHtml();
         final boolean on = wanted && (!html || pages.ready());
         previewing = on;
+        // a page still being rendered for the view left is not shown
+        previewsAsked++;
         showMode();
         if (on && html) {
             pages.show();
         } else if (on) {
-            preview.show(editor.text(), folder());
+            renderPreview(true);
         } else {
             headings.forget();
         }
@@ -753,7 +874,7 @@ public final class EditorPanel extends JPanel {
     }
 
     private void showClear() {
-        header.showClear(document, previewing, locked, editor.area().getDocument().getLength() > 0);
+        header.showClear(document, previewing, locked, textLength() > 0);
     }
 
     private void showTextTools() {
@@ -787,5 +908,20 @@ public final class EditorPanel extends JPanel {
         header.run().setEnabled(!on);
         veil.show(on);
         showClear();
+    }
+
+    /** The parts of the state the panel draws; each is null where the panel has none, but its own and the schema. */
+    private record Slices(
+            PanelState panel,
+            ConnectionState connection,
+            SessionState session,
+            SqlRun run,
+            Schema schema
+    ) {
+        /** Whether each part is the same instance in {@code o}: the state keeps the instance of a part left alone. */
+        boolean same(final Slices o) {
+            return o != null && panel == o.panel && connection == o.connection && session == o.session && run == o.run
+                    && schema == o.schema;
+        }
     }
 }

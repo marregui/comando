@@ -10,6 +10,8 @@ import java.util.Locale;
 import java.util.Optional;
 import javax.swing.Icon;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.SessionState;
@@ -18,8 +20,6 @@ import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.format.Versions;
 import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.theme.Theme;
-
-
 
 /**
  * One session in the sidebar's list, one line (record 90): its state icon, which a click connects or disconnects
@@ -34,17 +34,8 @@ import dev.marregui.comando.ui.kit.theme.Theme;
  */
 public final class SessionRow extends IconRow {
 
-    /** The controls of a row: its state icon and its ⓘ. */
-    enum Control {
-        POWER,
-        /** The ⓘ, which shows the row's card. */
-        INFO
-    }
-
-    SessionRow() {
-        // one line (record 90): the state icon, which connects and disconnects, the name and the ⓘ; the rest is in the
-        // menu
-    }
+    static final String COMPACT_TIP = "Compact the conversation to free context (sends " + SessionSpec.COMPACT_COMMAND
+            + ")";
 
     /** The icon a working session shows in place of its state, turned by the list's timer. */
     private Icon working = Icons.get("claude");
@@ -53,11 +44,22 @@ public final class SessionRow extends IconRow {
     private String comparedNewest = "";
     private boolean comparedOlder;
 
+    SessionRow() {
+        // one line (record 90): the state icon, which connects and disconnects, the name and the ⓘ; the rest is in the
+        // menu
+    }
+
+    /** The newest CLI version among the running sessions on {@code s}'s engine; empty when none has reported one. */
+    public static String newestCli(final List<SessionState> sessions, final SessionState s) {
+        return newestCli(sessions, engine(s));
+    }
+
     void working(final Icon spinner) {
         working = spinner;
     }
 
     /** The state icon shown; for tests. */
+    @TestOnly
     Icon stateIcon() {
         return power.getIcon();
     }
@@ -67,7 +69,8 @@ public final class SessionRow extends IconRow {
      * {@code focused} (one of its panels is the focused panel); {@code approvals} counts the waiting approvals;
      * {@code newestCli} is the newest version a running session on {@code s}'s engine reported.
      */
-    SessionRow show(final SessionState s, final boolean open, final boolean focused, final int approvals, final boolean selected,
+    SessionRow show(final SessionState s, final boolean open, final boolean focused, final int approvals,
+            final boolean selected,
                     final Color background, final Color foreground, final String newestCli) {
         setOpaque(true);
         setBackground(background);
@@ -112,22 +115,6 @@ public final class SessionRow extends IconRow {
         return newest;
     }
 
-    /** {@link #olderCli}, compared again only when the row's version or the newest changed since the last paint. */
-    private boolean older(final SessionState s, final String newestCli) {
-        final String version = cliText(s).isEmpty() ? "" : s.info().cliVersion();
-        if (!version.equals(comparedVersion) || !newestCli.equals(comparedNewest)) {
-            comparedVersion = version;
-            comparedNewest = newestCli;
-            comparedOlder = olderCli(s, newestCli);
-        }
-        return comparedOlder;
-    }
-
-    /** The newest CLI version among the running sessions on {@code s}'s engine; empty when none has reported one. */
-    public static String newestCli(final List<SessionState> sessions, final SessionState s) {
-        return newestCli(sessions, engine(s));
-    }
-
     /**
      * Whether {@code s} runs an older CLI than {@code newestCli}, the newest on its own engine: it started before the
      * CLI was updated.
@@ -164,20 +151,24 @@ public final class SessionRow extends IconRow {
                 sb.append("Also: ").append(String.join(" · ", subject.others())).append('\n');
             }
         }
-        sb.append("Session id: ").append(s.spec().claudeSessionId().isEmpty() ? "none yet" : s.spec().claudeSessionId()).append('\n');
-        sb.append("Status: ").append(s.status().isUsable() ? "running" : s.status().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("Session id: ").append(s.spec().claudeSessionId().isEmpty() ? "none yet" : s.spec().claudeSessionId())
+                .append('\n');
+        sb.append("Status: ").append(s.status().isUsable() ? "running" : s.status().name().toLowerCase(Locale.ROOT))
+                .append('\n');
         if (s.status().isUsable() && s.startedMillis() > 0L) {
             sb.append("Uptime: ").append(Labels.uptime(nowMillis - s.startedMillis())).append(", since ")
                     .append(Labels.startedAt(s.startedMillis(), nowMillis, zone)).append('\n');
         }
         final String context = contextText(s);
         sb.append("Context: ").append(context.isEmpty() ? "unknown until a turn ends"
-                : context + " (" + Labels.tokens(s.contextTokens()) + " of " + Labels.tokens(s.contextWindow()) + " tokens)").append('\n');
+                : context + " (" + Labels.tokens(s.contextTokens()) + " of " + Labels.tokens(s.contextWindow())
+                        + " tokens)").append('\n');
         sb.append("Model: ").append(modelName(s)).append(", effort ").append(effortName(s)).append('\n');
         if (!cliText(s).isEmpty()) {
             sb.append(cliName(s)).append(": ").append(s.info().cliVersion());
             if (olderCli(s, newestCli)) {
-                sb.append(", older than the ").append(newestCli).append(" another session runs; start this one again to use it");
+                sb.append(", older than the ").append(newestCli)
+                        .append(" another session runs; start this one again to use it");
             }
             sb.append('\n');
         }
@@ -202,16 +193,8 @@ public final class SessionRow extends IconRow {
         return iconTip(cell, p);
     }
 
-    static final String COMPACT_TIP = "Compact the conversation to free context (sends " + SessionSpec.COMPACT_COMMAND + ")";
-
     static String freshTip(final SessionState s) {
         return "Start a new conversation" + keeps(s);
-    }
-
-    /** Where the current conversation goes: the start of its id, to find it among the importable ones. */
-    private static String keeps(final SessionState s) {
-        final String id = s.spec().claudeSessionId();
-        return id.isEmpty() ? "" : "; this one, " + id.substring(0, Math.min(8, id.length())) + ", stays importable";
     }
 
     /**
@@ -236,19 +219,12 @@ public final class SessionRow extends IconRow {
         return m;
     }
 
-    /** The model the running session reported, its running turn's first; empty when it has reported none. */
-    private static String reportedModel(final SessionState s) {
-        if (!s.status().isUsable()) {
-            return "";
-        }
-        return !s.info().turnModel().isBlank() ? s.info().turnModel() : s.info().model();
-    }
-
     static String modelTip(final SessionState s) {
         final String reported = reportedModel(s);
         final String turn = s.status().isUsable() ? s.info().turnModel() : "";
         if (!turn.isBlank() && !turn.equals(s.info().model())) {
-            return "Model: " + turn + " for the rest of this turn, the session's own " + s.info().model() + " after it; click to change";
+            return "Model: " + turn + " for the rest of this turn, the session's own " + s.info().model()
+                    + " after it; click to change";
         }
         return "Model: " + (!reported.isBlank() ? reported + ", as the session reported it" : modelName(s)
                 + (s.spec().model().isBlank() ? ", Claude Code's" : ", set for the next start")) + "; click to change";
@@ -279,7 +255,8 @@ public final class SessionRow extends IconRow {
         final String turn = usable ? s.info().turnEffort() : "";
         final String own = usable && !s.info().reportedEffort().isBlank() ? s.info().reportedEffort() : "";
         if (!turn.isBlank() && !own.isBlank() && !turn.equals(own)) {
-            return "Effort: " + turn + " for the rest of this turn, raised from the session's own " + own + "; click to change";
+            return "Effort: " + turn + " for the rest of this turn, raised from the session's own " + own
+                    + "; click to change";
         }
         final String from = !turn.isBlank() || !own.isBlank() ? "as the session runs it"
                 : !s.spec().effort().isBlank() ? "set for this session"
@@ -289,7 +266,8 @@ public final class SessionRow extends IconRow {
 
     /** What the state icon says and does. */
     static String powerTip(final SessionState s) {
-        final String doing = s.isBusy() ? "Working: " + TabStatus.working(s) + "; " : s.isWaiting() ? "Waiting on " + s.waitingFor() + "; " : "";
+        final String doing = s.isBusy() ? "Working: " + TabStatus.working(s) + "; "
+                : s.isWaiting() ? "Waiting on " + s.waitingFor() + "; " : "";
         return switch (s.status()) {
             case OPEN -> (doing.isEmpty() ? "Running" : doing + "running") + "; click to stop the session";
             case OPENING -> "Starting";
@@ -305,8 +283,23 @@ public final class SessionRow extends IconRow {
      * {@link #show});
      * the context in purple once the checkpoint is due; the approvals waiting. Never wraps.
      */
-    static Title title(final SessionState s, final boolean open, final boolean focused, final int approvals, final String newestCli) {
+    static Title title(final SessionState s, final boolean open, final boolean focused, final int approvals,
+            final String newestCli) {
         return title(s, open, focused, approvals, olderCli(s, newestCli));
+    }
+
+    /** Where the current conversation goes: the start of its id, to find it among the importable ones. */
+    private static String keeps(final SessionState s) {
+        final String id = s.spec().claudeSessionId();
+        return id.isEmpty() ? "" : "; this one, " + id.substring(0, Math.min(8, id.length())) + ", stays importable";
+    }
+
+    /** The model the running session reported, its running turn's first; empty when it has reported none. */
+    private static String reportedModel(final SessionState s) {
+        if (!s.status().isUsable()) {
+            return "";
+        }
+        return !s.info().turnModel().isBlank() ? s.info().turnModel() : s.info().model();
     }
 
     /** {@link #title(SessionState, boolean, boolean, int, String)} with the comparison of versions made. */
@@ -324,5 +317,23 @@ public final class SessionRow extends IconRow {
         }
         final Color name = focused ? Theme.tint().body : open ? null : Theme.MUTED;
         return new Title(s.name(), name, marks);
+    }
+
+    /** {@link #olderCli}, compared again only when the row's version or the newest changed since the last paint. */
+    private boolean older(final SessionState s, final String newestCli) {
+        final String version = cliText(s).isEmpty() ? "" : s.info().cliVersion();
+        if (!version.equals(comparedVersion) || !newestCli.equals(comparedNewest)) {
+            comparedVersion = version;
+            comparedNewest = newestCli;
+            comparedOlder = olderCli(s, newestCli);
+        }
+        return comparedOlder;
+    }
+
+    /** The controls of a row: its state icon and its ⓘ. */
+    enum Control {
+        POWER,
+        /** The ⓘ, which shows the row's card. */
+        INFO
     }
 }

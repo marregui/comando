@@ -34,11 +34,14 @@ class ProjectSettingsTest {
         final Path claude = Files.createDirectories(work.resolve(".claude"));
         Files.writeString(claude.resolve("settings.json"), "{\"model\": \"opus\"}");
         final String where = HomeDir.shorten(claude.toString());
-        assertThat(ProjectSettings.line(work.toString())).isEqualTo("Plus the project's " + where + "/settings.json on top of the kit's");
+        assertThat(ProjectSettings.line(work.toString()))
+                .isEqualTo("Plus the project's " + where + "/settings.json on top of the kit's");
         Files.writeString(claude.resolve("settings.json"), "{\"permissions\": {\"defaultMode\": \"plan\"}}");
-        Files.writeString(claude.resolve("settings.local.json"), "{\"permissions\": {\"defaultMode\": \"acceptEdits\"}}");
+        Files.writeString(claude.resolve("settings.local.json"),
+                "{\"permissions\": {\"defaultMode\": \"acceptEdits\"}}");
         assertThat(ProjectSettings.line(work.toString())).isEqualTo("Plus the project's " + where
-                + "/settings.json and settings.local.json on top of the kit's; its permissions: acceptEdits (settings.local.json)"
+                + "/settings.json and settings.local.json on top of the kit's; its permissions: acceptEdits "
+                        + "(settings.local.json)"
                 + " overrides the kit's");
     }
 
@@ -48,9 +51,11 @@ class ProjectSettingsTest {
     void aFolderWhoseClaudeFolderIsTheKitHasNoProjectSettings() throws Exception {
         final Path claude = Files.createDirectories(work.resolve(".claude"));
         Files.writeString(claude.resolve("settings.json"), "{\"permissions\": {\"defaultMode\": \"plan\"}}");
-        assertThat(ProjectSettings.line(work.toString(), work.resolve("x/../.claude"))).isEqualTo("The working folder's "
+        assertThat(ProjectSettings.line(work.toString(), work.resolve("x/../.claude")))
+                .isEqualTo("The working folder's "
                 + HomeDir.shorten(claude.toString()) + "/settings.json is the kit's own: no project settings on top");
-        assertThat(ProjectSettings.line(work.toString(), work.resolve("kit"))).as("another kit").startsWith("Plus the project's ");
+        assertThat(ProjectSettings.line(work.toString(), work.resolve("kit"))).as("another kit")
+                .startsWith("Plus the project's ");
     }
 
     /// A `settings.local.json` that is no JSON is named, and sets no mode.

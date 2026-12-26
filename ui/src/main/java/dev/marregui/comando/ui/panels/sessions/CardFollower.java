@@ -14,8 +14,6 @@ import javax.swing.tree.TreePath;
 
 import dev.marregui.comando.ui.kit.async.Debouncer;
 
-
-
 /**
  * The card of a sidebar tab's rows, shown in place of a tooltip, as the Sessions tab shows its rows' cards. A click
  * shows the row's card ({@link #clicked}), which then follows the pointer onto the other rows, each row's card after a

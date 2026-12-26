@@ -5,9 +5,7 @@ import java.awt.Container;
 import java.awt.Rectangle;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
@@ -24,6 +22,7 @@ import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.ui.kit.text.HitMarks;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// How [EditorPanel] marks a search's hits in its text (record 141).
@@ -35,39 +34,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EditorPanelHitsTest {
 
     private final List<Intent> sent = new CopyOnWriteArrayList<>();
-
-    private EditorPanel panel(final PanelState state, final Consumer<EditorPanel> setUp) throws Exception {
-        final EditorPanel[] p = new EditorPanel[1];
-        SwingUtilities.invokeAndWait(() -> {
-            p[0] = new EditorPanel(state, sent::add, new SchemaRegistry());
-            setUp.accept(p[0]);
-        });
-        return p[0];
-    }
-
-    private EditorPanel withText(final String text) throws Exception {
-        return panel(new PanelState(new PanelId("notes"), "notes", "", "", true), p -> {
-            p.editor().load(text);
-            p.file(Path.of("/s/notes.txt"), true);
-        });
-    }
-
-    /// The hit as a search answers it: `snippet` the line without its indent, the match at `matchStart`.
-    private static HitMarks.Hit hit(final int line, final String snippet, final int matchStart, final int length) {
-        return new HitMarks.Hit(line, snippet.substring(matchStart, matchStart + length), matchStart,
-                snippet.substring(0, matchStart));
-    }
-
-    private static List<List<Integer>> marks(final EditorPanel p) throws Exception {
-        final List<List<Integer>> out = new CopyOnWriteArrayList<>();
-        SwingUtilities.invokeAndWait(() -> p.hitMarks().forEach(m -> out.add(List.of(m[0], m[1]))));
-        return out;
-    }
-
-    private static void show(final EditorPanel p, final HitMarks marks) throws Exception {
-        SwingUtilities.invokeAndWait(() -> p.showHits(marks));
-        SwingUtilities.invokeAndWait(() -> { });
-    }
 
     /// Two hits of one file: each occurrence on their lines is marked, upper case as lower, and the current hit's own,
     /// the second on its line, is current with the caret on it, painted in the current colour.
@@ -224,6 +190,23 @@ class EditorPanelHitsTest {
         assertThat(sent).noneMatch(Intent.PinPanel.class::isInstance);
     }
 
+    /// The hit as a search answers it: `snippet` the line without its indent, the match at `matchStart`.
+    private static HitMarks.Hit hit(final int line, final String snippet, final int matchStart, final int length) {
+        return new HitMarks.Hit(line, snippet.substring(matchStart, matchStart + length), matchStart,
+                snippet.substring(0, matchStart));
+    }
+
+    private static List<List<Integer>> marks(final EditorPanel p) throws Exception {
+        final List<List<Integer>> out = new CopyOnWriteArrayList<>();
+        SwingUtilities.invokeAndWait(() -> p.hitMarks().forEach(m -> out.add(List.of(m[0], m[1]))));
+        return out;
+    }
+
+    private static void show(final EditorPanel p, final HitMarks marks) throws Exception {
+        SwingUtilities.invokeAndWait(() -> p.showHits(marks));
+        SwingUtilities.invokeAndWait(() -> { });
+    }
+
     private static void insert(final EditorPanel p, final int at, final String text) {
         try {
             p.editor().area().getDocument().insertString(at, text, null);
@@ -256,20 +239,19 @@ class EditorPanelHitsTest {
         return p.editor().area().getHighlighter().getHighlights().length;
     }
 
-    /// What `read` returns, read on the EDT; its failure is thrown here.
-    private static <T> T onEdt(final Callable<T> read) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        final AtomicReference<Exception> failure = new AtomicReference<>();
+    private EditorPanel panel(final PanelState state, final Consumer<EditorPanel> setUp) throws Exception {
+        final EditorPanel[] p = new EditorPanel[1];
         SwingUtilities.invokeAndWait(() -> {
-            try {
-                out.set(read.call());
-            } catch (final Exception e) {
-                failure.set(e);
-            }
+            p[0] = new EditorPanel(state, sent::add, new SchemaRegistry());
+            setUp.accept(p[0]);
         });
-        if (failure.get() != null) {
-            throw failure.get();
-        }
-        return out.get();
+        return p[0];
+    }
+
+    private EditorPanel withText(final String text) throws Exception {
+        return panel(new PanelState(new PanelId("notes"), "notes", "", "", true), p -> {
+            p.editor().load(text);
+            p.file(Path.of("/s/notes.txt"), true);
+        });
     }
 }

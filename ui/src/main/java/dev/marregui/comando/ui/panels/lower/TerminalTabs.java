@@ -24,8 +24,6 @@ import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
-
-
 /**
  * One terminal per editor panel, shown for the focused panel. A shell starts the first time its panel's
  * terminal is shown, in the working directory of the panel's session at that moment, else the home
@@ -36,13 +34,18 @@ import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
  */
 public final class TerminalTabs {
 
+    /** How long the job checks of a quit or a panel close may take together, whatever the number of shells. */
+    static final long CHECK_MILLIS = 2_000;
+
     private final CardLayout layout = new CardLayout();
     private final JPanel cards = new JPanel(layout);
     private final Map<PanelId, TerminalWidget> terminals = new HashMap<>();
     private final Function<Path, TerminalWidget> factory;
-    private PanelId shown;
     /** The panels whose shell the user stopped: a render does not start them again. */
     private final Set<PanelId> stopped = new HashSet<>();
+    /** The working directory each terminal last took from its panel's session, by panel; empty for home. */
+    private final Map<PanelId, String> bound = new HashMap<>();
+    private PanelId shown;
     /** The panel whose terminal the last render showed with the Terminal tab in front; null when the tab was not. */
     private PanelId visibleFor;
     /** The latest state rendered or acted on: where each terminal's exit bar and Restart read the directory. */
@@ -57,6 +60,11 @@ public final class TerminalTabs {
         this.factory = factory;
     }
 
+    /** "man cat in notes' Terminal tab": a job a question names, with where it runs, comando's own terminal. */
+    public static String jobLine(final String job, final String panelTitle) {
+        return job + " in " + panelTitle + (panelTitle.endsWith("s") ? "'" : "'s") + " Terminal tab";
+    }
+
     public JComponent component() {
         return cards;
     }
@@ -69,11 +77,8 @@ public final class TerminalTabs {
      */
     public void render(final AppState s, final boolean visible) {
         last = s;
-        for (final Map.Entry<PanelId, TerminalWidget> e : terminals.entrySet()) {
-            if (!e.getValue().isRunning()) {
-                s.panel(e.getKey()).ifPresent(p -> e.getValue().setDirectory(directory(s, p)));
-            }
-        }
+        bound.keySet().removeIf(id -> s.panel(id).isEmpty());
+        terminals.forEach((id, t) -> s.panel(id).ifPresent(p -> follow(t, s, p)));
         final TerminalWidget t = show(s);
         final PanelId id = s.focused();
         if (t.isStarted() || visible && !id.equals(visibleFor)) {
@@ -82,24 +87,8 @@ public final class TerminalTabs {
         }
         visibleFor = visible ? id : null;
         if (visible && !t.isStarted() && !stopped.contains(id)) {
-            t.start();
+            start(t, s);
         }
-    }
-
-    /** The focused panel's terminal, created and shown; its directory is current when its shell is not running. */
-    private TerminalWidget show(final AppState s) {
-        last = s;
-        final PanelId id = s.focused();
-        final Path dir = directory(s, s.focusedPanel());
-        final TerminalWidget t = terminals.computeIfAbsent(id, k -> create(k, dir));
-        if (!t.isRunning()) {
-            t.setDirectory(dir);
-        }
-        if (!id.equals(shown)) {
-            shown = id;
-            layout.show(cards, id.value());
-        }
-        return t;
     }
 
     /**
@@ -114,28 +103,6 @@ public final class TerminalTabs {
         });
     }
 
-    private TerminalWidget create(final PanelId panel, final Path dir) {
-        final TerminalWidget w = factory.apply(dir);
-        w.setDirectorySource(() -> currentDirectory(panel));
-        cards.add(w.component(), panel.value());
-        return w;
-    }
-
-    /** The directory of {@code panel}'s session in the latest state, or null when the panel is gone from it. */
-    private Path currentDirectory(final PanelId panel) {
-        final AppState s = last;
-        return s == null ? null : s.panel(panel).map(p -> directory(s, p)).orElse(null);
-    }
-
-    static Path directory(final AppState s) {
-        return directory(s, s.focusedPanel());
-    }
-
-    static Path directory(final AppState s, final PanelState panel) {
-        return s.session(panel.session()).map(SessionState::spec).map(x -> Path.of(x.workDir()))
-                .filter(Files::isDirectory).orElse(Path.of(System.getProperty("user.home")));
-    }
-
     /** The focused panel's terminal, null before the panel's terminal was first rendered. */
     public TerminalWidget focused() {
         return shown == null ? null : terminals.get(shown);
@@ -146,8 +113,7 @@ public final class TerminalTabs {
         final TerminalWidget t = show(s);
         stopped.remove(s.focused());
         t.close();
-        t.setDirectory(directory(s, s.focusedPanel()));
-        t.start();
+        start(t, s);
     }
 
     /** Whether the focused panel's shell runs; false before its terminal was first rendered. */
@@ -161,7 +127,7 @@ public final class TerminalTabs {
         final TerminalWidget t = show(s);
         stopped.remove(s.focused());
         if (!t.isRunning()) {
-            t.start();
+            start(t, s);
         }
     }
 
@@ -195,7 +161,7 @@ public final class TerminalTabs {
         final TerminalWidget t = show(s);
         stopped.remove(s.focused());
         if (!t.isRunning()) {
-            t.start();
+            start(t, s);
         }
         t.focus();
         Edt.later(t::focus); // a terminal added in this event is focusable once it has been laid out
@@ -212,9 +178,6 @@ public final class TerminalTabs {
         final TerminalWidget t = terminals.get(panel);
         return t == null ? Optional.empty() : t.runningJob();
     }
-
-    /** How long the job checks of a quit or a panel close may take together, whatever the number of shells. */
-    static final long CHECK_MILLIS = 2_000;
 
     /**
      * Finds, off the EDT, the job each listed panel's shell runs in front, and gives {@code answer} on the EDT the
@@ -245,11 +208,6 @@ public final class TerminalTabs {
         checkJobs(List.copyOf(terminals.keySet()), answer);
     }
 
-    /** "man cat in notes' Terminal tab": a job a question names, with where it runs, comando's own terminal. */
-    public static String jobLine(final String job, final String panelTitle) {
-        return job + " in " + panelTitle + (panelTitle.endsWith("s") ? "'" : "'s") + " Terminal tab";
-    }
-
     /** Ends the shell of a closed panel. */
     public void forget(final PanelId panel) {
         final TerminalWidget t = terminals.remove(panel);
@@ -272,7 +230,64 @@ public final class TerminalTabs {
         visibleFor = null;
     }
 
+    static Path directory(final AppState s) {
+        return directory(s, s.focusedPanel());
+    }
+
+    static Path directory(final AppState s, final PanelState panel) {
+        return s.session(panel.session()).map(SessionState::spec).map(x -> Path.of(x.workDir()))
+                .filter(Files::isDirectory).orElse(Path.of(System.getProperty("user.home")));
+    }
+
     TerminalWidget terminal(final PanelId panel) {
         return terminals.get(panel);
+    }
+
+    /** Starts the focused panel's shell in its session's directory, looked for on the disk now. */
+    private static void start(final TerminalWidget t, final AppState s) {
+        t.setDirectory(directory(s));
+        t.start();
+    }
+
+    /**
+     * Gives a terminal whose shell is not running the directory its panel is bound to. The disk is asked whether the
+     * directory exists only when the binding changed: a render follows every intent, on the EDT, and a folder on a
+     * volume that does not answer would hold it each time.
+     */
+    private void follow(final TerminalWidget t, final AppState s, final PanelState p) {
+        if (t.isRunning()) {
+            bound.remove(p.id());
+            return;
+        }
+        final String named = s.session(p.session()).map(x -> x.spec().workDir()).orElse("");
+        if (!named.equals(bound.put(p.id(), named))) {
+            t.setDirectory(directory(s, p));
+        }
+    }
+
+    /** The focused panel's terminal, created and shown; its directory is current when its shell is not running. */
+    private TerminalWidget show(final AppState s) {
+        last = s;
+        final PanelId id = s.focused();
+        final TerminalWidget t = terminals.computeIfAbsent(id, k -> create(k, directory(s)));
+        follow(t, s, s.focusedPanel());
+        if (!id.equals(shown)) {
+            shown = id;
+            layout.show(cards, id.value());
+        }
+        return t;
+    }
+
+    private TerminalWidget create(final PanelId panel, final Path dir) {
+        final TerminalWidget w = factory.apply(dir);
+        w.setDirectorySource(() -> currentDirectory(panel));
+        cards.add(w.component(), panel.value());
+        return w;
+    }
+
+    /** The directory of {@code panel}'s session in the latest state, or null when the panel is gone from it. */
+    private Path currentDirectory(final PanelId panel) {
+        final AppState s = last;
+        return s == null ? null : s.panel(panel).map(p -> directory(s, p)).orElse(null);
     }
 }

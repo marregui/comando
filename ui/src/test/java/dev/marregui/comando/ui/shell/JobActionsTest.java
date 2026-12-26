@@ -12,7 +12,6 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,16 +31,82 @@ import static org.awaitility.Awaitility.await;
 /// - A look reads the jobs through `kit.py` only when the manifest or the runner's state changed, not when a log grew.
 class JobActionsTest {
 
-    private static final KitRoot.Manifest KIT = new KitRoot.Manifest("marregui", "BRAIN", List.of(), List.of(), List.of(), List.of());
-
-    @BeforeAll
-    static void headless() {
-        System.setProperty("java.awt.headless", "true");
-    }
+    private static final KitRoot.Manifest KIT = new KitRoot.Manifest("marregui", "BRAIN", List.of(), List.of(),
+            List.of(), List.of());
 
     private final List<Intent> sent = new CopyOnWriteArrayList<>();
     private final List<List<KitJob>> saved = new CopyOnWriteArrayList<>();
     private final AtomicInteger read = new AtomicInteger();
+
+    /// Configure with a list `kit.py` could not read shows no window (none can be built here: a window would fail the
+    /// errand) and says why in an error notice; nothing is saved.
+    @Test
+    void anUnreadableListOpensNoWindowAndSaysWhy(@TempDir final Path tmp) {
+        final JobActions a = actions(tmp,
+                new KitJobs(true, List.of(), "kit.py: job 'curator': time '7.45' is not HH:MM"));
+        a.configure();
+        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.ERROR).isEmpty());
+        assertThat(notices(Notice.Level.ERROR).getFirst()).startsWith("Kit jobs cannot be read: kit.py: job 'curator'");
+        assertThat(saved).isEmpty();
+        assertThat(a.jobs().error()).isNotEmpty();
+    }
+
+    /// Apply reads the jobs again and hands `kit.py` those, not the list the row last showed.
+    @Test
+    void applyHandsOverTheJobsAsReadNow(@TempDir final Path tmp) {
+        final JobActions a = actions(tmp, list("a"), list("a", "b"));
+        a.refresh();
+        await().atMost(Duration.ofSeconds(10)).until(() -> a.jobs().jobs().size() == 1);
+        a.apply();
+        await().atMost(Duration.ofSeconds(10)).until(() -> !saved.isEmpty());
+        assertThat(saved.getFirst()).extracting(KitJob::name).containsExactly("a", "b");
+        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.INFO).isEmpty());
+    }
+
+    /// Apply with a list that cannot be read hands over nothing and says why.
+    @Test
+    void applyWithAnUnreadableListSavesNothing(@TempDir final Path tmp) {
+        final JobActions a = actions(tmp, new KitJobs(true, List.of(), "no python3"));
+        a.apply();
+        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.ERROR).isEmpty());
+        assertThat(notices(Notice.Level.ERROR).getFirst()).isEqualTo("The kit jobs were not applied: no python3");
+        assertThat(saved).isEmpty();
+    }
+
+    /// A look on an unchanged kit reads nothing; a changed manifest, a run recorded or a job started is read once; a
+    /// log that grew is not.
+    @Test
+    void aLookReadsTheJobsOnlyWhenTheManifestOrTheRunnersStateChanged(@TempDir final Path tmp) throws IOException {
+        final Path manifest = Files.writeString(tmp.resolve(KitRoot.FILE), "{}");
+        final Path state = Files.createDirectories(tmp.resolve(JobActions.STATE));
+        final Path runs = Files.writeString(state.resolve("a.tsv"), "start\texit\n");
+        final Path log = Files.writeString(state.resolve("a.log"), "one\n");
+        final JobActions a = actions(tmp, list("a"));
+
+        a.readIfChanged();
+        assertThat(read).as("the first look reads").hasValue(1);
+        a.readIfChanged();
+        assertThat(read).as("nothing changed").hasValue(1);
+
+        Files.writeString(log, "one\ntwo\n");
+        // later by more than any filesystem's time resolution, so only the exclusion keeps the look from reading
+        Files.setLastModifiedTime(log, FileTime.fromMillis(Files.getLastModifiedTime(log).toMillis() + 5_000));
+        a.readIfChanged();
+        assertThat(read).as("only a log grew").hasValue(1);
+
+        Files.writeString(runs, "start\texit\n2026-11-03T17:00\t0\n");
+        a.readIfChanged();
+        assertThat(read).as("a run was recorded").hasValue(2);
+
+        Files.writeString(state.resolve("a.pid"), "4242");
+        a.readIfChanged();
+        a.readIfChanged();
+        assertThat(read).as("a job started, read once").hasValue(3);
+
+        Files.writeString(manifest, "{\"jobs\": []}");
+        a.readIfChanged();
+        assertThat(read).as("the manifest changed").hasValue(4);
+    }
 
     private static KitJobs list(final String... names) {
         return new KitJobs(true, Arrays.stream(names).map(n -> new KitJobs.Entry(
@@ -81,79 +146,11 @@ class JobActionsTest {
         };
         return new JobActions(new ComandoUi.Dependencies(sent::add, () -> null, null, null, null, null, null, null,
                 List::of, null, setup, "test", null, null, () -> {
-        }), () -> null, p -> { });
+        }), () -> null, _ -> { });
     }
 
     private List<String> notices(final Notice.Level level) {
-        return sent.stream().filter(i -> i instanceof Intent.Notify n && n.level() == level).map(i -> ((Intent.Notify) i).text()).toList();
-    }
-
-    /// Configure with a list `kit.py` could not read shows no window (none can be built here: a window would fail the
-    /// errand) and says why in an error notice; nothing is saved.
-    @Test
-    void anUnreadableListOpensNoWindowAndSaysWhy(@TempDir final Path tmp) {
-        final JobActions a = actions(tmp, new KitJobs(true, List.of(), "kit.py: job 'curator': time '7.45' is not HH:MM"));
-        a.configure();
-        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.ERROR).isEmpty());
-        assertThat(notices(Notice.Level.ERROR).getFirst()).startsWith("Kit jobs cannot be read: kit.py: job 'curator'");
-        assertThat(saved).isEmpty();
-        assertThat(a.jobs().error()).isNotEmpty();
-    }
-
-    /// Apply reads the jobs again and hands `kit.py` those, not the list the row last showed.
-    @Test
-    void applyHandsOverTheJobsAsReadNow(@TempDir final Path tmp) {
-        final JobActions a = actions(tmp, list("a"), list("a", "b"));
-        a.refresh();
-        await().atMost(Duration.ofSeconds(10)).until(() -> a.jobs().jobs().size() == 1);
-        a.apply();
-        await().atMost(Duration.ofSeconds(10)).until(() -> !saved.isEmpty());
-        assertThat(saved.getFirst()).extracting(KitJob::name).containsExactly("a", "b");
-        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.INFO).isEmpty());
-    }
-
-    /// Apply with a list that cannot be read hands over nothing and says why.
-    @Test
-    void applyWithAnUnreadableListSavesNothing(@TempDir final Path tmp) {
-        final JobActions a = actions(tmp, new KitJobs(true, List.of(), "no python3"));
-        a.apply();
-        await().atMost(Duration.ofSeconds(10)).until(() -> !notices(Notice.Level.ERROR).isEmpty());
-        assertThat(notices(Notice.Level.ERROR).getFirst()).isEqualTo("The kit jobs were not applied: no python3");
-        assertThat(saved).isEmpty();
-    }
-
-    /// A look on an unchanged kit reads nothing; a changed manifest, a run recorded or a job started is read once; a log
-    /// that grew is not.
-    @Test
-    void aLookReadsTheJobsOnlyWhenTheManifestOrTheRunnersStateChanged(@TempDir final Path tmp) throws IOException {
-        final Path manifest = Files.writeString(tmp.resolve(KitRoot.FILE), "{}");
-        final Path state = Files.createDirectories(tmp.resolve(JobActions.STATE));
-        final Path runs = Files.writeString(state.resolve("a.tsv"), "start\texit\n");
-        final Path log = Files.writeString(state.resolve("a.log"), "one\n");
-        final JobActions a = actions(tmp, list("a"));
-
-        a.readIfChanged();
-        assertThat(read).as("the first look reads").hasValue(1);
-        a.readIfChanged();
-        assertThat(read).as("nothing changed").hasValue(1);
-
-        Files.writeString(log, "one\ntwo\n");
-        // later by more than any filesystem's time resolution, so only the exclusion keeps the look from reading
-        Files.setLastModifiedTime(log, FileTime.fromMillis(Files.getLastModifiedTime(log).toMillis() + 5_000));
-        a.readIfChanged();
-        assertThat(read).as("only a log grew").hasValue(1);
-
-        Files.writeString(runs, "start\texit\n2026-11-03T17:00\t0\n");
-        a.readIfChanged();
-        assertThat(read).as("a run was recorded").hasValue(2);
-
-        Files.writeString(state.resolve("a.pid"), "4242");
-        a.readIfChanged();
-        a.readIfChanged();
-        assertThat(read).as("a job started, read once").hasValue(3);
-
-        Files.writeString(manifest, "{\"jobs\": []}");
-        a.readIfChanged();
-        assertThat(read).as("the manifest changed").hasValue(4);
+        return sent.stream().filter(i -> i instanceof Intent.Notify n && n.level() == level)
+                .map(i -> ((Intent.Notify) i).text()).toList();
     }
 }

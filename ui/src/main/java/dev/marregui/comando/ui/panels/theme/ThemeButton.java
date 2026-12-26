@@ -8,8 +8,6 @@ import javax.swing.JButton;
 import dev.marregui.comando.ui.kit.theme.GildedSplitIcon;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 
-
-
 /**
  * The theme button at the top right beside New panel (record 104), its icon a gilded square split between the ground
  * chosen and its twin's (record 128): its tooltip names the theme over its description (record 147), read when it
@@ -17,7 +15,7 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
  */
 public final class ThemeButton extends JButton {
 
-    private Consumer<NamedTheme> chosen = t -> { };
+    private Consumer<NamedTheme> chosen = _ -> { };
     /** The chooser last opened from here, if any. */
     private ThemeChooser open;
 
@@ -30,7 +28,7 @@ public final class ThemeButton extends JButton {
         // getToolTipText(MouseEvent): overriding getToolTipText() instead hides the text set here, and the button never
         // registers (setToolTipText registers only when the text before was null)
         setToolTipText("Theme");
-        addActionListener(e -> {
+        addActionListener(_ -> {
             if (open != null && open.open()) {
                 open.close();
                 open = null;

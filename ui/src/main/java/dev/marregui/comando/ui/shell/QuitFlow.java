@@ -28,10 +28,10 @@ final class QuitFlow {
     private final ShellParts parts;
     /** Saves the layout and stops what the window runs; once, at quit or at close. */
     private final Runnable teardown;
-    private boolean quitting;
-    private boolean confirmingQuit;
     /** The macOS quit requests waiting for the answer to the open question. */
     private final List<QuitResponse> pendingQuits = new ArrayList<>();
+    private boolean quitting;
+    private boolean confirmingQuit;
 
     QuitFlow(final ComandoUi.Dependencies deps, final ShellParts parts, final Runnable teardown) {
         this.deps = deps;
@@ -65,49 +65,6 @@ final class QuitFlow {
         parts.lower().terminals().checkAllJobs(this::quitWith);
     }
 
-    private void quitWith(final Map<PanelId, String> jobs) {
-        final List<String> work = runningWork(deps.state().get(), jobs);
-        final JFrame frame = parts.frame();
-        final boolean keep = !work.isEmpty() && !PanelFiles.confirm(frame, "Quit comando?", quitQuestion(work), "Quit");
-        confirmingQuit = false;
-        if (keep) {
-            pendingQuits.forEach(QuitResponse::cancelQuit);
-            pendingQuits.clear();
-            return;
-        }
-        quitting = true;
-        try {
-            final long start = System.nanoTime();
-            teardown.run();
-            final long millis = (System.nanoTime() - start) / 1_000_000;
-            LOG.log(System.Logger.Level.INFO, "quitting [teardownMillis=" + millis + ']');
-            closing(frame);
-        } catch (final RuntimeException e) {
-            // the window could not stop cleanly: comando quits all the same, or it would stay with its lock held
-            LOG.log(System.Logger.Level.WARNING, "the window did not stop cleanly, quitting all the same", e);
-        } finally {
-            deps.onQuit().run();
-        }
-    }
-
-    /**
-     * The window stays, saying so, until the application has closed ({@code close()} disposes it): a relaunch meanwhile
-     * finds the lock held, and the user can see why.
-     */
-    private static void closing(final JFrame frame) {
-        frame.setTitle(InstanceName.display(InstanceName.current()) + " — closing…");
-        final ClosingCover cover = new ClosingCover();
-        frame.setGlassPane(cover);
-        cover.setVisible(true);
-        cover.requestFocusInWindow();
-        final JMenuBar bar = frame.getJMenuBar();
-        for (int i = 0; bar != null && i < bar.getMenuCount(); i++) {
-            if (bar.getMenu(i) != null) {
-                bar.getMenu(i).setEnabled(false);
-            }
-        }
-    }
-
     /** "Quitting stops main's turn.", or what it stops one per line when several things run. */
     static String quitQuestion(final List<String> work) {
         return work.size() == 1 ? "Quitting stops " + work.getFirst() + "."
@@ -128,7 +85,8 @@ final class QuitFlow {
         if (!busy.isEmpty()) {
             work.add(String.join(", ", busy) + (busy.size() == 1 ? "'s turn" : "' turns"));
         }
-        final List<String> waiting = s.sessions().stream().filter(SessionState::isWaiting).map(SessionState::name).toList();
+        final List<String> waiting = s.sessions().stream().filter(SessionState::isWaiting).map(SessionState::name)
+                .toList();
         if (!waiting.isEmpty()) {
             work.add(String.join(", ", waiting) + (waiting.size() == 1 ? "'s background work" : "' background work"));
         }
@@ -143,5 +101,48 @@ final class QuitFlow {
         s.views().stream().filter(v -> v.spec() instanceof ViewSpec.Console c && c.state() == ViewSpec.RunState.RUNNING)
                 .forEach(v -> work.add(v.title()));
         return work;
+    }
+
+    /**
+     * The window stays, saying so, until the application has closed ({@code close()} disposes it): a relaunch meanwhile
+     * finds the lock held, and the user can see why.
+     */
+    private static void closing(final JFrame frame) {
+        frame.setTitle(InstanceName.display(InstanceName.current()) + " — closing…");
+        final ClosingCover cover = new ClosingCover();
+        frame.setGlassPane(cover);
+        cover.setVisible(true);
+        cover.requestFocusInWindow();
+        final JMenuBar bar = frame.getJMenuBar();
+        for (int i = 0; bar != null && i < bar.getMenuCount(); i++) {
+            if (bar.getMenu(i) != null) {
+                bar.getMenu(i).setEnabled(false);
+            }
+        }
+    }
+
+    private void quitWith(final Map<PanelId, String> jobs) {
+        final List<String> work = runningWork(deps.state().get(), jobs);
+        final JFrame frame = parts.frame();
+        final boolean keep = !work.isEmpty() && !PanelFiles.confirm(frame, "Quit comando?", quitQuestion(work), "Quit");
+        confirmingQuit = false;
+        if (keep) {
+            pendingQuits.forEach(QuitResponse::cancelQuit);
+            pendingQuits.clear();
+            return;
+        }
+        quitting = true;
+        try {
+            final long startNanos = System.nanoTime();
+            teardown.run();
+            final long millis = (System.nanoTime() - startNanos) / 1_000_000;
+            LOG.log(System.Logger.Level.INFO, "quitting [teardownMillis=" + millis + ']');
+            closing(frame);
+        } catch (final RuntimeException e) {
+            // the window could not stop cleanly: comando quits all the same, or it would stay with its lock held
+            LOG.log(System.Logger.Level.WARNING, "the window did not stop cleanly, quitting all the same", e);
+        } finally {
+            deps.onQuit().run();
+        }
     }
 }

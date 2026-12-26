@@ -10,6 +10,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,7 @@ class HelpFilesTest {
         Files.writeString(file, "edited", StandardCharsets.UTF_8);
         HelpFiles.writeTutorial(home);
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).as("the build's tutorial wins").isEqualTo(text);
-        try (final var left = Files.list(file.getParent())) {
+        try (final Stream<Path> left = Files.list(file.getParent())) {
             assertThat(left).containsExactly(file);
         }
     }
@@ -59,7 +60,7 @@ class HelpFilesTest {
         });
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).startsWith("#");
         assertThat(moves).hasSize(2);
-        try (final var left = Files.list(file.getParent())) {
+        try (final Stream<Path> left = Files.list(file.getParent())) {
             assertThat(left).containsExactly(file);
         }
     }
@@ -85,7 +86,8 @@ class HelpFilesTest {
         Files.writeString(logs.resolve("comando-0.log"), Instant.ofEpochMilli(t + 60_000) + " INFO A newest\n");
         Files.writeString(logs.resolve("comando-1.log"), Instant.ofEpochMilli(t + 5) + " WARNING A the hang\n");
         assertThat(HelpFiles.logHolding(logs, t + 60_000)).contains(logs.resolve("comando-0.log"));
-        assertThat(HelpFiles.logHolding(logs, t)).as("rotated into the older one").contains(logs.resolve("comando-1.log"));
+        assertThat(HelpFiles.logHolding(logs, t)).as("rotated into the older one")
+                .contains(logs.resolve("comando-1.log"));
         assertThat(HelpFiles.logHolding(logs, t - 3_600_000)).isEmpty();
         assertThat(HelpFiles.logHolding(logs.resolve("none"), t)).isEmpty();
     }

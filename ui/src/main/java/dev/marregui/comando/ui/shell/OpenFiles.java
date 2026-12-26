@@ -23,7 +23,7 @@ final class OpenFiles {
                 return false;
             }
             return Mapped.read(file, m -> !ByteScan.isBinary(m.segment()));
-        } catch (final IOException e) {
+        } catch (final IOException _) {
             return true; // the panel's own read says why it cannot open
         }
     }

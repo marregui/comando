@@ -61,14 +61,17 @@ class KeyTextUseTest {
                         continue;
                     }
                     final String statement = src.statementAround(lit[0], lit[1]);
-                    final boolean declared = TRANSLATED_WHERE_READ.getOrDefault(rel, List.of()).stream().anyMatch(statement::contains);
+                    final boolean declared = TRANSLATED_WHERE_READ.getOrDefault(rel, List.of()).stream()
+                            .anyMatch(statement::contains);
                     if (!statement.contains("KeyText.of(") && !declared) {
-                        untranslated.add(rel + ":" + src.lineOf(lit[0]) + " " + text.strip().lines().findFirst().orElse(""));
+                        untranslated.add(rel + ":" + src.lineOf(lit[0]) + " "
+                                + text.strip().lines().findFirst().orElse(""));
                     }
                 }
             }
         }
-        assertThat(untranslated).as("strings naming macOS keys that reach the user unchanged on other desktops").isEmpty();
+        assertThat(untranslated).as("strings naming macOS keys that reach the user unchanged on other desktops")
+                .isEmpty();
     }
 
     /// With Linux keys, every [Menus#tip] and the [Keys#markdown] table carry no macOS glyph and read `Ctrl+Enter`.
@@ -151,14 +154,6 @@ class KeyTextUseTest {
             return new Source(java, code.toString(), literals);
         }
 
-        private static void blank(final StringBuilder code, final int from, final int to) {
-            for (int k = from; k < to; k++) {
-                if (code.charAt(k) != '\n') {
-                    code.setCharAt(k, ' ');
-                }
-            }
-        }
-
         /**
          * The code of the statement around a literal: from the last {@code ; { }} before it to the first {@code ;}
          * after it.
@@ -180,6 +175,14 @@ class KeyTextUseTest {
                 }
             }
             return line;
+        }
+
+        private static void blank(final StringBuilder code, final int from, final int to) {
+            for (int k = from; k < to; k++) {
+                if (code.charAt(k) != '\n') {
+                    code.setCharAt(k, ' ');
+                }
+            }
         }
     }
 }
