@@ -104,5 +104,5 @@
   <text x="272" y="610" font-size="13" fill="#9AA0A6">shared by every instance on the machine</text>
   <rect x="560" y="598" width="14" height="14" rx="3" fill="#6FAEE8"/>
   <text x="582" y="610" font-size="13" fill="#9AA0A6">how comando handles them</text>
-  <text x="960" y="646" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/app</text>
+  <text x="40" y="646" font-size="13" fill="#9AA0A6">comando · docs/modules/app.md</text>
 </svg>

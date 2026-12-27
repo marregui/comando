@@ -6,15 +6,12 @@ import java.awt.Container;
 import java.awt.EventQueue;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
-import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
-import java.awt.event.InvocationEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
-import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -23,9 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -34,7 +28,6 @@ import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import javax.imageio.ImageIO;
 import javax.swing.JLabel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
@@ -49,8 +42,6 @@ import javax.swing.text.Highlighter;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ChangeTexts;
@@ -59,7 +50,6 @@ import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
-import dev.marregui.comando.ui.kit.text.LocalImages;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -546,215 +536,6 @@ class ChangeEditorTest {
         assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
     }
 
-    /// The same scroll, with a side's size settled before the place is shown again, as when the window was resized just
-    /// before the file was read again: the levelling that starts then finds the view where the wheel took it from the
-    /// top, and the view still ends at the place plus the scroll.
-    @Test
-    void aScrollMadeAsASidesSizeSettlesStartsFromThePlace() throws Exception {
-        final WheelOnceShown w = wheeledOnceShown(paragraphs(80), true, ChangeEditorTest::wheeled,
-                ChangeEditor::sizeHeld);
-        assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
-        assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
-    }
-
-    /// The same scroll, with HEAD's page drawn again at a new width before the place is shown again, as when the window
-    /// was resized just before the file was read again: the redraw finds the view where the wheel took it from the top,
-    /// and the view still ends at the place plus the scroll. The picture has no file: a page that names one is drawn
-    /// again at a new width, and nothing arrives later.
-    @Test
-    void aScrollMadeAsAPageIsDrawnAgainAtANewWidthStartsFromThePlace() throws Exception {
-        final AtomicBoolean drawn = new AtomicBoolean();
-        final WheelOnceShown w = wheeledOnceShown(paragraphs(80) + "![p](p.png)\n\n", true,
-                ChangeEditorTest::wheeled, x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(0).pane())));
-        assertThat(drawn).as("the page was drawn again").isTrue();
-        assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
-        assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
-    }
-
-    /// The same scroll of HEAD's side, with the working tree's page drawn again at a new width before the place is
-    /// shown again: that page scrolls to its caret and back once the place is shown, which does not take HEAD's side
-    /// along, and both sides end at the place plus the scroll. The working tree's side has a long block HEAD lacks, so
-    /// a place worked out from the lengths of the two pages would end far off.
-    @Test
-    void aScrollMadeAsTheOtherSideIsDrawnAgainStartsFromThePlace() throws Exception {
-        final AtomicBoolean drawn = new AtomicBoolean();
-        final WheelOnceShown w = wheeledOnceShown("README.md", "Added.\n\n".repeat(30),
-                paragraphs(80) + "![p](p.png)\n\n", true, ChangeEditorTest::wheeled,
-                x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(1).pane())));
-        assertThat(drawn).as("the page was drawn again").isTrue();
-        assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
-        assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
-        assertThat(w.tree).as("the side drawn again, level with the side scrolled").isEqualTo(w.head);
-    }
-
-    /// HEAD's page drawn again at a new width before the reader scrolls it: the working tree's side does not follow the
-    /// redraw's own moves, and both sides still end at the place plus the scroll.
-    @Test
-    void aScrollMadeAfterAPageIsDrawnAgainMovesBothSidesAlike() throws Exception {
-        final AtomicBoolean drawn = new AtomicBoolean();
-        final AtomicInteger from = new AtomicInteger();
-        final WheelOnceShown w = wheeledOnceShown("README.md", "Added.\n\n".repeat(30),
-                paragraphs(80) + "![p](p.png)\n\n", false, s -> {
-                    Container whole = s;
-                    while (whole.getParent() != null) {
-                        whole = whole.getParent();
-                    }
-                    drawn.set(drawnAtANewWidth(whole, (HtmlPane) s.getViewport().getView()));
-                    from.set(s.getVerticalScrollBar().getValue());
-                    return wheeled(s);
-                }, _ -> { });
-        assertThat(drawn).as("the page was drawn again").isTrue();
-        assertThat(w.to - from.get()).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - from.get());
-        assertThat(w.tree).as("the other side, level with the side scrolled").isEqualTo(w.head);
-    }
-
-    /// The wheel turned on one of two level sides while the other, drawn again at a new width, is at its caret and not
-    /// yet back: the side drawn again follows the wheel, and that move is not the reader's own on that side, so both
-    /// sides end at the place plus the scroll, not at twice the scroll.
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aScrollMadeWhileTheOtherSideIsAtItsCaretMovesBothSidesOnce(final int turned) throws Exception {
-        final int drawn = 1 - turned;
-        scrolledInTheRedraw(turned, List.of(drawn), x -> valueOf(x, drawn) < 100);
-    }
-
-    /// Both level sides drawn again, and the wheel turned on the one at its caret while the other, still at its place,
-    /// has its own put-back queued: that put-back does not pull the two sides to where the wheel took the view from the
-    /// caret.
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aScrollMadeWhileBothSidesAreDrawnAgainStartsFromThePlace(final int turned) throws Exception {
-        scrolledInTheRedraw(turned, List.of(turned, 1 - turned),
-                x -> valueOf(x, turned) < 100 && valueOf(x, 1 - turned) == 900);
-    }
-
-    /// The wheel turned on either side once the place is shown again and before the first gap opens, on a file whose
-    /// working tree has a long block HEAD lacks: the side scrolled is not pulled back, and the other ends level with
-    /// it, as soon as the sides are level and with no later levelling to mend them.
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aScrollMadeBeforeTheSidesAreLevelMovesBothByTheSameDistance(final int turned) throws Exception {
-        final String before = "One.\n\n" + paragraphs(80);
-        final String after = "One.\n\n" + "Added.\n\n".repeat(30) + paragraphs(80);
-        final ChangeEditor e = rendered(before, after);
-        assertLevel(e, "Paragraph 0.");
-        levelled(e);
-        scroll(e, 0, 200);
-        final AtomicBoolean left = new AtomicBoolean();
-        final WheelOnce queue = new WheelOnce(e, turned, x -> {
-            if (x.pagesAwaited() || !x.diff().right().getText().equals(after + "Tail.\n")) {
-                return false;
-            }
-            left.compareAndSet(false, valueOf(x, 0) != 200);
-            if (!left.get() || valueOf(x, 0) != 200 || valueOf(x, 1) != 200) {
-                return false;
-            }
-            // the sides are as long as their new pages, one longer than the other
-            layOut(x.component());
-            return true;
-        });
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-        try {
-            run(e, x -> {
-                queue.armed = true;
-                x.show(texts("README.md", RepoStatus.Kind.MODIFIED, before, after + "Tail.\n"), true);
-            });
-            Await.until("the wheel turned", () -> is(e, _ -> !queue.armed));
-            levelled(e);
-        } finally {
-            queue.done();
-        }
-        assertThat(queue.by).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(place(e, turned)).as("the side scrolled, at the place plus the scroll").isEqualTo(200 + queue.by);
-        assertThat(place(e, 1 - turned)).as("the other side").isEqualTo(200 + queue.by);
-    }
-
-    /// A line too long to compare is pasted and the sides are shown rendered: they never level, and scroll by the share
-    /// of their length, so that the end of one shows with the end of the other.
-    @Test
-    void sidesThatCannotBeComparedScrollByTheShareOfTheirLength() throws Exception {
-        final ChangeEditor e = editor();
-        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, paragraphs(30), paragraphs(90)));
-        sized(e);
-        run(e, x -> x.diff().right().append("word ".repeat(2_100) + "\n"));
-        await().atMost(Duration.ofSeconds(10)).until(() -> str(e, ChangeEditor::countShown).contains("not compared"));
-        run(e, ChangeEditor::toggleRendered);
-        pagesShown(e);
-        run(e, x -> layOut(x.component()));
-        levelled(e);
-        final int headEnd = on(e, x -> endOf(x, 0));
-        final int treeEnd = on(e, x -> endOf(x, 1));
-        assertThat(treeEnd).as("the tree's page, much the longer").isGreaterThan(2 * headEnd);
-        scroll(e, 0, headEnd);
-        assertThat(place(e, 1)).as("the tree's side, HEAD's at its end").isCloseTo(treeEnd, within(LEVEL));
-        scroll(e, 1, treeEnd / 2);
-        assertThat(place(e, 0)).as("HEAD's side, the tree's at half").isCloseTo(headEnd / 2, within(LEVEL));
-        run(e, ChangeEditor::unmount);
-    }
-
-    /// Another file shows from its top, and a scroll made once the caret's scroll has taken the view there is kept,
-    /// though the top is shown again after it.
-    @Test
-    void aScrollMadeAsAnotherFileShowsStartsFromItsTop() throws Exception {
-        final WheelOnceShown w = wheeledOnceShown("OTHER.md", "Added.\n\n", paragraphs(80), true,
-                ChangeEditorTest::wheeled, _ -> { });
-        assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
-        assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the top plus the scroll").isEqualTo(w.to - w.from);
-    }
-
-    /// Another file shows, and its page is drawn again at a new width while the view is still at the last file's place:
-    /// the redraw does not keep that place, and both sides end at the top plus the reader's scroll.
-    @Test
-    void anotherFileDrawnAgainAtANewWidthDoesNotKeepTheLastFilesPlace() throws Exception {
-        final AtomicBoolean drawn = new AtomicBoolean();
-        final WheelOnceShown w = wheeledOnceShown("OTHER.md", "Added.\n\n".repeat(30),
-                paragraphs(80) + "![p](p.png)\n\n", false, ChangeEditorTest::wheeled,
-                x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(0).pane())));
-        assertThat(drawn).as("the page was drawn again").isTrue();
-        assertThat(w.from).as("the last file's place, as the texts were shown").isEqualTo(200);
-        assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(w.head).as("the top plus the scroll").isEqualTo(w.to - w.from);
-        assertThat(w.tree).as("the other side, level with the side scrolled").isEqualTo(w.head);
-    }
-
-    /// The same scroll, with a picture of HEAD's page put in place before the place is shown again: the view still ends
-    /// at the place plus the scroll. The thread that reads pictures is held until then, so the picture cannot arrive
-    /// sooner.
-    @Test
-    void aScrollMadeAsAPictureArrivesStartsFromThePlace() throws Exception {
-        final Path picture = root.resolve("p.png");
-        final Path first = root.resolve("first.png");
-        for (final Path file : List.of(picture, first)) {
-            ImageIO.write(new BufferedImage(40, 40, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
-        }
-        final CountDownLatch wheelTurned = new CountDownLatch(1);
-        final CountDownLatch read = new CountDownLatch(1);
-        final AtomicBoolean arrived = new AtomicBoolean();
-        LocalImages.install(null);
-        try {
-            LocalImages.current().picture(first, () -> awaited(wheelTurned));
-            final WheelOnceShown w = wheeledOnceShown(paragraphs(80) + "![p](p.png)\n\n", true,
-                    ChangeEditorTest::wheeled, x -> {
-                        // told behind the page, which has waited since it was rendered
-                        LocalImages.current().picture(picture, read::countDown);
-                        wheelTurned.countDown();
-                        arrived.set(awaited(read) && x.sides().get(0).pane().flushArrivals());
-                    });
-            assertThat(arrived).as("the picture arrived and was put in place").isTrue();
-            assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
-            assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
-            assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
-        } finally {
-            wheelTurned.countDown();
-            LocalImages.install(null);
-        }
-    }
-
     /// A thumb dragged once the caret's scroll has taken the view to the top puts the view where it was dragged: a
     /// drag places the view, so it is not a step taken from the place.
     @Test
@@ -946,26 +727,6 @@ class ChangeEditorTest {
         run(e, ChangeEditor::unmount);
     }
 
-    /// Whether `latch` opened within 10 seconds, for a thread that cannot throw.
-    private static boolean awaited(final CountDownLatch latch) {
-        try {
-            return latch.await(10, TimeUnit.SECONDS);
-        } catch (final InterruptedException _) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    /// Draws `page`, a side of the editor `whole`, again at a new width, now, in the event under way; false when no
-    /// redraw waited.
-    private static boolean drawnAtANewWidth(final Container whole, final HtmlPane page) {
-        whole.setSize(900, 400);
-        layOut(whole);
-        // heard now: the event the new size posts would come behind the place
-        page.dispatchEvent(new ComponentEvent(page, ComponentEvent.COMPONENT_RESIZED));
-        return page.flushResize();
-    }
-
     private static <T> T on(final ChangeEditor e, final Function<ChangeEditor, T> f) throws Exception {
         final AtomicReference<T> out = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
@@ -1137,22 +898,6 @@ class ChangeEditorTest {
         run(e, _ -> { });
     }
 
-    /// Where the view of side `side`, 0 for HEAD's, is down its page.
-    private static int place(final ChangeEditor e, final int side) throws Exception {
-        return on(e, x -> valueOf(x, side));
-    }
-
-    /// As [#place], on the event thread.
-    private static int valueOf(final ChangeEditor x, final int side) {
-        return x.sides().get(side).scroll().getVerticalScrollBar().getValue();
-    }
-
-    /// The furthest down side `side`, 0 for HEAD's, scrolls; on the event thread.
-    private static int endOf(final ChangeEditor x, final int side) {
-        final JScrollBar bar = x.sides().get(side).scroll().getVerticalScrollBar();
-        return bar.getMaximum() - bar.getVisibleAmount();
-    }
-
     /// Waits out the levelling under way, the view put back where it wants: each event queued here runs after the pass
     /// queued before it, so every queued event moves the levelling on by a pass at least, whatever the machine's speed.
     private static void levelled(final ChangeEditor e) throws Exception {
@@ -1241,42 +986,24 @@ class ChangeEditorTest {
         return new ChangeTexts(root.toString(), new RepoStatus.FileChange(path, "", kind), before, after, "");
     }
 
-    /// As [#wheeledOnceShown(String, boolean, ToIntFunction, Consumer)], on paragraphs alone and nothing done in the
-    /// event after.
+    /// Reads the sides of a long page again with the view at 200, HEAD's bar in the look [Thumbed], and moves HEAD's
+    /// view by {@code reader} once the new texts are shown, and once the caret's scroll has moved the view off the
+    /// place too when {@code afterTheCaret}; the queue, with where HEAD's view ended once levelled.
     private WheelOnceShown wheeledOnceShown(final boolean afterTheCaret, final ToIntFunction<JScrollPane> reader)
             throws Exception {
-        return wheeledOnceShown(paragraphs(80), afterTheCaret, reader, _ -> { });
-    }
-
-    /// As [#wheeledOnceShown(String, String, String, boolean, ToIntFunction, Consumer)], the file read again and one
-    /// paragraph added.
-    private WheelOnceShown wheeledOnceShown(final String tail, final boolean afterTheCaret,
-                                            final ToIntFunction<JScrollPane> reader,
-                                            final Consumer<ChangeEditor> then) throws Exception {
-        return wheeledOnceShown("README.md", "Added.\n\n", tail, afterTheCaret, reader, then);
-    }
-
-    /// Shows {@code file} after README.md, whose view is at 200: README.md itself is read again, another file starts
-    /// from its top. Its long page has {@code added} on the working tree's side alone and ends with {@code tail}.
-    /// HEAD's bar is in the look [Thumbed], and {@code reader} moves HEAD's view once the new texts are shown, and once
-    /// the caret's scroll has moved the view off 200 too when {@code afterTheCaret}, {@code then} done in the event
-    /// after; the queue, with where the two views ended once levelled.
-    private WheelOnceShown wheeledOnceShown(final String file, final String added, final String tail,
-                                            final boolean afterTheCaret, final ToIntFunction<JScrollPane> reader,
-                                            final Consumer<ChangeEditor> then) throws Exception {
-        final String before = "One.\n\n" + tail;
-        final String after = "One.\n\n" + added + tail + "Tail.\n";
-        final ChangeEditor e = rendered(before, "One.\n\n" + added + tail);
+        final String tail = paragraphs(80);
+        final String after = "One.\n\nAdded.\n\n" + tail + "Tail.\n";
+        final ChangeEditor e = rendered("One.\n\n" + tail, "One.\n\nAdded.\n\n" + tail);
         assertLevel(e, "Paragraph 0.");
         levelled(e);
         run(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().setUI(new Thumbed()));
         scroll(e, 0, 200);
-        final WheelOnceShown queue = new WheelOnceShown(e, after, afterTheCaret ? 200 : -1, reader, then);
+        final WheelOnceShown queue = new WheelOnceShown(e, after, afterTheCaret ? 200 : -1, reader);
         Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
         try {
             run(e, x -> {
                 queue.armed = true;
-                x.show(texts(file, RepoStatus.Kind.MODIFIED, before, after), file.equals(x.change().path()));
+                x.show(new ChangeTexts(x.root(), x.change(), x.shown().before(), after, ""), true);
             });
             await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> x.diff().right().getText().equals(after)));
             pagesShown(e);
@@ -1285,38 +1012,8 @@ class ChangeEditorTest {
             queue.done();
         }
         queue.head = on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
-        queue.tree = on(e, x -> x.sides().get(1).scroll().getVerticalScrollBar().getValue());
         assertLevel(e, "Paragraph 20.");
         return queue;
-    }
-
-    /// Draws the sides `drawn` again in turn, at a new width, the two sides level with their views at 900, and turns
-    /// the wheel on side `turned` right after the first event that leaves `when` true: both sides end at 900 plus the
-    /// scroll.
-    private void scrolledInTheRedraw(final int turned, final List<Integer> drawn, final Predicate<ChangeEditor> when)
-            throws Exception {
-        final String tail = paragraphs(80) + "![p](p.png)\n\n";
-        final ChangeEditor e = rendered("One.\n\n" + tail, "One.\n\nAdded.\n\n" + tail);
-        assertLevel(e, "Paragraph 0.");
-        levelled(e);
-        scroll(e, turned, 900);
-        assertThat(place(e, 1 - turned)).as("the other side, level").isEqualTo(900);
-        final WheelOnce queue = new WheelOnce(e, turned, when);
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-        try {
-            run(e, x -> {
-                queue.armed = true;
-                for (final int side : drawn) {
-                    assertThat(drawnAtANewWidth(x.component(), x.sides().get(side).pane())).as("drawn again").isTrue();
-                }
-            });
-            levelled(e);
-        } finally {
-            queue.done();
-        }
-        assertThat(queue.by).as("the wheel scrolled down the page").isGreaterThan(100);
-        assertThat(place(e, turned)).as("the side scrolled, at the place plus the scroll").isEqualTo(900 + queue.by);
-        assertThat(place(e, 1 - turned)).as("the other side").isEqualTo(900 + queue.by);
     }
 
     /// A file shown on sides of 1000 by 400 pixels, its two sides rendered.
@@ -1349,29 +1046,25 @@ class ChangeEditorTest {
 
     /// The event queue of [#wheeledOnceShown]: once armed, it moves HEAD's view by its reader right after the first
     /// event that leaves `after` shown and, when `place` is not negative, HEAD's view off `place`; it records where
-    /// the view was then and where the reader took it. It then does `then`, as a timer that fires or a picture that
-    /// arrives, in an event of its own ahead of those queued. Its fields are written on the event thread, and read by
-    /// the test thread once `invokeAndWait` has returned behind the queue's events, which orders those reads after the
+    /// the view was then and where the reader took it. Its fields are written on the event thread, and read by the
+    /// test thread once `invokeAndWait` has returned behind the queue's events, which orders those reads after the
     /// writes.
     private static final class WheelOnceShown extends EventQueue {
         private final ChangeEditor editor;
         private final String after;
         private final int place;
         private final ToIntFunction<JScrollPane> reader;
-        private final Consumer<ChangeEditor> then;
         private boolean armed;
         private int from = -1;
         private int to = -1;
         private int head = -1;
-        private int tree = -1;
 
         WheelOnceShown(final ChangeEditor editor, final String after, final int place,
-                       final ToIntFunction<JScrollPane> reader, final Consumer<ChangeEditor> then) {
+                       final ToIntFunction<JScrollPane> reader) {
             this.editor = editor;
             this.after = after;
             this.place = place;
             this.reader = reader;
-            this.then = then;
         }
 
         @Override
@@ -1385,38 +1078,6 @@ class ChangeEditorTest {
                 armed = false;
                 from = scroll.getVerticalScrollBar().getValue();
                 to = reader.applyAsInt(scroll);
-                super.dispatchEvent(new InvocationEvent(this, () -> then.accept(editor)));
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-    }
-
-    /// An event queue that, once armed, turns the wheel down on one side right after the first event that leaves `when`
-    /// true, and records how far the view moved. Its fields are read as those of [WheelOnceShown].
-    private static final class WheelOnce extends EventQueue {
-        private final ChangeEditor editor;
-        private final int side;
-        private final Predicate<ChangeEditor> when;
-        private boolean armed;
-        private int by;
-
-        WheelOnce(final ChangeEditor editor, final int side, final Predicate<ChangeEditor> when) {
-            this.editor = editor;
-            this.side = side;
-            this.when = when;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (armed && when.test(editor)) {
-                armed = false;
-                final int from = valueOf(editor, side);
-                by = wheeled(editor.sides().get(side).scroll()) - from;
             }
         }
 

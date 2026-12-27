@@ -19,7 +19,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.action.Action;
 import dev.marregui.comando.core.action.Actions;
-import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -51,8 +50,7 @@ import dev.marregui.comando.testkit.States;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The registry's actions as MCP tools (record 121): creating and driving sessions, and the two rules; record 44 on
-/// every route that starts a session; no permission mode nor extra folder; a connection's guards against the agent;
-/// and an agent's SQL in a panel under the policy of `db_run_sql`.
+/// every route that starts a session; no permission mode nor extra folder; a connection's guards against the agent.
 class ActionToolsTest {
 
     private final RecordingSink sink = new RecordingSink();
@@ -683,99 +681,6 @@ class ActionToolsTest {
                 .isEqualTo("prefer");
     }
 
-    /// A write an agent sends through `panel_run` puts the write card before the user, naming the connection and the
-    /// SQL, and runs only once the user allows it.
-    @Test
-    void anAgentsPanelRunOfAWriteWaitsForTheUsersCard() throws Exception {
-        writeRunsOnlyOnTheUsersYes("panel_run", "{\"panel\":\"two\",\"text\":\"DELETE FROM t\",\"target\":\"sql\"}",
-                "DELETE FROM t");
-    }
-
-    /// A write an agent sends through `panel_refresh` waits for the same card: the text is the call's, not the
-    /// panel's last run.
-    @Test
-    void anAgentsPanelRefreshOfAWriteWaitsForTheUsersCard() throws Exception {
-        writeRunsOnlyOnTheUsersYes("panel_refresh", "{\"panel\":\"two\",\"sql\":\"DELETE FROM t\"}", "DELETE FROM t");
-    }
-
-    /// Text that begins with a read and holds a write after the semicolon is a write, by either tool.
-    @Test
-    void aWriteBehindAReadWaitsForTheUsersCard() throws Exception {
-        final String both = "SELECT 1; DELETE FROM t";
-        writeRunsOnlyOnTheUsersYes("panel_run", "{\"panel\":\"two\",\"text\":\"" + both + "\",\"target\":\"sql\"}",
-                both);
-        writeRunsOnlyOnTheUsersYes("panel_refresh", "{\"panel\":\"two\",\"sql\":\"" + both + "\"}", both);
-    }
-
-    /// Text sent with no target, and text under a `-- @sql` line, is judged as what the panel would run.
-    @Test
-    void aWriteThePanelWouldTakeForSqlWaitsForTheUsersCard() throws Exception {
-        writeRunsOnlyOnTheUsersYes("panel_run", "{\"panel\":\"two\",\"text\":\"DELETE FROM t\"}", "DELETE FROM t");
-        writeRunsOnlyOnTheUsersYes("panel_run", "{\"panel\":\"two\",\"text\":\"-- @sql\\nVACUUM t\"}", "VACUUM t");
-    }
-
-    /// On a production connection a write from either tool is refused as `db_run_sql` refuses it: no card, no run.
-    @Test
-    void anAgentsPanelRunOfAWriteOnProductionIsRefused() throws Exception {
-        productionInPanelTwo();
-        refusedOnProduction("panel_run", "{\"panel\":\"two\",\"text\":\"DELETE FROM t\",\"target\":\"sql\"}");
-    }
-
-    /// `panel_refresh` is refused on production as `panel_run` is.
-    @Test
-    void anAgentsPanelRefreshOfAWriteOnProductionIsRefused() throws Exception {
-        productionInPanelTwo();
-        refusedOnProduction("panel_refresh", "{\"panel\":\"two\",\"sql\":\"DELETE FROM t\"}");
-    }
-
-    /// A panel moved to another connection while the card waits is not the target the user allowed: nothing runs.
-    @Test
-    void aPanelReboundWhileTheCardWaitsRunsNothing() throws Exception {
-        final CompletableFuture<McpTools.Outcome> run = CompletableFuture.supplyAsync(() -> callQuietly("foreman",
-                "panel_run", "{\"panel\":\"two\",\"text\":\"DELETE FROM t\",\"target\":\"sql\"}"));
-        final Intent.ApprovalRequested asked = sink.await(Intent.ApprovalRequested.class, Duration.ofSeconds(10));
-        productionInPanelTwo();
-        tools.resolve(asked.approval(), ApprovalDecision.allowOnce());
-        final McpTools.Outcome out = run.get(10, TimeUnit.SECONDS);
-        assertThat(out.error()).as(out.text()).isTrue();
-        assertThat(out.text()).contains("changed while the card was open");
-        assertThat(executed()).isEmpty();
-    }
-
-    /// A write for a panel with no connection is refused rather than sent: a binding still queued before it would
-    /// give it a target the user never saw.
-    @Test
-    void aWriteForAPanelWithoutAConnectionIsRefused() throws Exception {
-        apply(new Intent.BindConnection(States.P2, ""));
-        final McpTools.Outcome out = call("foreman", "panel_run",
-                "{\"panel\":\"two\",\"text\":\"DELETE FROM t\",\"target\":\"sql\"}");
-        assertThat(out.error()).as(out.text()).isTrue();
-        assertThat(sink.intents()).as("nothing sent").isEmpty();
-    }
-
-    /// A read runs at once from either tool, on production too, and raises no card.
-    @Test
-    void anAgentsReadRunsWithoutACard() throws Exception {
-        productionInPanelTwo();
-        assertThat(call("foreman", "panel_run",
-                "{\"panel\":\"two\",\"text\":\"SELECT 1\",\"target\":\"sql\"}").error()).isFalse();
-        assertThat(executed()).containsExactly("SELECT 1");
-        sink.clear();
-        assertThat(call("foreman", "panel_refresh", "{\"panel\":\"two\",\"sql\":\"SELECT 2\"}").error()).isFalse();
-        assertThat(executed()).containsExactly("SELECT 2");
-        assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
-    }
-
-    /// The user's own run of a write, sent by the window, runs at once with no card, on production too.
-    @Test
-    void theUsersOwnRunOfAWriteRaisesNoCard() {
-        productionInPanelTwo();
-        final Transition run = new Reducer(new FakeClock()).apply(state.get(),
-                new Intent.RunText(States.P2, "DELETE FROM t", Target.SQL));
-        assertThat(run.effects()).filteredOn(Effect.ExecuteSql.class::isInstance).hasSize(1);
-        assertThat(run.state().approvals()).isEmpty();
-    }
-
     private static Approval card(final long id, final String session) {
         return new Approval(id, session, ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 0L);
     }
@@ -819,50 +724,6 @@ class ActionToolsTest {
             effects.addAll(t.effects());
         }
         return effects;
-    }
-
-    /// Calls `tool` twice as an agent: denied, nothing runs; allowed, `sql` runs once.
-    private void writeRunsOnlyOnTheUsersYes(final String tool, final String args, final String sql) throws Exception {
-        for (final boolean allow : List.of(false, true)) {
-            sink.clear();
-            final CompletableFuture<McpTools.Outcome> run =
-                    CompletableFuture.supplyAsync(() -> callQuietly("foreman", tool, args));
-            final Approval asked = sink.await(Intent.ApprovalRequested.class, Duration.ofSeconds(10)).approval();
-            assertThat(List.of(asked.session(), asked.kind(), asked.toolName()))
-                    .containsExactly("foreman", ApprovalKind.SQL_WRITE, tool);
-            final JsonNode input = Json.readTree(asked.inputJson());
-            assertThat(input.path("connection").asString("")).isEqualTo("local");
-            assertThat(input.path("sql").asString("")).isEqualTo(sql);
-            assertThat(executed()).as("nothing runs while the card waits").isEmpty();
-            tools.resolve(asked, allow ? ApprovalDecision.allowOnce() : new ApprovalDecision.Deny("no"));
-            final McpTools.Outcome out = run.get(10, TimeUnit.SECONDS);
-            assertThat(out.error()).as(out.text()).isEqualTo(!allow);
-            assertThat(executed()).as("allowed: " + allow).isEqualTo(allow ? List.of(sql) : List.of());
-        }
-    }
-
-    private void refusedOnProduction(final String tool, final String args) throws Exception {
-        final McpTools.Outcome out = call("foreman", tool, args);
-        assertThat(executed()).as(tool).isEmpty();
-        assertThat(out.error()).as(out.text()).isTrue();
-        assertThat(out.text()).contains("connection prod is a production connection; "
-                + "comando refuses statements that are not read-only");
-        assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
-    }
-
-    private void productionInPanelTwo() {
-        withProduction();
-        apply(new Intent.BindConnection(States.P2, "prod"));
-    }
-
-    private void apply(final Intent i) {
-        state.set(new Reducer(new FakeClock()).apply(state.get(), i).state());
-    }
-
-    /// The SQL that reaches the database once every intent sent so far is reduced.
-    private List<String> executed() {
-        return reduced().stream().filter(Effect.ExecuteSql.class::isInstance).map(Effect.ExecuteSql.class::cast)
-                .map(Effect.ExecuteSql::sql).toList();
     }
 
     /// A server that records the directions asked of it and refuses every stop.

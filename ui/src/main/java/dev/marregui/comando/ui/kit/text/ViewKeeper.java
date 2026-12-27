@@ -171,7 +171,9 @@ final class ViewKeeper {
             // view is where the earlier change's caret scrolled it, and the reader's place is the one it kept
             kept = keeping;
         } else if (pane.getParent() instanceof JViewport vp) {
-            kept = placeIn(vp);
+            final Point at = hear(vp);
+            // taken to a heading and not scrolled since: the heading, wherever the new pictures put it
+            kept = new Kept(at, readerMoves, readerJumpsX, readerJumpsY, new Point(readerMoved), heading());
         } else {
             change.run();
             return;
@@ -182,30 +184,12 @@ final class ViewKeeper {
             change.run();
         } finally {
             SwingUtilities.invokeLater(() -> {
-                // the place kept now: another may have been chosen since this put-back was queued
-                try {
-                    putBack(keeping);
-                } finally {
-                    // over even when a listener of the view failed: the next change keeps the place then
-                    if (--putBacks == 0) {
-                        keeping = null;
-                    }
+                if (--putBacks == 0) {
+                    keeping = null;
                 }
+                putBack(kept);
             });
         }
-    }
-
-    /** As {@link HtmlPane#viewPlaced}. */
-    void placed() {
-        if (keeping != null && pane.getParent() instanceof JViewport vp) {
-            keeping = placeIn(vp);
-        }
-    }
-
-    /** As {@link HtmlPane#movedByItsChange}. */
-    boolean movedByItsChange() {
-        return ownMoves > 0 && !jumping && keeping != null && readerMoves == keeping.moves()
-                && !(EventQueue.getCurrentEvent() instanceof InputEvent);
     }
 
     /** Runs {@code move}, a move of the view the pane makes itself. */
@@ -239,13 +223,6 @@ final class ViewKeeper {
             // drawn again as it joined a window, it may have left it since
             moving(() -> vp.setViewPosition(kept.at()));
         }
-    }
-
-    /** The view's place now, to keep, in {@code vp}, the pane's viewport, whose moves are heard from now on. */
-    private Kept placeIn(final JViewport vp) {
-        final Point at = hear(vp);
-        // taken to a heading and not scrolled since: the heading, wherever the new pictures put it
-        return new Kept(at, readerMoves, readerJumpsX, readerJumpsY, new Point(readerMoved), heading());
     }
 
     /** Hears the reader's moves of {@code vp}, the pane's viewport, from now on; where its view is. */

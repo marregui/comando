@@ -78,8 +78,8 @@
 <line x1="772" y1="436" x2="772" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
 <line x1="969" y1="436" x2="969" y2="496" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#a)"/>
 
-<rect x="40" y="612" width="14" height="14" rx="3" fill="#E7C55A"/><text x="60" y="624" font-size="13" fill="#9AA0A6">centre</text>
-<rect x="130" y="612" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="150" y="624" font-size="13" fill="#9AA0A6">comando's classes</text>
-<rect x="300" y="612" width="14" height="14" rx="3" fill="#D98E5F"/><text x="320" y="624" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
-<text x="1060" y="624" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/mcp</text>
+<rect x="620" y="612" width="14" height="14" rx="3" fill="#E7C55A"/><text x="640" y="624" font-size="13" fill="#9AA0A6">centre</text>
+<rect x="710" y="612" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="730" y="624" font-size="13" fill="#9AA0A6">comando's classes</text>
+<rect x="880" y="612" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="624" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
+<text x="40" y="624" font-size="13" fill="#9AA0A6">comando · docs/modules/mcp</text>
 </svg>

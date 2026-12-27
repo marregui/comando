@@ -81,5 +81,5 @@
   <text x="78" y="565" font-size="13" fill="#9AA0A6">a JSplitPane of</text>
   <text x="174" y="565" font-family="Menlo, Consolas, monospace" font-size="13" fill="#E8E8E8">LayoutKeeper</text>
   <text x="276" y="565" font-size="13" fill="#9AA0A6">: outer (sidebar | rest), editorAndSide (workspace | side), vertical (top | lower)</text>
-  <text x="960" y="598" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/ui</text>
+  <text x="40" y="598" font-size="13" fill="#9AA0A6">comando · docs/modules/ui.md</text>
 </svg>

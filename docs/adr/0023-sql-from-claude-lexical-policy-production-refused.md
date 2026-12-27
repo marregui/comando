@@ -39,8 +39,3 @@ and nothing changes until the user allows it; a card denied, unanswered, or answ
 leaves it as it was. The card is the user's alone: `approval_answer` refuses it for every session, of whatever family
 (D2's strict reading, settled by Claude-main in the review round on the fixes), so a second agent cannot allow what
 the first may not do. Tested in `ActionToolsTest`.
-
-The same policy judges SQL an agent runs in a panel, with `panel_run` or `panel_refresh`: until 2026-12 those two
-tools sent the statement with no card and no refusal. One method, `SqlTools.refusal`, serves the three tools. A write runs only on
-the connection that was judged, and only an allow runs it. Tested in `ActionToolsTest`, `PanelSqlTest` and
-`ReducerJudgedSqlTest`.

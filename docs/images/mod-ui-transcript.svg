@@ -109,6 +109,6 @@
   <text x="162" y="556" font-size="13" fill="#9AA0A6">laid out</text>
   <rect x="244" y="544" width="14" height="14" rx="3" fill="none" stroke="#5F6368"/>
   <text x="266" y="556" font-size="13" fill="#9AA0A6">height only</text>
-  <text x="960" y="578" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/ui</text>
+  <text x="40" y="578" font-size="13" fill="#9AA0A6">comando · docs/modules/ui.md</text>
   <text x="960" y="556" text-anchor="end" font-size="13" fill="#9AA0A6">Find and copy read the blocks' text and lay out nothing.</text>
 </svg>

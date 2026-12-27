@@ -85,5 +85,5 @@
 <text x="182" y="636">a module that implements ports</text>
 <text x="48" y="662">An arrow reads "depends on". Under each module: the ports it implements.</text>
 </g>
-<text x="1152" y="692" font-size="13" fill="#9AA0A6" letter-spacing="1" text-anchor="end">comando · docs/modules/core</text>
+<text x="48" y="692" font-size="13" fill="#9AA0A6" letter-spacing="1">comando · docs/modules/core.md</text>
 </svg>

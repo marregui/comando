@@ -75,8 +75,7 @@ Every page has the same shape, so you always know where you are.
 4. **Learn boxes.** The general idea behind the design: an event loop, a reducer, publish and subscribe.
 5. **Where next.** Two to five pages that follow from this one.
 
-These colours mean the same in every picture. Silver marks one more part, which the picture names, such as the
-instances.
+Colours mean the same in every picture.
 
 | Colour | Means |
 |---|---|

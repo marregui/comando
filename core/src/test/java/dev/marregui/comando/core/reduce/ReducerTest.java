@@ -1883,23 +1883,6 @@ class ReducerTest {
         assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.CLOSED);
     }
 
-    /// A connection removed or renamed while a query logs in, which the state does not know yet, is closed once its
-    /// opening is told: nothing else would close one the state no longer holds.
-    @Test
-    void aConnectionOpenedAfterItsRemovalOrRenameIsClosed() {
-        final AppState before = state;
-        for (final Intent edit : List.of(new Intent.RemoveConnection("local"),
-                new Intent.SaveConnection("local", States.LOCAL.withName("lab")))) {
-            state = before;
-            apply(edit);
-            assertThat(effects).as("not known as open").doesNotHaveAnyElementsOfTypes(Effect.CloseDb.class);
-            final AppState edited = state;
-            apply(new Intent.ConnectionOpened("local"));
-            assertThat(effects).as(edit.toString()).containsExactly(new Effect.CloseDb("local"));
-            assertThat(state).isEqualTo(edited);
-        }
-    }
-
     /// An opened connection loads its schema quietly; exploring loads it to show; exploring with no connection emits
     /// nothing and warns.
     @Test

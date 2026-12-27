@@ -34,10 +34,6 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 public sealed interface Intent {
 
-    private static Optional<ConnectionSpec> withoutPassword(final Optional<ConnectionSpec> spec) {
-        return spec == null ? Optional.empty() : spec.map(c -> c.withPassword(""));
-    }
-
     /**
      * An intent an agent may send through an action tool, which therefore says who sent it: the checkpoint lock
      * refuses these, and tells a refusal to the agent named here (record 130). Every intent with a {@code from}
@@ -153,19 +149,10 @@ public sealed interface Intent {
      *
      * @param from the session or client that sent it through an action tool; empty for the user's own gesture. A
      *             session the user stopped is started again only for the user or a creator of it (record 44)
-     * @param judged the connection the SQL policy let an agent's SQL run on, kept without its password: the SQL runs
-     *               only while {@code panel} is open and bound to it, never in another panel. Empty for the user's own
-     *               run, a prompt, and a line logged before this component existed
      */
-    record RunText(PanelId panel, String text, Target target, String from, Optional<ConnectionSpec> judged)
-            implements FromAgent {
+    record RunText(PanelId panel, String text, Target target, String from) implements FromAgent {
         public RunText {
             from = from == null ? "" : from;
-            judged = withoutPassword(judged);
-        }
-
-        public RunText(final PanelId panel, final String text, final Target target, final String from) {
-            this(panel, text, target, from, Optional.empty());
         }
 
         /** The user's own run. */
@@ -174,24 +161,8 @@ public sealed interface Intent {
         }
     }
 
-    /**
-     * Runs {@code sql} again in the panel without moving the lower panel to Results: a live plot's refresh, or an
-     * agent's.
-     *
-     * @param from the session or client that sent it through an action tool, named in the notice to the user when it
-     *             does not run; empty for a live plot
-     * @param judged as {@link RunText#judged()}
-     */
-    record RefreshSql(PanelId panel, String sql, String from, Optional<ConnectionSpec> judged) implements FromAgent {
-        public RefreshSql {
-            from = from == null ? "" : from;
-            judged = withoutPassword(judged);
-        }
-
-        /** A live plot's. */
-        public RefreshSql(final PanelId panel, final String sql) {
-            this(panel, sql, "", Optional.empty());
-        }
+    /** Runs {@code sql} again in the panel without moving the lower panel to Results: a live plot's refresh. */
+    record RefreshSql(PanelId panel, String sql) implements Intent {
     }
 
     /** Replaces the content of a view the user placed without selecting its tab: a live plot's new data. */

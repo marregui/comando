@@ -199,7 +199,7 @@ Each session bar carries three measures. Click the **tutor** tab and look along 
 | `Claude Session 5% (resets …) · Week 43% (resets …)` | status bar | how much of your plan's allowance is spent, in this session window and this week |
 
 Rest the pointer on the ETA line to see the run's details. Once a run passes the displayed time, the line turns gold and
-the card shows how late it is. The plan usage is read every 12 minutes, so it trails your work a little.
+the card shows how late it is. The plan usage is read every few minutes, so it trails your work a little.
 
 > **Learn: the context window.** A model reads the whole conversation again at every turn, and it can read only so
 > much: that limit is its context window. As the conversation grows, each turn costs more and the model attends less
@@ -251,9 +251,9 @@ have no use for it.
 
 The databases page (`databases.md` in the docs folder) covers connections, the result grid, plots and cdb in full.
 
-**Quit and come back.** Press **⌘Q**. When something still runs, such as a turn or a query, comando names it and asks
-first. Then it stops the sessions' processes and saves your panels. Start it again: *you should see* your panels, their
-text and their bindings as you left them. Sessions come back stopped, and the next prompt resumes the same conversation.
+**Quit and come back.** Press **⌘Q**. comando stops the sessions' processes and saves everything. Start it again:
+*you should see* your panels, their text and their bindings as you left them. Sessions come back stopped, and the next
+prompt resumes the same conversation.
 
 **Clean up.** Click **Wrap up** on reader's and tutor's session bars. To remove a session for good, focus its panel
 and choose **Remove the session…** in the palette.

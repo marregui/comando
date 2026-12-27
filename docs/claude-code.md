@@ -137,9 +137,9 @@ never writes them.
 | Turn ends in history | A stored conversation records no turn results. A turn ends where a message stopped with `stop_reason` `end_turn`; a turn cut off mid-way gets no end ([record 137](adr/0137-a-turn-reads-as-its-report.md)). |
 | Search | `TranscriptSearch` scans the top-level conversation files, newest first, with no index and no subagent files. It maps each file and looks for the word in the raw bytes, ASCII letters in either case. Only a line that holds the word is parsed. |
 
-A search hit must lie in a prompt, yours or one another session sent, or in an assistant's text block: not in a key,
-metadata, thinking or a tool. A message gives one hit, with at most 200 characters around it. A word that is not
-ASCII is looked for as UTF-8, so text stored as an escape sequence is not found. The hits go to the Search view
+A search hit must lie in a prompt you typed or in an assistant's text block: not in a key, metadata, thinking or a
+tool. A message gives one hit, with at most 200 characters around it. A word that is not ASCII is looked for as
+UTF-8, so text stored as an escape sequence is not found. The hits go to the Search view
 ([Workbench](workbench.md), [record 139](adr/0139-one-window-finds-in-files-and-conversations.md)).
 
 ### 1.5 What a session works on
@@ -155,7 +155,7 @@ to a repository elsewhere. So `SessionSubjects` reads the subject from the sessi
 | The repository | The nearest folder up the path that holds `.git`. The latest write's repository is the subject; the others follow, the latest first. |
 | The ticket | The first run of two or more letters, a dash and digits in the branch, in upper case. |
 | When it is read | At a turn's end and after a history load, over the blocks added since the last pass. |
-| Its life | A cleared view and `/clear` keep the repositories; a fresh start forgets them. |
+| Its life | A cleared view keeps the repositories; a new conversation forgets them. |
 
 The session bar shows the branch and repository, and the session's card shows the ticket ([Workbench](workbench.md)).
 
@@ -289,10 +289,10 @@ agent's model, so one saved with the wrong model can be put back.
 ![The checkpoint: a session's context grows turn by turn; when a turn ends at or above the threshold, 40 percent of the context window by default, comando sends the checkpoint command with --auto, then /compact, then one prompt to continue; the session is locked during the first two](images/cc-checkpoint.svg)
 
 > **Learn: the context window.** A model has no memory between calls. Everything it knows about your task is the
-> text sent with the call: the context. The context window is the most text one call can hold, counted in tokens,
-> which are pieces of words. Your prompts, the files the session opens and every tool result fill it, and a full
-> context costs more, answers slower and loses detail. Compaction replaces the conversation so far with a short
-> summary. A summary forgets, so first the session writes down what must survive: that pair is the checkpoint.
+> text sent with the call: the context. The context window is the most text one call can hold. A long session fills
+> it, and a full context costs more, answers slower and loses detail. Compaction replaces the conversation so far
+> with a short summary. A summary forgets, so first the session writes down what must survive. That pair, write down
+> then shrink, is the checkpoint.
 
 You start each half by hand, one at a time, from the session bar, the session's menu or the palette
 ([record 156](adr/0156-one-icon-set-and-a-split-checkpoint.md)):
@@ -338,9 +338,7 @@ checkpoint continues by itself; after Reflect the session waits for your next pr
 | It does not run | After a failed or interrupted turn, for a session without a checkpoint command, or while the context window is not known. |
 
 **When nothing is compacted.** comando sends no `/compact` when a prompt arrives before the checkpoint's turn ends,
-the turn fails or is interrupted, or the process ends, nor when the automatic checkpoint or `session_checkpoint` gets
-a blank answer. For those two, a warning tells you of the prompt or the blank answer. Otherwise you see only that the
-turn failed or was interrupted, or that the process ended with an error. It sends no continue
+the turn fails or is interrupted, the process ends, or the answer is blank; a warning says so. It sends no continue
 prompt in those cases either, nor when a prompt was sent or queued meanwhile: that prompt runs instead. A session
 that holds a carried summary puts it in front of its next prompt that is not a slash command; until then a
 checkpoint runs its command alone ([record 86](adr/0086-a-checkpoint-clears-and-carries-its-summary.md)).
@@ -358,8 +356,8 @@ checkpoint runs its command alone ([record 86](adr/0086-a-checkpoint-clears-and-
 | Anything else that acts on the session | refused without a notice: a prompt from its panel, Fresh, Checkpoint, its settings, Remove. A checkpoint another session asks for is refused with a notice |
 | A waiting approval card | lifts the veil from the Session tab, so the card looks as answerable as it is |
 
-A failed turn, a process that ends, or a blank answer that compacts nothing lifts the lock too. The lock is live
-state and is never stored. Other sessions are not touched.
+A failed turn, a blank answer or a process that ends lifts the lock too. The lock is live state and is never
+stored. Other sessions are not touched.
 
 **It asks nothing.** An automatic checkpoint never waits for you
 ([record 131](adr/0131-an-automatic-checkpoint-asks-nothing.md)). Its command carries `--auto`. A command that knows
@@ -431,10 +429,9 @@ fractional digits. The provider receives a visible prompt and runs under its own
 the caller times out, the provider may still finish its queued read. Each call requests one page.
 
 **Every action you have, an agent has** ([record 121](adr/0121-an-agent-has-every-action-the-user-has.md)). `core`
-keeps one registry of actions, `Actions`. Each entry is a tool, most of them named `<area>_<verb>`. The tools in the
-table below get their schema from the registry; those in the table above, and `ask_user`, have theirs in `tools.json`.
-A tool sends the same intents the window sends for the same gesture. `ActionParityTest` fails when the window sends an
-intent that has no action.
+keeps one registry of actions, `Actions`. Each entry is a tool named `<area>_<verb>`, with a schema built from the
+registry. A tool sends the same intents the window sends for the same gesture. `ActionParityTest` fails when the
+window sends an intent that has no action.
 
 | Area | Tools |
 |---|---|
@@ -465,7 +462,7 @@ Rules every action follows:
 
 | Rule | Detail |
 |---|---|
-| The answer | An action first asks the reducer whether it would refuse the intent (`Reducer.refusal`), and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after what the window queued. For SQL in a panel the answer adds that it runs only if the panel is still open on the connection judged, and gives the id of the panel's last run as it was: in `ui_get_state`, the same id in `lastRun` means the SQL has not run, and a later one that a statement started since, which is the caller's only if no other caller ran the same text. |
+| The answer | An action first asks the reducer whether it would refuse the intent (`Reducer.refusal`), and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after what the window queued. |
 | The creator | A session made by `session_new` or `session_import` records its caller in `createdBy`. Removing a session hands its children to its own creator, so no chain breaks. |
 | No self-approval | `approval_answer` refuses a card for any caller in the asker's creation family: the asker, its creators, and every session any of them made. Only you or an unrelated session answers it. A connection card and a terminal card take no agent's answer, only yours. |
 | Destructive tools | A destructive tool runs only for a caller you granted it in the data root's `agents.json`: `{"grants": {"<caller>": ["destructive"]}}`. `session_clear` and `session_remove` also run for the session's creator. |
@@ -481,7 +478,7 @@ Rules the `ui_` and `db_` tools follow:
 | Which connection | Without `connection`, a database tool uses the connection of that same panel. |
 | Validation | Every view argument is checked before an intent is sent. An invalid one is a tool error that names the problem and changes nothing. |
 | Limits | 100 000 table rows; 2 000 000 plot points; 200 SQL rows to Claude by default, up to 10 000 with `max_rows`; 64 kB of text to Claude. |
-| Placement | A session's view replaces its own unpinned view with the same title that it first asked for in the same place. The view stays where you moved it, and you are not moved to it. A pinned view is never replaced. Titles are clipped to 80 characters. |
+| Placement | A session's view replaces its own unpinned view with the same title and placement, without moving you to it. A pinned view is never replaced. Titles are clipped to 80 characters. |
 
 A prompt from another session is marked as a relay (`isSynthetic: true`), so Claude Code can tell it from one you
 typed; its turn and hooks run as usual. A reloaded transcript shows the relay as a delivered prompt, and the search
@@ -506,12 +503,11 @@ end, how long cards wait on you. What sessions spend and how their work ends goe
 | `comando_queue` | queue reading: depth and peak |
 | `comando_wait` | closed approval card: who asked, the kind and tool, how it ended, how long it waited |
 
-One thread writes the rows from a queue of at most 10 000 events, in batches of up to 1 000 rows; a batch waits at
-most 200 ms to fill. A full queue drops events, so metrics never slow a session. When the server refuses a batch for
-some of its rows, only those rows are lost. A batch that fails otherwise is lost whole, and the first of an outage is
-a warning notice. Money fields are kept as they arrive and shown nowhere. comando reads back one row: a stored
-conversation's last context size and its window, when the conversation loads. `-Dcomando.metrics=false` keeps no
-metrics, as the tests do ([record 110](adr/0110-metrics-for-calibration.md)).
+One thread writes the rows from a queue of at most 10 000 lines, in batches of up to 1 000; a batch waits at
+most 200 ms to fill. A full queue drops lines, so metrics never slow a session. A batch the server does not
+take is lost, and the first of an outage is a warning notice. Money fields are kept as they arrive and shown
+nowhere. comando reads back one value: a stored conversation's last context size, when the conversation
+loads. `-Dcomando.metrics=false` keeps no metrics, as the tests do ([record 110](adr/0110-metrics-for-calibration.md)).
 
 ## 4. Approvals and safety
 
@@ -537,7 +533,7 @@ the call's result. Other sessions work on meanwhile. The audit log keeps every c
 | tool | Bash, Edit, Write, an MCP tool | Allow once (⏎ or A), For session (S), Always (L twice; Bash and WebFetch only), Deny (D or Esc) |
 | question | Claude Code's `AskUserQuestion` or comando's `ask_user` | Answer (⏎ or A, once every question has one) or Skip (D or Esc). Each question has a plain text box. |
 | plan | `ExitPlanMode` | Approve plan (⏎ or A), "Approve, auto-accept edits", Keep planning (D or Esc); a session in bypass stays in bypass |
-| SQL write | `db_run_sql`, `panel_run` or `panel_refresh` with a statement that is not read-only | Run (⏎ or A), Deny (D or Esc); the card names the connection and the statement |
+| SQL write | `db_run_sql` with a statement that is not read-only | Run (⏎ or A), Deny (D or Esc); the card names the connection and the statement |
 | connection | `connection_save` that clears `production` or lowers the TLS mode | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent |
 | terminal | `terminal_send` | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent. A caller granted `"terminal"` in `agents.json` raises no card |
 
@@ -598,11 +594,6 @@ every other tool: what can change something passes a gate first. This section is
 `db_run_sql` runs on the connection's lane, behind your own runs. It waits at most 90 s: a statement still queued
 is then withdrawn, and a running one ends at its 60 s statement timeout. Your ⌘. does not stop it.
 
-SQL an agent runs in a panel, with `panel_run` or `panel_refresh`, passes the same gate before it reaches the panel:
-the policy below judges the text the panel would run, on the connection the panel is bound to. A write that was
-allowed runs only if the panel is still open and still bound to the connection judged; if it closed or moved to
-another connection meanwhile, nothing runs, and a notice naming the caller says so. Your own runs in a panel pass no gate.
-
 | Statement | Ordinary connection | Production connection |
 |---|---|---|
 | read-only | runs | runs |
@@ -648,11 +639,10 @@ gives it again. From `connection_save`, a `password` argument does. So a stored 
 target.
 
 The keychain tool takes the password as an argument, so the process list shows it for the milliseconds the tool
-runs. It reaches a file only when the keychain does not take it: `connections.json` then keeps it, so it is not lost.
-Every keychain call is bounded at 10 s. Passwords are read while comando starts, before the window shows. Later
-calls run on a thread of their own, `store-secrets`, so an unlock prompt never holds back your panel text. When the
-keychain cannot be asked, the connection loads without its password and later saves keep the stored item. "Copy
-details" on a connection never includes the password.
+runs. It never reaches a file. Every keychain call is bounded at 10 s. Passwords are read while comando starts, before
+the window shows. Later calls run on a thread of their own, `store-secrets`, so an unlock prompt never holds back your
+panel text. When the keychain cannot be asked, the connection loads without its password and later saves keep the
+stored item. "Copy details" on a connection never includes the password.
 
 ### 4.4 Text is never rendered as HTML
 

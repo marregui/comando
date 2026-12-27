@@ -192,17 +192,14 @@ public final class Actions {
                     + "toggle does; empty unbinds.",
                     List.of(PANEL, Arg.required("connection", Type.STRING, "")), Set.of(Intent.BindConnection.class)),
             new Action("panel_run", Kind.ACT, "Runs text in a panel as ⌘⏎ does: SQL on its connection, or a prompt to "
-                    + "its session. Read-only SQL runs at once; other SQL asks the user first and is refused on a "
-                    + "production connection. SQL runs only while the panel stays on the connection it has now.",
+                    + "its session.",
                     List.of(PANEL, Arg.required("text", Type.STRING, ""),
-                            Arg.optional("target", Type.STRING, "default: from the text, SQL or a prompt")
+                            Arg.optional("target", Type.STRING, "default: the panel's binding")
                             .among(List.of("", "sql", "claude"))),
                     Set.of(Intent.RunText.class)),
             new Action("panel_cancel", Kind.ACT, "Cancels the SQL running in a panel, as Cancel does.", List.of(PANEL),
                     Set.of(Intent.CancelRun.class)),
-            new Action("panel_refresh", Kind.ACT, "Runs a panel's last SQL again, as Refresh on its result does; "
-                    + "refused when sql is not its last statement or still runs. Read-only SQL runs at once; other "
-                    + "SQL asks the user first and is refused on a production connection.",
+            new Action("panel_refresh", Kind.ACT, "Runs a panel's last SQL again, as Refresh on its result does.",
                     List.of(PANEL, Arg.required("sql", Type.STRING, "")), Set.of(Intent.RefreshSql.class)),
             new Action("ui_set_editor", Kind.ACT, "Replaces a panel's text.", List.of(),
                     Set.of(Intent.EditPanel.class)),
@@ -211,8 +208,8 @@ public final class Actions {
 
             // ---- approvals: the Approvals tab's cards
             new Action("approval_answer", Kind.ACT,
-                    "Answers an approval card, as its buttons do. Refused for a card raised by this caller's "
-                            + "creation family: itself, its creators and every session it or they made "
+                    "Answers an approval card, as its buttons do. Refused for a card raised by this caller or by a "
+                            + "session this caller created "
                             + "(record 121, rule 1). decision: allow (scope once, session or always), deny with a "
                             + "message, or answer with the chosen options.",
                     List.of(Arg.required("id", Type.INTEGER, "the card's id, from ui_get_state"),

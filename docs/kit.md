@@ -291,8 +291,8 @@ Each call waits 60 seconds at most. Its exit code says how it went.
 | `enabled` | Whether it runs on its schedule or is paused |
 | `awake` | Keeps a Mac from sleeping while the job runs (macOS only) |
 
-The **Kit** tab shows a **Jobs** row first inside the KIT row, when the group `Kit` holds one folder. It reads "none"
-for a kit with no jobs and "cannot be read" when the installer fails. The reasons are in
+The **Kit** tab shows a **Jobs** row first inside the KIT row, the one the group `Kit` makes. It reads "none" for
+a kit with no jobs and "cannot be read" when the installer fails. The reasons are in
 [ADR 0117](adr/0117-kit-jobs-a-row-and-a-window.md).
 
 The **Kit jobs** window lists the jobs on the left. Each row has a mark for how the job stands (a tick for a last

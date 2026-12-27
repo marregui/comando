@@ -201,13 +201,18 @@ a `**Needs you:**` line in its task. The scratchpad's `INDEX.md` gathers those l
 - **Rewrite, not append.** An entry stays one rule and its evidence. Notes that only grow become noise.
 - **Parallel sessions.** A session re-reads a file right before writing it and changes only its own lines.
 - **Reflect before compacting.** The summary a compaction leaves is lossy. Memory is written while the detail is
-  still there ([the context window](claude-code.md#2-the-checkpoint)).
+  still there.
 
 The records: [a checkpoint reflects, then compacts](adr/0129-a-checkpoint-reflects-then-compacts.md),
 [an automatic checkpoint asks nothing](adr/0131-an-automatic-checkpoint-asks-nothing.md),
 [a session locks while its checkpoint runs](adr/0130-a-session-locks-while-its-checkpoint-runs.md).
 
 ![A context window filling turn by turn up to the 40 % threshold, where the session reflects into the brain and the conversation is compacted](images/brain-context.svg)
+
+> **Learn: the context window and compaction.** A model reads a fixed amount of text at once: its context window.
+> Text is counted in tokens, which are pieces of words. Your prompts, the files the session opens and every tool
+> result all land in that window. When it fills, nothing more fits. Compaction replaces the long conversation with a
+> short summary, which frees room and loses detail.
 
 ## 7. Budgets: how a brain stays small
 

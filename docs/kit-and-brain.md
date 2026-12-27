@@ -25,7 +25,10 @@ Each branch answers one question.
 No kit ships with comando. You bring one or make one: [Make a minimal kit](kit.md#9-make-a-minimal-kit).
 Without a kit comando still works, on your own Claude Code setup. It then has no brain.
 
-What an agent is, and the loop it runs, is in [Claude Code in comando](claude-code.md).
+> **Learn: an LLM agent.** A large language model reads text and writes the text that should come next. On its own
+> it can only talk. Give it tools, such as "read this file" or "run this command", and a loop: think, use a tool,
+> look at the result, think again. Now it can do work. That loop is an agent. Claude Code is such an agent, and
+> comando runs many of them side by side, one per session.
 
 ## 2. Four qualities, and where each lives
 
@@ -69,7 +72,7 @@ goes, so the next session starts from it. It has three shelves and one habit:
 comando gives every session the brain's folder and names its memory folder to Claude Code. It runs the checkpoint
 that triggers reflect, and backs the brain up with a git commit.
 
-Read [The brain](brain.md) for the shelves and the reflect loop.
+Read [The brain](brain.md) for the shelves, the reflect loop and the context window.
 
 > **Learn: behaviour and state, kept apart.** A game has rules and a saved game. The rules change rarely, and with
 > care. The saved game changes every time you play. Mixing them makes both hard to trust: an update to the rules
@@ -93,7 +96,7 @@ One session can hand narrow tasks to two kinds of helper.
 | Helper | What it is | In comando |
 |---|---|---|
 | Sub-agent | A helper a session starts, with a context of its own and a type from the kit's `agents/` | A tab you can read ([ADR 0109](adr/0109-a-sub-agent-is-a-session-tab.md)) |
-| Another session | A peer with its own topic | Sessions prompt each other, without a card ([ADR 0044](adr/0044-sessions-prompt-each-other-without-asking.md)) |
+| Another session | A peer with its own topic | Sessions prompt each other ([ADR 0041](adr/0041-a-session-can-prompt-another.md)) |
 
 The kit says how helpers are briefed. See [Agents and gates](kit.md#8-agents-and-gates).
 

@@ -11,14 +11,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import dev.marregui.comando.core.action.Action;
 import dev.marregui.comando.core.action.Actions;
-import dev.marregui.comando.core.dispatch.Classifier;
 import dev.marregui.comando.core.dispatch.Target;
 import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.intent.Intent;
@@ -56,14 +53,11 @@ import dev.marregui.comando.core.view.Placement;
  * started again only for its creators (record 44), by whichever action reaches it. A connection's production flag and
  * TLS mode are lowered only through a card the user allows, and a connection pointed elsewhere loses its stored
  * password (records 20, 23). Text reaches a panel's Terminal only through a card the user allows, unless the user
- * granted the caller {@link #TERMINAL} (record 148). SQL runs in a panel under the policy of {@code db_run_sql}
- * ({@link SqlTools#refusal}). Every act posts a notice naming the caller.
+ * granted the caller {@link #TERMINAL} (record 148). Every act posts a notice naming the caller.
  * <p>
  * An action asks the reducer first whether it would refuse the intent ({@link Reducer#refusal}) and answers that
  * refusal; otherwise it answers {@code sent: <intent>}: the intent is applied in order, after what the window queued
- * before it, and a refusal that arises meanwhile (a checkpoint that began, a panel closed or moved off the connection
- * its SQL was judged for) is a notice naming the caller, which the user reads and the caller does not. The answer for
- * SQL in a panel therefore names that condition, and where the caller reads the run.
+ * before it, and a refusal that arises meanwhile (a checkpoint that began) is a notice naming the caller.
  */
 final class ActionTools {
 
@@ -79,14 +73,11 @@ final class ActionTools {
     static final String TERMINAL = "terminal";
     /** The grants schema this version reads. Files without a version use the original schema. */
     private static final int AGENTS_FILE_VERSION = 1;
-    /** The actions that post their notice before their intent: one that it did not run is then the later. */
-    private static final Set<String> TOLD_FIRST = Set.of("panel_run", "panel_refresh");
     private static final System.Logger LOG = System.getLogger(ActionTools.class.getName());
 
     private final IntentSink sink;
     private final Supplier<AppState> state;
     private final Asker asker;
-    private final SqlTools sql;
     private final TerminalTools terminals;
     private final PageTools pages = new PageTools();
     private final Map<String, Runner> runners;
@@ -95,11 +86,10 @@ final class ActionTools {
     /** Written once by the application's thread, after requests may have begun; read by every MCP request thread. */
     private volatile List<ServerSwitch> servers = List.of();
 
-    ActionTools(final IntentSink sink, final Supplier<AppState> state, final Asker asker, final SqlTools sql) {
+    ActionTools(final IntentSink sink, final Supplier<AppState> state, final Asker asker) {
         this.sink = sink;
         this.state = state;
         this.asker = asker;
-        this.sql = sql;
         this.terminals = new TerminalTools(asker, caller -> granted(caller, TERMINAL));
         this.runners = runners();
     }
@@ -204,8 +194,9 @@ final class ActionTools {
             throw new IllegalArgumentException(tool + " has no runner yet");
         }
         final String done = runner.run(caller, s, args);
-        if (action.kind() != Action.Kind.READ && !done.startsWith("refused") && !TOLD_FIRST.contains(tool)) {
-            tell(caller, tool, done);
+        if (action.kind() != Action.Kind.READ && !done.startsWith("refused")) {
+            sink.dispatch(new Intent.Notify(Notice.Level.INFO, caller + ": " + tool.replace('_', ' ') + " — " + done,
+                    false, ""));
         }
         // a page of a Terminal's text may itself begin with "refused": a read fails only for its own refusals
         final boolean refused = "terminal_read".equals(tool) ? !TerminalTools.isPage(done) : done.startsWith("refused");
@@ -332,11 +323,6 @@ final class ActionTools {
                 + s.connections().stream().map(ConnectionState::name).toList()));
     }
 
-    /** The connection an open panel is bound to; empty when the panel is closed or its connection unknown. */
-    private static Optional<ConnectionSpec> connectionOf(final AppState s, final PanelId panel) {
-        return s.panel(panel).flatMap(p -> s.connection(p.connection())).map(ConnectionState::spec);
-    }
-
     private static ViewState view(final AppState s, final JsonNode args) {
         final long id = args.path("id").asLong(-1);
         return s.views().stream().filter(v -> v.id() == id).findFirst()
@@ -454,14 +440,11 @@ final class ActionTools {
         all.put("panel_bind_connection", (_, s, args) ->
                 send(new Intent.BindConnection(panel(s, args, false).id(),
                         args.path("connection").asString("").strip())));
-        all.put("panel_run", (caller, s, args) -> panelRun(caller, s, args));
+        all.put("panel_run", (caller, s, args) ->
+                send(new Intent.RunText(panel(s, args, false).id(), text(args, "text"), target(args), caller)));
         all.put("panel_cancel", (_, s, args) -> send(new Intent.CancelRun(panel(s, args, false).id())));
-        all.put("panel_refresh", (caller, s, args) -> {
-            final PanelId panel = panel(s, args, false).id();
-            final String again = text(args, "sql");
-            return sendSql(caller, "panel_refresh", s, panel, again,
-                    judged -> new Intent.RefreshSql(panel, again, caller, Optional.of(judged)));
-        });
+        all.put("panel_refresh", (_, s, args) ->
+                send(new Intent.RefreshSql(panel(s, args, false).id(), text(args, "sql"))));
         all.put("approval_answer", (caller, s, args) -> approvalAnswer(caller, s, args));
         all.put("connection_save", (caller, s, args) -> connectionSave(caller, s, args));
         all.put("connection_test", (_, s, args) -> send(new Intent.TestConnection(connection(s, args).spec())));
@@ -669,50 +652,6 @@ final class ActionTools {
         return send(new Intent.AddPanel(PanelId.random(), title, args.path("document").asBoolean(false)));
     }
 
-    private String panelRun(final String caller, final AppState s, final JsonNode args) {
-        final Intent.RunText run = new Intent.RunText(panel(s, args, false).id(), text(args, "text"), target(args),
-                caller);
-        final Classifier.Classification c = Classifier.classify(run.text(), run.target());
-        // a prompt is no SQL, and a block of comments runs nothing: the reducer says so
-        return c.target() != Target.SQL || Classifier.isCommentOnly(c.text())
-                ? send(run, done -> tell(caller, "panel_run", done))
-                : sendSql(caller, "panel_run", s, run.panel(), c.text(), judged ->
-                        new Intent.RunText(run.panel(), run.text(), run.target(), caller, Optional.of(judged)));
-    }
-
-    /**
-     * Sends the intent that runs {@code text} on the connection of {@code panel}, if the reducer would run it and the
-     * SQL policy lets it.
-     *
-     * @param intent makes the intent for the connection judged: it runs on that one only, whatever is applied before it
-     */
-    private String sendSql(final String caller, final String tool, final AppState s, final PanelId panel,
-                           final String text, final Function<ConnectionSpec, Intent> intent) {
-        final Optional<ConnectionSpec> spec = connectionOf(s, panel);
-        if (spec.isEmpty()) {
-            return "refused: the panel has no known connection; bind one with panel_bind_connection first";
-        }
-        final Intent run = intent.apply(spec.get());
-        // asked before the policy, so no card is raised for a statement that would not run
-        final Optional<String> refused = Reducer.refusal(s, run).or(() ->
-                sql.refusal(caller, tool, spec.get(), text, () -> connectionOf(state.get(), panel)));
-        if (refused.isPresent()) {
-            return "refused: " + refused.get();
-        }
-        // read before the intent goes: after it, the last run may be this one
-        final String last = state.get().runOf(panel).map(r -> "id " + r.requestId()).orElse("none");
-        final String sent = send(run, done -> tell(caller, tool, done));
-        return sent.startsWith("refused") ? sent : sent + "; when its turn comes it runs only if the panel is still "
-                + "open on connection " + spec.get().name() + ", unchanged"
-                + (run instanceof Intent.RefreshSql ? ", and its last statement is not another one or still running"
-                        : "")
-                + ". Read the outcome in the panel's lastRun in ui_get_state, now " + last
-                + ": the same id means it has not run, not yet or not at all; a later id means a statement started "
-                + "since. With this text in sql, cut at 500 characters, it is this one only if no other caller ran "
-                + "the same text or one that starts the same; "
-                + "other SQL there does not tell whether this one ran before it";
-    }
-
     private String viewClose(final AppState s, final JsonNode args) {
         final ViewState v = view(s, args);
         if (v.pinned()) {
@@ -727,12 +666,6 @@ final class ActionTools {
      * names the caller.
      */
     private String send(final Intent intent) {
-        return send(intent, _ -> {
-        });
-    }
-
-    /** As {@link #send(Intent)}; {@code before} is given the answer before the intent goes, unless it is refused. */
-    private String send(final Intent intent, final Consumer<String> before) {
         final AppState s = state.get();
         final Optional<String> refused = Reducer.refusal(s, intent);
         if (refused.isPresent()) {
@@ -740,16 +673,8 @@ final class ActionTools {
                     .ifPresent(n -> sink.dispatch(new Intent.Notify(Notice.Level.WARN, n, false)));
             return "refused: " + refused.get();
         }
-        final String done = "sent: " + intent.getClass().getSimpleName();
-        before.accept(done);
         sink.dispatch(intent);
-        return done;
-    }
-
-    /** Tells the user what {@code caller} did. */
-    private void tell(final String caller, final String tool, final String done) {
-        sink.dispatch(new Intent.Notify(Notice.Level.INFO, caller + ": " + tool.replace('_', ' ') + " — " + done,
-                false, ""));
+        return "sent: " + intent.getClass().getSimpleName();
     }
 
     /** Whether {@code agents.json} is absent or is JSON: a broken one grants nothing, and the caller is told. */

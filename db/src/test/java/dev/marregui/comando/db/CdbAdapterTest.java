@@ -349,20 +349,6 @@ class CdbAdapterTest {
         }
     }
 
-    /// A connection pointed at another folder while its database is open runs its next statement on the new folder's
-    /// database: a table made in the first one is not there.
-    @Test
-    void aStatementAfterAChangeOfFolderRunsOnTheNewFoldersDatabase() {
-        cdb.execute(1L, spec("cdb:first"), "CREATE TABLE t (x LONG)");
-        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
-
-        cdb.execute(2L, spec("cdb:second"), "SELECT x FROM t");
-
-        sink.await(Intent.SqlFailed.class, f -> f.requestId() == 2L, WAIT);
-        cdb.execute(3L, spec("cdb:first"), "SELECT x FROM t");
-        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 3L, WAIT);
-    }
-
     /// Each run is given a [CdbCancel] of its own that is not cancelled; a cancel of a request that has ended
     /// reaches nothing.
     @Test

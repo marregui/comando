@@ -178,8 +178,6 @@ final class TurnRules {
                     locked(s, session) && asksCheckpoint(s, session, text);
             case Intent.RunText r -> s.panel(r.panel() != null && s.panel(r.panel()).isPresent() ? r.panel()
                     : s.focused()).map(p -> locked(s, p.session())).orElse(false);
-            // a live plot goes on while the panel's session runs its checkpoint: its SQL never reaches the session
-            case Intent.RefreshSql _ -> false;
             case Intent.Checkpoint c -> locked(s, c.name());
             // a compaction asked for meanwhile is held for the checkpoint's end, not refused (see holdCompaction)
             case Intent.SessionCommand c -> locked(s, c.name()) && !isCompact(c.command());
@@ -227,8 +225,8 @@ final class TurnRules {
                     asksCheckpoint(s, name, command) ? Optional.of(checkpointRefusal(name, from)) : Optional.empty();
             case Intent.PromptSession(final String session, _, final String from, _) ->
                     Optional.of(checkpointRefusal(session, from));
-            case Intent.RunText _, Intent.RefreshSql _, Intent.StartFresh _, Intent.SaveSession _,
-                    Intent.SetSessionModel _, Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
+            case Intent.RunText _, Intent.StartFresh _, Intent.SaveSession _, Intent.SetSessionModel _,
+                    Intent.SetSessionEffort _, Intent.RemoveSession _, Intent.RemovePanel _,
                     Intent.ClearTranscript _ -> Optional.empty();
         };
     }

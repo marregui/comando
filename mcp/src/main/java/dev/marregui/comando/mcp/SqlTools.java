@@ -27,8 +27,7 @@ import dev.marregui.comando.mcp.McpTools.Outcome;
 
 /**
  * The database tools: {@code db_run_sql} parks on its query's future, behind a card first when the statement is not
- * read-only, and {@code db_describe} on its table's description. {@link #refusal} is the one policy for SQL an agent
- * sends, by these tools or into a panel.
+ * read-only, and {@code db_describe} on its table's description.
  */
 final class SqlTools {
 
@@ -60,10 +59,27 @@ final class SqlTools {
         final ConnectionSpec spec = connectionFor(session, args.path("connection").asString(""));
         final int maxRows = Math.max(1, Math.min(args.path("max_rows").asInt(McpTools.MAX_SQL_ROWS),
                 McpTools.MAX_PAGE_ROWS));
-        final Optional<String> refused = refusal(session, "db_run_sql", spec, sql,
-                () -> Optional.of(connectionFor(session, args.path("connection").asString(""))));
-        if (refused.isPresent()) {
-            return Outcome.fail(refused.get());
+        if (!SqlPolicy.isReadOnly(sql)) {
+            if (spec.prod()) {
+                return Outcome.fail("connection " + spec.name()
+                        + " is a production connection; comando refuses statements that are not read-only");
+            }
+            final ObjectNode input = Json.object();
+            input.put("connection", spec.name());
+            input.put("sql", sql);
+            final ApprovalDecision d = cards.ask(session, ApprovalKind.SQL_WRITE, "db_run_sql", input.toString(),
+                    "Run on " + spec.name() + ": " + McpTools.firstLine(sql), "");
+            audit.record(session, "approval", "db_run_sql", sql, d.toString());
+            if (d instanceof ApprovalDecision.Deny deny) {
+                return Outcome.fail("The user denied the statement"
+                        + (deny.message().isBlank() ? "." : ": " + deny.message()));
+            }
+            // the user approved the target the card named: a connection repointed or removed meanwhile is not it
+            final ConnectionSpec now = connectionFor(session, args.path("connection").asString(""));
+            if (!now.equals(spec)) {
+                return Outcome.fail("connection " + spec.name()
+                        + " changed while the card was open; nothing ran. Ask again.");
+            }
         }
         QueryPort.Rows rows;
         final CompletableFuture<QueryPort.Rows> result = db.query(spec, sql, maxRows);
@@ -118,47 +134,6 @@ final class SqlTools {
             Thread.currentThread().interrupt();
             return Outcome.fail("interrupted");
         }
-    }
-
-    /**
-     * Why {@code sql}, sent by {@code session} through {@code tool}, must not run on {@code spec}; empty when it may.
-     * A read may at once; anything else never on a production connection, and elsewhere only after a card is answered
-     * with an allow, for which this call waits: any other answer is a refusal.
-     *
-     * @param now the connection the SQL would reach, read again once the card is answered; empty when there is none
-     */
-    Optional<String> refusal(final String session, final String tool, final ConnectionSpec spec, final String sql,
-                             final Supplier<Optional<ConnectionSpec>> now) {
-        if (SqlPolicy.isReadOnly(sql)) {
-            return Optional.empty();
-        }
-        if (spec.prod()) {
-            return Optional.of("connection " + spec.name()
-                    + " is a production connection; comando refuses statements that are not read-only");
-        }
-        final ObjectNode input = Json.object();
-        input.put("connection", spec.name());
-        input.put("sql", sql);
-        final ApprovalDecision d = cards.ask(session, ApprovalKind.SQL_WRITE, tool, input.toString(),
-                "Run on " + spec.name() + ": " + McpTools.firstLine(sql), "");
-        audit.record(session, "approval", tool, sql, d.toString());
-        final Optional<String> refused = switch (d) {
-            case ApprovalDecision.Allow _ -> Optional.empty();
-            case final ApprovalDecision.Deny deny -> Optional.of("The user denied the statement"
-                    + (deny.message().isBlank() ? "." : ": " + deny.message()));
-            // options chosen, as on a question's card: no word on whether the statement may run
-            case final ApprovalDecision.Answer answer -> Optional.of("The card was answered without allowing the "
-                    + "statement; nothing ran. The answer: " + answer.answers());
-        };
-        if (refused.isPresent()) {
-            return refused;
-        }
-        // the user approved the target the card named: a connection repointed or removed meanwhile is not it
-        if (!now.get().equals(Optional.of(spec))) {
-            return Optional.of("connection " + spec.name()
-                    + " changed while the card was open; nothing ran. Ask again.");
-        }
-        return Optional.empty();
     }
 
     private static String connectionNames(final AppState s) {

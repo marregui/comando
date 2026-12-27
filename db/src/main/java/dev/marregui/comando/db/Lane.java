@@ -99,7 +99,7 @@ final class Lane implements AutoCloseable {
     private final Object cancelFence = new Object();
     /** Written by the lane thread; read by the timer and by the thread that closes the lane. */
     private volatile Running running;
-    /** Written by the thread that closes the lane; read by the lane thread before each task and after its login. */
+    /** Written by the thread that closes the lane; read by the lane thread before each task. */
     private volatile boolean closed;
     /**
      * Set when close runs the queued tasks on its own thread: the lane thread is still busy, and owns the connection.
@@ -111,7 +111,6 @@ final class Lane implements AutoCloseable {
     private boolean retired; // guarded by this
     private Running streaming; // guarded by cancelFence: the streamed run a cancel may be sent for
     private Connection connection; // lane thread only
-    private ConnectionSpec opened; // lane thread only: what the connection was opened for, without its password
     private boolean timeoutRefused; // lane thread only: the connection's driver takes no network timeout
 
     Lane(final String name,
@@ -201,10 +200,6 @@ final class Lane implements AutoCloseable {
                 failed(out, e);
                 return;
             }
-            if (closed) { // during the login
-                out.completeExceptionally(closing());
-                return;
-            }
             // the statement timeout's cancel reaches a server that answers; a network timeout bounds one that
             // stopped answering, so it cannot hold the lane, and the next run opens the connection again if the
             // timeout broke it
@@ -250,10 +245,6 @@ final class Lane implements AutoCloseable {
                 ensureOpen(spec);
             } catch (final SQLException | RuntimeException | Error e) {
                 failed(out, e);
-                return;
-            }
-            if (closed) { // during the login
-                out.completeExceptionally(closing());
                 return;
             }
             // the statement timeout's cancel reaches a server that answers, and the driver's metadata takes none: a
@@ -303,11 +294,8 @@ final class Lane implements AutoCloseable {
 
     boolean disconnect() {
         return submit(() -> {
-            try {
-                closeConnection();
-            } finally {
-                sink.dispatch(new Intent.ConnectionClosed(name));
-            }
+            closeConnection();
+            sink.dispatch(new Intent.ConnectionClosed(name));
         });
     }
 
@@ -441,14 +429,6 @@ final class Lane implements AutoCloseable {
         return state != null && state.startsWith("08");
     }
 
-    /**
-     * Whether a connection opened for {@code b} serves {@code a}: the same server, database, user and TLS mode. Another
-     * password or production flag changes nothing of a login already made.
-     */
-    private static boolean sameLogin(final ConnectionSpec a, final ConnectionSpec b) {
-        return a.sameTarget(b) && a.sslMode().equals(b.sslMode());
-    }
-
     private static long millisSince(final long startNanos) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
     }
@@ -465,11 +445,8 @@ final class Lane implements AutoCloseable {
     /** Closes the connection, when there is one, and tells it as lost. */
     private void loseConnection(final String reason) {
         if (connection != null) {
-            try {
-                closeConnection();
-            } finally {
-                sink.dispatch(new Intent.ConnectionLost(name, reason));
-            }
+            closeConnection();
+            sink.dispatch(new Intent.ConnectionLost(name, reason));
         }
     }
 
@@ -553,38 +530,19 @@ final class Lane implements AutoCloseable {
         }
     }
 
-    /**
-     * Opens the connection {@code spec} asks for, unless it is open: one opened for another server, user or TLS mode is
-     * closed first. The state tells a change only to a connection it holds as open, and a query or an open still under
-     * way may have been given the spec of before.
-     */
     private void ensureOpen(final ConnectionSpec spec) throws SQLException {
-        final boolean held = connection != null; // one the state may show as open, live or broken
-        final boolean live = held && !connection.isClosed();
-        if (live && sameLogin(spec, opened)) {
+        if (connection != null && !connection.isClosed()) {
             return;
         }
+        LOG.log(System.Logger.Level.INFO, "connecting [connection=" + name + ", url=" + spec.jdbcUrl() + ']');
         try {
-            if (live) {
-                LOG.log(System.Logger.Level.INFO, "connection changed, closing the old one [connection=" + name
-                        + ", url=" + opened.jdbcUrl() + ']');
-                closeConnection();
-            }
-            LOG.log(System.Logger.Level.INFO, "connecting [connection=" + name + ", url=" + spec.jdbcUrl() + ']');
             connection = DriverManager.getConnection(spec.jdbcUrl(), driverProperties(credentials.apply(spec)));
-            opened = spec.withPassword("");
             timeoutRefused = false;
             connection.setAutoCommit(true);
         } catch (final SQLException | RuntimeException | Error e) {
             LOG.log(System.Logger.Level.WARNING, "cannot connect [connection=" + name + ", sqlState="
                     + (e instanceof final SQLException refused ? refused.getSQLState() : null) + ']', e);
-            try {
-                closeConnection();
-            } finally {
-                if (held) { // a query tells no failed connect, and none is open
-                    sink.dispatch(new Intent.ConnectionClosed(name));
-                }
-            }
+            closeConnection();
             throw e;
         }
         sink.dispatch(new Intent.ConnectionOpened(name));
@@ -627,8 +585,7 @@ final class Lane implements AutoCloseable {
             st.setMaxRows(rowLimit(settings.maxRows()));
             final Running run = new Running(requestId, st, connection);
             running = run;
-            // the lane may have closed during the login; from here on its close sees the run and cancels it
-            if (closed || !requests.start(requestId, () -> cancelStatement(run))) {
+            if (!requests.start(requestId, () -> cancelStatement(run))) {
                 sink.dispatch(new Intent.SqlCancelled(requestId));
                 return;
             }
@@ -666,18 +623,15 @@ final class Lane implements AutoCloseable {
             }
             rethrowError(e);
         } finally {
-            try {
-                if (streamed) {
-                    endStreamed(); // while the statement still counts as running, so that an ignored cancel aborts it
-                }
-            } finally {
-                running = null; // whatever the end threw: a run left here would keep the health checks off
-                if (st != null) {
-                    try {
-                        st.close();
-                    } catch (final SQLException _) {
-                        // the statement's connection may be gone; nothing left to release
-                    }
+            if (streamed) {
+                endStreamed(); // while the statement still counts as running, so that an ignored cancel aborts it
+            }
+            running = null;
+            if (st != null) {
+                try {
+                    st.close();
+                } catch (final SQLException _) {
+                    // the statement's connection may be gone; nothing left to release
                 }
             }
         }
@@ -721,10 +675,7 @@ final class Lane implements AutoCloseable {
         }
     }
 
-    /**
-     * Puts the connection back in autocommit; a run that did not commit, failed or cancelled, is rolled back. A
-     * connection that fails to is lost: kept, it would leave the next write uncommitted.
-     */
+    /** Puts the connection back in autocommit; a run that did not commit, failed or cancelled, is rolled back. */
     private void endStreamed() {
         stream(null);
         if (connection == null) {
@@ -733,10 +684,9 @@ final class Lane implements AutoCloseable {
         try {
             connection.rollback();
             connection.setAutoCommit(true);
-        } catch (final SQLException | RuntimeException | Error e) {
+        } catch (final SQLException | RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot end a run's transaction [connection=" + name + ']', e);
             loseConnection(message(e));
-            rethrowError(e);
         }
     }
 
@@ -834,7 +784,6 @@ final class Lane implements AutoCloseable {
         }
     }
 
-    /** Closes the connection, when there is one; an {@link Error} is thrown on, so the close is told in a finally. */
     private void closeConnection() {
         final Connection c = connection;
         connection = null;

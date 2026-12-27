@@ -987,25 +987,6 @@ class McpServerTest {
         });
     }
 
-    /// A write whose card is answered with a text, as a question's is, was not allowed: nothing runs, and the call is a
-    /// tool error carrying the answer.
-    @Test
-    void aWriteWhoseCardIsAnsweredWithATextRunsNothing() throws Exception {
-        final CompletableFuture<JsonNode> call = CompletableFuture.supplyAsync(() -> {
-            try {
-                return tool("db_run_sql", "{\"sql\":\"DROP TABLE t\"}");
-            } catch (final Exception e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        server.resolve(sink.await(Intent.ApprovalRequested.class, WAIT).approval(),
-                new ApprovalDecision.Answer(Map.of("run?", "not today"), Map.of()));
-        final JsonNode r = call.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
-        assertThat(r.path("isError").asBoolean()).isTrue();
-        assertThat(text(r)).contains("answered without allowing the statement", "not today");
-        assertThat(queries).isEmpty();
-    }
-
     /// A write approved after its connection was pointed at another server runs on neither and says the connection
     /// changed while the card was open.
     @Test

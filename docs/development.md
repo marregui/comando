@@ -328,7 +328,7 @@ still applying at 1 s with the loop's stack.
 
 | Rule | Departure | Until |
 |---|---|---|
-| G-14.6, G-14.11 | No JFR code outside testkit ([§6](#6-quality)). | — |
+| G-14.6, G-14.11 | No JFR code ([§6](#6-quality)). | — |
 | G-16.4, files | `FolderSearch` reads files on its forks, virtual threads, capped at half the cores, and `ClaudeAdapter` reads transcripts on virtual threads (the sub-agent tail's timed strand, a session's strand loading its history). Both read regular files only: `Mapped.open` refuses a FIFO, a device or a folder before opening it, so no read waits on a writer; what remains is a disk read's time. | comando has a bounded platform kind ([record 139](adr/0139-one-window-finds-in-files-and-conversations.md)) |
 | G-16.4, the grid's sort | The result grid sorts on a virtual thread too (`grid-sort`, one per header click), CPU-bound work kept off the event thread. A newer click or new rows drop an older sort's result, and the older thread stops at its next check (every 65,536 keys read, each merge pass), so two sorts can overlap briefly, each with its own keys. | the same |
 | G-4.7 | `Mapped`'s confined arenas carry no tag or byte count: each lives for one read on one thread and is closed by try-with-resources. | a leak report needs one |
@@ -350,16 +350,20 @@ not only to its changed lines. Every rule applies to every new or changed line. 
 | G-1.1, G-1.3, G-3.7 | rule, hot path | transcript: boxed-key maps (`TextBox.singles`, `TextBox.paragraphs`) and null tests on the paint path (`TextBox`, `Finder`) | The transcript turned hot on its 1,500-line fence (4.75 ms) | a change to the file |
 | G-1.7 | defect, hot path | `Finder`: `matchesIn` and `add` double their arrays with no guard against overflow | 2^30 matches are not reached by a conversation that fits in memory | a change to the file |
 | G-1.12 | defect | `PlotCanvas.timeTicks`: a `double` cast to `int` that saturates, then `+ 1` | The count is clamped to 1,000 after the sum, not before | a change to the file |
-| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted and a `Path2D` per series, each time a zoom or a pan draws the plot again (`PlotCanvas`); `TextBox` lambdas | A zoom or a pan is over the budget; its fix is one change | the plot's frame-time fix for zoom and pan |
+| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted, a `Path2D` and lambdas per series, each time a zoom or a pan draws the plot again (`PlotCanvas`); `TextBox` lambdas | A zoom or a pan is over the budget; its fix is one change | the plot's frame-time fix for zoom and pan |
+| G-7.11 | defect | `ChangeEditor`: a look at whether the file is a link, on the EDT | One call on a local file | a change to the file |
+| G-7.13 | rule | volatile fields with no comment on who writes and who reads: `Transcript.size`, `Transcript.version`, `Links.notices`, `Links.sessionFolders` | Predates the standard | a change to the file |
+| G-7.14 | rule | virtual threads without a name: `DbAdapter.cancellers`, `McpServer.executor` | Predates the standard | a change to the file |
 | G-15.6 | rule | intent queue, strands (a session's among them, timed strands included): unbounded | Measured, bound later per use pattern: each reports its depth and peak to the metrics table `comando_queue` | the bound each queue's use calls for |
-| G-5.3, G-6.5 | rule | the 16 log calls in `logging-baseline.txt`, not shaped `[key=value]`; `Pty` has no logger constant and looks its logger up at the call | Predates the standard | a change to the file |
+| G-5.3, G-6.5 | rule | the 16 log calls in `logging-baseline.txt`, not shaped `[key=value]`; exception messages of `ViewSpec` with a value outside the tail; `Pty` has no logger constant and looks its logger up at the call | Predates the standard | a change to the file |
 | G-10.5 | rule | methods named `length()` for a count: `Rich`, `TextBox`, `Console`, `TerminalTools` | Predates the standard | a change to the file |
-| G-10.12 | rule | limits with no comment on where the number comes from: `StateLoop` (`HANG_MILLIS`, `CLOSE_MILLIS`), `TopicSource` (`MAX_LAST`, `MAX_RESPONSE`, `RESPONSE_BLOCKS`), and the seconds `DbAdapter` and `Lane` give a login, a cancel and a validity test | Predates the rule | a change to the file |
-| G-11.5 | rule | 14 `Thread.sleep` calls in `*Test.java` files; those that wait for a condition break the rule. The hand-run mains `Snapshot` and the three gates hold 18 more and are not tests | Predates the standard | a change to the test |
+| G-10.12 | rule | limits with no comment on where the number comes from: `Console` (`MAX_CHARS`, `TAIL_CHARS`), `Errands.CLOSE_WAIT`, `StateLoop` (`STALL_MILLIS`, `HANG_MILLIS`, `CLOSE_MILLIS`), `Watchdog.PERIOD_MILLIS`, `TopicSource` (`MAX_PROMPT`, `MAX_TEXT`, `MAX_TOOL_INPUT`), `InputGate` (`SETTLE_NANOS`, `LIMIT_NANOS`), `GridTable` (`MAX_EDT_ROWS`, `MAX_EDT_CELLS`, `MAX_COPY_ROWS`), and the seconds `DbAdapter` and `Lane` give a login and a validity test | Predates the rule | a change to the file |
+| G-11.5 | rule | 15 `Thread.sleep` calls in `*Test.java` files; those that wait for a condition break the rule. The hand-run mains `Snapshot` and the three gates hold 18 more and are not tests | Predates the standard | a change to the test |
+| G-11.9 | rule | `AgentWidgetTest`: an absence asserted after a fixed wait | Predates the rule | a change to the test |
 | G-13.5 | rule | `ToolCallItem.diffed`: surface for tests only, not marked | Predates the standard | a change to the file |
 | G-13.8 | rule | `Watchdog`'s `finally` untested; `Transcript`'s growth limit untested (2^31 blocks cannot be built in a test); `App`'s launch wiring untested | `Watchdog` needs fault injection. `App` has no test harness and its constructor creates the window and its resources. | a change to `Watchdog`; an `App` test harness |
-| G-14.1, G-14.4 | rule | kit backups log failures only; `context` and `window` metrics without unit | Predates the standard | a change to the file |
-| G-14.13 | rule | times named `now` without a unit: `EdtWatchdog`, `TabCards`, `StateLoop`, `SessionState`, `TurnRules`, `SessionRules`, `EffectRules`, `MetricsLog`, `MachineCdb` | Predates the standard | a change to the file |
+| G-14.1, G-14.4 | rule | kit backups log failures only; `context` and `window` metrics without unit | Found 2026-10-31 | a change to the file |
+| G-14.13 | rule | times named `now` without a unit: `ApprovalInbox`, `AgentStrip`, `AgentTracker`, `EdtWatchdog` | Predates the standard | a change to the file |
 | G-16.1, G-16.2 | rule | chains of `instanceof` over the sealed `Block`: `SlackThreadRead.readResult`, `TranscriptText.answer`; one cast after a type test, in `UiKeysTest` | Predates the standard | a change to the file |
 | own rule 5 | rule | at most 12 test files build Swing components off the EDT (`MenuBarTest`, `CommandKeysTest`, `TranscriptWidgetTest`, ...), found by a text search for a test without `OnEdt` or `invokeAndWait` | Predates rule 5's test clause | a change to the test |
 
@@ -391,10 +395,10 @@ not only to its changed lines. Every rule applies to every new or changed line. 
 | layers | `UiArchitectureTest`, `CdbFacadeRulesTest` | `ui` calls no adapter and no widget imports another (rule 4); the `ui.panels` subpackages form no cycle and never use `ui.panels` itself; cdb, a library of its own, is reached through its facade package `dev.marregui.cdb` only, by the `Cdb*` classes of `db` only |
 | tools and gestures | `ActionParityTest` | every intent the window sends has an action an agent can call ([Claude Code](claude-code.md)) |
 
-**Profiling.** The application has no JFR code; only a test helper, [testkit](modules/testkit.md)'s
-`ThrownExceptions`, records with it. You profile comando from outside like any JVM, with the JDK's own events, and its
-EDT stalls are in its log. The packaged runtime keeps `jdk.jfr`, `jdk.management.jfr` and `jdk.management.agent`, so
-the installed application can be recorded and watched over JMX ([record 54](adr/0054-comando-knows-nothing-of-jfr.md)).
+**Profiling.** comando has no JFR code and imports no `jdk.jfr`. You profile it from outside like any JVM, with the
+JDK's own events, and its EDT stalls are in its log. The packaged runtime keeps `jdk.jfr`, `jdk.management.jfr` and
+`jdk.management.agent`, so the installed application can be recorded and watched over JMX
+([record 54](adr/0054-comando-knows-nothing-of-jfr.md)).
 
 **Packages.** The packages are built with `jpackage` and a runtime of the modules listed in `app/build.gradle.kts`.
 Nothing is signed ([record 16](adr/0016-unsigned-macos-build.md)). [INSTALL.md](../INSTALL.md) is the install
@@ -433,9 +437,9 @@ gold:
 | text | `#E8E8E8`; secondary `#9AA0A6`; at least 13 px, readable at a width of 800 to 1200 px |
 | fonts | `-apple-system, Segoe UI, Helvetica, Arial, sans-serif`; code labels in `Menlo, Consolas, monospace` |
 | lines and boxes | hairlines; a box is outlined in its owner's colour on a fill of `#1E1E1E` |
-| owners | comando `#6FAEE8` blue, Claude Code `#D98E5F` copper, the kit `#6CC69A` jade, and `#AEB6C1` silver for a part that is none of the three, which the picture names (an instance, the operating system, CI, the tests); gold `#E7C55A` for the centre of the picture |
+| owners | comando `#6FAEE8` blue, Claude Code `#D98E5F` copper, the kit `#6CC69A` jade, instances `#AEB6C1` silver; gold `#E7C55A` for the centre of the picture |
 | legend | real swatches, wherever a colour means something |
-| footer | `comando · docs/<page>` at the right, the page without `.md`, as in `docs/modules/claude` |
+| footer | `comando · docs/<page>` at the right |
 | file | self-contained, with a `viewBox` and a `<title>` element that says what the picture shows |
 
 Check each picture before it lands: `xmllint --noout <file>` exits 0; then render it to a PNG and look at it.

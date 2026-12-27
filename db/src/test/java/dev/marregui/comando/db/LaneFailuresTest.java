@@ -21,7 +21,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -31,8 +30,6 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.postgresql.core.BaseConnection;
-import org.postgresql.core.TransactionState;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ConnectionSpec;
@@ -123,129 +120,6 @@ class LaneFailuresTest {
         };
 
         assertFails(db.query(spec, "SELECT 1", 10));
-    }
-
-    /// An error from the close of a connection that another login replaces fails the query that asked for it, and the
-    /// connection is told as closed, not left shown as open.
-    @Test
-    void anErrorFromTheCloseOfAReplacedConnectionTellsItClosed() throws Exception {
-        db.query(spec, "SELECT 1", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS);
-        driver.close = () -> {
-            throw new StackOverflowError("test");
-        };
-
-        assertFails(db.query(new ConnectionSpec("local", spec.host(), spec.port(), DATABASE, "other", "p", false,
-                "disable"), "SELECT 2", 10));
-
-        assertThat(sink.await(Intent.ConnectionClosed.class, WAIT).name()).isEqualTo("local");
-    }
-
-    /// An error from the close the user asked for still tells the connection closed, not left shown as closing.
-    @Test
-    void anErrorFromTheUsersCloseTellsTheConnectionClosed() throws Exception {
-        db.query(spec, "SELECT 1", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS);
-        driver.close = () -> {
-            throw new StackOverflowError("test");
-        };
-
-        db.close("local");
-
-        assertThat(sink.await(Intent.ConnectionClosed.class, WAIT).name()).isEqualTo("local");
-    }
-
-    /// An error from the close of a connection a run has lost still tells it lost, not left shown as open.
-    @Test
-    void anErrorFromTheCloseOfALostConnectionTellsItLost() {
-        driver.execute = () -> {
-            throw new SQLException("server gone", "08006");
-        };
-        driver.close = () -> {
-            throw new StackOverflowError("test");
-        };
-
-        db.execute(1L, spec, "SELECT 1");
-
-        final Intent.ConnectionLost lost = sink.await(Intent.ConnectionLost.class, WAIT);
-        assertThat(lost.name()).isEqualTo("local");
-        assertThat(lost.error()).isEqualTo("server gone");
-    }
-
-    /// A login that replaces a connection fails half way, and closing what it opened throws an error: the connection
-    /// is told as closed, and the error still reaches the query that asked.
-    @Test
-    void anErrorFromTheCloseOfAHalfMadeLoginTellsTheConnectionClosed() throws Exception {
-        db.query(spec, "SELECT 1", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS);
-        driver.autoCommit = () -> {
-            throw new SQLException("refused");
-        };
-        final Error error = new StackOverflowError("test");
-        driver.close = () -> {
-            if (driver.closed.size() == 1) {
-                return true; // the replaced connection's close
-            }
-            throw error;
-        };
-
-        final CompletableFuture<QueryPort.Rows> out = db.query(new ConnectionSpec("local", spec.host(), spec.port(),
-                DATABASE, "other", "p", false, "disable"), "SELECT 2", 10);
-
-        assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS)).hasCause(error);
-        assertThat(sink.await(Intent.ConnectionClosed.class, WAIT).name()).isEqualTo("local");
-        assertThat(driver.closed).hasSize(2);
-    }
-
-    /// An error from the rollback that ends a streamed run drops the connection, which it left with autocommit off, and
-    /// tells it lost once; the write that comes next runs on a new connection, in autocommit as each new one is.
-    @Test
-    void anErrorFromTheRollbackOfAStreamedRunKeepsNoConnectionForTheNextWrite() throws Exception {
-        driver.postgres = true;
-        driver.rollback = () -> {
-            throw new StackOverflowError("test");
-        };
-
-        db.execute(1L, spec, "SELECT 1");
-        db.query(spec, "DELETE FROM t", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS);
-
-        assertThat(driver.autoCommits).as("autocommit at the run, then at the write").containsExactly(false, true);
-        assertThat(driver.closed).hasSize(1);
-        assertThat(sink.of(Intent.ConnectionOpened.class)).hasSize(2);
-        assertThat(sink.of(Intent.ConnectionLost.class)).singleElement() // told before the write ran
-                .satisfies(l -> assertThat(l.name()).isEqualTo("local"));
-    }
-
-    /// A streamed run whose rollback is refused, and whose connection then throws an error from its close, is over all
-    /// the same: the query waiting behind it opens a new connection, and a health check tells when that one dies.
-    @Test
-    void anErrorFromTheCloseAfterARefusedRollbackKeepsTheHealthChecks() throws Exception {
-        db.close();
-        db = adapter(MAX_ROWS, 1, UnaryOperator.identity());
-        driver.postgres = true;
-        driver.rollback = () -> {
-            throw new SQLException("refused");
-        };
-        driver.close = () -> {
-            if (driver.closed.size() == 1) {
-                throw new StackOverflowError("test");
-            }
-            return true; // the new connection's close
-        };
-        final CountDownLatch running = new CountDownLatch(1);
-        final CountDownLatch go = new CountDownLatch(1);
-        driver.execute = () -> {
-            running.countDown();
-            return await(go);
-        };
-        db.execute(1L, spec, "SELECT 1");
-        assertThat(running.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
-        final CompletableFuture<QueryPort.Rows> behind = db.query(spec, "SELECT 2", 10);
-        go.countDown();
-        behind.get(WAIT.toSeconds(), TimeUnit.SECONDS);
-        assertThat(sink.of(Intent.ConnectionLost.class)).hasSize(1);
-
-        sink.clear();
-        driver.valid = () -> false;
-
-        assertThat(sink.await(Intent.ConnectionLost.class, WAIT).name()).isEqualTo("local");
     }
 
     /// A run asks the driver for one row past the rows it keeps, which is how it tells a truncated result; at the
@@ -407,16 +281,9 @@ class LaneFailuresTest {
 
         private final List<Connection> closed = new CopyOnWriteArrayList<>();
         private final List<Integer> rowLimits = new CopyOnWriteArrayList<>();
-        /** Whether the connection was in autocommit, for each statement executed. */
-        private final List<Boolean> autoCommits = new CopyOnWriteArrayList<>();
         private volatile Answer execute = () -> true;
         private volatile Answer networkTimeout = () -> true;
         private volatile Answer valid = () -> true;
-        private volatile Answer autoCommit = () -> true;
-        private volatile Answer close = () -> true;
-        private volatile Answer rollback = () -> true;
-        /** Whether the connections pass for the PostgreSQL driver's, on which a SELECT is streamed. */
-        private volatile boolean postgres;
 
         @Override
         public Connection connect(final String url, final Properties info) {
@@ -468,12 +335,10 @@ class LaneFailuresTest {
         }
 
         private Connection connection() {
-            final AtomicBoolean auto = new AtomicBoolean(true);
-            return proxy(Connection.class, (self, method, args) -> switch (method.getName()) {
+            return proxy(Connection.class, (self, method, _) -> switch (method.getName()) {
                 case "isClosed" -> closed.stream().anyMatch(c -> c == self);
                 case "close" -> {
                     closed.add((Connection) self);
-                    close.get();
                     yield null;
                 }
                 case "isValid" -> valid.get();
@@ -481,31 +346,17 @@ class LaneFailuresTest {
                     networkTimeout.get();
                     yield null;
                 }
-                case "createStatement" -> statement(auto);
-                case "getAutoCommit" -> auto.get();
-                case "isWrapperFor" -> postgres;
-                case "unwrap" -> proxy(BaseConnection.class, (_, _, _) -> TransactionState.IDLE); // asked for no more
-                case "commit" -> null;
-                case "rollback" -> {
-                    rollback.get();
-                    yield null;
-                }
-                case "setAutoCommit" -> {
-                    autoCommit.get();
-                    auto.set((Boolean) args[0]);
-                    yield null;
-                }
-                case "abort" -> null;
+                case "createStatement" -> statement();
+                case "getAutoCommit" -> true;
+                case "isWrapperFor" -> false; // not the PostgreSQL driver's: a SELECT runs in autocommit
+                case "setAutoCommit", "abort" -> null;
                 default -> throw new UnsupportedOperationException(method.getName());
             });
         }
 
-        private Statement statement(final AtomicBoolean auto) {
+        private Statement statement() {
             return proxy(Statement.class, (_, method, args) -> switch (method.getName()) {
-                case "execute" -> {
-                    autoCommits.add(auto.get());
-                    yield execute.get();
-                }
+                case "execute" -> execute.get();
                 case "setMaxRows" -> {
                     rowLimits.add((Integer) args[0]);
                     yield null;

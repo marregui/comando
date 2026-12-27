@@ -65,7 +65,7 @@
   <text x="194" y="212" font-size="13" font-family="Menlo, Consolas, monospace" fill="#9AA0A6">parent_tool_use_id</text>
   <path d="M654 222 V318" stroke="#9AA0A6" stroke-width="0.8" stroke-opacity="0.5"/>
 
-  <text x="960" y="452" font-size="13" text-anchor="end" fill="#9AA0A6">comando · docs/claude-code</text>
+  <text x="960" y="452" font-size="13" text-anchor="end" fill="#9AA0A6">comando · docs/claude-code.md</text>
   <g font-size="13" fill="#9AA0A6">
     <rect x="40" y="440" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.5"/>
     <text x="62" y="452">comando</text>

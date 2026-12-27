@@ -16,8 +16,7 @@ public final class UiInstructions {
             - ui_set_layout: focus a panel, select a lower tab, show or hide the sidebar or side pane.
             - ui_open_file, ui_notify, ui_get_state.
             - db_run_sql, db_describe: run SQL on the user's database connections; statements that are not \
-            read-only need the user's approval, and production connections refuse writes; SQL you send with \
-            panel_run or panel_refresh passes the same rule.
+            read-only need the user's approval, and production connections refuse writes.
             - result_list / result_read / result_stats: the SQL results the panels hold, the user's and those you run \
             with panel_run; summarise with result_stats, then read a page, without running the query again.
             - terminal_list / terminal_start / terminal_send / terminal_read / terminal_interrupt / terminal_stop: \

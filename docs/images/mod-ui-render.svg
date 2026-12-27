@@ -60,5 +60,5 @@
   <line x1="372" y1="519" x2="448" y2="519" stroke="#9AA0A6" stroke-width="1.3" marker-end="url(#ar)"/>
   <rect x="456" y="503" width="32" height="32" rx="6" fill="#6FAEE8"/>
   <text x="504" y="524" font-size="14" fill="#E8E8E8">the EDT renders once, and draws the fifth.</text>
-  <text x="960" y="568" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/ui</text>
+  <text x="40" y="568" font-size="13" fill="#9AA0A6">comando · docs/modules/ui.md</text>
 </svg>

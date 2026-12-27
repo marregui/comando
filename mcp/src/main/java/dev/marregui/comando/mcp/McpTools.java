@@ -122,8 +122,7 @@ public final class McpTools {
             first.forEach(d -> names.add(d.path("name").asString("")));
             builtIn = Set.copyOf(names);
             actions = new ActionTools(sink, state,
-                    (session, kind, tool, input, summary) -> cards.ask(session, kind, tool, input, summary, ""),
-                    sql);
+                    (session, kind, tool, input, summary) -> cards.ask(session, kind, tool, input, summary, ""));
             definitions = first.deepCopy();
             definitions.addAll(actions.definitions(builtIn));
         } catch (final IOException e) {

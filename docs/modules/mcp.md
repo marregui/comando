@@ -37,7 +37,7 @@ The module is one package, `dev.marregui.comando.mcp`:
 | `McpTools` | Dispatches each tool call to its family, audits it, and holds the result bounds. |
 | `ApprovalTools`, `ApprovalCards` | The approval tool and Claude Code's permission prompt; the cards that wait for your answer. |
 | `UiTools` | The view tools: tables, plots, views, the editor, the layout and the window's state. |
-| `SqlTools` | `db_run_sql` and `db_describe`, and the policy an agent's SQL passes, in a panel too. |
+| `SqlTools` | `db_run_sql` and `db_describe`. |
 | `ResultTools`, `CopyText` | The held results; rows as PostgreSQL COPY text within the bounds. |
 | `SessionTools` | `session_send` and `session_read`. |
 | `ActionTools` | The workbench's own actions as tools, from `core`'s `Actions.ALL`. |
@@ -55,7 +55,7 @@ The tools, by family:
 |---|---|---|
 | Ask you | `approve`, `ask_user` | A card; the call waits for your answer. `approve` serves Claude Code's permission prompt; `ask_user` puts a question to you. |
 | Show you | `ui_show_table`, `ui_plot`, `ui_show_view`, `ui_notify`, `ui_open_file`, `ui_set_editor`, `ui_insert`, `ui_set_layout`, `ui_close_view`, `ui_get_state` | Intents to the event loop. |
-| Query | `db_run_sql`, `db_describe` | `QueryPort`; a statement that is not read-only waits for your card, as does one sent with `panel_run` or `panel_refresh`. |
+| Query | `db_run_sql`, `db_describe` | `QueryPort`; a statement that is not read-only waits for your card. |
 | Held results | `result_list`, `result_read`, `result_stats` | The results a panel holds. |
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
 | Slack | `slack_read_thread` | A running Claude session with the Slack connector, given the thread to read as a prompt; the call waits for its answer. |
@@ -67,10 +67,10 @@ The tools, by family:
 
 ## 3. How a request runs
 
-![The life of one MCP request, on one virtual thread: the checks at the door, then the tool, which may wait for you](../images/mod-mcp-request.svg)
+![The life of one MCP request: checks at the door, then a virtual thread runs the tool and may wait for you](../images/mod-mcp-request.svg)
 
-The server binds to 127.0.0.1 and answers `POST /mcp`. Each request runs on a virtual thread of its own and gets one
-JSON response; the server opens no stream of its own. `McpServer` makes the checks in this order:
+The server binds to 127.0.0.1 and answers `POST /mcp`. Each request gets one JSON response; the server opens
+no stream of its own. `McpServer` makes the checks in this order:
 
 | Check | Refusal | Why |
 |---|---|---|
@@ -78,16 +78,18 @@ JSON response; the server opens no stream of its own. `McpServer` makes the chec
 | A known token | 401 | The token names the calling session. An unknown caller's body is never read. |
 | A local `Origin`, or none | 403 | A web page in your browser must not reach the server. |
 | The method is `POST` | `DELETE` is answered 200; any other method 405 | The server opens no stream, so there is nothing else to ask for. |
-| The bodies of the running requests fit 128 MB together | 503 with `Retry-After: 1` | Many large bodies at once must not fill the memory. |
-| The whole request arrives within 5 s | The connection is closed | A stalled body holds no place for long. |
+| The body arrives within 5 s | The connection is closed | A stalled body holds no place for long. |
 | The body fits 64 MB | 413 | |
+| The bodies of the running requests fit 128 MB together | 503 with `Retry-After: 1` | Many large bodies at once must not fill the memory. |
 | The body is one JSON-RPC object | 400 | |
 
-The same virtual thread then reads the JSON-RPC object, finds the tool, runs it, writes the audit line and answers. A
-client that has not taken its answer after 2 minutes loses its connection.
+Then a virtual thread reads the JSON-RPC object, finds the tool, runs it, writes the audit line and answers. A client
+that has not taken its answer after 2 minutes loses its connection.
 
-Each request is plain, blocking code, so a call that waits a day for your answer disturbs nobody:
-[Architecture §6](../architecture.md#6-threads) explains virtual threads.
+> **Learn: virtual threads.** An operating-system thread is costly, so servers once kept a small pool and never
+> let one wait. A virtual thread is a thread the Java runtime schedules itself. While it waits, it holds no
+> operating-system thread and costs a little memory. So comando writes each request as plain, blocking code. A call
+> that waits a day for your answer disturbs nobody.
 
 ## 4. Approval
 
@@ -121,7 +123,7 @@ tool call and every approval decision.
 | Thread | Work |
 |---|---|
 | One virtual thread per request | The whole call, including a wait for your answer. |
-| `mcp-deadlines` | The 5 s limit on a request's arrival, and the 2 minutes a client has to take its answer. |
+| `mcp-deadlines` | The 5 s limit on a request's body. |
 
 - `mcp` depends on `core` and the JDK. It reaches databases, terminals and the window through `core`'s ports.
 - Only `app` depends on `mcp`. [claude](claude.md) knows it only as `McpGateway`.

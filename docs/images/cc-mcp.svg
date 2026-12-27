@@ -107,6 +107,6 @@
     <text x="158" y="522">Claude Code or Codex</text>
     <rect x="312" y="510" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
     <text x="334" y="522">the one writer of state</text>
-    <text x="960" y="522" text-anchor="end">comando · docs/claude-code</text>
+    <text x="960" y="522" text-anchor="end">comando · docs/claude-code.md</text>
   </g>
 </svg>

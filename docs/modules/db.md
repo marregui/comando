@@ -2,9 +2,7 @@
 
 ![core's database ports lead to DbRouter, which sends each connection to a JDBC lane or to an in-process cdb strand](../images/mod-db-map.svg)
 
-## In one paragraph
-
-`db` is the adapter that runs your SQL, for the database feature comando adds on top of its
+**In one paragraph.** `db` is the adapter that runs your SQL, for the database feature comando adds on top of its
 agent harness; [Databases](../databases.md) shows it from your side. It opens connections, runs statements, cancels them,
 reads schemas, and keeps the answers in memory in a compact form. It talks to servers such as QuestDB and
 PostgreSQL through JDBC, the machine's cdb included, and to a [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md) inside the same process only for a connection whose host is `cdb`. Every call returns
@@ -86,8 +84,6 @@ side sees the other, the query runs on.
 
 `Requests` closes the gap with one lock. It knows every request from the call that queues it to its last intent, and
 each side looks and writes in one step, under the lock.
-
-![Cancel under one lock: the caller marks the request and takes its stop, the lane leaves its stop and learns whether the request was cancelled](../images/mod-db-cancel.svg)
 
 | Side | Under the lock | Then |
 |---|---|---|
@@ -176,9 +172,8 @@ core's `ResultView`. Why comando has a database of its own is told in
 | Depends on `db` | [app](app.md), which builds it and plugs it into the ports |
 | Never | `ui`, `claude`, `mcp`, `tools`. They reach a database only through core's ports |
 
-`db` holds one package, `dev.marregui.comando.db`, with eight classes. Five are public: `DbRouter`, `DbAdapter`,
-`CdbAdapter`, `ColumnarResult` and the `DbSettings` record. `Lane`, `Requests` and `CdbResultView` stay
-package-private.
+`db` holds one package, `dev.marregui.comando.db`, with seven classes. Five are public: `DbRouter`, `DbAdapter`,
+`CdbAdapter`, `ColumnarResult` and the `DbSettings` record. `Lane` and `CdbResultView` stay package-private.
 
 Passwords never rest in `db`. The app hands `DbAdapter` a function that fills a password in for one connect; see
 [ADR 0020](../adr/0020-passwords-in-the-macos-keychain-through-security.md). What SQL Claude may run is decided
@@ -186,15 +181,13 @@ before it reaches `QueryPort`; see [ADR 0023](../adr/0023-sql-from-claude-lexica
 
 ## 7. Tests
 
-Run them with `./gradlew :db:test`. The adapter tests use real databases. The lane's tests use a server that
-stops answering or a driver that fails, because a real database does neither on request.
+Run them with `./gradlew :db:test`. All but `LaneFailuresTest` use real databases, not mocks of JDBC.
 
 | Test | Against | What it pins down |
 |---|---|---|
 | `DbAdapterTest` | cdb, embedded in the test and served on the Postgres wire | Open, run, cancel, schema, Claude's queries, no lane left behind |
 | `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | A `SELECT` streams and leaves your transaction alone; cancel ends a running statement and never the next one; a withdrawn query never runs |
 | `LaneTest` | A server that stops answering | Claude's queries and schema loads are bounded in time |
-| `LaneSpecChangeTest` | Stub servers on the Postgres wire | A connection edited while it connects, sits idle or runs a statement: the next statement runs on the new server only, and the old connection is closed; nothing runs once close has begun; a reopening that fails is told as closed |
 | `LaneFailuresTest` | A driver that fails on purpose | Every call is answered, whatever the credentials or the driver throw |
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
 | `CdbAdapterTest`, `CdbAdapterIntegrationTest` | cdb in a temporary folder | Types, failures, sharing a folder, no strand left behind |

@@ -36,66 +36,60 @@ import static dev.marregui.comando.core.reduce.Shared.savePanels;
  */
 final class QueryRules {
 
-    private static final String NOTHING_TO_RUN = "Nothing to run: the block holds only comments";
-
     private QueryRules() {
     }
 
     static Transition runText(final Clock clock, final AppState s, final Intent.RunText i) {
-        // before the fallback below: SQL judged for one connection never moves to another panel or connection
-        final Optional<String> moved = movedRefusal(s, i.panel(), i.judged());
-        if (moved.isPresent()) {
-            return notRun(clock, s, i.panel(), i.from(), moved.get());
-        }
-        final Optional<PanelState> found = runPanel(s, i);
+        // a panel closed since the text was sent (a console's origin) falls back to the focused one
+        final Optional<PanelState> found = s.panel(i.panel() != null && s.panel(i.panel()).isPresent() ? i.panel()
+                : s.focused());
         if (found.isEmpty()) {
             return Transition.of(s);
         }
         final PanelState panel = found.get();
-        final Classifier.Classification c = Classifier.classify(i.text(), i.target());
-        if (nothingToRun(c)) {
-            return Transition.of(notice(clock, s, Notice.Level.WARN, NOTHING_TO_RUN,
+        final Classifier.Classification c = switch (i.target()) {
+            case AUTO -> Classifier.classify(i.text());
+            case SQL -> new Classifier.Classification(Target.SQL, Classifier.stripMarker(i.text()));
+            case CLAUDE -> new Classifier.Classification(Target.CLAUDE, Classifier.stripMarker(i.text()));
+        };
+        // forced to SQL (⌥⏎), a block of comments would reach the database and report "0 rows changed"
+        if (c.text().isBlank() || c.target() == Target.SQL && Classifier.isCommentOnly(c.text())) {
+            return Transition.of(notice(clock, s, Notice.Level.WARN, "Nothing to run: the block holds only comments",
                     Notice.panel(panel.id().value())));
         }
         return c.target() == Target.SQL ? runSql(clock, s, panel, c.text()) : TurnRules.runPrompt(clock, s, panel,
                 c.text(), i.from());
     }
 
-    /** Why {@code i} runs nothing, as {@link #runText} decides it; empty when it would run. */
-    static Optional<String> runRefusal(final AppState s, final Intent.RunText i) {
-        final Optional<String> moved = movedRefusal(s, i.panel(), i.judged());
-        final Optional<PanelState> found = runPanel(s, i);
-        if (moved.isPresent() || found.isEmpty()) {
-            return moved;
+    /**
+     * Why a prompt {@code i} carries is not sent, as {@link #runText} and {@link TurnRules#runPrompt} decide it; empty
+     * for text that goes to the database or would be sent.
+     */
+    static Optional<String> promptRefusal(final AppState s, final Intent.RunText i) {
+        final Optional<PanelState> found = s.panel(i.panel() != null && s.panel(i.panel()).isPresent() ? i.panel()
+                : s.focused());
+        if (found.isEmpty()) {
+            return Optional.empty();
         }
-        final Classifier.Classification c = Classifier.classify(i.text(), i.target());
-        if (nothingToRun(c)) {
-            return Optional.of(NOTHING_TO_RUN);
-        }
-        return c.target() == Target.SQL ? connectionRefusal(s, found.get())
-                : TurnRules.promptRefusal(s, found.get(), i.from());
+        final Target target = switch (i.target()) {
+            case AUTO -> Classifier.classify(i.text()).target();
+            case SQL, CLAUDE -> i.target();
+        };
+        return target == Target.SQL ? Optional.empty() : TurnRules.promptRefusal(s, found.get(), i.from());
     }
 
     /**
-     * A re-run of a panel's statement, a live plot's or an agent's: only while the panel's last run is that same
-     * statement and no longer active, so a refresh decided on an older state never cancels or replaces a statement the
-     * user ran since. An agent's that does not run is a notice to the user naming the agent; a live plot's is dropped
-     * silently.
+     * A live plot's re-run: only while the panel's last run is that same statement and no longer active, so a
+     * refresh decided on an older state never cancels or replaces a statement the user ran since.
      */
     static Transition refreshSql(final Clock clock, final AppState s, final Intent.RefreshSql i) {
-        final Optional<String> stale = staleRefusal(s, i);
-        if (stale.isPresent()) {
-            return i.from().isEmpty() ? Transition.of(s) : notRun(clock, s, i.panel(), i.from(), stale.get());
+        final Optional<PanelState> panel = s.panel(i.panel());
+        final Optional<SqlRun> last = panel.flatMap(p -> s.runOf(p.id()));
+        if (panel.isEmpty() || last.isPresent() && (!last.get().sql().equals(i.sql()) || last.get().status()
+                .isActive())) {
+            return Transition.of(s);
         }
-        return runSql(clock, s, s.panel(i.panel()).orElseThrow(), i.sql(), false);
-    }
-
-    /** Why {@code i} runs nothing, as {@link #refreshSql} decides it; empty when it would run. */
-    static Optional<String> refreshRefusal(final AppState s, final Intent.RefreshSql i) {
-        if (Classifier.isCommentOnly(i.sql())) {
-            return Optional.of(NOTHING_TO_RUN);
-        }
-        return staleRefusal(s, i).or(() -> s.panel(i.panel()).flatMap(p -> connectionRefusal(s, p)));
+        return runSql(clock, s, panel.get(), i.sql(), false);
     }
 
     static Transition cancelRun(final Clock clock, final AppState s, final PanelId id) {
@@ -275,10 +269,6 @@ final class QueryRules {
     }
 
     static Transition connectionOpened(final AppState s, final Intent.ConnectionOpened i) {
-        if (s.connection(i.name()).isEmpty()) {
-            // removed or renamed while a query logged in, before the state knew of an open one: nothing else closes it
-            return new Transition(s, List.of(new Effect.CloseDb(i.name())));
-        }
         // an open done after the user's Close is stale: the queued disconnect closes it; no schema load reopens it
         return s.connection(i.name()).map(c -> c.status() == Status.CLOSING).orElse(false)
                 ? Transition.of(s)
@@ -308,78 +298,6 @@ final class QueryRules {
                 "Test " + i.name() + ": " + i.message(), Notice.connection(i.name())));
     }
 
-    /** Why {@code i} no longer fits its panel: gone, moved to another connection, or its last run is not this one. */
-    private static Optional<String> staleRefusal(final AppState s, final Intent.RefreshSql i) {
-        final Optional<String> moved = movedRefusal(s, i.panel(), i.judged());
-        if (moved.isPresent()) {
-            return moved;
-        }
-        final Optional<PanelState> panel = s.panel(i.panel());
-        if (panel.isEmpty()) {
-            return Optional.of("the panel is closed");
-        }
-        final Optional<SqlRun> last = s.runOf(i.panel());
-        if (last.isEmpty()) {
-            return Optional.empty();
-        }
-        if (!last.get().sql().equals(i.sql())) {
-            return Optional.of("the last statement of panel " + panel.get().title() + " is another one");
-        }
-        return last.get().status().isActive()
-                ? Optional.of("the statement is still running in panel " + panel.get().title()) : Optional.empty();
-    }
-
-    /**
-     * Why SQL judged for the connection {@code judged} must not run in {@code panel}: the panel is closed or no longer
-     * bound to that connection, as it was judged. The password does not count: it is not part of where the SQL goes.
-     * Empty for text judged for none.
-     */
-    private static Optional<String> movedRefusal(final AppState s, final PanelId panel,
-            final Optional<ConnectionSpec> judged) {
-        if (judged.isEmpty()) {
-            return Optional.empty();
-        }
-        final Optional<PanelState> open = Optional.ofNullable(panel).flatMap(s::panel);
-        if (open.isEmpty()) {
-            return Optional.of("the panel it was for is closed");
-        }
-        final Optional<ConnectionSpec> now = s.connection(open.get().connection())
-                .map(c -> c.spec().withPassword(""));
-        return now.equals(judged) ? Optional.empty() : Optional.of("panel " + open.get().title()
-                + " is no longer on connection " + judged.get().name() + " as it was when the statement was sent");
-    }
-
-    /**
-     * Runs nothing, and tells the user so in a notice naming the agent {@code from}. The agent is not told: its answer
-     * named the condition and where to read the run.
-     */
-    private static Transition notRun(final Clock clock, final AppState s, final PanelId panel, final String from,
-            final String reason) {
-        final String subject = Optional.ofNullable(panel).flatMap(s::panel).map(p -> Notice.panel(p.id().value()))
-                .orElse("");
-        return Transition.of(notice(clock, s, Notice.Level.WARN, from + ": the SQL did not run: " + reason, subject));
-    }
-
-    /** The panel {@code i} runs in: one closed since the text was sent (a console's origin) gives the focused one. */
-    private static Optional<PanelState> runPanel(final AppState s, final Intent.RunText i) {
-        return s.panel(i.panel() != null && s.panel(i.panel()).isPresent() ? i.panel() : s.focused());
-    }
-
-    /** Forced to SQL (⌥⏎), a block of comments would reach the database and report "0 rows changed". */
-    private static boolean nothingToRun(final Classifier.Classification c) {
-        return c.text().isBlank() || c.target() == Target.SQL && Classifier.isCommentOnly(c.text());
-    }
-
-    /** Why SQL cannot run in {@code panel}: it is on no connection, or on one that is gone. */
-    private static Optional<String> connectionRefusal(final AppState s, final PanelState panel) {
-        if (panel.connection().isEmpty()) {
-            return Optional.of("Panel " + panel.title()
-                    + " has no connection: pick one from its header, or add one with Connections… (⌘⇧O)");
-        }
-        return s.connection(panel.connection()).isPresent() ? Optional.empty()
-                : Optional.of("No connection called " + panel.connection());
-    }
-
     private static Transition runSql(final Clock clock, final AppState s, final PanelState panel, final String sql) {
         return runSql(clock, s, panel, sql, true);
     }
@@ -387,9 +305,14 @@ final class QueryRules {
     private static Transition runSql(final Clock clock, final AppState s, final PanelState panel, final String sql,
             final boolean showResults) {
         final String subject = Notice.panel(panel.id().value());
-        final Optional<String> refused = connectionRefusal(s, panel);
-        if (refused.isPresent()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, refused.get(), subject));
+        if (panel.connection().isEmpty()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "Panel " + panel.title()
+                    + " has no connection: pick one from its header, or add one with Connections… (⌘⇧O)", subject));
+        }
+        final Optional<ConnectionState> conn = s.connection(panel.connection());
+        if (conn.isEmpty()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No connection called " + panel.connection(),
+                    subject));
         }
         final List<Effect> effects = new ArrayList<>();
         // a live plot's refresh leaves the status bar alone; the user's own run clears its panel's notice
@@ -405,7 +328,7 @@ final class QueryRules {
             }
             effects.add(new Effect.ReleaseResult(previous.get().requestId()));
         }
-        final ConnectionState c = s.connection(panel.connection()).orElseThrow();
+        final ConnectionState c = conn.get();
         if (!c.status().isUsable()) {
             effects.add(new Effect.OpenDb(c.spec()));
             next = next.withConnection(c.with(Status.OPENING, ""));
@@ -454,8 +377,8 @@ final class QueryRules {
     /**
      * A failed run keeps the database's error. In a block of several statements the driver stops at the failing one
      * and the ones before it may have committed, so the error says so, and a block holding a schema change reloads
-     * the schema. A failed refresh, a live plot's or an agent's, is a warning, so a broken plot never raises a desktop
-     * notification each period.
+     * the schema. A live plot's failed refresh is a warning, so a broken plot never raises a desktop notification
+     * each period.
      */
     private static Transition failed(final Clock clock, final AppState s, final Intent.SqlFailed i) {
         final Optional<SqlRun> run = s.run(i.requestId());
@@ -469,8 +392,7 @@ final class QueryRules {
         AppState next = s.withRun(r.failed(message, i.totalMillis()));
         if (r.background()) {
             final String title = s.panel(r.panel()).map(PanelState::title).orElse("a closed panel");
-            next = notice(clock, next, Notice.Level.WARN, "The refresh in " + title + " failed: " + i.message(),
-                    subject);
+            next = notice(clock, next, Notice.Level.WARN, "Live plot in " + title + " failed: " + i.message(), subject);
         } else {
             next = notice(clock, next, Notice.Level.ERROR, statements.size() > 1 ? i.message() + " — "
                     + blockNote(statements.size()) : i.message(),

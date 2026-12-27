@@ -238,24 +238,6 @@ public final class HtmlPane extends JEditorPane {
         put(page.inTheThemeChosen());
     }
 
-    /**
-     * Says that the pane's owner has just put the view at the reader's place, as after a new page: a change made to the
-     * page before that, a picture put in or a redraw at a new width, may have found the view elsewhere, and now keeps
-     * this place instead. EDT only.
-     */
-    public void viewPlaced() {
-        view.placed();
-    }
-
-    /**
-     * Whether the view is moving now only because the page changed: the caret's scroll that follows a change, and the
-     * view put back where it was. A view that goes along with this one stays where it is then. False when the reader
-     * moved the view since the change. EDT only.
-     */
-    public boolean movedByItsChange() {
-        return view.movedByItsChange();
-    }
-
     /** Lays the page shown out as {@code anchors} says, the view where the reader left it. */
     public void anchors(final MarkdownHtml.Anchors anchors) {
         if (page != null && !anchors.equals(page.anchors())) {
@@ -312,27 +294,6 @@ public final class HtmlPane extends JEditorPane {
         setBody(bodyHtml);
     }
 
-    /** Runs now the redraw that waits for a resize to settle; false when none waits. For tests. */
-    @TestOnly
-    public boolean flushResize() {
-        if (!resized.pending()) {
-            return false;
-        }
-        resized.stop();
-        redraw(page);
-        return true;
-    }
-
-    /** Puts in place now the pictures whose arrival is posted to the EDT; false when none is. For tests. */
-    @TestOnly
-    public boolean flushArrivals() {
-        if (!fillPosted.get()) {
-            return false;
-        }
-        fill();
-        return true;
-    }
-
     /**
      * The page's rules, over Swing's defaults. It reads as a turn's answer in the transcript: ivory text, headings in
      * the headings' serif and the chosen tint over a tinted rule, at the transcript's scale
@@ -352,6 +313,17 @@ public final class HtmlPane extends JEditorPane {
         rules.forEach(css::addRule);
         shared = new Styles(rules, css);
         return css;
+    }
+
+    /** Runs now the redraw that waits for a resize to settle; false when none waits. For tests. */
+    @TestOnly
+    boolean flushResize() {
+        if (!resized.pending()) {
+            return false;
+        }
+        resized.stop();
+        redraw(page);
+        return true;
     }
 
     /** The HTML of the picture {@code file} holds, or of what stands in for it until it is read. */

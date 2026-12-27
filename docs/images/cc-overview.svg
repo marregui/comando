@@ -44,7 +44,7 @@
     <text x="756" y="340">reads the context,</text>
     <text x="756" y="356">picks the next step</text>
     <text x="756" y="450">kept on disk by the agent</text>
-    <text x="306" y="432">loopback · a token per process</text>
+    <text x="306" y="432">loopback · a token per session</text>
     <text x="306" y="450">tools, approvals, the audit log</text>
   </g>
 
@@ -81,6 +81,6 @@
     <text x="222" y="496">the agent</text>
     <path d="M318 491 H346" stroke="#9AA0A6" stroke-width="1.3" stroke-dasharray="5 4"/>
     <text x="354" y="496">a file on disk</text>
-    <text x="960" y="496" text-anchor="end">comando · docs/claude-code</text>
+    <text x="960" y="496" text-anchor="end">comando · docs/claude-code.md</text>
   </g>
 </svg>

@@ -2,9 +2,7 @@
 
 ![The ui module: the state comes in from the state loop, intents go out, and six layers stand in between](../images/mod-ui-overview.svg)
 
-## In one paragraph
-
-`ui` is comando's window: everything you see and touch, built with Java Swing. Read this page if
+**In one paragraph.** `ui` is comando's window: everything you see and touch, built with Java Swing. Read this page if
 you want to change how comando looks, add a view, or learn how a desktop program stays smooth. The module exists to
 keep drawing apart from deciding: the window shows the state and reports what you ask, and decides nothing else. What
 the window does for its user is in [the workbench](../workbench.md). This page is the engineering view.
@@ -93,10 +91,11 @@ Slow work never runs on the EDT. The package `ui.kit.async` holds the tools for 
 | `SharedClock`, `ShownTimer` | The shared timer of the looping animations, such as spinners: full rate in front, one beat in six behind, none minimised. |
 | `EdtWatchdog` | Pings the EDT every 100 ms. An answer later than 200 ms counts as a stall. |
 
-Swing is an event loop too; [Architecture §3](../architecture.md#3-one-command-start-to-end) explains the idea. Its one
-thread is the Event Dispatch Thread, the EDT: while one key, click or repaint takes a second, the whole window freezes
-for a second. So comando keeps each handler short, sends slow work to other threads, and lets `EdtWatchdog` time the
-loop.
+> **Learn: the event loop.** A window toolkit has one thread that does everything you can see. It takes the next event
+> from a queue (a key, a click, "repaint this"), handles it, and takes the next. One thread means no two pieces of code
+> change a button at once, so the toolkit needs no locks. The price: while one event takes a second, the whole window
+> freezes for a second. In Swing this thread is the Event Dispatch Thread, the EDT. comando keeps each handler short,
+> sends slow work to other threads, and lets `EdtWatchdog` time the loop.
 
 > **Learn: coalescing.** If ten friends text you "look at the board", you look once. Coalescing merges requests that
 > ask for the same thing into one piece of work. It is safe when the work reads the latest state and not the request
@@ -132,9 +131,8 @@ public interface Widget<V> extends Unmountable {
 }
 ```
 
-A widget keeps only what you are doing in it, such as a zoom or an unsaved edit. It calls no adapter, starts no
-thread and imports no other widget. It receives a `WidgetContext`: an `IntentSink` to speak with,
-and an `ActionRegistry` to offer commands through.
+A widget keeps no state beyond Swing's own. It calls no adapter, starts no thread and imports no other widget. It
+receives a `WidgetContext`: an `IntentSink` to speak with, and an `ActionRegistry` to offer commands through.
 
 A view in the state is a `ViewSpec` record of `core`. `ComandoUi` registers one factory per type in `WidgetRegistry`,
 and the picture lists all twelve. Panels place five more parts themselves, and the registry never looks them up:
@@ -242,7 +240,10 @@ data, font or colours draws the image again.
 A gate that is still alive 10 s after its measurement exits 2. A leftover Swing timer would otherwise hang it.
 `TranscriptShot`, beside the gate, paints the synthetic session at a scroll offset to a PNG.
 
-The gates look at the 99th percentile, p99, not the average: [Development §6](../development.md#6-quality) says why.
+> **Learn: measure the slow frames, not the average.** An average hides the bad moments. If 99 frames take 2 ms and
+> one takes 200 ms, the average says 4 ms, and your eye still sees a stutter. A percentile asks a better question:
+> p99 is the time that 99 frames in 100 stay under. A gate turns that number into a rule the build can fail. comando
+> holds the transcript's p99 under the 16 ms of one frame.
 
 The reasons: [painted transcript](../adr/0021-painted-transcript.md) and
 [own table and plot on Java2D](../adr/0010-own-table-and-plot-on-java2d.md).
@@ -309,8 +310,9 @@ The reasons: [a theme is four tiers of tokens](../adr/0100-a-theme-is-four-tiers
 the contract and `core`, the kit knows no layer above it, panels know no dialog and no shell, dialogs know no shell,
 the subpackages of `ui.panels` form no cycle, and nothing calls an adapter or JDBC.
 
-The layer rules are a test, so the picture at the top of this page stays true:
-[Development §5](../development.md#5-code-rules) explains architecture tests.
+> **Learn: architecture tests.** A rule written in a document is forgotten within a month. A rule written as a test
+> fails the build the day someone breaks it. An architecture test reads the compiled classes and checks who imports
+> whom. comando writes its layer rules this way, so the picture at the top of this page stays true.
 
 Why Swing: [Swing and FlatLaf as the UI toolkit](../adr/0002-swing-and-flatlaf-as-the-ui-toolkit.md).
 

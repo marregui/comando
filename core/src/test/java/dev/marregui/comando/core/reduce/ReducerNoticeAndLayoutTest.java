@@ -449,8 +449,7 @@ class ReducerNoticeAndLayoutTest {
             apply(new Intent.SqlFailed(id, "table does not exist [table=trades]", 20_000));
 
             assertThat(state.notice().level()).isEqualTo(Notice.Level.WARN);
-            assertThat(state.notice().text()).isEqualTo("The refresh in two failed: table does not exist "
-                    + "[table=trades]");
+            assertThat(state.notice().text()).isEqualTo("Live plot in two failed: table does not exist [table=trades]");
             assertThat(state.notice().subject()).isEqualTo(Notice.panel("p2"));
             assertThat(effects).noneMatch(e -> e instanceof Effect.DesktopNotify);
         }

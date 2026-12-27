@@ -27,14 +27,9 @@ grid and the plot are comando's own ([why](adr/0010-own-table-and-plot-on-java2d
 
 A connection is a resource, like a session: you set it once and comando stores it in `connections.json`
 ([Workbench §1.1](workbench.md#11-one-model-for-connections-sessions-and-folders)). Help ▸ **Manage connections…**
-(⌘⇧O) lists, adds, clones and removes them. A panel binds at most one connection; the database icon in its header
-connects and disconnects it, as the dialog's **Connect** or **Disconnect** does, and the name beside the icon binds
-another. A production connection frames its panels in red.
-
-The dialog's list shows each connection as a state icon and the name: blue connected, grey disconnected, faint in
-between, red failed. The name is in the accent colour while the focused panel uses it, and a red "prod" marks a
-production database. A save that changes the host, port, database or user drops the stored password unless you type it
-again.
+(⌘⇧O) lists, adds, clones and removes them ([Workbench §1.4](workbench.md#14-the-sidebar)). A panel binds at most one
+connection; the database icon in its header connects and disconnects it, and the name beside the icon binds another.
+A production connection frames its panels in red.
 
 The first connection, **local cdb**, is there from the start (`localhost:8812`, database `qdb`).
 
@@ -45,9 +40,7 @@ default one.
 ## 2. Lanes
 
 Each connection has a lane: one database connection and one thread. Opens, closes, statements and health checks run
-on it in order. Your runs and an agent's `db_run_sql` queue on the same lane. When you edit a connection's server,
-database, user or TLS mode, its lane closes the old database connection and logs in again before the next
-statement; a statement already running ends where it began.
+on it in order. Your runs and an agent's `db_run_sql` queue on the same lane.
 
 | Property | Value |
 |---|---|
@@ -121,7 +114,7 @@ starts it with a `bash` script, so on Windows there is no machine's cdb and no m
 | Starts | at the button, or when an instance or a kit first writes a metric |
 | Stops | only from the comando that started it; the tooltip elsewhere says who that is |
 | Holds | every instance's metrics and the kit's measurements |
-| Restarts | when it dies; and, if this comando started it, when it hangs, when comando brings another version of cdb, or when a table needs a restart to go on. Not after you stop it here. One warning if it cannot |
+| Restarts | when it dies, or hangs if this comando started it, unless stopped here; one warning if it cannot |
 
 It keeps running when the comando that started it quits. The **local cdb** connection reaches it. Its SQL, its
 access secrets, backup and restore are in [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) and
@@ -131,8 +124,7 @@ access secrets, backup and restore are in [cdb](https://github.com/marregui/cdb/
 
 An agent has every action you have ([why](adr/0121-an-agent-has-every-action-the-user-has.md)), the database's
 included. Through comando's MCP tools a session can save, test, open and close a connection, open its schema
-explorer, and run SQL with `db_run_sql`, or in a panel with `panel_run` and `panel_refresh`, on the connection's
-lane. A read-only statement runs; one that writes raises
+explorer, and run SQL with `db_run_sql` on the connection's lane. A read-only statement runs; one that writes raises
 an SQL write card in the Approvals tab and runs only on your **Run**; on a production connection it is refused.
 Clearing a connection's production mark, or lowering its TLS mode, raises a card too. What counts as read-only, and
 the rest of the safety rules, are in [Claude Code §4.2](claude-code.md#42-sql-from-claude).

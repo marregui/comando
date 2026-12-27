@@ -274,7 +274,6 @@ final class UiTools {
             n.put("preview", p.preview());
             s.runOf(p.id()).ifPresent(r -> {
                 final ObjectNode run = n.putObject("lastRun");
-                run.put("id", r.requestId());
                 run.put("sql", McpTools.clip(r.sql(), 500));
                 run.put("status", r.status().name());
                 run.put("rows", r.rowCount());

@@ -8,10 +8,7 @@ public enum ApprovalKind {
     QUESTION,
     /** Claude presents a plan through ExitPlanMode. */
     PLAN,
-    /**
-     * An agent asks to run a statement that is not read-only, through {@code db_run_sql}, {@code panel_run} or
-     * {@code panel_refresh}.
-     */
+    /** Claude asks to run a statement that is not read-only through {@code db_run_sql}. */
     SQL_WRITE,
     /**
      * An agent asks, through {@code connection_save}, to clear a connection's production flag or to weaken its TLS

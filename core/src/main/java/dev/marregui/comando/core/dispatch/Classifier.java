@@ -83,14 +83,6 @@ public final class Classifier {
         return new Classification(isSql(text) ? Target.SQL : Target.CLAUDE, text);
     }
 
-    /**
-     * What a panel runs for {@code raw} sent to {@code target}: {@link Target#AUTO} classifies it, a forced target
-     * only loses its marker line.
-     */
-    public static Classification classify(final String raw, final Target target) {
-        return target == Target.AUTO ? classify(raw) : new Classification(target, stripMarker(raw));
-    }
-
     /** True for a block of {@code --} and {@code /* *\/} comments only, or blank: there is nothing to run. */
     public static boolean isCommentOnly(final String raw) {
         return stripLeadingComments(raw).isEmpty();

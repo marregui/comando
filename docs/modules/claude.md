@@ -1,4 +1,4 @@
-# claude: the Claude Code and Codex adapters
+# claude: the Claude Code adapter
 
 ![The claude module: EnginePort sends each session to ClaudeAdapter or CodexAdapter, each with a process, a strand and a mapper per session](../images/mod-claude-map.svg)
 
@@ -7,7 +7,7 @@
 `claude` is the module that runs the agent sessions at the core of comando's harness. For a Claude Code session it
 starts one `claude -p` process, writes your prompts to it, and turns what it prints into transcript blocks and
 intents; a Codex session gets the same treatment from one `codex app-server` process. The rest of comando never sees
-a process or a line of JSON. This page is for engineers who change these adapters. To use sessions, read
+a process or a line of JSON. This page is for engineers who change that adapter. To use sessions, read
 [Claude Code in comando](../claude-code.md).
 
 New to agents, tools or tokens? The Learn boxes in [Claude Code in comando](../claude-code.md) explain them.
@@ -17,13 +17,15 @@ New to agents, tools or tokens? The Learn boxes in [Claude Code in comando](../c
 Claude Code is a command-line program. Run with `-p`, it has no screen: it reads messages on its input and
 writes events on its output. comando holds both ends.
 
-comando and Claude Code agree on one rule: every line is one JSON object. [Architecture §7](../architecture.md#7-sessions)
-explains pipes and why the rule works.
+> **Learn: a process and its pipes.** Every running program has three standard streams: one to read from and two
+> to write to. A parent program can hold the other ends and talk to its child with plain text. comando and Claude
+> Code agree on one rule: every line is one JSON object. Lines are easy to split, and JSON is easy to check, so
+> neither side guesses where a message ends.
 
 ## 2. What it offers
 
-Two adapters, one for each engine. `ClaudeAdapter` implements `core`'s `ClaudePort` for Claude Code sessions. `app`
-constructs it with an `IntentSink`, a `TranscriptRegistry`, an `McpGateway` and a `ClaudeSettings`.
+One public door: `ClaudeAdapter`, the implementation of `core`'s `ClaudePort`. `app` constructs it with an
+`IntentSink`, a `TranscriptRegistry`, an `McpGateway` and a `ClaudeSettings`.
 
 | Port method | Does |
 |---|---|
@@ -35,7 +37,7 @@ constructs it with an `IntentSink`, a `TranscriptRegistry`, an `McpGateway` and 
 
 Every method returns at once. The work runs on the session's strand.
 
-`CodexAdapter` implements the same port for Codex sessions. `app` puts both behind `core`'s
+A second door, `CodexAdapter`, implements the same port for Codex sessions. `app` puts both behind `core`'s
 `EnginePort`, which sends each session's calls to the adapter of the engine its model names.
 
 The module is two packages. `dev.marregui.comando.claude` holds the Claude Code side and what both share:

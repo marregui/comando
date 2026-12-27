@@ -62,5 +62,5 @@
   <text x="812" y="308" font-size="13" letter-spacing="2" text-anchor="middle" fill="#AEB6C1">ON GITHUB ACTIONS</text>
 
   <text x="40" y="354" font-size="13" fill="#9AA0A6">Tag only a commit whose CI is green: the release does not run the tests again.</text>
-  <text x="960" y="354" font-size="13" text-anchor="end" fill="#9AA0A6">comando · docs/development</text>
+  <text x="960" y="354" font-size="13" text-anchor="end" fill="#9AA0A6">comando · docs/development.md</text>
 </svg>
