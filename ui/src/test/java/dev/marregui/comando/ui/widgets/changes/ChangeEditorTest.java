@@ -684,7 +684,13 @@ class ChangeEditorTest {
         await().atMost(Duration.ofSeconds(10)).until(() -> str(e, ChangeEditor::countShown).contains("not compared"));
         run(e, ChangeEditor::toggleRendered);
         pagesShown(e);
-        run(e, x -> layOut(x.component()));
+        // a page's first layout brings its bar, which narrows the page: where the font then wraps the long line into
+        // more rows, the page is as long as they are only from the next layout on
+        Await.until("the pages as long as their text at the width beside their bars", () -> is(e, x -> {
+            layOut(x.component());
+            return x.sides().stream().allMatch(side -> side.scroll().getVerticalScrollBar().isVisible()
+                    && side.pane().getHeight() == height(side));
+        }));
         levelled(e);
         final int headEnd = on(e, x -> endOf(x, 0));
         final int treeEnd = on(e, x -> endOf(x, 1));

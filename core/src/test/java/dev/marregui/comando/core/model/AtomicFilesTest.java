@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// [AtomicFiles] writes a file whole or not at all, through a uniquely named temporary file in the target's folder.
 /// - A write creates the target, and a second write replaces its content.
+/// - A write that is not forced to the disk keeps the same promises.
 /// - No temporary file is left after a write that succeeds.
 /// - A write that fails leaves no temporary file, leaves the target as it was, and reaches the caller.
 /// - A cleanup that fails after a failed write is kept as suppressed, never in place of the write's failure.
@@ -43,6 +44,25 @@ class AtomicFilesTest {
         assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("first ✓");
         AtomicFiles.write(target, "2".getBytes(StandardCharsets.UTF_8));
         assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("2");
+    }
+
+    /// [AtomicFiles#writeStringUnforced] writes and replaces as the forced write does: the text whole, the target's
+    /// permissions kept, no temporary file left, and a failing write leaves the folder as it was.
+    @Test
+    void anUnforcedWriteIsWholeOrNotAtAllToo() throws IOException {
+        final Path target = dir.resolve("1.process.json");
+        AtomicFiles.writeStringUnforced(target, "first ✓");
+        assertThat(target).hasContent("first ✓");
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
+        AtomicFiles.writeStringUnforced(target, "2");
+        assertThat(target).hasContent("2");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target))).isEqualTo("rw-r--r--");
+
+        final Path taken = Files.createDirectory(dir.resolve("taken"));
+        Files.writeString(taken.resolve("inside.txt"), "kept");
+        assertThatThrownBy(() -> AtomicFiles.writeStringUnforced(taken, "new")).isInstanceOf(IOException.class);
+        assertThat(taken.resolve("inside.txt")).hasContent("kept");
+        assertThat(names()).containsExactly("1.process.json", "taken");
     }
 
     /// After two successful writes the folder holds only the target: the temporary file was moved, not copied.

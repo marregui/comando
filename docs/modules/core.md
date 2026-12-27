@@ -158,7 +158,9 @@ Why comando owns its JSON code:
 Why every file is mapped: [every file is read mapped](../adr/0140-every-file-is-read-mapped.md).
 
 `model.AtomicFiles` makes every [atomic write](../workbench.md#72-store-files) of comando. It keeps the file's
-permissions, writes the file a link points to and leaves the link, and has the disk take the bytes before the move.
+permissions, writes the file a link points to and leaves the link, and has the disk take the bytes before the move. `writeStringUnforced` skips that last step, for the one file whose
+loss costs nothing: a session process's record, written on the session's virtual thread, where a force would hold
+its carrier.
 
 ## 7. What core may depend on
 
