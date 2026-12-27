@@ -173,18 +173,16 @@ public final class ChangeEditor implements Unmountable {
     /** Whether the reader scrolled a rendered side, by wheel, bar or keys, since the sides were last rendered. */
     private boolean readerScrolled;
     /**
-     * How far the reader's own scrolls moved {@code HEAD}'s and the working tree's rendered sides since they were last
-     * rendered: moves made while the reader's input is dispatched, the other side's following included. The page's
-     * own moves, the caret's scroll among them, are not in it.
+     * How far the reader's own scrolls moved the rendered sides since they were last rendered: moves of the side
+     * scrolled, made while the reader's input is dispatched. It goes for both sides, which move alike once level. The
+     * page's own moves, the caret's scroll among them, are not in it.
      */
-    private int headReaderMoved;
-    private int treeReaderMoved;
+    private int readerMoved;
     /**
-     * Where a thumb the reader placed put each side since they were last rendered, the reader's movement counted from
+     * Where a thumb the reader placed put the sides since they were last rendered, the reader's movement counted from
      * there; -1 when none did.
      */
-    private int headPlaced = -1;
-    private int treePlaced = -1;
+    private int readerPlaced = -1;
     /** Where each side's bar was last seen, so a move is measured from there. */
     private int headSeen;
     private int treeSeen;
@@ -442,6 +440,13 @@ public final class ChangeEditor implements Unmountable {
     @TestOnly
     boolean pagesAwaited() {
         return pagesAwaited;
+    }
+
+    /** For tests: levels the sides now, as when a side's size has held for {@link #LEVEL_MILLIS}. */
+    @TestOnly
+    void sizeHeld() {
+        relevel.stop();
+        level();
     }
 
     /** For tests: what the count beside the buttons says. */
@@ -813,8 +818,9 @@ public final class ChangeEditor implements Unmountable {
 
     /**
      * Renders both sides, each shaded as its text is: the blocks whose lines the comparison found changed, and the
-     * words inside them, red on {@code HEAD}'s side, green on the working tree's. A comparison not yet worked out for
-     * the texts shown shades nothing and lies level on nothing: the sides scroll by the share of their length. The view
+     * words inside them, red on {@code HEAD}'s side, green on the working tree's. Without a comparison of the texts
+     * shown, not yet worked out or refused for a line too long, nothing is shaded and nothing lies level: the sides
+     * scroll by the share of their length. With one, they scroll by the same distance until they are level. The view
      * stays where it was when {@code keepPlace}, else starts from the top. Rendering runs off the EDT and only the
      * newest pages are shown; levelling follows in events of its own. Sides that cannot be rendered give way to the
      * texts.
@@ -885,10 +891,8 @@ public final class ChangeEditor implements Unmountable {
         // a new page shows its top, and opening a gap keeps the view where it is: the view goes back once they are
         // open, unless the reader scrolled meanwhile, whose place wins
         readerScrolled = false;
-        headReaderMoved = 0;
-        treeReaderMoved = 0;
-        headPlaced = -1;
-        treePlaced = -1;
+        readerMoved = 0;
+        readerPlaced = -1;
         afterLevel = () -> {
             if (!readerScrolled) {
                 headBar.setValue(headAt);
@@ -896,15 +900,14 @@ public final class ChangeEditor implements Unmountable {
             }
         };
         // levelling starts behind the events the render queued, the new page's first layout and paint among them: a
-        // scroll queued while they ran comes before the first gap opens, which keeps the place it scrolled to. A place
-        // kept is shown again before then, so a scroll made while the sides level starts from it
+        // scroll queued while they ran comes before the first gap opens, which keeps the place it scrolled to. The
+        // place, the top for a page that starts there, is shown before then, so a scroll made while the sides level
+        // starts from it, and a page drawn again meanwhile keeps it
         Edt.later(() -> {
-            if (keepPlace) {
-                // a side the reader scrolled before the place is shown again, before or after the caret's scroll moved
-                // it: the place, or where the reader placed the thumb, plus how far the reader moved it
-                keep(headBar, (headPlaced >= 0 ? headPlaced : headAt) + headReaderMoved, treeBar,
-                        (treePlaced >= 0 ? treePlaced : treeAt) + treeReaderMoved);
-            }
+            // a side the reader scrolled before the place is shown again, before or after the caret's scroll moved it:
+            // the place, or where the reader placed the thumb, plus how far the reader moved it
+            keep(headBar, (readerPlaced >= 0 ? readerPlaced : headAt) + readerMoved, treeBar,
+                    (readerPlaced >= 0 ? readerPlaced : treeAt) + readerMoved);
             Edt.later(this::level);
         });
     }
@@ -918,6 +921,8 @@ public final class ChangeEditor implements Unmountable {
         } finally {
             following = false;
         }
+        headRendered.pane().viewPlaced();
+        treeRendered.pane().viewPlaced();
     }
 
     /** Whether the comparison worked out is of the texts shown. */
@@ -1106,29 +1111,13 @@ public final class ChangeEditor implements Unmountable {
         treeSeen = b.getValue();
         a.addChangeListener(_ -> {
             final int now = a.getValue();
-            // a press that only sets the bar adjusting moves nothing
-            if (now != headSeen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
-                if (HtmlPane.placesTheThumb(input)) {
-                    headPlaced = now;
-                    headReaderMoved = 0;
-                } else {
-                    headReaderMoved += now - headSeen;
-                }
-            }
+            countReaderMove(headSeen, now);
             headSeen = now;
             follow(a, b);
         });
         b.addChangeListener(_ -> {
             final int now = b.getValue();
-            // a press that only sets the bar adjusting moves nothing
-            if (now != treeSeen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
-                if (HtmlPane.placesTheThumb(input)) {
-                    treePlaced = now;
-                    treeReaderMoved = 0;
-                } else {
-                    treeReaderMoved += now - treeSeen;
-                }
-            }
+            countReaderMove(treeSeen, now);
             treeSeen = now;
             follow(b, a);
         });
@@ -1167,17 +1156,39 @@ public final class ChangeEditor implements Unmountable {
         return sides;
     }
 
+    /** Counts a side's move from {@code seen} to {@code now} when the reader made it, and on that side. */
+    private void countReaderMove(final int seen, final int now) {
+        // a press that only sets the bar adjusting moves nothing
+        if (!following && now != seen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
+            if (HtmlPane.placesTheThumb(input)) {
+                readerPlaced = now;
+                readerMoved = 0;
+            } else {
+                readerMoved += now - seen;
+            }
+        }
+    }
+
     private void follow(final BoundedRangeModel from, final BoundedRangeModel to) {
-        if (following) {
+        final boolean fromHead = from == headRendered.scroll().getVerticalScrollBar().getModel();
+        // a side drawn again scrolls to its caret and back: the other, taken along, would lose a scroll the reader
+        // makes on it meanwhile
+        if (following || (fromHead ? headRendered : treeRendered).pane().movedByItsChange()) {
             return;
         }
         following = true;
         try {
-            final boolean fromHead = from == headRendered.scroll().getVerticalScrollBar().getModel();
             final int value = from.getValue() - from.getMinimum();
             final int[] here = fromHead ? headAnchors : treeAnchors;
             final int[] there = fromHead ? treeAnchors : headAnchors;
-            to.setValue(to.getMinimum() + across(here, there, value, span(from), span(to)));
+            // sides compared but not yet level have no block to go by, and a block one side lacks makes a share of the
+            // length another place: the same distance down both. Sides not compared go by that share, end to end
+            final boolean levelling = here.length == 0 && comparisonShown();
+            to.setValue(to.getMinimum()
+                    + (levelling ? value : across(here, there, value, span(from), span(to))));
+            // the reader's input moved this side by following, not by a scroll of its own: a side drawn again
+            // that waits to be put back keeps the place followed to, and does not add the way there to its own
+            (fromHead ? treeRendered : headRendered).pane().viewPlaced();
         } finally {
             following = false;
         }

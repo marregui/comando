@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.IntUnaryOperator;
@@ -405,6 +406,42 @@ class HtmlPaneTest {
         }, scroll -> ((HtmlPane) scroll.getViewport().getView()).anchors(MarkdownHtml.Anchors.gaps(Map.of(1, 80))));
         assertThat(w.from()).as("where the redraw took the view, and the page changed again").isBetween(0, 199);
         assertThat(w.top()).as("the reader's place").isEqualTo(200);
+    }
+
+    /// A listener of the view fails once as the view is put back: that put-back is over all the same, and the next
+    /// change keeps the place the reader has gone to since, not the one of the put-back that failed.
+    @Test
+    void aPutBackThatFailsIsNotRepeatedByTheNextChange() throws Exception {
+        final JScrollPane[] pane = new JScrollPane[1];
+        final AtomicBoolean failed = new AtomicBoolean();
+        SwingUtilities.invokeAndWait(() -> {
+            final HtmlPane html = new HtmlPane();
+            pane[0] = new JScrollPane(html);
+            pane[0].setSize(500, 300);
+            html.showPage(page(page(120), null));
+            layOut(pane[0]);
+            html.setCaretPosition(0);
+        });
+        settle();
+        final JViewport vp = pane[0].getViewport();
+        SwingUtilities.invokeAndWait(() -> vp.setViewPosition(new Point(0, 1200)));
+        SwingUtilities.invokeAndWait(() -> {
+            vp.addChangeListener(_ -> {
+                if (vp.getViewPosition().y == 1200 && failed.compareAndSet(false, true)) {
+                    throw new IllegalStateException("a listener that fails once");
+                }
+            });
+            ((HtmlPane) vp.getView()).anchors(MarkdownHtml.Anchors.gaps(Map.of(1, 40)));
+            // the change itself moves nothing: the caret's scroll and the put-back are queued behind it
+            assertThat(failed).as("failed before the put-back").isFalse();
+        });
+        settle();
+        assertThat(failed).as("the put-back failed").isTrue();
+        SwingUtilities.invokeAndWait(() -> vp.setViewPosition(new Point(0, 300)));
+        SwingUtilities.invokeAndWait(
+                () -> ((HtmlPane) vp.getView()).anchors(MarkdownHtml.Anchors.gaps(Map.of(1, 80))));
+        settle();
+        assertThat(top(pane[0])).as("the place since the failure").isEqualTo(300);
     }
 
     /// A thumb dragged across the page in the same window places the view across the page only: down the page the
