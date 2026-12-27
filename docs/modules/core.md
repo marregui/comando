@@ -2,7 +2,9 @@
 
 ![core in the middle, the adapter modules plugged into its ports](../images/mod-core-map.svg)
 
-**In one paragraph.** `core` is comando's brain without a body. It holds the whole state of the app as one value, the
+## In one paragraph
+
+`core` is comando's brain without a body. It holds the whole state of the app as one value, the
 list of things that can happen, and the rules that turn one into the other. It opens no window and no socket, and its
 rules touch no file; it holds the helpers with which other modules read and write files. It names every outside system
 as a *port*, an interface, and lets other modules fill it in. Read this page when you want to know how comando decides
@@ -25,13 +27,9 @@ the window. They report back by telling `core` what happened.
 | Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 95 records |
 | Effect | `effect.Effect` | One thing to do in the outside world | 42 records |
 
-> **Learn: ports and adapters.** Picture a wall socket. The wall does not care whether you plug in a lamp or a
-> charger; it only fixes the shape of the plug. A *port* is that socket: an interface that says what can be asked. An
-> *adapter* is the thing you plug in: the code that really does it. The middle of the program depends only on sockets,
-> never on lamps, so you can swap a real database for a fake one in a test. comando's `core.port` package holds 16
-> sockets, and one power strip, `EnginePort`, that passes each session's calls to the Claude Code or the Codex
-> adapter; `db`, `claude`, `mcp`, `tools`, `ui` and `app` are the lamps, and [testkit](testkit.md) is the box of test
-> plugs.
+[Architecture §5](../architecture.md#5-ports-and-adapters) explains ports and adapters. The `core.port` package holds 16
+ports, and `EnginePort`, which passes each session's calls to the Claude Code or the Codex adapter. `db`, `claude`,
+`mcp`, `tools`, `ui` and `app` hold the adapters, and [testkit](testkit.md) holds the fakes.
 
 ## 2. The loop
 
@@ -59,11 +57,8 @@ comes back later as a new intent, through `port.IntentSink.dispatch`, and goes t
 | The loop holds for 1 s or more | `loop.Watchdog` logs its stack; once the loop moves again, a notice appears in the window |
 | comando quits | Queued intents still apply; `close()` waits at most 2 s |
 
-> **Learn: the event loop.** Imagine one cashier and a single queue. Customers never fight over the till, because
-> only one is served at a time. An event loop is that cashier: one thread takes one event, finishes it, then takes
-> the next. Nothing needs a lock, since nothing happens at the same moment. The rule that keeps it fast is simple:
-> the cashier never leaves the till to fetch something from the warehouse. In comando the cashier is `StateLoop`, the
-> customers are intents, and the warehouse trips are effects, done by other threads.
+This is an event loop: [Architecture §3](../architecture.md#3-one-command-start-to-end) explains the idea. Its messages
+are intents, and the slow work is the effects, done by other threads.
 
 > **Learn: pure functions and immutable state.** A pure function is a vending machine with no memory: the same
 > buttons always give the same snack, and pressing them changes nothing else. *Immutable* means a value never
@@ -125,12 +120,9 @@ exceptions are listed in [Architecture §6](../architecture.md#6-threads). It of
 The full thread rules, kind by kind, are in [the architecture](../architecture.md). The reasons are in
 [threads by kind with a budget](../adr/0082-threads-by-kind-with-a-budget.md).
 
-> **Learn: virtual threads.** A classic thread is like a rented lorry: powerful, but you cannot afford thousands.
-> A virtual thread is a bicycle courier: the Java runtime owns a few lorries and lets many couriers hop on and off.
-> When a courier waits, for a network answer say, it steps off and the lorry carries someone else. You can write
-> plain step-by-step code and still have thousands of waits in flight. comando uses them for every strand, errand
-> and fork, and keeps real platform threads for the few that must never be starved: the loop, the watchdog and the
-> reader of each Claude session's output.
+comando uses virtual threads for every strand, errand and fork; [Architecture §6](../architecture.md#6-threads) explains
+them. It keeps platform threads for the few that must never be starved: the loop, the watchdog and the reader of each
+Claude session's output.
 
 ## 5. SQL or a prompt?
 

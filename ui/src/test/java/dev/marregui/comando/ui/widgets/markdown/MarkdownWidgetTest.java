@@ -30,10 +30,12 @@ class MarkdownWidgetTest {
         });
         final HtmlPane pane = (HtmlPane) ((JScrollPane) widget[0].component()).getViewport().getView();
         final String[] shown = {""};
-        Awaitility.await("the text as written").atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-            SwingUtilities.invokeAndWait(() -> shown[0] = text(pane));
-            assertThat(shown[0]).contains("Not rendered").contains("# Title <b>");
-        });
+        // the widget throws the error again on its own thread once the text shows: not a failure of this wait
+        Awaitility.await("the text as written").dontCatchUncaughtExceptions().atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> {
+                    SwingUtilities.invokeAndWait(() -> shown[0] = text(pane));
+                    assertThat(shown[0]).contains("Not rendered").contains("# Title <b>");
+                });
     }
 
     private static String text(final HtmlPane pane) {

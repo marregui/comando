@@ -27,9 +27,10 @@
   <text x="40" y="322" font-size="14" fill="#E8E8E8">A layer uses only the layers below it.</text>
   <text x="40" y="350" font-size="14" fill="#E8E8E8">No widget imports another widget.</text>
   <text x="40" y="378" font-size="14" fill="#E8E8E8">Nothing here calls an adapter or JDBC.</text>
-  <text x="40" y="406" font-size="14" fill="#E8E8E8">A widget keeps no state of its own.</text>
-  <text x="40" y="446" font-family="Menlo, Consolas, monospace" font-size="13" fill="#6FAEE8">UiArchitectureTest</text>
-  <text x="40" y="466" font-size="13" fill="#9AA0A6">fails the build when a rule breaks.</text>
+  <text x="40" y="408" font-family="Menlo, Consolas, monospace" font-size="13" fill="#6FAEE8">UiArchitectureTest</text>
+  <text x="40" y="428" font-size="13" fill="#9AA0A6">fails the build when a rule breaks.</text>
+  <text x="40" y="468" font-size="14" fill="#E8E8E8">A widget keeps only what you are doing</text>
+  <text x="40" y="490" font-size="14" fill="#E8E8E8">in it: a zoom, an unsaved edit.</text>
 
   <!-- the direction of use -->
   <line x1="384" y1="182" x2="384" y2="494" stroke="#9AA0A6" stroke-width="1.2" marker-end="url(#ar)"/>
@@ -74,5 +75,5 @@
   <text x="62" y="540" font-size="13" fill="#9AA0A6">core: the state loop</text>
   <rect x="220" y="528" width="14" height="14" rx="3" fill="#6FAEE8"/>
   <text x="242" y="540" font-size="13" fill="#9AA0A6">ui: packages under dev.marregui.comando.ui</text>
-  <text x="40" y="578" font-size="13" fill="#9AA0A6">comando · docs/modules/ui.md</text>
+  <text x="960" y="578" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/ui</text>
 </svg>

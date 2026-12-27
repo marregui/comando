@@ -26,7 +26,7 @@ reducer's watchdog thread of [record 66](0066-the-reducer-is-watched-as-the-edt-
 | timers | each part keeps its scheduler, now a timed strand: a `ScheduledThreadPoolExecutor` on one virtual thread | a virtual thread waiting for its next task holds no operating-system thread, and the JDK's one delay thread keeps the timers |
 | sequential workers | strands on virtual threads: the store, the keychain, each database lane, Mermaid, local images, the topic reader, the session strands, the Changes view's reads and writes | measured: 200 virtual threads blocked on sockets ran on 12 threads; JDBC waits on sockets; `synchronized` no longer pins since JDK 24 (JEP 491) |
 | one-off work | an errand of its owner (`App`, `ToolsAdapter`, `EmbeddedQuestDb`, the window's `UiErrands`), interrupted and waited for 2 s at the owner's close; a thread its caller joins within the call is a fork | an owner closes what it started |
-| the rule's guard | `ThreadRulesTest` (ArchUnit, every module): `Thread.ofPlatform` only in `StateLoop`, `Watchdog`, `ClaudeProcess` and `Main`; `Thread.ofVirtual`, `Executors` (but per-task virtual executors), pools and `java.util.Timer` only in `Threads` | a rule that a build checks does not erode |
+| the rule's guard | `ThreadRulesTest` (ArchUnit, every module): `Thread.ofPlatform` only in `StateLoop`, `Watchdog`, `ClaudeProcess` and `Main`; `Thread.ofVirtual`, `Executors` (per-task virtual executors too since 2026-12-26, from `Threads.perTask`), pools and `java.util.Timer` only in `Threads` | a rule that a build checks does not erode |
 | GC threads | the JVM's defaults stay | idle GC threads cost nothing (measurement under Alternatives) |
 
 Miguel decided to adopt the kinds and the budget, one thread per session, owned errands rather than

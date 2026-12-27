@@ -233,6 +233,7 @@ The budget counts the window's own threads. These platform threads are the named
 | `cdb` | `cdb-applier-<name>` and `cdb-log-force-<name>`, one each per store; the `cdb-query-<n>` workers, one pool per process | a connection of kind cdb opens the database in this process |
 | The MCP server | `HTTP-Dispatcher`, made by the JDK's HTTP server | while the MCP server runs; its close stops it |
 | `Main` | `exit` and `shutdown` | at quit |
+| `StateLoop` | `comando-reducer-stopped` | once, when an `Error` ends the reducer's loop: it tells the app |
 | JavaFX | the toolkit's own threads | from the first HTML page or video view until the process exits ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) |
 
 A cdb file force or a CPU-bound query holds an operating-system thread.
@@ -357,7 +358,8 @@ close in reverse order, each once. A program that starts cleanly and stops clean
 - **What the others use closes last.** That is the machine's cdb controller and the window. The cdb server keeps
   running after comando exits.
 
-Quit asks first when work would stop: a running query, a turn, a Gradle run, a shell job. Then `App.close()` runs,
+Quit asks first when work would stop: a running query, a session's turn or background work, a Gradle run, a
+shell job. Then `App.close()` runs,
 then the JVM exits. The order of every part and what closing it does: [app](modules/app.md).
 
 ## Where next

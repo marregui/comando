@@ -68,5 +68,5 @@
     <text x="40" y="590">the machine's database</text>
     <text x="270" y="590">find in files</text>
   </g>
-  <text x="40" y="622" font-size="13" fill="#9AA0A6">comando · docs/modules/app.md</text>
+  <text x="960" y="622" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/app</text>
 </svg>

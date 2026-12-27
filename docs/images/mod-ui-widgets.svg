@@ -69,5 +69,5 @@
     <text x="840" y="582">save to a file</text>
     <text x="840" y="606">bigger, smaller</text>
   </g>
-  <text x="40" y="666" font-size="13" fill="#9AA0A6">comando · docs/modules/ui.md</text>
+  <text x="960" y="666" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/ui</text>
 </svg>

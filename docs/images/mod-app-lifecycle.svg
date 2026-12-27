@@ -78,5 +78,5 @@
   <line x1="400" y1="524" x2="428" y2="524" stroke="#E7C55A" stroke-width="1.6"/>
   <text x="438" y="529" font-size="13" fill="#9AA0A6">kept for the end: the cdb controller and the window</text>
   <text x="40" y="556" font-size="13" fill="#9AA0A6">A part that throws while closing is logged, and the rest still close.</text>
-  <text x="40" y="582" font-size="13" fill="#9AA0A6">comando · docs/modules/app.md</text>
+  <text x="960" y="582" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/app</text>
 </svg>

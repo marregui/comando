@@ -2,7 +2,9 @@
 
 ![The same core, in the app with real adapters and in a test with testkit's fakes](../images/mod-testkit-map.svg)
 
-**In one paragraph.** `testkit` is a small box of stand-ins that every module's tests share. It holds a fake for each
+## In one paragraph
+
+`testkit` is a small box of stand-ins that every module's tests share. It holds a fake for each
 of the six ports that the effects of [core](core.md)'s reducer go to, one for the loop's `IntentSink`, a clock you move
 by hand, ready-made states, and recorded Claude Code output. With it a test runs the real rules, or one real adapter,
 with nothing else around: no window, no Claude, no database server. Read this page before you write a test in any

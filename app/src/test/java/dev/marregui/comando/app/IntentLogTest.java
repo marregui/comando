@@ -80,7 +80,11 @@ class IntentLogTest {
             new Intent.EffectFailed(new Effect.OpenDb(new ConnectionSpec("lab", "h", 8812, "qdb", "u", "", true,
                     "require")), "adapter down"),
             new Intent.EffectFailed(new Effect.SendToClaude("eden", "why?", "one"), "adapter down"),
-            new Intent.Notify(Notice.Level.WARN, "careful", true));
+            new Intent.Notify(Notice.Level.WARN, "careful", true),
+            new Intent.RunText(new PanelId("p1"), "DELETE FROM t", Target.SQL, "eden",
+                    Optional.of(new ConnectionSpec("lab", "h", 8812, "qdb", "u", "", false, "require"))),
+            new Intent.RefreshSql(new PanelId("p1"), "SELECT 1", "eden",
+                    Optional.of(new ConnectionSpec("lab", "h", 8812, "qdb", "u", "", false, "require"))));
 
     /// A log of one sample per intent kind, written to a file and replayed, gives back the initial state and every
     /// intent equal; a plot's series arrays, which records compare by identity, match element by element with a `NaN`
@@ -226,6 +230,30 @@ class IntentLogTest {
                 {"type":"PromptSession","intent":{"session":"work","text":"read the thread","from":"reviews"}}
                 """);
         assertThat(oldPrompt).isEqualTo(new Intent.PromptSession("work", "read the thread", "reviews"));
+    }
+
+    /// A run and a refresh logged before they named their judged connection, and a refresh before it named its sender,
+    /// read as judged for none and sent by nobody.
+    @Test
+    void aRunLoggedWithoutAJudgedConnectionReadsAsJudgedForNone() throws Exception {
+        assertThat(IntentLog.parse("""
+                {"type":"RunText","intent":{"panel":{"value":"p1"},"text":"SELECT 1","target":"SQL","from":"eden"}}
+                """)).isEqualTo(new Intent.RunText(States.P1, "SELECT 1", Target.SQL, "eden", Optional.empty()));
+        assertThat(IntentLog.parse("""
+                {"type":"RefreshSql","intent":{"panel":{"value":"p1"},"sql":"SELECT 1"}}
+                """)).isEqualTo(new Intent.RefreshSql(States.P1, "SELECT 1", "", Optional.empty()));
+    }
+
+    /// The connection a run or a refresh was judged for is logged without its password.
+    @Test
+    void theJudgedConnectionsPasswordNeverReachesTheLog() throws Exception {
+        final Optional<ConnectionSpec> judged =
+                Optional.of(new ConnectionSpec("lab", "h", 8812, "qdb", "u", "s3cret", false));
+        for (final Intent i : List.of(new Intent.RunText(States.P1, "SELECT 1", Target.SQL, "eden", judged),
+                new Intent.RefreshSql(States.P1, "SELECT 1", "eden", judged))) {
+            assertThat(IntentLog.line(i)).doesNotContain("s3cret").contains("\"name\":\"lab\"");
+            assertThat(i.toString()).doesNotContain("s3cret");
+        }
     }
 
     /// A `SaveConnection` whose spec holds the password `s3cret` is logged with an empty `password` field.

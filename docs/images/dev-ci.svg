@@ -80,6 +80,6 @@
     <text x="62" y="486">a workflow and its triggers</text>
     <rect x="250" y="474" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.5"/>
     <text x="272" y="486">a job; jobs in one row of build run side by side</text>
-    <text x="960" y="486" text-anchor="end">comando · docs/development.md</text>
+    <text x="960" y="486" text-anchor="end">comando · docs/development</text>
   </g>
 </svg>

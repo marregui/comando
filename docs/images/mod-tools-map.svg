@@ -16,8 +16,8 @@
 <rect x="262" y="216" width="200" height="190" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="278" y="248" font-size="16" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">ToolsAdapter</text>
 <text x="278" y="284" font-size="14" fill="#E8E8E8">never blocks its caller</text>
-<text x="278" y="318" font-size="14" fill="#9AA0A6">every job runs on</text>
-<text x="278" y="340" font-size="14" fill="#9AA0A6">a thread of its own</text>
+<text x="278" y="318" font-size="14" fill="#9AA0A6">every job runs off</text>
+<text x="278" y="340" font-size="14" fill="#9AA0A6">the caller's thread</text>
 <text x="278" y="374" font-size="14" fill="#9AA0A6">and ends in an intent</text>
 
 <g fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2">
@@ -89,10 +89,10 @@
 </g>
 
 <g font-size="13" fill="#9AA0A6">
-<rect x="820" y="668" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
-<text x="842" y="680">comando</text>
-<rect x="930" y="668" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#9AA0A6" stroke-width="1.2"/>
-<text x="952" y="680">outside comando</text>
+<rect x="48" y="668" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
+<text x="70" y="680">comando</text>
+<rect x="158" y="668" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#9AA0A6" stroke-width="1.2"/>
+<text x="180" y="680">outside comando</text>
 </g>
-<text x="48" y="680" font-size="13" fill="#9AA0A6" letter-spacing="1">comando · docs/modules/tools.md</text>
+<text x="1152" y="680" font-size="13" fill="#9AA0A6" letter-spacing="1" text-anchor="end">comando · docs/modules/tools</text>
 </svg>
