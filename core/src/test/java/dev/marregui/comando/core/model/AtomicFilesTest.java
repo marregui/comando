@@ -1,6 +1,7 @@
 package dev.marregui.comando.core.model;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
@@ -9,19 +10,34 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordedEvent;
+import jdk.jfr.consumer.RecordingFile;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import dev.marregui.comando.core.loop.DiskThread;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// [AtomicFiles] writes a file whole or not at all, through a uniquely named temporary file in the target's folder.
 /// - A write creates the target, and a second write replaces its content.
-/// - A write that is not forced to the disk keeps the same promises.
+/// - The disk thread forces the bytes, never the writer's own thread.
+/// - A write returns with its file in place, on a platform thread as on a virtual one.
+/// - A disk that does not answer holds the event thread's writes no longer than their bound, and none of them is in
+///   place before the disk has its bytes.
+/// - Writers of one path at once, and interrupted ones, leave whole files.
 /// - No temporary file is left after a write that succeeds.
 /// - A write that fails leaves no temporary file, leaves the target as it was, and reaches the caller.
 /// - A cleanup that fails after a failed write is kept as suppressed, never in place of the write's failure.
@@ -32,8 +48,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - A read-only target refuses the write.
 class AtomicFilesTest {
 
+    private static final Duration WAIT = Duration.ofSeconds(10);
+
     @TempDir
     Path dir;
+    /// Apart from `dir`, whose names the tests list.
+    @TempDir
+    Path recordings;
 
     /// [AtomicFiles#writeString] creates a missing target with the UTF-8 bytes of the text, and a second call replaces
     /// the content rather than appending; non-ASCII text round-trips.
@@ -46,23 +67,155 @@ class AtomicFilesTest {
         assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("2");
     }
 
-    /// [AtomicFiles#writeStringUnforced] writes and replaces as the forced write does: the text whole, the target's
-    /// permissions kept, no temporary file left, and a failing write leaves the folder as it was.
+    /// A write and a move made on a virtual thread each force the temporary file once, both on the platform thread
+    /// `disk-force`: on the writer's own it would hold a carrier, and the scheduler would add another.
     @Test
-    void anUnforcedWriteIsWholeOrNotAtAllToo() throws IOException {
-        final Path target = dir.resolve("1.process.json");
-        AtomicFiles.writeStringUnforced(target, "first ✓");
-        assertThat(target).hasContent("first ✓");
-        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
-        AtomicFiles.writeStringUnforced(target, "2");
-        assertThat(target).hasContent("2");
-        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target))).isEqualTo("rw-r--r--");
+    void theDiskThreadForcesWhatAVirtualThreadWrites() throws Exception {
+        final Path target = dir.resolve("sessions.json");
+        final Path drawn = Files.writeString(dir.resolve(".d.tmp.png"), "new");
+        final List<Exception> failures = new CopyOnWriteArrayList<>();
+        final List<RecordedEvent> forces = forcesOf(() -> {
+            final Thread writer = Thread.ofVirtual().name("test-writer").start(() -> {
+                try {
+                    AtomicFiles.writeString(target, "{}");
+                    AtomicFiles.move(drawn, dir.resolve("d.png"));
+                } catch (final IOException e) {
+                    failures.add(e);
+                }
+            });
+            assertThat(writer.join(WAIT)).as("the writer ended").isTrue();
+        });
+        assertThat(failures).isEmpty();
+        assertThat(forces).hasSize(2).allSatisfy(e -> assertThat(e.getThread().getJavaName()).isEqualTo("disk-force"));
+        assertThat(forces.getFirst().getString("path")).contains(".sessions.json.");
+        assertThat(forces.getLast().getString("path")).isEqualTo(drawn.toString());
+    }
 
-        final Path taken = Files.createDirectory(dir.resolve("taken"));
-        Files.writeString(taken.resolve("inside.txt"), "kept");
-        assertThatThrownBy(() -> AtomicFiles.writeStringUnforced(taken, "new")).isInstanceOf(IOException.class);
-        assertThat(taken.resolve("inside.txt")).hasContent("kept");
-        assertThat(names()).containsExactly("1.process.json", "taken");
+    /// A disk held for 300 ms holds a write on a platform thread that is not the event thread as long: it returns with
+    /// the file in place, so whoever reads the file next, or relies on it, finds what was written.
+    @Test
+    void aPlatformThreadsWriteReturnsWithTheFileInPlace() throws Exception {
+        final Path target = dir.resolve("settings.json");
+        final CountDownLatch held = new CountDownLatch(1);
+        final Thread holder = onDisk(() -> {
+            held.countDown();
+            try {
+                Thread.sleep(300); // three times what the event thread waits
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertThat(held.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).as("the disk is held").isTrue();
+        AtomicFiles.writeString(target, "new");
+        assertThat(target).as("as the write returns").hasContent("new");
+        assertThat(names()).containsExactly("settings.json");
+        assertThat(holder.join(WAIT)).isTrue();
+    }
+
+    /// While the disk answers nobody, a write on the event thread returns with the old content still in place; once the
+    /// disk answers, the temporary file is forced and only then takes the target's place, so no reader and no power cut
+    /// finds a file whose bytes the disk does not have.
+    @Test
+    void aHeldDiskDoesNotHoldTheEventThreadsWrite() throws Exception {
+        final Path target = Files.writeString(dir.resolve("settings.json"), "old");
+        final List<String> whileHeld = new ArrayList<>();
+        final List<RecordedEvent> forces = forcesOf(() -> asTheEventThreadOnAHeldDisk(() -> {
+            AtomicFiles.writeString(target, "new");
+            whileHeld.add(Files.readString(target));
+        }));
+        assertThat(whileHeld).containsExactly("old");
+        assertThat(target).hasContent("new");
+        assertThat(names()).containsExactly("settings.json");
+        assertThat(forces).singleElement()
+                .satisfies(e -> assertThat(e.getString("path")).contains(".settings.json."));
+    }
+
+    /// Three files written by one event while the disk answers nobody wait together, not each: less than the 200 ms an
+    /// event may take, where three bounds of 100 ms would be more. Each file is in place once the disk answers.
+    @Test
+    void theWritesOfOneEventDoNotAddTheirWaitsUp() throws Exception {
+        final List<Long> tookMillis = new ArrayList<>();
+        asTheEventThreadOnAHeldDisk(() -> {
+            final long startNanos = System.nanoTime();
+            for (final String name : List.of("a", "b", "c")) {
+                AtomicFiles.writeString(dir.resolve(name), "text");
+            }
+            tookMillis.add(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+        });
+        assertThat(tookMillis).singleElement(InstanceOfAssertFactories.LONG).isLessThan(200L);
+        assertThat(names()).containsExactly("a", "b", "c");
+    }
+
+    /// An [Error] while the file is moved, as a machine out of memory throws, reaches the caller and leaves the target
+    /// as it was and no temporary file.
+    @Test
+    void anErrorLeavesNoTemporaryFile() throws IOException {
+        final Path target = Files.writeString(dir.resolve("a.json"), "old");
+        final OutOfMemoryError error = new OutOfMemoryError("test");
+        assertThatThrownBy(() -> AtomicFiles.write(target, new byte[] {1}, (_, _, _) -> {
+            throw error;
+        })).isSameAs(error);
+        assertThat(target).hasContent("old");
+        assertThat(names()).containsExactly("a.json");
+    }
+
+    /// More virtual writers of one path than the disk thread has places all succeed, and the file is one of theirs,
+    /// whole, with no temporary file left.
+    @Test
+    void manyWritersOfOnePathLeaveOneWholeFile() throws Exception {
+        final Path target = dir.resolve("one");
+        final List<Exception> failures = new CopyOnWriteArrayList<>();
+        final List<Thread> writers = new ArrayList<>();
+        for (int i = 0; i < 150; i++) {
+            final String text = ("w" + i + ' ').repeat(2_000);
+            writers.add(Thread.ofVirtual().name("test-writer-" + i).start(() -> {
+                try {
+                    AtomicFiles.writeString(target, text);
+                } catch (final IOException e) {
+                    failures.add(e);
+                }
+            }));
+        }
+        for (final Thread writer : writers) {
+            assertThat(writer.join(WAIT)).as(writer.getName()).isTrue();
+        }
+        assertThat(failures).isEmpty();
+        final String read = Files.readString(target);
+        assertThat(read).isEqualTo(read.substring(0, read.indexOf(' ') + 1).repeat(2_000));
+        assertThat(names()).containsExactly("one");
+    }
+
+    /// Writers interrupted before they write and again while they wait have their files written whole, and each finds
+    /// its interrupt still pending.
+    @Test
+    void interruptedWritersWriteWholeFilesAndKeepTheirInterrupt() throws Exception {
+        final List<String> kept = new CopyOnWriteArrayList<>();
+        final List<Exception> failures = new CopyOnWriteArrayList<>();
+        final List<Thread> writers = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            final String name = "f" + i;
+            writers.add(Thread.ofVirtual().name("test-writer-" + i).start(() -> {
+                Thread.currentThread().interrupt();
+                try {
+                    AtomicFiles.writeString(dir.resolve(name), name);
+                } catch (final IOException e) {
+                    failures.add(e);
+                }
+                if (Thread.interrupted()) {
+                    kept.add(name);
+                }
+            }));
+        }
+        for (final Thread writer : writers) {
+            writer.interrupt();
+            assertThat(writer.join(WAIT)).as(writer.getName()).isTrue();
+        }
+        assertThat(failures).isEmpty();
+        assertThat(kept).hasSize(40);
+        assertThat(names()).hasSize(40);
+        for (final String name : names()) {
+            assertThat(dir.resolve(name)).hasContent(name);
+        }
     }
 
     /// After two successful writes the folder holds only the target: the temporary file was moved, not copied.
@@ -205,9 +358,66 @@ class AtomicFilesTest {
         assertThat(names()).containsExactly("INDEX.md");
     }
 
+    /// Runs `body` on this thread, taken for the event thread meanwhile, while the disk thread is held by a task of its
+    /// own; returns once all that `body` handed to it ended.
+    private static void asTheEventThreadOnAHeldDisk(final Body body) throws Exception {
+        final Thread event = Thread.currentThread();
+        final CountDownLatch held = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final Thread holder = onDisk(() -> {
+            held.countDown();
+            try {
+                release.await(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            assertThat(held.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).as("the disk is held").isTrue();
+            DiskThread.shared().eventThreadIs(() -> Thread.currentThread() == event);
+            body.run();
+        } finally {
+            DiskThread.shared().eventThreadIs(() -> false);
+            release.countDown();
+        }
+        assertThat(holder.join(WAIT)).isTrue();
+        assertThat(DiskThread.shared().drain(WAIT.toMillis())).as("what the body left has ended").isTrue();
+    }
+
+    /// A virtual thread that has the disk thread run `task`.
+    private static Thread onDisk(final DiskThread.Task task) {
+        return Thread.ofVirtual().name("test-disk").start(() -> {
+            try {
+                DiskThread.shared().run("test", task, () -> { }, _ -> { });
+            } catch (final IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    /// The forces to the disk of files in this test's folder while `body` runs, in the order they began.
+    private List<RecordedEvent> forcesOf(final Body body) throws Exception {
+        final Path events = recordings.resolve("forces.jfr");
+        try (final Recording recording = new Recording()) {
+            recording.enable("jdk.FileForce").withoutThreshold();
+            recording.start();
+            body.run();
+            recording.stop();
+            recording.dump(events);
+        }
+        return RecordingFile.readAllEvents(events).stream()
+                .filter(e -> Path.of(e.getString("path")).startsWith(dir))
+                .sorted(Comparator.comparing(RecordedEvent::getStartTime)).toList();
+    }
+
     private List<String> names() throws IOException {
         try (final Stream<Path> files = Files.list(dir)) {
             return files.map(p -> p.getFileName().toString()).sorted().toList();
         }
+    }
+
+    @FunctionalInterface
+    private interface Body {
+        void run() throws Exception;
     }
 }

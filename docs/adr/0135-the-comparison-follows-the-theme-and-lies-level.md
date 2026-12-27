@@ -37,6 +37,11 @@ Tested in `DiffThemeUiTest`, `DiffWindowThemeTest`, `ScrollerGroundTest`, `Conte
 `MarkdownHtmlTest`, `SplitDiffTest`, `ApprovalInboxWordsTest`, `ToolCallItemTest`, `SessionsSidebarTest`,
 `EditorPanelHeaderTest`, `StatusBarUsageTest`, `StatusBarWorkTest` and `PlanUsageReaderTest`.
 
+2026-12-27: the comparison keeps the reader's place at the page's end too, and while it is being drawn again. A change
+of look renders a Markdown page again off the event thread; the page keeps its old colours until that is done. Sides
+taken to a heading stay level at it when the window's width changes. One event per levelling pass keeps the EDT within
+its budget for ordinary pages, not for sides of about 1 MB: laying such a page out alone takes over 400 ms.
+
 ## 4. Alternatives
 
 The comparison's dialog made at startup, so the look would reach it: rejected, as the dialogs' tests run headless, where

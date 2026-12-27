@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.jetbrains.annotations.TestOnly;
@@ -21,6 +21,7 @@ import org.jetbrains.annotations.TestOnly;
 import dev.marregui.comando.claude.ChildLines;
 import dev.marregui.comando.claude.ChildStderr;
 import dev.marregui.comando.claude.ChildStdin;
+import dev.marregui.comando.claude.ChildTree;
 import dev.marregui.comando.core.files.OwnerOnly;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
@@ -37,15 +38,25 @@ import dev.marregui.comando.core.loop.Errands;
  */
 public final class CodexRpc implements AutoCloseable {
 
-    /** How long {@link #close} waits for the server to exit on its closed input before it kills the tree; a choice. */
+    /**
+     * How long {@link #close} waits for the server to exit on its closed input, and again for what is left of its
+     * process tree to end on the SIGTERM after it, before it kills the tree; a choice.
+     */
     static final long CLOSE_WAIT_MILLIS = 2_000;
     private static final System.Logger LOG = System.getLogger(CodexRpc.class.getName());
     /** How long the exit waits for the rest of stdout after the process exited, as the Claude process waits. */
     private static final long DRAIN_MILLIS = 2_000;
+    /**
+     * How often {@link #close} looks at what the server has started while it waits for its exit: a choice, short, as a
+     * child started since the last look when the server exits is not found any more.
+     */
+    private static final long LOOK_MILLIS = 20;
 
     private final String name;
     private final Process process;
     private final Function<Process, Stream<ProcessHandle>> descendants;
+    /** Whether a signal reaches a process ({@link ChildTree#ANY}). */
+    private final Predicate<ProcessHandle> reaches;
     private final Path stderrFile;
     private final Listener listener;
     private final Errands errands;
@@ -56,17 +67,24 @@ public final class CodexRpc implements AutoCloseable {
     private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
     private final AtomicBoolean exitReported = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
+    /**
+     * The server and what it started, as {@link #close} left them, all of them asked to end or killed; null until
+     * then. Written by the closing thread; read by the strand of a session that waits for them ({@link #ended}).
+     */
+    private volatile List<ProcessHandle> left;
 
     private CodexRpc(
             final String name,
             final Process process,
             final Path stderrFile,
             final Listener listener,
-            final Function<Process, Stream<ProcessHandle>> descendants
+            final Function<Process, Stream<ProcessHandle>> descendants,
+            final Predicate<ProcessHandle> reaches
     ) {
         this.name = name;
         this.process = process;
         this.descendants = descendants;
+        this.reaches = reaches;
         this.stderrFile = stderrFile;
         this.listener = listener;
         this.errands = new Errands("codex-rpc-" + name);
@@ -83,7 +101,7 @@ public final class CodexRpc implements AutoCloseable {
             final Path workDir,
             final Listener listener
     ) throws IOException {
-        return start(name, argv, workDir, listener, Process::descendants);
+        return start(name, argv, workDir, listener, Process::descendants, ChildTree.ANY);
     }
 
     /** Sends {@code method}; the future completes with the response's result, or with a {@link Failure}. */
@@ -109,22 +127,35 @@ public final class CodexRpc implements AutoCloseable {
         return process.pid();
     }
 
+    /** Whether {@link #close} has ended the server and every process known as started by it. */
+    public boolean ended() {
+        final List<ProcessHandle> tree = left;
+        return tree != null && tree.stream().noneMatch(ProcessHandle::isAlive);
+    }
+
     /**
-     * Closes the server's input, waits up to {@link #CLOSE_WAIT_MILLIS} for it to exit, then kills what is left of its
-     * process tree, a child that outlived it included; reports the exit when the exit waiter has not. Blocks up to a
-     * few seconds; not to be called from the listener. Idempotent.
+     * Closes the server's input and waits up to {@link #CLOSE_WAIT_MILLIS} for it to exit; sends SIGTERM to what is
+     * left of its process tree, a child that outlived it included, and waits as long again, also for what those start
+     * meanwhile; then kills what is still left. What a process of the tree started less than {@link #LOOK_MILLIS} and
+     * the time of a look before its own exit can be missed. Reports the exit when the exit waiter has not. Blocks up to
+     * a few seconds; not to be called from the listener. Idempotent.
      */
     @Override
     public void close() {
-        close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MILLIS));
+        close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * CLOSE_WAIT_MILLIS));
     }
 
+    /**
+     * As {@link #start(String, List, Path, Listener)}, the server's descendants found by {@code descendants}, and
+     * the server and what it starts signalled where {@code reaches} says so.
+     */
     static CodexRpc start(
             final String name,
             final List<String> argv,
             final Path workDir,
             final Listener listener,
-            final Function<Process, Stream<ProcessHandle>> descendants
+            final Function<Process, Stream<ProcessHandle>> descendants,
+            final Predicate<ProcessHandle> reaches
     ) throws IOException {
         final Path stderrFile = OwnerOnly.tempFile("comando-codex-", ".stderr");
         final Process process;
@@ -135,7 +166,7 @@ public final class CodexRpc implements AutoCloseable {
             Files.deleteIfExists(stderrFile);
             throw e;
         }
-        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants);
+        final CodexRpc rpc = new CodexRpc(name, process, stderrFile, listener, descendants, reaches);
         final Thread writer = rpc.errands.start("codex-in-" + name, rpc::writeStdin);
         final Thread reader = rpc.errands.start("codex-out-" + name, rpc::readStdout);
         if (writer == null || reader == null
@@ -151,28 +182,51 @@ public final class CodexRpc implements AutoCloseable {
     }
 
     /**
-     * As {@link #close()}, the server's exit awaited only until {@code graceDeadlineNanos} (a {@link System#nanoTime}
-     * value), so servers closed together share one grace period. Interrupted, it kills the tree at once and returns
-     * with the interrupt status set.
+     * As {@link #close()}, what is left killed at {@code killDeadlineNanos} (a {@link System#nanoTime} value), so
+     * servers closed together share one grace period: its first half is for the closed input, its second for the
+     * SIGTERM. Interrupted, it kills the tree at once and returns with the interrupt status set.
      */
-    void close(final long graceDeadlineNanos) {
+    void close(final long killDeadlineNanos) {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
         // before the input closes: once the server has exited its children are no longer its descendants
         final List<ProcessHandle> tree = new ArrayList<>();
-        visitDescendants(tree::add);
+        boolean listed = addDescendants(tree);
         // queued, not closed here: a close would wait for a write that a server not reading its input holds
         stdin.end();
         boolean interrupted = false;
         try {
-            process.waitFor(Math.max(0L, graceDeadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+            final long startNanos = System.nanoTime();
+            final long graceNanos = Math.max(0L, killDeadlineNanos - startNanos) / 2;
+            long leftNanos = graceNanos;
+            while (leftNanos > 0 && !process.waitFor(
+                    Math.min(leftNanos, TimeUnit.MILLISECONDS.toNanos(LOOK_MILLIS)), TimeUnit.NANOSECONDS)) {
+                // what it started since: known by its handle once the server exits; after a failed look only the
+                // last one, below, is made
+                listed = listed && addDescendants(tree);
+                leftNanos = graceNanos - (System.nanoTime() - startNanos);
+            }
+            addDescendants(tree);
+            ChildTree.addStarted(tree);
+            // the handle's destroy: the process's own also closes its streams, which a write in progress can hold
+            tree.add(process.toHandle());
+            tree.forEach(h -> signal(h, ProcessHandle::destroy));
+            ChildTree.awaitEnd(() -> {
+                ChildTree.addStarted(tree);
+                return tree;
+            }, killDeadlineNanos);
         } catch (final InterruptedException _) {
             interrupted = true;
         }
-        for (final ProcessHandle h : tree) {
-            terminate(h);
+        if (!tree.contains(process.toHandle())) {
+            tree.add(process.toHandle());
         }
+        ChildTree.addStarted(tree);
+        for (final ProcessHandle h : tree) {
+            signal(h, ProcessHandle::destroyForcibly);
+        }
+        left = List.copyOf(tree);
         if (process.isAlive()) {
             kill();
             // an interrupted close does not wait for the killed process: the caller asked to return at once
@@ -203,6 +257,17 @@ public final class CodexRpc implements AutoCloseable {
 
     ProcessHandle handle() {
         return process.toHandle();
+    }
+
+    /** Whether the server's process runs, after {@link #close} as well. */
+    boolean serverAlive() {
+        return process.isAlive();
+    }
+
+    /** The server and what it started that {@link #close} left and that still run; none before it. */
+    List<ProcessHandle> living() {
+        final List<ProcessHandle> tree = left;
+        return tree == null ? List.of() : tree.stream().filter(ProcessHandle::isAlive).toList();
     }
 
     /** Drops the matching pending entry when the caller's lifetime ends, including on timeout. */
@@ -254,25 +319,29 @@ public final class CodexRpc implements AutoCloseable {
         return message.path("params") instanceof ObjectNode p ? p : Json.object();
     }
 
-    private void visitDescendants(final Consumer<ProcessHandle> visitor) {
+    /** Adds to {@code tree} what the server has started, read only while it lives; false when that cannot be listed. */
+    private boolean addDescendants(final List<ProcessHandle> tree) {
         if (process.isAlive()) {
             try (final Stream<ProcessHandle> children = descendants.apply(process)) {
-                children.forEach(visitor);
+                children.filter(h -> !tree.contains(h)).forEach(tree::add);
             } catch (final RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "cannot inspect codex descendants [session=" + name + ']', e);
+                return false;
             }
         }
+        return true;
     }
 
-    private void terminate(final ProcessHandle child) {
+    /** Ends {@code h} by {@code how}, {@link ProcessHandle#destroy} or its forcible form; a failure is logged. */
+    private void signal(final ProcessHandle h, final Predicate<ProcessHandle> how) {
         try {
-            if (child.isAlive() && !child.destroyForcibly() && child.isAlive()) {
+            if (h.isAlive() && !(reaches.test(h) && how.test(h)) && h.isAlive()) {
                 LOG.log(System.Logger.Level.WARNING,
-                        "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']');
+                        "cannot terminate codex process [session=" + name + ", pid=" + h.pid() + ']');
             }
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING,
-                    "cannot terminate codex child [session=" + name + ", pid=" + child.pid() + ']', e);
+                    "cannot terminate codex process [session=" + name + ", pid=" + h.pid() + ']', e);
         }
     }
 
@@ -306,9 +375,13 @@ public final class CodexRpc implements AutoCloseable {
     }
 
     private void kill() {
-        visitDescendants(this::terminate);
+        final List<ProcessHandle> tree = new ArrayList<>();
+        addDescendants(tree);
+        tree.forEach(h -> signal(h, ProcessHandle::destroyForcibly));
         try {
-            process.destroyForcibly();
+            if (reaches.test(process.toHandle())) {
+                process.destroyForcibly();
+            }
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot terminate codex server [session=" + name + ']', e);
         }

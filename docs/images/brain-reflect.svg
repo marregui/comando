@@ -87,9 +87,10 @@
   <text x="40" y="456" class="cap" fill="#9AA0A6">DEPTH</text>
   <text x="130" y="456" class="s" fill="#E8E8E8">a run you start takes every step and asks its decisions</text>
   <line x1="40" y1="470" x2="1060" y2="470" stroke="#E8E8E8" stroke-width="3" stroke-linecap="round"/>
-  <text x="130" y="506" class="s" fill="#E8E8E8">an automatic run takes steps 1 and 2 and keeps open tasks current; it asks nothing</text>
+  <text x="130" y="506" class="s" fill="#E8E8E8">an automatic run takes steps 1 and 2, prepares step 3 and keeps open tasks current; it asks nothing</text>
   <line x1="40" y1="520" x2="1060" y2="520" stroke="#3A3A3A" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 8"/>
   <line x1="40" y1="520" x2="372" y2="520" stroke="#6FAEE8" stroke-width="3" stroke-linecap="round"/>
+  <line x1="372" y1="520" x2="556" y2="520" stroke="#6FAEE8" stroke-opacity=".5" stroke-width="3"/>
   <line x1="556" y1="520" x2="716" y2="520" stroke="#6FAEE8" stroke-width="3" stroke-linecap="round"/>
 
   <line x1="40" y1="552" x2="1060" y2="552" stroke="#2A2A2A"/>

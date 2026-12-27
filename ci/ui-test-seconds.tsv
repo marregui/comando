@@ -1,4 +1,5 @@
 # class	macOS s	Linux s (CI run 43399389486, 2026-11-13); shards balance on these, a class missing here counts the median
+# QuitTeardownUiTest's Linux time was measured in a local Linux container, 2026-12-27
 AttentionUiTest	15.9	6.6
 CheckpointCompactUiTest	9.2	4.9
 CheckpointLockUiTest	7.0	4.6
@@ -17,7 +18,7 @@ OutlineUiTest	6.9	5.4
 OwnLogUiTest	7.5	5.0
 PartitionUiTest	17.1	10.9
 QuestionUnansweredUiTest	4.6	3.4
-QuitTeardownUiTest	5.3	4.4
+QuitTeardownUiTest	5.3	13.6
 ReportFirstUiTest	5.0	3.7
 SearchUiTest	24.7	15.1
 SessionCardUiTest	11.3	9.0

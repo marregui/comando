@@ -35,6 +35,7 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
+import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -130,7 +131,8 @@ class JobsEditorThemeUiTest {
             frame = offScreen(editor.component());
             return editor;
         });
-        final JLabel about = onEdt(() -> (JLabel) named(e.component(), "about:" + KitJob.COMMAND_FIELD));
+        final JLabel about = onEdt(() -> find(e.component(), JLabel.class,
+                l -> ("about:" + KitJob.COMMAND_FIELD).equals(l.getName())));
         assertThat(about).as("the Program label carries an ⓘ").isNotNull();
         assertThat(onEdt(this::cardsShown)).isZero();
         onEdt(() -> click(about));
@@ -196,22 +198,6 @@ class JobsEditorThemeUiTest {
         for (final int id : new int[] {MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED}) {
             c.dispatchEvent(new MouseEvent(c, id, System.currentTimeMillis(), 0, c.getWidth() / 2, c.getHeight() / 2, 1,
                     false, MouseEvent.BUTTON1));
-        }
-        return null;
-    }
-
-    /// The component under `c` named `name`, or null.
-    private static Component named(final Component c, final String name) {
-        if (name.equals(c.getName())) {
-            return c;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final Component found = named(child, name);
-                if (found != null) {
-                    return found;
-                }
-            }
         }
         return null;
     }

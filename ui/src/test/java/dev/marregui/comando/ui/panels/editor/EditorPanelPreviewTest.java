@@ -6,9 +6,12 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,9 +28,12 @@ import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.PanelId;
+import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.testkit.Swing;
@@ -45,6 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a Markdown document opens rendered, with an Edit switch, and stays editable
 /// - an HTML document with no page renderer opens as text with a browser button (rendered: EditorPanelPageTest)
 /// - of two renders under way only the newer one's page shows
+/// - a text that cannot be rendered is told in a notice, and a heading asked for waits for its page no longer
 /// - Clear empties the panel's own text, undoably, and never a document
 /// - the panel's own text opens in the editor with the panel style and may be previewed
 /// - a source file is coloured as its language and has no preview
@@ -352,6 +359,47 @@ class EditorPanelPreviewTest {
         }
     }
 
+    /// A render that throws leaves the page shown before, tells the user in an error notice naming the panel, and takes
+    /// the reader to the heading asked for meanwhile; the next text that renders shows. The document lies in a zip
+    /// archive, whose paths take no picture's path of the machine's file system.
+    @Test
+    void aTextThatCannotBeRenderedIsToldAndTheNextOneShows(@TempDir final Path dir) throws Exception {
+        final List<Intent.Notify> told = new CopyOnWriteArrayList<>();
+        final IntentSink sink = intent -> {
+            if (intent instanceof Intent.Notify n) {
+                told.add(n);
+            }
+        };
+        try (final FileSystem zip = FileSystems.newFileSystem(dir.resolve("docs.zip"),
+                Map.of("create", "true"))) {
+            final EditorPanel doc = panel("guide", sink, p -> {
+                p.setSize(600, 300);
+                p.editor().load("# Start\n\nbefore\n\n## End\n\nlast");
+                p.file(zip.getPath("/guide.md"), true);
+                layOut(p);
+            });
+            pageShown(doc, "before");
+            assertThat(told).isEmpty();
+
+            SwingUtilities.invokeAndWait(() -> {
+                doc.reload("# Start\n\nafter ![chart](chart.png)\n\n## End\n\nlast");
+                doc.showHeading("end");
+            });
+            Await.until("the notice of the failed render", () -> !told.isEmpty());
+            assertThat(told).singleElement().satisfies(n -> {
+                assertThat(n.level()).isEqualTo(Notice.Level.ERROR);
+                assertThat(n.text()).startsWith("Cannot render the preview of guide: ");
+            });
+            assertThat(Swing.onEdt(() -> shown(doc))).as("the page before stays").contains("before");
+            assertThat(Swing.onEdt(() -> shown(doc).substring(doc.rendered().getCaretPosition())))
+                    .as("the reader is at the heading asked for").startsWith("End");
+
+            SwingUtilities.invokeAndWait(() -> doc.reload("# Start\n\nmended"));
+            pageShown(doc, "mended");
+            assertThat(told).as("told once").hasSize(1);
+        }
+    }
+
     /// In the preview a double-clicked relative link of any file type opens in a panel, an `https` link opens in the
     /// browser only on a double click, and a `mailto` link does nothing.
     @Test
@@ -447,10 +495,16 @@ class EditorPanelPreviewTest {
     }
 
     private static EditorPanel panel(final String title, final Consumer<EditorPanel> setUp) throws Exception {
+        return panel(title, _ -> {
+        }, setUp);
+    }
+
+    private static EditorPanel panel(final String title, final IntentSink intents, final Consumer<EditorPanel> setUp)
+            throws Exception {
         final EditorPanel[] p = new EditorPanel[1];
         SwingUtilities.invokeAndWait(() -> {
-            p[0] = new EditorPanel(new PanelState(new PanelId(title), title, "", ""), _ -> {
-            }, new SchemaRegistry());
+            p[0] = new EditorPanel(new PanelState(new PanelId(title), title, "", ""), intents,
+                    new SchemaRegistry());
             setUp.accept(p[0]);
         });
         return p[0];

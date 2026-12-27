@@ -28,12 +28,17 @@ downloads. Python is needed only for the optional kit ([§5](#5-the-kit)). Troub
 tested range is reported as an issue on `marregui/comando`.
 
 **Without an agent.** A person can do the same by hand: download this system's file from
-<https://github.com/marregui/comando/releases/latest> in a browser, or build it from a clone with JDK 25 as in
-[§2](#2-choose-the-release-and-the-file). Move the file into a new, empty folder, `comando-download` in your home
+<https://github.com/marregui/comando/releases/latest> in a browser, once a release is published
+([§2](#2-choose-the-release-and-the-file)), or build it from a clone with JDK 25 as in
+[Development](docs/development.md). Move the file into a new, empty folder, `comando-download` in your home
 folder for example. In the terminal you use for the next steps, set `DL` to that folder (`DL=~/comando-download`; in
 PowerShell `$DL = "$HOME\comando-download"`). Then follow [§3](#3-install).
 
 ## 2. Choose the release and the file
+
+**No release is published yet**, so the release links below lead to an empty list and there is no file to download.
+Until the first one, comando runs from a clone with JDK 25
+([Build from source](README.md#build-from-source)).
 
 The tag is the last part of a release link (`https://github.com/marregui/comando/releases/tag/v2.1.0` is `v2.1.0`).
 For a link ending in `/releases/latest`, or no link, take the newest release, where GitHub's `latest` link leads:

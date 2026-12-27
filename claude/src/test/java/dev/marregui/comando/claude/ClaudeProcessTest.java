@@ -150,7 +150,8 @@ class ClaudeProcessTest {
         closed.close();
         try (final Errands writers = new Errands("writers")) {
             assertThatThrownBy(() -> ClaudeProcess.start("t", List.of("sh", "-c", "sleep 30"), dir, RootLaunch.INHERIT,
-                    writers, closed, stderr, _ -> { }, _ -> { }, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS)))
+                    writers, closed, stderr, _ -> { }, _ -> { }, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS),
+                    ChildTree.ANY))
                     .isInstanceOf(IOException.class).hasMessage("comando is closing");
         }
         assertThat(stderr).as("the stderr file is deleted").doesNotExist();

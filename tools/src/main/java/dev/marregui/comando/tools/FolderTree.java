@@ -37,7 +37,10 @@ final class FolderTree {
 
     /** The levels read below a folder, a deeper one is shown as not read (record 49). */
     static final int MAX_DEPTH = 12;
-    /** Entries kept in the whole tree at most; past it a folder ends with {@link ViewSpec.TreeNode#MORE}. */
+    /**
+     * Entries kept in the whole tree at most; past it a folder ends with {@link ViewSpec.TreeNode#MORE}. Set by
+     * record 68, so that the tree of a codebase is whole.
+     */
     static final int MAX_ENTRIES = 20_000;
     /**
      * Names listed in the whole tree at most, hidden and left-out ones included: a folder of millions of hidden entries

@@ -1,8 +1,6 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
 import java.awt.Container;
-import java.awt.Frame;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -13,7 +11,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.JFrame;
 import javax.swing.JTabbedPane;
@@ -36,11 +37,14 @@ import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.Placement;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.testkit.RecordingPorts;
 import dev.marregui.comando.ui.PanelTexts;
 import dev.marregui.comando.ui.shell.ComandoUi;
 import dev.marregui.comando.ui.shell.Setup;
 
+import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.frame;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
@@ -66,12 +70,14 @@ class UiReplayTest {
                     "replay", null, null, () -> { }));
             effects.target = new EffectRouter(ports, ports, ports, ui, ports, ports);
             try (ui) {
+                final Settled settled = new Settled(loop);
+                loop.addObserver(settled);
                 loop.start();
-                ui.start();
+                ui.start(ComandoUi.Options.NONE);
                 for (final Intent i : replay.intents()) {
                     loop.dispatch(i);
                 }
-                final AppState end = settle(loop);
+                final AppState end = settled.end();
                 // the window shows the settled state once the render it posted has run: wait for it, bounded
                 await().atMost(Duration.ofSeconds(10)).ignoreExceptions()
                         .untilAsserted(() -> SwingUtilities.invokeAndWait(() -> check(end)));
@@ -80,25 +86,9 @@ class UiReplayTest {
         }
     }
 
-    /**
-     * Waits until the state stops changing for 100 ms; the loop has no other idle signal. Fails when it still changes
-     * after 5 s, rather than checking the window against a state on its way.
-     */
-    private static AppState settle(final StateLoop loop) throws InterruptedException {
-        AppState s = loop.state();
-        for (int i = 0; i < 50; i++) {
-            Thread.sleep(100);
-            final AppState next = loop.state();
-            if (next == s) {
-                return s;
-            }
-            s = next;
-        }
-        throw new AssertionError("the state still changed after 5 s of replay");
-    }
-
     private static void check(final AppState s) {
         final JFrame frame = frame();
+        assertThat(frame).as("the window").isNotNull();
         assertThat(frame.getTitle()).as("the instance's name alone").isEqualTo("comando");
         final JTabbedPane workspace = tabs(frame, "workspace");
         assertThat(titles(workspace)).containsExactlyElementsOf(s.panels().stream().map(p -> p.title()).toList());
@@ -132,31 +122,11 @@ class UiReplayTest {
         assertThat(s.lowerTab()).isNotNull().isNotEqualTo(new LowerTab(LowerTab.Kind.VIEW, -1));
     }
 
-    private static JFrame frame() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame jf && jf.isVisible()) {
-                return jf;
-            }
-        }
-        throw new AssertionError("no window");
-    }
-
     private static JTabbedPane tabs(final Container root, final String name) {
         final List<JTabbedPane> found = new ArrayList<>();
-        collect(root, name, found);
+        collect(root, JTabbedPane.class, t -> name.equals(t.getName()), found);
         assertThat(found).as("tab pane " + name).hasSize(1);
         return found.getFirst();
-    }
-
-    private static void collect(final Container c, final String name, final List<JTabbedPane> out) {
-        for (final Component child : c.getComponents()) {
-            if (child instanceof JTabbedPane t && name.equals(t.getName())) {
-                out.add(t);
-            }
-            if (child instanceof Container cc) {
-                collect(cc, name, out);
-            }
-        }
     }
 
     private static List<String> titles(final JTabbedPane t) {
@@ -200,6 +170,62 @@ class UiReplayTest {
         @Override
         public void forget(final PanelId panel) {
             map.remove(panel.value());
+        }
+    }
+
+    /**
+     * Tells when the loop has applied all it was given, however long each intent takes: the loop applies intents in the
+     * order they were queued, so a marker it reaches right after the marker before it had no intent between them.
+     */
+    private static final class Settled implements StateLoop.IntentObserver {
+        /** Names a panel no state has, so it changes nothing; told from the replay's intents by identity. */
+        private static final Intent MARKER = new Intent.FocusPanel(new PanelId("no such panel"));
+
+        private final StateLoop loop;
+        /** What the loop had applied as it reached each marker. */
+        private final BlockingQueue<Reached> reached = new LinkedBlockingQueue<>();
+        /** The intents applied so far, markers aside. The loop's thread only. */
+        private long applied;
+
+        private Settled(final StateLoop loop) {
+            this.loop = loop;
+        }
+
+        @Override
+        public void observe(final Intent intent) {
+            if (intent == MARKER) {
+                reached.add(new Reached(applied, loop.state()));
+            } else {
+                applied++;
+            }
+        }
+
+        /**
+         * The state once nothing was applied between two markers, the event thread having run what it held between
+         * them, so what the shell dispatched in answer is applied too. Fails when 20 s pass first.
+         */
+        AppState end() throws Exception {
+            final long deadlineNanos = System.nanoTime() + Await.LIMIT.toNanos();
+            Reached before = mark(deadlineNanos);
+            while (true) {
+                SwingUtilities.invokeAndWait(() -> { });
+                final Reached now = mark(deadlineNanos);
+                if (now.applied() == before.applied()) {
+                    return now.state();
+                }
+                before = now;
+            }
+        }
+
+        private Reached mark(final long deadlineNanos) throws InterruptedException {
+            loop.dispatch(MARKER);
+            final Reached now = reached.poll(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+            assertThat(now).as("the loop at the marker in time").isNotNull();
+            return now;
+        }
+
+        /** The loop at a marker: how many intents it had applied, and the state they left. */
+        private record Reached(long applied, AppState state) {
         }
     }
 

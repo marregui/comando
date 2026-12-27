@@ -115,6 +115,9 @@ one, and publishes it for every thread to read.
 | `notice`, `notices` | the status bar's message, and the recent ones |
 | `nextId` | a counter: every run and request gets a fresh id |
 
+The names are what you read from a state. Three smaller records hold some of them together: `PanelSet` the panels,
+`PanelTabs` the lower half's tabs, `Noticeboard` the messages.
+
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They
 live in *stores*, each written by one owner and referenced from the state by id. A copy of the state stays cheap.
 
@@ -182,12 +185,13 @@ with every argument. See [testkit](modules/testkit.md).
 
 ## 6. Threads
 
-![comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running Claude session; three are virtual threads, strands, errands and forks, of which there may be any number](images/arch-threads.svg)
+![comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running Claude session; three are virtual threads, strands, errands and forks, of which there may be any number; one strand, the disk's, has an operating-system thread of its own](images/arch-threads.svg)
 
 This section is the thread rules. `core.loop.Threads`, `core.loop.Processes` and `ThreadRulesTest` cite it.
 
-Every thread the window starts for itself is one of six kinds. Only the first three use operating-system threads.
-That budget is fixed: **two, plus one per running Claude session**, whatever the number of folders, panels or runs.
+Every thread the window starts for itself is one of six kinds. The first three use operating-system threads, and so
+does one strand, the disk's. That budget is fixed: **three, plus one per running Claude session**, whatever the number
+of folders, panels or runs: the reducer, the watchdog and, while files are written, the disk's strand.
 A few named threads sit [outside the budget](#outside-the-budget).
 
 | # | Kind | What it is | Threads |
@@ -195,7 +199,7 @@ A few named threads sit [outside the budget](#outside-the-budget).
 | K1 | Event loop | owns the state or the toolkit; never blocks | the EDT (AWT's own); `comando-reducer` (platform) |
 | K2 | Watchdog | must run while what it watches is stuck | one `watchdog` (platform), shared by the EDT and the reducer |
 | K3 | Session reader | reads a session's pipe; a pipe read holds a real thread even from a virtual one | `claude-out-<session>` (platform), one per running Claude session |
-| K4 | Strand | work in order on one resource; its waits hold no operating-system thread | one virtual thread each, from `Threads.strand` or `Threads.timedStrand` |
+| K4 | Strand | work in order on one resource; its waits hold no operating-system thread | one virtual thread each, from `Threads.strand` or `Threads.timedStrand`; the disk's, `disk-force`, is a platform thread, as a force to the disk holds a real one |
 | K5 | Errand | one blocking call started by a gesture or an event, then gone | a virtual thread from its owner's `Errands` |
 | K6 | Fork | a helper its caller collects in the same call, with a bound | a virtual thread from `Threads.fork` |
 
@@ -205,8 +209,8 @@ A few named threads sit [outside the budget](#outside-the-budget).
    a strand or an errand.
 2. **Threads come from the thread kit.** Virtual threads come from `Threads`; a per-task virtual executor is its
    `Threads.perTask`, which names the threads. No executor, thread pool or `java.util.Timer` is built
-   outside it. Platform threads are started by `StateLoop`, `Watchdog` and `ClaudeProcess`, and by `Main` for
-   quitting: its `exit` and `shutdown` threads.
+   outside it. Platform threads are started by `StateLoop`, `Watchdog` and `ClaudeProcess`, by `Threads` for the
+   disk's strand, and by `Main` for quitting: its `exit` and `shutdown` threads.
 3. **`cdb` owns its threads.** cdb, a library from its own repository, depends on the JDK alone, so it cannot take the
    thread kit. Its platform threads come from `Applier`, `QueryPool`, `LogForcer` and its launcher's shutdown hook.
    Its server's admission starts virtual request threads. See [cdb](https://github.com/marregui/cdb/blob/main/docs/modules/cdb.md).
@@ -214,15 +218,18 @@ A few named threads sit [outside the budget](#outside-the-budget).
    `StreamSupport` stream, no `Arrays.parallel*`, no `ForkJoinPool` or `ForkJoinTask` call, and no
    `CompletableFuture.*Async` without an executor. Work spread over the cores goes to forks.
 5. **Every thread has an owner that stops it.** An owner's `close()` interrupts its threads and waits a bound. A thread
-   still alive at the bound is logged with its owner.
+   still alive at the bound is logged with its owner. The disk's strand serves every writer: it ends by itself
+   after 5 s without a file to force, and `App.close()` waits last, up to 2 s, for the work it still has.
 6. **A program run to its end goes through `Processes`.** Its input and output are temporary files, so no thread sits
    in a pipe read while it runs.
 
 Two tests hold the rules. `ThreadRulesTest` runs with the `app` module's tests, so in every build. It fails when code
-outside the lists above starts a platform thread, calls `Thread.ofVirtual`, or builds a pool or a timer.
+outside the lists above starts a platform thread, calls `Thread.ofVirtual`, or builds a pool or a timer, and when a
+class other than `AtomicFiles` forces a file to the disk.
 `ThreadBudgetTest` opens the real window, so it runs only in `./gradlew :app:uiTest`. It runs more sessions than
 the machine has cores (cores + 4), counts the window's own platform threads, and checks that none is left after
-the close.
+the close. It also has four virtual threads per core write files at once, and checks that their forces add no
+operating-system thread.
 
 ### Outside the budget
 
@@ -234,6 +241,7 @@ The budget counts the window's own threads. These platform threads are the named
 | The MCP server | `HTTP-Dispatcher`, made by the JDK's HTTP server | while the MCP server runs; its close stops it |
 | `Main` | `exit` and `shutdown` | at quit |
 | `StateLoop` | `comando-reducer-stopped` | once, when an `Error` ends the reducer's loop: it tells the app |
+| `MachineCdb` and `MetricsSink` | a selector thread each, made by the JDK's HTTP client | from the first request to the machine's cdb until the owner's close |
 | JavaFX | the toolkit's own threads | from the first HTML page or video view until the process exits ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) |
 
 A cdb file force or a CPU-bound query holds an operating-system thread.
@@ -245,6 +253,8 @@ A cdb file force or a CPU-bound query holds an operating-system thread.
 | `StateLoop` | K1 | `comando-reducer` |
 | `Watchdog` | K2 | `watchdog`: started with the first watcher, ended after the last |
 | `ClaudeProcess` | K3 | `claude-out-<session>` |
+| `DiskThread` | K4 | `disk-force`, a platform thread: forces every written file to the disk and moves it into place; started with the first, ended after 5 s without one |
+| `ui`'s `Settings` | K4 | `settings`: writes `settings.json` |
 | `ClaudeAdapter` | K4 | `claude-strand-<session>`: owns a session's process and writes its transcript |
 | `db`'s `Lane` | K4 | one per connection; it ends when it has no connection and no work |
 | `CodexAdapter` | K4 | `codex-strand-<session>`: owns a Codex session's server and writes its transcript |
@@ -279,6 +289,9 @@ A wait that could last forever carries a bound and says what happens when it run
 |---|---|---|
 | An approval card | 24 h | the call is denied, the card withdrawn |
 | The reducer at close | 2 s (`CLOSE_MILLIS`) | logged with its stack |
+| A written file's force to the disk and its move into place | 10 s on any thread but the event thread | the write fails and the old file stays. The exception is a move already begun, which cannot be called back: the writer waits until it ends, without a bound, and one log line says so |
+| The same, on the event thread | 100 ms, shared by the writes that follow a slow one | the writer goes on and the write ends behind it; a failure then is logged and told in a notice |
+| The disk's strand at quit | 2 s, after every part has closed | the JVM exits; a file not moved yet keeps its old text |
 
 The other bounds belong to the adapter that waits: see its module page. The reasons for the six kinds and the budget:
 [Threads by kind, with a budget](adr/0082-threads-by-kind-with-a-budget.md).
@@ -287,8 +300,8 @@ The other bounds belong to the adapter that waits: see its module page. The reas
 > system must juggle them all. A *virtual thread* is a thread the Java runtime manages itself. While it waits, for a
 > socket or a lock, it gives its operating-system thread to another virtual thread. So a program can afford thousands
 > of them, and code can simply wait where it needs to. There is one catch comando measured on JDK 25: a virtual thread
-> reading a file or a process pipe keeps its operating-system thread. That is why a Claude session's
-> reader is a real thread.
+> reading a file or a process pipe, or forcing a file to the disk, keeps its operating-system thread. That is why a
+> Claude session's reader and the disk's strand are real threads.
 
 ## 7. Sessions
 
@@ -359,7 +372,7 @@ close in reverse order, each once. A program that starts cleanly and stops clean
   running after comando exits.
 
 Quit asks first when work would stop: a running query, a session's turn or background work, a Gradle run, a
-shell job. Then `App.close()` runs,
+shell job. Then `App.close()` runs, and last waits up to 2 s for files still on their way to the disk;
 then the JVM exits. The order of every part and what closing it does: [app](modules/app.md).
 
 ## Where next

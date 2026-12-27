@@ -47,8 +47,8 @@
   <circle cx="472" cy="172" r="14" fill="none" stroke="#E7C55A"/><text x="472" y="177" text-anchor="middle" class="n">2</text>
   <text x="498" y="177" class="cap" fill="#6CC69A">KIT</text>
   <text x="464" y="212" class="t">Hooks add context</text>
-  <text x="464" y="236" class="d">The kit's hooks put matching memory</text>
-  <text x="464" y="256" class="d">and knowledge in front of the model.</text>
+  <text x="464" y="236" class="d">The kit's hooks can add rules and</text>
+  <text x="464" y="256" class="d">name the memory files to open.</text>
 
   <!-- 3 -->
   <rect class="box" stroke="#D98E5F" x="820" y="140" width="320" height="130" rx="12"/>

@@ -1,6 +1,7 @@
 package dev.marregui.comando.tools;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -10,11 +11,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import org.assertj.core.api.Assertions;
@@ -37,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - Gradle runs in the build root and reports failed tests with their place; a run after close starts nothing.
 /// - Arguments split like a shell; a missing build is reported.
 /// - Cancel stops the whole process tree, even one that ignores SIGTERM; a child holding the output open does not keep
-///   the run going.
+///   the run going. A cancel that comes after the end, twice, or as the run ends leaves nothing behind.
+/// - Every run is told as finished once, one that ends in an `Error` too, whose process is stopped.
 /// - Each run reads the settings again; a console closed during its run is released when the run ends.
 /// - Folder trees are sent when read and when changed, ordered (the index first, folders, day folders by date, files),
 ///   without hidden, build and excluded entries; a watched folder is read only as deep as the folder tabs (Kit, Brain,
@@ -146,12 +153,201 @@ class ToolsAdapterTest {
         Await.until("the script\'s first line", () -> consoles.of(5L).text(0).contains("started"));
         final ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(dir.resolve("pid")).strip()))
                 .orElseThrow(() -> new AssertionError("the script's child is gone before the cancel"));
-        final long t0 = System.nanoTime();
+        final long startNanos = System.nanoTime();
         tools.cancelRun(5L);
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
         assertThat(end.cancelled()).isTrue();
-        assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofSeconds(5));
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos)).isLessThan(Duration.ofSeconds(5));
         assertThat(child.onExit()).as("the child the script started").succeedsWithin(Duration.ofSeconds(5));
+    }
+
+    /// A run that ends in an `Error` still sends one `CommandFinished`, with exit code -1, says why in its console, and
+    /// ends its thread with that error. A run after it goes on as usual.
+    @Test
+    void aRunThatEndsInAnErrorIsToldAsFinished(@TempDir final Path dir) throws Exception {
+        final AtomicBoolean fail = new AtomicBoolean(true);
+        try (final ToolsAdapter tools = new ToolsAdapter(sink, consoles, () -> {
+            if (fail.getAndSet(false)) {
+                throw new StackOverflowError("a run's error");
+            }
+            return new ToolSettings(Optional.empty(), System.getProperty("java.home"));
+        })) {
+            tools.runGradle(1L, dir.toString(), "build");
+            final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
+            assertThat(end.runId()).isEqualTo(1L);
+            assertThat(end.exitCode()).isEqualTo(-1);
+            assertThat(consoles.of(1L).text(0)).contains("a run's error");
+            tools.runGradle(2L, dir.toString(), "build");
+            sink.await(Intent.CommandFinished.class, e -> e.runId() == 2L, WAIT);
+            assertThat(sink.of(Intent.CommandFinished.class)).as("each run is told once")
+                    .extracting(Intent.CommandFinished::runId).containsExactly(1L, 2L);
+        }
+    }
+
+    /// A run that ends in an `Error` right after its process started, before it waits for it, stops that process and is
+    /// told as finished with exit code -1.
+    @Test
+    void anErrorOnceTheProcessStartedStopsTheProcess(@TempDir final Path dir) throws Exception {
+        final Path gradlew = dir.resolve("gradlew");
+        Files.writeString(gradlew, "#!/bin/sh\nsleep 30\n");
+        Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
+        final AtomicReference<Process> started = new AtomicReference<>();
+        final Map<Long, Process> failing = new ConcurrentHashMap<>() {
+            @Override
+            public Process put(final Long run, final Process process) {
+                started.set(process);
+                throw new StackOverflowError("a run's error");
+            }
+        };
+        try (final ToolsAdapter tools = adapter(failing, ConcurrentHashMap.newKeySet())) {
+            tools.runGradle(1L, dir.toString(), "build");
+            assertThat(sink.await(Intent.CommandFinished.class, WAIT).exitCode()).isEqualTo(-1);
+            assertThat(started.get().onExit()).as("the run's process").succeedsWithin(Duration.ofSeconds(5));
+        } finally {
+            if (started.get() != null) {
+                started.get().destroyForcibly();
+            }
+        }
+    }
+
+    /// A run that ends in an unchecked exception, here from who shows its console, shows no more of its output: what
+    /// its reader has read by then, from a child the run left, does not follow the line that says the reading stopped.
+    @Test
+    void aRunThatFailsShowsNoMoreOutput(@TempDir final Path dir) throws Exception {
+        final Path gradlew = dir.resolve("gradlew");
+        // the child holds the output past the script's end; told to go, it writes, and says so well after
+        Files.writeString(gradlew, """
+                #!/bin/sh
+                echo first
+                (while [ ! -f go ]; do sleep 0.05; done; echo late; sleep 0.5; : > written) &
+                sleep 0.5
+                exit 0
+                """);
+        Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
+        final Path go = dir.resolve("go");
+        final AtomicReference<Thread> reader = new AtomicReference<>();
+        final AtomicBoolean thrown = new AtomicBoolean();
+        consoles.of(1L).addListener(() -> {
+            final String text = consoles.of(1L).text(0);
+            if (text.contains("still holds the output") && !thrown.get()) {
+                // the run's thread holds the output here: the reader gets the child's line and waits with it
+                touch(go);
+                Await.until("the child has written", () -> Files.exists(dir.resolve("written")));
+                thrown.set(true);
+                throw new IllegalStateException("cannot show the console");
+            }
+            if (text.contains("first")) {
+                reader.compareAndSet(null, Thread.currentThread());
+            }
+        });
+        try (final ToolsAdapter tools = adapter()) {
+            tools.runGradle(1L, dir.toString(), "build");
+            assertThat(sink.await(Intent.CommandFinished.class, WAIT).exitCode()).isEqualTo(-1);
+            assertThat(thrown).as("the run failed while its child held the output").isTrue();
+            assertThat(reader.get().join(WAIT)).as("the reader ended").isTrue();
+
+            assertThat(consoles.of(1L).text(0)).doesNotContain("late");
+        } finally {
+            touch(go);
+        }
+    }
+
+    /// After close a run goes on the caller's thread: one that ends in an `Error` is told as finished once, and the
+    /// error reaches the caller.
+    @Test
+    void anErrorOfARunAfterCloseReachesTheCaller(@TempDir final Path dir) {
+        final ToolsAdapter tools = new ToolsAdapter(sink, consoles, () -> {
+            throw new StackOverflowError("a run's error");
+        });
+        tools.close();
+        Assertions.assertThatThrownBy(() -> tools.runGradle(1L, dir.toString(), "build"))
+                .isInstanceOf(StackOverflowError.class);
+        assertThat(sink.of(Intent.CommandFinished.class)).singleElement()
+                .extracting(Intent.CommandFinished::exitCode).isEqualTo(-1);
+    }
+
+    /// Cancelling a run after it finished, once or twice, holds nothing: the same id run again is not cancelled.
+    @Test
+    void cancellingAFinishedRunLeavesNothingBehind(@TempDir final Path dir) throws Exception {
+        fakeBuild(dir);
+        try (final ToolsAdapter tools = adapter()) {
+            tools.runGradle(5L, dir.toString(), "test");
+            sink.await(Intent.CommandFinished.class, WAIT);
+            tools.cancelRun(5L);
+            assertThat(tools.cancelsHeld()).as("after a cancel").isZero();
+            tools.cancelRun(5L);
+            assertThat(tools.cancelsHeld()).as("after a second cancel").isZero();
+            sink.clear();
+            tools.runGradle(5L, dir.toString(), "test");
+            assertThat(sink.await(Intent.CommandFinished.class, WAIT).cancelled()).isFalse();
+        }
+    }
+
+    /// Cancelling a run twice while it goes ends it cancelled, and holds nothing once it has ended.
+    @Test
+    void cancellingARunTwiceLeavesNothingBehind(@TempDir final Path dir) throws Exception {
+        final Path gradlew = dir.resolve("gradlew");
+        Files.writeString(gradlew, "#!/bin/sh\necho started\nsleep 30\n");
+        Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
+        try (final ToolsAdapter tools = adapter()) {
+            tools.runGradle(5L, dir.toString(), "build");
+            Await.until("the script's first line", () -> consoles.of(5L).text(0).contains("started"));
+            tools.cancelRun(5L);
+            tools.cancelRun(5L);
+            assertThat(sink.await(Intent.CommandFinished.class, WAIT).cancelled()).isTrue();
+            assertThat(tools.cancelsHeld()).isZero();
+            tools.cancelRun(5L);
+            assertThat(tools.cancelsHeld()).as("after a cancel that came late").isZero();
+        }
+    }
+
+    /// A cancel that comes as the run ends, while the run still counts as under way, leaves nothing behind: the end
+    /// takes the run out of those under way first, then lets go of its cancel.
+    @Test
+    void aCancelJustBeforeTheRunIsTakenOutLeavesNothingBehind(@TempDir final Path dir) throws Exception {
+        final AtomicReference<ToolsAdapter> adapter = new AtomicReference<>();
+        final Set<Long> cancelling = new CopyOnWriteArraySet<>() {
+            @Override
+            public boolean remove(final Object run) {
+                adapter.get().cancelRun((Long) run);
+                return super.remove(run);
+            }
+        };
+        try (final ToolsAdapter tools = adapter(new ConcurrentHashMap<>(), cancelling)) {
+            adapter.set(tools);
+            tools.runGradle(1L, dir.toString(), "build");
+            sink.await(Intent.CommandFinished.class, WAIT);
+            assertThat(tools.cancelsHeld()).isZero();
+        }
+    }
+
+    /// A cancel racing the end of its run holds nothing once both are over, whichever comes first: 5,000 short runs,
+    /// each cancelled as it ends.
+    @Test
+    void aCancelRacingTheEndOfItsRunLeavesNothingBehind(@TempDir final Path dir) throws Exception {
+        final CyclicBarrier ending = new CyclicBarrier(2);
+        final Semaphore finished = new Semaphore(0);
+        final IntentSink counting = intent -> {
+            if (intent instanceof Intent.CommandFinished) {
+                finished.release();
+            }
+        };
+        try (final ToolsAdapter tools = new ToolsAdapter(counting, consoles, () -> {
+            try {
+                ending.await(WAIT.toSeconds(), TimeUnit.SECONDS);
+            } catch (final Exception e) {
+                throw new IllegalStateException("the cancel did not come", e);
+            }
+            return new ToolSettings(Optional.empty(), System.getProperty("java.home"));
+        })) {
+            for (long run = 0; run < 5_000; run++) {
+                tools.runGradle(run, dir.toString(), "build");
+                ending.await(WAIT.toSeconds(), TimeUnit.SECONDS);
+                tools.cancelRun(run);
+                assertThat(finished.tryAcquire(WAIT.toSeconds(), TimeUnit.SECONDS)).as("run %d ended", run).isTrue();
+                assertThat(tools.cancelsHeld()).as("after run %d", run).isZero();
+            }
+        }
     }
 
     /// Forgetting a run while it goes keeps its console until the run ends, then releases it.
@@ -178,11 +374,11 @@ class ToolsAdapterTest {
         final ToolsAdapter tools = adapter();
         tools.runGradle(6L, dir.toString(), "build");
         Await.until("the script\'s first line", () -> consoles.of(6L).text(0).contains("started"));
-        final long t0 = System.nanoTime();
+        final long startNanos = System.nanoTime();
         tools.cancelRun(6L);
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
         assertThat(end.cancelled()).isTrue();
-        assertThat(Duration.ofNanos(System.nanoTime() - t0))
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos))
                 .isGreaterThanOrEqualTo(Duration.ofMillis(ToolsAdapter.KILL_AFTER_MILLIS - 100))
                 .isLessThan(Duration.ofSeconds(6));
     }
@@ -194,11 +390,11 @@ class ToolsAdapterTest {
         final Path gradlew = dir.resolve("gradlew");
         Files.writeString(gradlew, "#!/bin/sh\necho done\nsleep 8 &\nexit 0\n");
         Files.setPosixFilePermissions(gradlew, PosixFilePermissions.fromString("rwxr-xr-x"));
-        final long t0 = System.nanoTime();
+        final long startNanos = System.nanoTime();
         adapter().runGradle(8L, dir.toString(), "build");
         final Intent.CommandFinished end = sink.await(Intent.CommandFinished.class, WAIT);
         assertThat(end.exitCode()).isZero();
-        assertThat(Duration.ofNanos(System.nanoTime() - t0)).as("not the child's 8 s")
+        assertThat(Duration.ofNanos(System.nanoTime() - startNanos)).as("not the child's 8 s")
                 .isLessThan(Duration.ofSeconds(6));
         // the notice shows when the reader is still waiting on the pipe; at the exit the JDK's process reaper drains
         // and closes the pipe (on Linux and macOS alike) unless the reader is inside a read then, so which one happens
@@ -684,6 +880,14 @@ class ToolsAdapterTest {
                 .containsExactly(Formats.bytes(2_048), Formats.bytes(2_048), "");
     }
 
+    private static void touch(final Path file) {
+        try {
+            Files.writeString(file, "");
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static FolderRoot folder(final String name, final Path path, final String... excludes) {
         return new FolderRoot(name, path.toString(), "", List.of(excludes));
     }
@@ -710,9 +914,16 @@ class ToolsAdapterTest {
         ViewSpec.TreeNode at = tree;
         for (final String label : labels) {
             at = at.children().stream().filter(c -> c.label().equals(label)).findFirst()
-                    .orElseThrow(() -> new AssertionError("no " + label));
+                    .orElseThrow(() -> new AssertionError("no such node [label=" + label + ']'));
         }
         return at;
+    }
+
+    /** An adapter with what holds its runs under way. */
+    private ToolsAdapter adapter(final Map<Long, Process> running, final Set<Long> active) {
+        return new ToolsAdapter(sink, consoles,
+                () -> new ToolSettings(Optional.empty(), System.getProperty("java.home")), ToolsAdapter.Trash.NONE,
+                new Git(), running, active);
     }
 
     private ToolsAdapter adapter() {

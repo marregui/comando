@@ -37,7 +37,7 @@ come from a mechanism of the kit, the brain or a session, and each mechanism has
 | **Organised** | one session per topic, each in its panel; a sub-agent opens as a tab you can read; a session prompts another with `session_send` and reads its answer with `session_read` | [Sessions](claude-code.md#1-the-claude-bridge), [subagents](claude-code.md#16-subagents), [the tools](claude-code.md#32-the-tools) |
 | **Predictable** | the kit's permission rules and guard hooks; an approval card for every call they leave to ask; an append-only audit log; agent specs that end in a check that runs | [Approvals](claude-code.md#4-approvals-and-safety), [agents and gates](kit.md#8-agents-and-gates) |
 | **Improvable** | the checkpoint writes what a session learned before its context shrinks; reflect keeps memory and the knowledge base true; the next session starts from them | [The checkpoint](claude-code.md#2-the-checkpoint), [the reflect cycle](brain.md#6-the-reflect-cycle) |
-| **Measurable** | context, plan usage and an ETA per run on screen; a row per turn, sub-agent, card and usage read in the machine's cdb; the kit's jobs that score recall and corrections | [The status bar](workbench.md#17-the-session-bar-and-the-status-bar), [metrics](claude-code.md#3-mcp-tools), [the learning loop](brain.md#8-the-learning-loop) |
+| **Measurable** | context, plan usage and an ETA per run on screen; a row per turn, sub-agent, card and usage read in the machine's cdb; the kit's tools and jobs that score recall and corrections | [The status bar](workbench.md#17-the-session-bar-and-the-status-bar), [metrics](claude-code.md#3-mcp-tools), [the learning loop](brain.md#8-the-learning-loop) |
 
 The four feed one another. A measure shows where work goes wrong; the brain and the kit change; the gates keep the
 change safe; the next sessions run on it.
@@ -117,7 +117,7 @@ The branches are not a list. They are a loop, and every prompt walks it.
 ![One prompt travels the map in six steps: you, the kit's hooks, the session, the gates, the agents, reflect](images/kb-prompt.svg)
 
 1. **You** type a prompt in comando. comando hands it to the session's process.
-2. **The kit**'s hooks add context, such as the memory and knowledge that match your words.
+2. **The kit**'s hooks can add context, such as its rules and the memory files to open.
 3. **The session** thinks and asks to use tools.
 4. **The gates** check each tool call. Most pass. Some stop, and one may ask you.
 5. **Agents** take the narrow tasks and report back.

@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.swing.Icon;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.view.Clip;
@@ -383,6 +385,7 @@ class ToolCallItem extends Item {
     }
 
     /** True once the call's diff was worked out; for tests. */
+    @TestOnly
     boolean diffed() {
         return edited != null;
     }

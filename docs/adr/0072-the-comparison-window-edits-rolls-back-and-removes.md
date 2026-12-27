@@ -42,3 +42,7 @@ the Trash first, the questions, and the Edit menu's target.
 `Intent.RollBack`, `RemoveFiles` and `Unstage` reach the tools adapter's `repo-write` strand, which runs one at a time
 and reads the repositories again after each. `PanelTexts` gains `write`. The comparison window can no longer be taken
 for read only: Esc and closing it write what was typed.
+
+2026-12-27: a roll back through git and a removal, from the window, the view or a folder tab, wait up to 5 s for the
+window's own writes of the files, so no late write brings back what they replaced. Past that nothing is done and a notice says so;
+another try on the file is refused until the write ends, and a notice then says whether the file was written.

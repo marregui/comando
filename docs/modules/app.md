@@ -33,8 +33,8 @@ One line of `App` joins them: `new EffectRouter(db, engines, mcp, ui, store, dev
 |---|---|---|
 | `mcp` `McpTools` | The databases of `db` | The router, given at construction |
 | `claude` `ClaudeAdapter`, `CodexAdapter` | The MCP server of `mcp` | Given at construction |
-| `ui` | `claude` `ClaudeTopics` | `ComandoUi.topics` |
-| `ui`, the Search view | `Searcher` | `ComandoUi.search` |
+| `ui` | `claude` `ClaudeTopics` | `ComandoUi.Options`, given to `start` |
+| `ui`, the Search view | `Searcher` | `ComandoUi.Options` |
 | `ui` | `RootSetup`: the kit root, its version and its jobs | `ui`'s `Setup` |
 | `mcp` `McpTools` | `MachineCdb`, to start and stop it | `core`'s `ServerSwitch` |
 | `mcp` `McpTools` | The terminals of the window | `ComandoUi.terminals` |
@@ -101,6 +101,8 @@ The rules of closing:
 - `close()` first has the window save its unsaved edits (`ComandoUi.saveEdits`).
 - A part that throws while closing is logged, and the rest still close.
 - A part that takes 100 ms or more to close is named in the log.
+- After the last part, `close()` waits up to 2 s for `core`'s disk thread, `disk-force`, to put the written files in
+  place. While comando runs, a file that could not be written after its writer went on is told in a notice.
 - A start that fails closes what it built, in the same way, and reports its cause.
 
 **The threads of `app`**, and what stops each. The kinds are in [Architecture §6](../architecture.md#6-threads).
@@ -198,7 +200,8 @@ Start comando with `-Dcomando.recordIntents=true`. `IntentLog` then writes `logs
 {"at":…,"type":"Notify","intent":{…}}
 ```
 
-The first line is the starting state, with the log's version and the checkpoint threshold. Each later line
+The first line is the starting state, with the log's version and the checkpoint threshold. The state's fields are written
+flat, whichever record groups them in `core`. Each later line
 is one intent, in the order the reducer took it. A `@threshold` line records a change of the checkpoint threshold.
 Every `password` field is blanked. `IntentLog` observes the `StateLoop` on the reducer thread, so the order is exact.
 
@@ -250,7 +253,7 @@ The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/
 | `ui` | `ComandoUi` |
 
 No module depends on `app`. The module is two packages, `dev.marregui.comando.app` and
-`dev.marregui.comando.app.cdb` (`MachineCdb`), with sixteen main classes:
+`dev.marregui.comando.app.cdb` (the machine's cdb), with twenty main classes:
 
 | Class | Job |
 |---|---|
@@ -260,7 +263,11 @@ No module depends on `app`. The module is two packages, `dev.marregui.comando.ap
 | `Secrets` | The keychain |
 | `IntentLog` | The intent log |
 | `Logging` | `System.Logger` to the log files, warnings to stderr |
-| `MachineCdb` | The machine's cdb |
+| `MachineCdb` | The machine's cdb: decides what to do with it, watches it and tells you |
+| `CdbProcess` | Starts, stops and moves the server, under the machine folder's `start.lock` |
+| `CdbHttp` | Asks the server over HTTP, each question bounded |
+| `CdbScripts` | The machine folder's copy of the jar and its `bin/start.sh` |
+| `CdbState` | What this comando knows of the server and is doing with it |
 | `RootSetup` | `ui`'s `Setup`: the kit root, its version and its jobs |
 | `Searcher` | `SearchPort`: one search at a time, at most 1 000 hits |
 | `Welcome` | The text of the first panel on a fresh data root |
@@ -294,6 +301,7 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `IntentLogTest`, `LoggingTest`, `MainTest`, `AppConfigTest` | The intent log, logging, the lock, the data root |
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
 | `MachineCdbTest` | The machine cdb server and its registry |
+| `CdbHttpTest` | An answer that comes too slowly, a port no server can have and a closed client all count as no answer |
 | `AppMetricsLogTest` | The metrics log chosen: none when the machine's cdb is left out, and no metrics folder in the data root |
 | `StoreSaveNowTest`, `FileViewReloadsTest` | ⌘S puts the panels on disk before it completes; a file view follows its file |
 | `SearcherTest` | A search's sources run in turn, a new search silences the old, at most 1 000 hits |
@@ -319,7 +327,7 @@ All tests run with `comando.metrics=false`, so no test writes to your machine's 
 ### Tasks that run and ship
 
 The tasks that run and package comando are in [Development §2](../development.md#2-gradle-tasks). The class behind
-`:app:snapshot` is `Snapshot`.
+`:app:snapshot` is `Snapshot`, in `app/src/snapshot/java`.
 
 ## Where next
 

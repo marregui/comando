@@ -29,6 +29,8 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import org.jetbrains.annotations.TestOnly;
+
 import dev.marregui.comando.core.console.Console;
 import dev.marregui.comando.core.console.ConsoleRegistry;
 import dev.marregui.comando.core.files.Mapped;
@@ -59,13 +61,22 @@ import dev.marregui.comando.core.view.ViewSpec;
  */
 public final class ToolsAdapter implements ToolPort, AutoCloseable {
 
-    /** A stopped run's processes still alive this long after SIGTERM get SIGKILL. */
+    /**
+     * A stopped run's processes still alive this long after SIGTERM get SIGKILL. Set with the first version, no
+     * measurement recorded.
+     */
     static final long KILL_AFTER_MILLIS = 2_000;
-    /** How long a run waits for its output after the process exited. */
+    /**
+     * How long a run waits for its output after the process exited. Set with the first version, no measurement
+     * recorded.
+     */
     static final long DRAIN_MILLIS = 2_000;
     /** How long a quit waits for the repository writes asked for: one git run's own bound. */
     static final Duration REPO_WRITES_DRAIN = Duration.ofMillis(Git.TIMEOUT_MILLIS);
-    /** A status read this recently serves a folder read instead of running git again. */
+    /**
+     * A status read this recently serves a folder read instead of running git again: the pace at which a closed
+     * folder's repository is read (record 68).
+     */
     static final long REPO_FRESH_MILLIS = 30_000;
     /**
      * A repository's status is not read again by the poll before this many times as long as its last read took, so a
@@ -73,7 +84,10 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
      * 3.2 s against a poll every 5 s (a 40-minute soak of comando, 2026-12-18).
      */
     static final long BACKOFF = 10;
-    /** A repository of a closed folder, while the Changes view is closed, is read once in this many polls. */
+    /**
+     * A repository of a closed folder, while the Changes view is closed, is read once in this many polls: every 30 s
+     * with a poll every 5 s (record 68).
+     */
     static final int COLD_POLLS = 6;
 
     private static final System.Logger LOG = System.getLogger(ToolsAdapter.class.getName());
@@ -88,13 +102,13 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     private final Errands errands = new Errands("tools");
     /** One move to the Trash at a time, so two never edit one listing file together. */
     private final ReentrantLock trashing = new ReentrantLock();
-    private final Map<Long, Process> running = new ConcurrentHashMap<>();
+    private final Map<Long, Process> running;
     private final Set<Long> cancelled = ConcurrentHashMap.newKeySet();
     private final Set<Long> forgotten = ConcurrentHashMap.newKeySet();
     /**
      * Runs from their start until {@link Intent.CommandFinished} is sent; their consoles must outlive a closed view.
      */
-    private final Set<Long> active = ConcurrentHashMap.newKeySet();
+    private final Set<Long> active;
     /** Orders reads of the same folder: a read finishing after a newer one has sent never sends. */
     private final AtomicLong readTickets = new AtomicLong();
     /**
@@ -156,11 +170,19 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     /** With the git it runs; tests name one that is missing. */
     ToolsAdapter(final IntentSink sink, final ConsoleRegistry consoles, final Supplier<ToolSettings> settings,
                  final Trash trash, final Git git) {
+        this(sink, consoles, settings, trash, git, new ConcurrentHashMap<>(), ConcurrentHashMap.newKeySet());
+    }
+
+    /** With what holds the runs under way; tests give ones that fail, or cancel a run, at a step of it. */
+    ToolsAdapter(final IntentSink sink, final ConsoleRegistry consoles, final Supplier<ToolSettings> settings,
+                 final Trash trash, final Git git, final Map<Long, Process> running, final Set<Long> active) {
         this.sink = sink;
         this.consoles = consoles;
         this.settings = settings;
         this.trash = trash;
         this.git = git;
+        this.running = running;
+        this.active = active;
     }
 
     @Override
@@ -172,9 +194,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             final Optional<Path> root = GradleBuild.root(Path.of(workDir));
             if (root.isEmpty()) {
                 out.append("No gradlew at or above " + workDir + "\n");
-                ended(runId);
-                sink.dispatch(new Intent.CommandFinished(runId, 2, 0L, false, ViewSpec.TreeNode.NONE, Map.of()));
-                return;
+                return new Intent.CommandFinished(runId, 2, 0L, false, ViewSpec.TreeNode.NONE, Map.of());
             }
             // the wall clock only to tell this run's report files by their time; the duration is monotonic
             final long startMillis = System.currentTimeMillis();
@@ -183,7 +203,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
                     tools);
             final TestReports reports = exit == Integer.MIN_VALUE ? TestReports.NONE
                     : TestReports.collect(root.get(), startMillis);
-            finish(runId, exit, startNanos, reports);
+            return finished(runId, exit, startNanos, reports);
         });
         if (errands.start("gradle-" + runId, runIt) == null) {
             // closed: the run starts no process, and says so at once, here
@@ -194,6 +214,11 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
     @Override
     public void cancelRun(final long runId) {
         cancelled.add(runId); // also before the process exists: the run stops it as soon as it starts
+        // added, then active read; the run's end does the reverse (ended), so one of the two always takes the id out
+        if (!active.contains(runId)) {
+            cancelled.remove(runId);
+            return;
+        }
         final Process p = running.get(runId);
         if (p == null) {
             return;
@@ -216,7 +241,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             forgotten.remove(runId);
             consoles.forget(runId);
         }
-        // else the run's end releases the console (finish), so a view closed mid-run leaves nothing behind
+        // else the run's end releases the console (ended), so a view closed mid-run leaves nothing behind
     }
 
     /**
@@ -403,6 +428,12 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         errands.close();
     }
 
+    /** The cancels held for runs that have not ended; for tests. */
+    @TestOnly
+    int cancelsHeld() {
+        return cancelled.size();
+    }
+
     /**
      * Takes each change back to {@code HEAD}: a version that differs from it goes to the Trash first, and nothing
      * happens to a file whose version cannot go there; a file {@code HEAD} does not have goes to the Trash and out of
@@ -568,16 +599,25 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         return Optional.empty();
     }
 
-    /** Runs a run's body so that it always ends with {@link Intent.CommandFinished}, even when the body fails. */
-    private void guarded(final long runId, final Runnable body) {
+    /**
+     * Runs a run's body and sends the {@link Intent.CommandFinished} it answers; one with exit code -1 when the body
+     * throws, so the run is told as finished once, whatever happens. An {@link Error} is logged and thrown on.
+     */
+    private void guarded(final long runId, final Supplier<Intent.CommandFinished> body) {
+        Intent.CommandFinished end =
+                new Intent.CommandFinished(runId, -1, 0L, false, ViewSpec.TreeNode.NONE, Map.of());
         try {
-            body.run();
+            end = body.get();
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "tool run failed [run=" + runId + ']', e);
             consoles.of(runId).append("\n" + e.getMessage() + "\n");
-            cancelled.remove(runId);
+        } catch (final Error e) {
+            LOG.log(System.Logger.Level.ERROR, "tool run failed with an error [run=" + runId + ']', e);
+            consoles.of(runId).append("\n" + e + "\n");
+            throw e;
+        } finally {
             ended(runId);
-            sink.dispatch(new Intent.CommandFinished(runId, -1, 0L, false, ViewSpec.TreeNode.NONE, Map.of()));
+            sink.dispatch(end);
         }
     }
 
@@ -585,7 +625,8 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
      * Runs {@code cmd}, copying its output; returns the exit code, {@link Integer#MIN_VALUE} when it did not
      * start. Output is copied on a thread of its own. A child that outlives the process (forked while it was
      * being stopped, or re-parented) can hold the output pipe open; the run then stops waiting for output
-     * {@link #DRAIN_MILLIS} after the process exits, instead of waiting for that child.
+     * {@link #DRAIN_MILLIS} after the process exits, instead of waiting for that child. A run that fails once its
+     * process has started stops that process.
      */
     private int run(final long runId, final List<String> cmd, final Path dir, final Console out,
                     final ToolSettings tools) {
@@ -596,6 +637,7 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             out.append("Not started: comando is closing\n");
             return Integer.MIN_VALUE;
         }
+        final Output output = new Output(out);
         Process p;
         try {
             p = pb.start();
@@ -603,13 +645,12 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             out.append("Cannot start: " + e.getMessage() + "\n");
             return Integer.MIN_VALUE;
         }
-        running.put(runId, p);
-        if (cancelled.contains(runId) || closed) {
-            cancelRun(runId); // the stop, or comando's close, came while the process was starting
-        }
-        final Output output = new Output(out);
-        final Thread reader = Threads.fork("tool-output-" + runId, () -> output.copy(p));
         try {
+            running.put(runId, p);
+            if (cancelled.contains(runId) || closed) {
+                cancelRun(runId); // the stop, or comando's close, came while the process was starting
+            }
+            final Thread reader = Threads.fork("tool-output-" + runId, () -> output.copy(p));
             p.getOutputStream().close();
             final int exit = p.waitFor();
             if (!reader.join(Duration.ofMillis(DRAIN_MILLIS))) {
@@ -626,24 +667,35 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
             terminate(p, true);
             output.close(null);
             return -1;
+        } catch (final RuntimeException | Error e) {
+            // the run is told as finished: nothing waits for its process, nor could stop it, nor reads its output
+            output.close(null);
+            terminate(p, true);
+            throw e;
         } finally {
             running.remove(runId);
         }
     }
 
-    private void finish(final long runId, final int exit, final long startNanos, final TestReports reports) {
-        final boolean wasCancelled = cancelled.remove(runId);
+    /** Says in the run's console how it ended, and answers the intent that tells it. */
+    private Intent.CommandFinished finished(
+            final long runId,
+            final int exit,
+            final long startNanos,
+            final TestReports reports
+    ) {
+        final boolean wasCancelled = cancelled.contains(runId);
         final long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         final Console console = consoles.of(runId);
         console.seal();
         console.append(wasCancelled ? "\nStopped.\n" : "\nExit code " + exit + " after " + millis / 1000.0 + " s\n");
-        ended(runId);
-        sink.dispatch(new Intent.CommandFinished(runId, exit, millis, wasCancelled, reports.tree(),
-                reports.failures()));
+        return new Intent.CommandFinished(runId, exit, millis, wasCancelled, reports.tree(), reports.failures());
     }
 
+    /** Lets go of what is held for a run; {@link #active} first, which a late cancel or forget reads after it adds. */
     private void ended(final long runId) {
         active.remove(runId);
+        cancelled.remove(runId);
         if (forgotten.remove(runId)) {
             consoles.forget(runId);
         }
@@ -754,10 +806,10 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
 
     /** Reads the status of the repository at {@code root}, timing it. Under {@link #repoReading}. */
     private RepoRead readStatus(final Path root) {
-        final long start = System.nanoTime();
+        final long startNanos = System.nanoTime();
         final Git.Read read = git.status(root);
-        final long end = System.nanoTime();
-        return new RepoRead(read, end, end - start);
+        final long endNanos = System.nanoTime();
+        return new RepoRead(read, endNanos, endNanos - startNanos);
     }
 
     /**
@@ -1009,10 +1061,11 @@ public final class ToolsAdapter implements ToolPort, AutoCloseable {
         }
 
         synchronized void close(final String last) {
-            if (open && last != null) {
+            final boolean wasOpen = open;
+            open = false; // first: an append can throw, from who shows the console
+            if (wasOpen && last != null) {
                 out.append(last);
             }
-            open = false;
         }
     }
 

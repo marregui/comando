@@ -90,15 +90,15 @@ class MachineCdbTest {
     @Test
     void theServerIsCdbOnTheLoopbackInterface(@TempDir final Path dir) throws IOException {
         final MachineCdb.Ports ports = new MachineCdb.Ports(19000, 19003, 18812, 19009);
-        final String script = MachineCdb.script(dir, ports, Path.of("/opt/jdk"), "cdb-0123456789ab.jar");
+        final String script = CdbScripts.script(dir, ports, Path.of("/opt/jdk"), "cdb-0123456789ab.jar");
 
         assertThat(script).contains("nohup \"/opt/jdk/bin/java\" ",
-                "-cp \"" + dir + "/lib/cdb-0123456789ab.jar\" " + MachineCdb.CDB_SERVE + " \"" + dir
+                "-cp \"" + dir + "/lib/cdb-0123456789ab.jar\" " + CdbScripts.CDB_SERVE + " \"" + dir
                         + "/cdb\" 19000 --pg-port 18812",
                 "--bind 127.0.0.1 --auth-dir \"" + dir + "\" >> \"" + dir + "/stdout.log\"");
         assertThat(script.lines()).contains("echo $!");
         assertThat(script).doesNotContain("19003", "19009", "QDB_");
-        assertThatThrownBy(() -> MachineCdb.script(dir.resolve("a$b"), ports, Path.of("/opt/jdk"), "cdb.jar"))
+        assertThatThrownBy(() -> CdbScripts.script(dir.resolve("a$b"), ports, Path.of("/opt/jdk"), "cdb.jar"))
                 .isInstanceOf(IOException.class);
     }
 
@@ -106,7 +106,7 @@ class MachineCdbTest {
     /// compact headers, a heap of 16 MiB growing to 1 GiB, and the JVM's default thread stack size.
     @Test
     void theServerRunsWithTheMachineHeapAndGc(@TempDir final Path dir) throws IOException {
-        final String script = MachineCdb.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
+        final String script = CdbScripts.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
 
         assertThat(script).contains("-XX:+UseG1GC", "-XX:ParallelGCThreads=2", "-XX:ConcGCThreads=1",
                 "-XX:G1PeriodicGCInterval=10000", "-XX:+UseCompactObjectHeaders");
@@ -120,11 +120,11 @@ class MachineCdbTest {
     /// refuses, without the grant.
     @Test
     void theServerMayCallNativeCode(@TempDir final Path dir) throws IOException {
-        final String script = MachineCdb.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
+        final String script = CdbScripts.script(dir, MachineCdb.Ports.DEFAULT, Path.of("/opt/jdk"), "cdb.jar");
 
         // a JVM option grants nothing once it follows the main class: it must come before it
         final int grant = script.indexOf(" --enable-native-access=ALL-UNNAMED ");
-        assertThat(grant).isNotNegative().isLessThan(script.indexOf(MachineCdb.CDB_SERVE));
+        assertThat(grant).isNotNegative().isLessThan(script.indexOf(CdbScripts.CDB_SERVE));
     }
 
     /// The copied jar's name follows its bytes: the same jar gives the same name, another gives another.
@@ -133,9 +133,9 @@ class MachineCdbTest {
         final Path one = Files.writeString(dir.resolve("one.jar"), "one");
         final Path two = Files.writeString(dir.resolve("two.jar"), "two");
 
-        assertThat(MachineCdb.jarName(one)).matches("cdb-[0-9a-f]{12}\\.jar")
-                .isEqualTo(MachineCdb.jarName(one)).isNotEqualTo(MachineCdb.jarName(two));
-        assertThat(MachineCdb.cdbJar()).isRegularFile();
+        assertThat(CdbScripts.jarName(one)).matches("cdb-[0-9a-f]{12}\\.jar")
+                .isEqualTo(CdbScripts.jarName(one)).isNotEqualTo(CdbScripts.jarName(two));
+        assertThat(CdbScripts.cdbJar()).isRegularFile();
     }
 
     /// `start.sh` moves a `stdout.log` over 10 MiB to `stdout.log.1`, over the one there, and starts an owner-only
@@ -146,7 +146,7 @@ class MachineCdbTest {
         final Path java = Files.writeString(jdk.resolve("bin").resolve("java"), "#!/bin/sh\nexit 0\n");
         Files.setPosixFilePermissions(java, PosixFilePermissions.fromString("rwx------"));
         final Path script = Files.writeString(dir.resolve("start.sh"),
-                MachineCdb.script(dir, MachineCdb.Ports.DEFAULT, jdk, "cdb.jar"));
+                CdbScripts.script(dir, MachineCdb.Ports.DEFAULT, jdk, "cdb.jar"));
         final Path log = dir.resolve("stdout.log");
         final Path aside = dir.resolve("stdout.log.1");
         final int tenMebibytes = 10 * 1024 * 1024;
@@ -231,15 +231,15 @@ class MachineCdbTest {
         final String secret = "0123456789abcdef".repeat(4);
         final Path file = dir.resolve("secret");
 
-        assertThat(MachineCdb.secretIn(dir)).isEmpty();
+        assertThat(CdbHttp.secretIn(dir)).isEmpty();
         Files.writeString(file, secret + "\n");
-        assertThat(MachineCdb.secretIn(dir)).contains(secret);
+        assertThat(CdbHttp.secretIn(dir)).contains(secret);
         Files.writeString(file, secret);
-        assertThat(MachineCdb.secretIn(dir)).contains(secret);
+        assertThat(CdbHttp.secretIn(dir)).contains(secret);
         for (final String bad : List.of(secret.substring(1) + "\n", secret + "0\n", secret.toUpperCase(Locale.ROOT),
                 secret + "\n\n", "")) {
             Files.writeString(file, bad);
-            assertThat(MachineCdb.secretIn(dir)).as(bad).isEmpty();
+            assertThat(CdbHttp.secretIn(dir)).as(bad).isEmpty();
         }
     }
 
@@ -279,20 +279,19 @@ class MachineCdbTest {
         final Path lib = Files.createDirectories(machine.resolve("lib"));
         final MachineCdb.Ports ports = new MachineCdb.Ports(19000, 19003, 18812, 19009);
         final IOException why = new IOException("cannot locate cdb's jar");
-        try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", new RecordingSink(), ports)) {
-            assertThatThrownBy(() -> db.fromCopy(lib, why)).isSameAs(why);
-            final Path first = Files.writeString(lib.resolve("cdb-000000000001.jar"), "a");
-            final Path middle = Files.writeString(lib.resolve("cdb-000000000002.jar"), "b");
-            final Path last = Files.writeString(lib.resolve("cdb-000000000003.jar"), "c");
-            Files.setLastModifiedTime(first, FileTime.fromMillis(2_000_000L));
-            Files.setLastModifiedTime(middle, FileTime.fromMillis(3_000_000L));
-            Files.setLastModifiedTime(last, FileTime.fromMillis(1_000_000L));
-            final MachineCdb.Prepared prepared = db.fromCopy(lib, why);
-            assertThat(prepared.jar()).isEqualTo("cdb-000000000002.jar");
-            assertThat(prepared.script()).isEqualTo(machine.resolve("bin").resolve("start.sh")).isExecutable();
-            assertThat(Files.readString(prepared.script())).contains("cdb-000000000002.jar")
-                    .doesNotContain("cdb-000000000001.jar").doesNotContain("cdb-000000000003.jar");
-        }
+        final CdbScripts scripts = new CdbScripts(machine, ports);
+        assertThatThrownBy(() -> scripts.fromCopy(lib, why)).isSameAs(why);
+        final Path first = Files.writeString(lib.resolve("cdb-000000000001.jar"), "a");
+        final Path middle = Files.writeString(lib.resolve("cdb-000000000002.jar"), "b");
+        final Path last = Files.writeString(lib.resolve("cdb-000000000003.jar"), "c");
+        Files.setLastModifiedTime(first, FileTime.fromMillis(2_000_000L));
+        Files.setLastModifiedTime(middle, FileTime.fromMillis(3_000_000L));
+        Files.setLastModifiedTime(last, FileTime.fromMillis(1_000_000L));
+        final CdbScripts.Prepared prepared = scripts.fromCopy(lib, why);
+        assertThat(prepared.jar()).isEqualTo("cdb-000000000002.jar");
+        assertThat(prepared.script()).isEqualTo(machine.resolve("bin").resolve("start.sh")).isExecutable();
+        assertThat(Files.readString(prepared.script())).contains("cdb-000000000002.jar")
+                .doesNotContain("cdb-000000000001.jar").doesNotContain("cdb-000000000003.jar");
     }
 
     /// The live check sends the machine folder's owner secret as `Authorization: Bearer`: a fake server that answers
@@ -377,7 +376,7 @@ class MachineCdbTest {
             assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(machine))).isEqualTo("rwx------");
             final Path script = machine.resolve("bin").resolve("start.sh");
             assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(script))).isEqualTo("rwx------");
-            final String version = MachineCdb.jarName(MachineCdb.cdbJar());
+            final String version = CdbScripts.jarName(CdbScripts.cdbJar());
             assertThat(machine.resolve("lib").resolve(version)).isRegularFile();
             final Path registry = machine.resolve("server.json");
             assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(registry))).isEqualTo("rw-------");
@@ -989,7 +988,7 @@ class MachineCdbTest {
     void aComandoWithAnotherCdbMovesItsServerToItsOwn(@TempDir final Path dir) throws Exception {
         final Path machine = dir.resolve("machine");
         final MachineCdb.Ports ports = freePorts();
-        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final String jar = CdbScripts.jarName(CdbScripts.cdbJar());
         final RecordingSink sink = new RecordingSink();
         final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
         final MachineCdb other = new MachineCdb(machine, dir.resolve("b"), "b", new RecordingSink(), ports, WAL_EVERY);
@@ -1039,7 +1038,7 @@ class MachineCdbTest {
     void aCdbThatDoesNotStartGivesWayToTheFormerOne(@TempDir final Path dir) throws Exception {
         final Path machine = dir.resolve("machine");
         final MachineCdb.Ports ports = freePorts();
-        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final String jar = CdbScripts.jarName(CdbScripts.cdbJar());
         final RecordingSink sink = new RecordingSink();
         final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
         final MachineCdb after = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
@@ -1087,7 +1086,7 @@ class MachineCdbTest {
         final Path machine = dir.resolve("machine");
         final Path lib = machine.resolve("lib");
         final MachineCdb.Ports ports = freePorts();
-        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final String jar = CdbScripts.jarName(CdbScripts.cdbJar());
         final RecordingSink sink = new RecordingSink();
         final MachineCdb before = new MachineCdb(machine, dir.resolve("a"), "a", new RecordingSink(), ports);
         final MachineCdb after = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
@@ -1123,7 +1122,7 @@ class MachineCdbTest {
         final Path machine = Files.createDirectories(dir.resolve("machine"));
         final AtomicInteger asked = new AtomicInteger();
         final MachineCdb.Ports ports = freePorts();
-        final String jar = MachineCdb.jarName(MachineCdb.cdbJar());
+        final String jar = CdbScripts.jarName(CdbScripts.cdbJar());
         final RecordingSink sink = new RecordingSink();
         final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
         final HttpServer front = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -1305,7 +1304,7 @@ class MachineCdbTest {
 
     /// `request` with the owner secret in `machine` as its bearer; the server made the file at its start.
     private static HttpRequest.Builder bearer(final Path machine, final HttpRequest.Builder request) {
-        return request.header("Authorization", "Bearer " + MachineCdb.secretIn(machine).orElseThrow());
+        return request.header("Authorization", "Bearer " + CdbHttp.secretIn(machine).orElseThrow());
     }
 
     /// Four ports free on loopback now, none of the defaults; released before the server binds them.

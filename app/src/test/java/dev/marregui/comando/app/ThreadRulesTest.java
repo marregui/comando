@@ -1,5 +1,9 @@
 package dev.marregui.comando.app;
 
+import java.lang.foreign.MemorySegment;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -19,9 +23,11 @@ import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
 import org.junit.jupiter.api.Test;
 
+import dev.marregui.comando.core.files.Mapped;
 import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.loop.Watchdog;
+import dev.marregui.comando.core.model.AtomicFiles;
 
 import static com.tngtech.archunit.core.domain.JavaCall.Predicates.target;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.assignableTo;
@@ -32,20 +38,22 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 /// The thread rules of `docs/architecture.md` §6, checked over every main class of comando: a platform thread only
 /// where a kind needs one, every other thread from [Threads], so a new part cannot add an operating-system thread or an
 /// unowned one without changing this test.
-/// - only the reducer, the watchdog, a session's stdout reader and quitting start platform threads
+/// - only the reducer, the watchdog, the disk thread, a session's stdout reader and quitting start platform threads
 /// - virtual threads, executors, thread pools and `java.util.Timer` come only from the thread kit
+/// - only `AtomicFiles`, through the disk thread, forces a file to the disk
 /// - nothing runs on the JDK's shared fork-join pool
 class ThreadRulesTest {
 
     /** Package-private in {@code claude}: named, not referenced. */
     private static final String CLAUDE_PROCESS = "dev.marregui.comando.claude.ClaudeProcess";
 
-    /// No class but [StateLoop], [Watchdog], `ClaudeProcess` and [Main] calls `Thread.ofPlatform` or constructs a
-    /// `Thread`.
+    /// No class but [StateLoop], [Watchdog], [Threads] for the disk thread, `ClaudeProcess` and [Main] calls
+    /// `Thread.ofPlatform` or constructs a `Thread`.
     @Test
     void platformThreadsComeOnlyFromTheKindsThatNeedThem() {
         noClasses().that().doNotHaveFullyQualifiedName(StateLoop.class.getName())
                 .and().doNotHaveFullyQualifiedName(Watchdog.class.getName())
+                .and().doNotHaveFullyQualifiedName(Threads.class.getName())
                 .and().doNotHaveFullyQualifiedName(CLAUDE_PROCESS)
                 .and().doNotHaveFullyQualifiedName(Main.class.getName())
                 .should().callMethod(Thread.class, "ofPlatform")
@@ -63,6 +71,22 @@ class ThreadRulesTest {
                 .orShould().callMethodWhere(target(owner(assignableTo(Executors.class))))
                 .orShould().callConstructorWhere(target(owner(assignableTo(ThreadPoolExecutor.class))))
                 .orShould().callConstructorWhere(target(owner(assignableTo(Timer.class))))
+                .check(ComandoClasses.MAIN);
+    }
+
+    /// No class but [AtomicFiles], which has the disk thread do it, calls [Mapped#force], and none but [Mapped] forces
+    /// a `FileChannel` or a mapped buffer or segment: a force on a virtual thread adds a carrier, and on the event
+    /// thread it holds the window.
+    @Test
+    void onlyAtomicFilesForcesAFileToTheDisk() {
+        noClasses().that().doNotHaveFullyQualifiedName(AtomicFiles.class.getName())
+                .should().callMethod(Mapped.class, "force", Path.class)
+                .check(ComandoClasses.MAIN);
+        noClasses().that().doNotHaveFullyQualifiedName(Mapped.class.getName())
+                .should().callMethodWhere(target(name("force")).and(target(owner(assignableTo(FileChannel.class)))))
+                .orShould().callMethodWhere(target(name("force"))
+                        .and(target(owner(assignableTo(MappedByteBuffer.class)))))
+                .orShould().callMethodWhere(target(name("force")).and(target(owner(assignableTo(MemorySegment.class)))))
                 .check(ComandoClasses.MAIN);
     }
 

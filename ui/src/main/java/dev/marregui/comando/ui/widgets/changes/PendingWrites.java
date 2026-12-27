@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 
 import dev.marregui.comando.core.model.RepoStatus;
 
@@ -62,6 +63,12 @@ final class PendingWrites {
     Edits latest(final Path file) {
         final UnderWay writing = underWay.get(file);
         return writing == null ? unsaved.get(file) : writing.edits();
+    }
+
+    /** The files with edits not known to be on disk: {@code at} itself, or those inside it when it is a folder. */
+    List<Path> inside(final Path at) {
+        return Stream.concat(underWay.keySet().stream(), unsaved.keySet().stream()).filter(f -> f.startsWith(at))
+                .toList();
     }
 
     /** Hands over the edits of {@code file} whose write failed, for the caller to keep; null when there are none. */

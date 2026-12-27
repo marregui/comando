@@ -84,8 +84,8 @@ final class TurnRules {
         final boolean carries = !carried.isEmpty() && !prompt.strip().startsWith("/");
         effects.add(new Effect.SendToClaude(session.name(), prompt, panel.title(), carries ? Reducer.preface(carried)
                 : ""));
-        final long now = clock.millis();
-        session = session.withTurns(session.pendingTurns() + 1, now).withActivity("sending", now);
+        final long nowMillis = clock.millis();
+        session = session.withTurns(session.pendingTurns() + 1, nowMillis).withActivity("sending", nowMillis);
         if (checkpoint) {
             // typed, sent by the button or by another session alike: the session is no longer due, and the automatic
             // checkpoint waits for the context to drop below its threshold again; the session is locked until the
@@ -168,6 +168,10 @@ final class TurnRules {
      * without a notice: the window offers none of them meanwhile. An interrupt, a stop and a prompt another session
      * sends ({@link Intent.PromptSession}, which queues) go through, unless that prompt is the checkpoint command
      * itself: no reflect interrupts or follows a running one (Miguel, 2026-11-30).
+     *
+     * <p>A run and a refresh differ on purpose, whoever sends them. The session's panel is one of the views the
+     * checkpoint locks, so nothing new runs from it, SQL included. A refresh ({@link Intent.RefreshSql}) only repeats
+     * the panel's finished statement on its connection: it takes no text from the panel and sends the session nothing.
      */
     static boolean refused(final AppState s, final Intent i) {
         if (!(i instanceof final Intent.FromAgent agent)) {
@@ -367,21 +371,22 @@ final class TurnRules {
         // what the turn ran at no longer holds: the next turn starts at the session's own model and effort
         found = Optional.of(found.get().withInfo(found.get().info().turnEnded()));
         s = s.withSession(found.get());
-        final long now = clock.millis();
+        final long nowMillis = clock.millis();
         // a result while no turn ran made no model call (Claude Code sends one after a background agent's report): it
         // finished nothing
         final boolean ran = found.get().isBusy();
         if (i.error() && found.get().status() == Status.FAILED) {
             // a prompt to a session whose start failed: the start's error already stands, once
-            final SessionState ended = found.get().withTurns(Math.max(0, i.queued()), now).withActivity("", now);
-            return Transition.of(s.withSession(ran && !ended.isBusy() ? finished(s, ended, now) : ended));
+            final SessionState ended = found.get().withTurns(Math.max(0, i.queued()), nowMillis)
+                    .withActivity("", nowMillis);
+            return Transition.of(s.withSession(ran && !ended.isBusy() ? finished(s, ended, nowMillis) : ended));
         }
         SessionState x = found.get()
-                .withTurns(Math.max(0, i.queued()), now)
+                .withTurns(Math.max(0, i.queued()), nowMillis)
                 .withUsage(i.costUsd() >= 0 ? i.costUsd() : found.get().costUsd(),
                         i.contextTokens() >= 0 ? i.contextTokens() : found.get().contextTokens(),
-                        i.contextWindow() > 0 ? i.contextWindow() : found.get().contextWindow(), now)
-                .withActivity("", now);
+                        i.contextWindow() > 0 ? i.contextWindow() : found.get().contextWindow(), nowMillis)
+                .withActivity("", nowMillis);
         // a context a model call read: a compaction's own count leaves out the system prompt and the tools, which the
         // next call reads again, so neither the session falling due nor the automatic checkpoint goes by it (record
         // 129)
@@ -497,7 +502,7 @@ final class TurnRules {
             }
             // the same outcome for the user to read; an interrupt is one too, though nothing tells the desktop of it
             if (i.error() && !interrupted || ran && !x.isAwaitingHandOff()) {
-                next = next.withSession(finished(next, x, now));
+                next = next.withSession(finished(next, x, nowMillis));
             }
             // These tools can leave a call waiting after an interrupt. Other cards can belong to a Claude Code
             // background agent, and Claude Code cancels its abandoned calls. Keep cards while background work runs.

@@ -200,7 +200,7 @@ public final class TranscriptGate {
 
     private static void openRows(final TranscriptCanvas canvas, final int width) {
         for (final Item item : canvas.topLevel()) {
-            if (item instanceof Items.StepsItem row && !row.isOpen()) {
+            if (item instanceof StepsItem row && !row.isOpen()) {
                 click(canvas, row);
             }
         }
@@ -208,7 +208,7 @@ public final class TranscriptGate {
     }
 
     /** A click on the row's heading. */
-    private static void click(final TranscriptCanvas canvas, final Items.StepsItem row) {
+    private static void click(final TranscriptCanvas canvas, final StepsItem row) {
         final int y = canvas.topOf(row) + 6;
         canvas.dispatchEvent(new MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0L, InputEvent.BUTTON1_DOWN_MASK, 40, y,
                 1, false, MouseEvent.BUTTON1));
@@ -262,7 +262,7 @@ public final class TranscriptGate {
             paintTop(canvas, width, height, img, Math.max(0, canvas.contentHeight() - height));
             times[0][round] = System.nanoTime() - t0;
 
-            final Items.StepsItem row = (Items.StepsItem) canvas.topLevel().get(1);
+            final StepsItem row = (StepsItem) canvas.topLevel().get(1);
             times[1][round] = clickFrame(canvas, row, width, height, img);
             times[2][round] = clickFrame(canvas, row, width, height, img);
         }
@@ -271,7 +271,7 @@ public final class TranscriptGate {
 
     private static long clickFrame(
             final TranscriptCanvas canvas,
-            final Items.StepsItem row,
+            final StepsItem row,
             final int width,
             final int height,
             final BufferedImage img

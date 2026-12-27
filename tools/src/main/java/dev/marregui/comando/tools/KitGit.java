@@ -20,13 +20,18 @@ import dev.marregui.comando.core.model.KitVersion;
  */
 public final class KitGit implements AutoCloseable {
 
-    /** {@code ls-remote} and {@code push} talk to a remote: they may take this long. */
+    /**
+     * {@code ls-remote} and {@code push} talk to a remote: they may take this long. Set with the first version, no
+     * measurement recorded.
+     */
     static final long REMOTE_MILLIS = 120_000;
-    /** A commit of the whole brain may take this long. */
+    /**
+     * A commit of the whole brain may take this long. Set with the first version, no measurement recorded.
+     */
     static final long COMMIT_MILLIS = 60_000;
-    /** The most files a backup's message lists, one a line; the rest are counted. */
+    /** The most files a backup's message lists, one a line; the rest are counted (record 118). */
     static final int LISTED = 200;
-    /** The longest a backup's first line grows before its last areas are counted instead. */
+    /** The longest a backup's first line grows before its last areas are counted instead (record 118). */
     static final int SUBJECT = 120;
     private static final System.Logger LOG = System.getLogger(KitGit.class.getName());
 

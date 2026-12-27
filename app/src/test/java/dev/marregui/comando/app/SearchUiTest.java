@@ -13,7 +13,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
@@ -43,6 +42,8 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
 import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
@@ -288,14 +289,10 @@ class SearchUiTest {
 
         press(onEdt(() -> frame().getMostRecentFocusOwner()), KeyEvent.VK_P,
                 Platform.menuShortcutMask() | KeyEvent.SHIFT_DOWN_MASK);
-        final AtomicReference<JDialog> palette = new AtomicReference<>();
-        Awaitility.await("the palette").atMost(WAIT).until(() -> {
-            palette.set(onEdt(() -> owned().stream().filter(w -> w instanceof JDialog d && d.isVisible()
-                    && d.isUndecorated())
-                    .map(JDialog.class::cast).findFirst().orElse(null)));
-            return palette.get() != null;
-        });
-        final JTextField typed = onEdt(() -> find(palette.get(), JTextField.class, _ -> true));
+        final JDialog palette = await("the palette", () -> owned().stream()
+                .filter(w -> w instanceof JDialog d && d.isVisible() && d.isUndecorated())
+                .map(JDialog.class::cast).findFirst().orElse(null));
+        final JTextField typed = onEdt(() -> find(palette, JTextField.class, _ -> true));
         type(typed, "find in files");
         press(typed, KeyEvent.VK_ENTER, 0);
 
@@ -325,13 +322,9 @@ class SearchUiTest {
 
         Awaitility.await("the session in front").atMost(WAIT).until(()
                 -> loop.state().focusedPanel().session().equals("helper"));
-        final AtomicReference<JTextField> bar = new AtomicReference<>();
-        Awaitility.await("the transcript's Find").atMost(WAIT).until(() -> {
-            bar.set(onEdt(() -> find(frame(), JTextField.class,
-                    f -> f.isShowing() && "Find".equals(f.getAccessibleContext().getAccessibleName()))));
-            return bar.get() != null;
-        });
-        assertThat(textOf(bar.get())).isEqualTo("marzipan");
+        final JTextField bar = awaitInFrame(JTextField.class,
+                f -> "Find".equals(f.getAccessibleContext().getAccessibleName()));
+        assertThat(textOf(bar)).isEqualTo("marzipan");
     }
 
     /// A conversation no session holds reads in its row's tooltip, with no preview tab; ⏎ on it offers the Import
@@ -363,13 +356,7 @@ class SearchUiTest {
 
     /// The text of the preview tab that shows the file starting with `start`, once it shows.
     private static RSyntaxTextArea preview(final String start) {
-        final AtomicReference<RSyntaxTextArea> out = new AtomicReference<>();
-        Awaitility.await("the preview tab's text").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), RSyntaxTextArea.class,
-                    a -> a.isShowing() && a.getText().startsWith(start))));
-            return out.get() != null;
-        });
-        return out.get();
+        return awaitInFrame(RSyntaxTextArea.class, a -> a.getText().startsWith(start));
     }
 
     /// The search's marks in `area`: the highlights in the find colours.
@@ -480,13 +467,9 @@ class SearchUiTest {
     private JTextField openViewByKey() throws Exception {
         press(onEdt(() -> frame().getMostRecentFocusOwner()), KeyEvent.VK_F,
                 Platform.menuShortcutMask() | KeyEvent.SHIFT_DOWN_MASK);
-        final AtomicReference<JTextField> out = new AtomicReference<>();
-        Awaitility.await("the Search view's field with the keyboard").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), JTextField.class, f -> f.isShowing()
-                    && ViewSpec.Search.TITLE.equals(f.getAccessibleContext().getAccessibleName()))));
-            return out.get() != null && onEdt(() -> frame().getMostRecentFocusOwner() == out.get());
-        });
-        return out.get();
+        return await("the Search view's field with the keyboard", () -> find(frame(), JTextField.class,
+                f -> f.isShowing() && ViewSpec.Search.TITLE.equals(f.getAccessibleContext().getAccessibleName())
+                        && frame().getMostRecentFocusOwner() == f));
     }
 
     private Optional<PanelState> panel(final String title) {
@@ -498,12 +481,6 @@ class SearchUiTest {
     }
 
     private RSyntaxTextArea editor() {
-        final AtomicReference<RSyntaxTextArea> out = new AtomicReference<>();
-        Awaitility.await("the editor").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), RSyntaxTextArea.class,
-                    a -> a.isShowing() && a.getText().contains("mosaic"))));
-            return out.get() != null;
-        });
-        return out.get();
+        return awaitInFrame(RSyntaxTextArea.class, a -> a.getText().contains("mosaic"));
     }
 }

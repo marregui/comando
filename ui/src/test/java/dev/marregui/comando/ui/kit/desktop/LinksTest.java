@@ -1,5 +1,7 @@
 package dev.marregui.comando.ui.kit.desktop;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -21,7 +23,8 @@ import static org.awaitility.Awaitility.await;
 /// - A web address goes to the browser.
 /// - A file link resolves against the page's folder and opens at its heading.
 /// - What names no file on this machine is not followed.
-/// - A note link opens the file it resolves to on the EDT, or tells that none was found.
+/// - A note link is looked for off the EDT; it opens the file it resolves to on the EDT, or tells that none was
+///   found.
 /// - A session's links resolve against its folder; a link's heading is its fragment as written.
 class LinksTest {
 
@@ -106,6 +109,25 @@ class LinksTest {
         await().atMost(Duration.ofSeconds(5)).until(() -> !opened.isEmpty());
         assertThat(opened).containsExactly(repo.resolve("MEMORY/project_current_lane.md") + " at rules");
         assertThat(onEdt).containsExactly(true);
+    }
+
+    /// The folder of a note link followed on the EDT is read by another thread, both to look for the file and to name
+    /// the folder it was not found under: a repository's files take longer to walk than a frame.
+    @Test
+    void aNoteIsLookedForOffTheEdt() throws Exception {
+        final List<Boolean> onEdt = new CopyOnWriteArrayList<>();
+        final Path folder = (Path) Proxy.newProxyInstance(LinksTest.class.getClassLoader(), new Class<?>[]{Path.class},
+                (_, method, args) -> {
+                    onEdt.add(SwingUtilities.isEventDispatchThread());
+                    try {
+                        return method.invoke(repo, args);
+                    } catch (final InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        SwingUtilities.invokeAndWait(() -> Links.open(NoteLinks.href("no-such-note", null), folder));
+        await().atMost(Duration.ofSeconds(5)).until(() -> !told.isEmpty());
+        assertThat(onEdt).as("the folder's reads on the EDT").isNotEmpty().containsOnly(false);
     }
 
     /// A note link that resolves to an HTML page goes to the opener, not to the browser.

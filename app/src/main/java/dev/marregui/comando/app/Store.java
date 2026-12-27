@@ -401,6 +401,9 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                     done.complete(Opened.refused(r.error()));
                 } catch (final RuntimeException e) {
                     done.complete(Opened.refused(reason(e)));
+                } catch (final Error e) {
+                    done.complete(Opened.refused(reason(e)));
+                    throw logged("cannot open", file, e);
                 }
             });
         } catch (final RejectedExecutionException _) {
@@ -423,6 +426,9 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 } catch (final IOException | RuntimeException e) {
                     LOG.log(System.Logger.Level.ERROR, "cannot write [file=" + file + ']', e);
                     done.complete(reason(e));
+                } catch (final Error e) {
+                    done.complete(reason(e));
+                    throw logged("cannot write", file, e);
                 }
             });
         } catch (final RejectedExecutionException _) {
@@ -446,6 +452,9 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
                 } catch (final IOException | RuntimeException e) {
                     LOG.log(System.Logger.Level.ERROR, "cannot save the panels", e);
                     done.complete(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                } catch (final Error e) {
+                    done.complete(reason(e));
+                    throw logged("cannot save", panels.path(), e);
                 }
             });
         } catch (final RejectedExecutionException _) {
@@ -793,6 +802,11 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return writer.isTerminated();
     }
 
+    /** An exception's message, else its type's name. */
+    static String reason(final Throwable e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
     /**
      * The writer, a timed strand. A delayed write still waiting at shutdown is dropped, not run: {@link #close} writes
      * everything at once, and a retry run later would write into the folder after the store closed. Its thread is
@@ -842,14 +856,18 @@ final class Store implements PersistencePort, PanelTexts, AutoCloseable {
         return p.side() ? Boolean.TRUE : null;
     }
 
-    /** An exception's message, else its type's name. */
-    private static String reason(final Exception e) {
-        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-    }
-
     /** {@code e} as the failure of a save: itself, or the cause of one with its reason. */
     private static IOException io(final Exception e) {
         return e instanceof final IOException io ? io : new IOException(reason(e), e);
+    }
+
+    /**
+     * Logs {@code e}, which ended a task of the writer, and returns it to be thrown on: the executor keeps what a task
+     * throws where nobody reads it. Called once the task's caller is answered, as logging can fail after an error too.
+     */
+    private static Error logged(final String what, final Path file, final Error e) {
+        LOG.log(System.Logger.Level.ERROR, what + " [file=" + file + ']', e);
+        return e;
     }
 
     private static <T> List<T> orEmpty(final List<T> list) {

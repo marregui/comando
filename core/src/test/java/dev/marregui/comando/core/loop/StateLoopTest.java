@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -295,7 +296,8 @@ class StateLoopTest {
         assertThat(loop.state().focused()).isEqualTo(States.P2);
     }
 
-    /// Repeated closing is harmless, and an intent dispatched afterward leaves the published state object unchanged.
+    /// Repeated closing is harmless, and an intent dispatched afterward leaves the published state object unchanged:
+    /// the close saw the loop's thread end, so nothing dispatched later is still to be applied.
     @Test
     void closeIsIdempotentAndDropsLaterIntents() {
         final StateLoop loop = new StateLoop(States.twoPanels(), new Reducer(new FakeClock()), _ -> {
@@ -304,6 +306,7 @@ class StateLoopTest {
         loop.close();
         final AppState before = loop.state();
         loop.dispatch(new Intent.RunText(States.P1, "SELECT 1", Target.AUTO));
+        assertThat(loop.outlived()).as("the loop's thread went on after the close").isFalse();
         assertThat(loop.state()).isSameAs(before);
     }
 
@@ -430,13 +433,36 @@ class StateLoopTest {
         }
     }
 
-    /// A 700 ms hung SQL effect creates a log-linked notice whose timestamp is captured near the 300 ms hang threshold.
+    /// An SQL effect that hangs until its stack is logged creates a notice linked to the time of that log entry, not to
+    /// the later time of the line that tells the hang's end.
     @Test
     void aHangsNoticeNamesTheLogEntryWithItsStack() throws Exception {
         final CountDownLatch noticed = new CountDownLatch(1);
+        final CountDownLatch told = new CountDownLatch(1);
+        final AtomicLong stackMillis = new AtomicLong();
+        final Handler capture = new Handler() {
+            @Override
+            public void publish(final LogRecord entry) {
+                if (told.getCount() > 0 && entry.getMessage().contains("StateLoopTest")) {
+                    stackMillis.set(entry.getMillis());
+                    told.countDown();
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        final Logger log = Logger.getLogger(StateLoop.class.getName());
+        log.addHandler(capture);
         final StateLoop.EffectHandler blocking = e -> {
             if (e instanceof Effect.ExecuteSql) {
-                hold(700);
+                holdUntil(told);
+                hold(50); // so the end's line is written at a later millisecond than the stack
             }
         };
         final long before = System.currentTimeMillis();
@@ -450,10 +476,10 @@ class StateLoopTest {
             loop.dispatch(new Intent.RunText(States.P1, "SELECT 1", Target.AUTO));
             assertThat(noticed.await(5, TimeUnit.SECONDS)).isTrue();
 
-            // the stack is logged at the hang limit, about 300 ms in; the end's line about 700 ms in
-            final long at = Long.parseLong(loop.state().notice().key());
-            assertThat(at - before).isBetween(250L, 650L);
+            assertThat(Long.parseLong(loop.state().notice().key())).isBetween(before, stackMillis.get());
             assertThat(loop.state().notice().text()).startsWith("comando stopped updating for ");
+        } finally {
+            log.removeHandler(capture);
         }
     }
 
@@ -496,6 +522,17 @@ class StateLoopTest {
     /** What the newest loop's queue holds by its reading; 0 without one. */
     private static int waiting() {
         return Queues.read().stream().filter(r -> r.name().equals("intents")).mapToInt(Queues.Reading::depth).sum();
+    }
+
+    private static void holdUntil(final CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("the hang was not logged");
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while the hang was awaited", e);
+        }
     }
 
     /** Work that takes {@code millis}: the loop's thread is held, as a port that blocks would hold it. */

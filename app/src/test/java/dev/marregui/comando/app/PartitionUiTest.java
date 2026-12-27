@@ -13,7 +13,6 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.Callable;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
@@ -46,6 +45,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.Swing.await;
 import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
@@ -333,14 +333,10 @@ class PartitionUiTest {
 
     /// Clicks the enabled item `text` of the menu just opened, then closes the menu.
     private static void clickItem(final String text) throws Exception {
-        final AtomicReference<JMenuItem> item = new AtomicReference<>();
-        Awaitility.await("the menu's " + text).atMost(WAIT).until(() -> {
-            item.set(onEdt(() -> openItem(text)));
-            return item.get() != null;
-        });
+        final JMenuItem item = await("the menu's " + text, () -> openItem(text));
         onEdt(() -> {
-            item.get().doClick(0);
-            if (SwingUtilities.getAncestorOfClass(JPopupMenu.class, item.get()) instanceof JPopupMenu m) {
+            item.doClick(0);
+            if (SwingUtilities.getAncestorOfClass(JPopupMenu.class, item) instanceof JPopupMenu m) {
                 m.setVisible(false);
             }
             MenuSelectionManager.defaultManager().clearSelectedPath();
@@ -363,13 +359,8 @@ class PartitionUiTest {
     }
 
     /// The tab strip named `name` in the window, shown or not.
-    private static JTabbedPane strip(final String name) throws Exception {
-        final AtomicReference<JTabbedPane> out = new AtomicReference<>();
-        Awaitility.await("the " + name + " tabs").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), JTabbedPane.class, t -> name.equals(t.getName()))));
-            return out.get() != null;
-        });
-        return out.get();
+    private static JTabbedPane strip(final String name) {
+        return await("the " + name + " tabs", () -> find(frame(), JTabbedPane.class, t -> name.equals(t.getName())));
     }
 
     /// The width of the right side holding `side`: the split's component that holds it.

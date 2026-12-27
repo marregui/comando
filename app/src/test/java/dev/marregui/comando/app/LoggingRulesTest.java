@@ -1,23 +1,35 @@
 package dev.marregui.comando.app;
 
+import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CatchTree;
+import com.sun.source.tree.ConditionalExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.LiteralTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.ParenthesizedTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.util.TreeScanner;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The logging rule (`docs/development.md`'s Apply section, part 11; G-5.3 and G-6.5), checked from the source text of
+/// The logging rule (`docs/development.md`'s Apply section, part 11; G-5.3 and G-6.5), checked on the source trees of
 /// every module's `src/main/java`. A log call is `LOG.log(`, `log.log(`, `logger.log(` or `LOGGER.log(`, or any
 /// `.log(` whose first argument is a `Level` constant (`System.getLogger(...).log(Level.DEBUG, ...)`); its message is
 /// its second argument, a supplier's `() ->` dropped. The message is split at its top-level `+` into operands, read
@@ -50,26 +62,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// no site matches any more: a fixed site leaves the baseline in the same change.
 class LoggingRulesTest {
 
-    // Gradle runs a module's tests in the module's folder
-    private static final Path ROOT = Path.of("..");
     private static final String BASELINE = "logging-baseline.txt";
     private static final String BASELINE_SOURCE = "app/src/test/resources/dev/marregui/comando/app/" + BASELINE;
-    private static final Pattern LOG_CALL = Pattern.compile(
-            "(?<![\\w$])(?:LOG|log|logger|LOGGER)\\s*\\.\\s*log\\s*\\("
-                    + "|\\.\\s*log\\s*\\((?=\\s*(?:System\\.Logger\\.|java\\.util\\.logging\\.)?Level\\.[A-Z]+)");
-    private static final Pattern CATCH = Pattern.compile("(?<![\\w$])catch\\s*\\(");
+    private static final Set<String> LOGGERS = Set.of("LOG", "log", "logger", "LOGGER");
     private static final Pattern LOUD = Pattern.compile("(?:^|\\.)(?:WARNING|ERROR|SEVERE)$");
     private static final Pattern LEVEL_CONSTANT = Pattern.compile(
             "(?:System\\.Logger\\.|java\\.util\\.logging\\.)?Level\\.[A-Z]+");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\d+}");
     private static final Pattern SPECIFIER = Pattern.compile("%[-#+ 0,(]*\\d*(?:\\.\\d+)?[a-zA-Z]");
-    // a masked literal operand passed to formatted: "xxx".formatted(...)
-    private static final Pattern FORMATTED = Pattern.compile("^(\"(?:\"\")?)x*\\1\\s*\\.\\s*formatted\\s*\\(.*",
-            Pattern.DOTALL);
-    private static final Pattern CHOICE = Pattern.compile("^\\(.*\\?\\s*\"x*\"\\s*:\\s*\"x*\"\\s*\\)$", Pattern.DOTALL);
-    private static final Pattern SUPPLIER = Pattern.compile("^\\s*\\(\\s*\\)\\s*->");
-    // a Unicode escape in a literal's source text: a backslash after an even run of them, one or more u, four digits
-    private static final Pattern ESCAPE = Pattern.compile("(?<!\\\\)(?:\\\\\\\\)*\\\\u+([0-9a-fA-F]{4})");
     private static final Pattern HANDLED = Pattern.compile(
             "(?<!\\w)(?:dropped|ignored|skipped|kept|closed|retrying|trying again|falls? back|instead)(?!\\w)");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
@@ -99,7 +99,7 @@ class LoggingRulesTest {
     /// a placeholder, a format specifier, a non-ASCII literal and a dropped exception are each reported once, under
     /// their check.
     @Test
-    void theChecksTellAShapedMessageFromAnUnshapedOne() {
+    void theChecksTellAShapedMessageFromAnUnshapedOne() throws IOException {
         final String source = String.join("\n",
                 "class Sample {",
                 "    void run(final Path path, final int n) {",
@@ -148,7 +148,7 @@ class LoggingRulesTest {
     /// tail placed before the text are each reported under `shape`; a keyed tail after the text, one key's value built
     /// from two parts, a key held in a constant and a tail of plain text pass.
     @Test
-    void theShapeCheckReadsTheKeysAndThePlaceOfTheTail() {
+    void theShapeCheckReadsTheKeysAndThePlaceOfTheTail() throws IOException {
         final String source = String.join("\n",
                 "class Sample {",
                 "    void run(final Path path, final String name, final int n) {",
@@ -177,14 +177,28 @@ class LoggingRulesTest {
         assertThat(sites).extracting(Site::line).containsExactly(3, 4, 5, 6, 7, 8, 9);
     }
 
+    /// Literals are read as javac reads them: a text block that holds an escaped `"""` ends at its own delimiter, so
+    /// the calls below it are still checked.
+    @Test
+    void aCallBelowATextBlockWithEscapedQuotesIsChecked() throws IOException {
+        final String source = String.join("\n",
+                "class Sample {",
+                "    static final String TEXT = \"\"\"",
+                "            a \\\"\"\" b",
+                "            \"\"\";",
+                "    void run(final Path path) {",
+                "        LOG.log(Level.INFO, \"cannot open \" + path);",
+                "    }",
+                "}");
+        assertThat(sites("Sample.java", source)).extracting(Site::key)
+                .containsExactly("Sample.java:shape:\"cannot open \" + path");
+    }
+
     private static void assertMatchesBaseline(final String check, final String fix) throws IOException {
         final List<Site> found = new ArrayList<>();
-        for (final Path file : mainSources()) {
-            final String rel = file.toString().replace('\\', '/');
-            for (final Site site : sites(rel, Files.readString(ROOT.resolve(file), StandardCharsets.UTF_8))) {
-                if (site.check().equals(check)) {
-                    found.add(site);
-                }
+        for (final Site site : mainSites()) {
+            if (site.check().equals(check)) {
+                found.add(site);
             }
         }
         final Map<String, Integer> expected = new TreeMap<>();
@@ -234,360 +248,114 @@ class LoggingRulesTest {
         }
     }
 
-    private static List<Path> mainSources() throws IOException {
-        final List<Path> files = new ArrayList<>();
-        try (final Stream<Path> modules = Files.list(ROOT)) {
-            for (final Path module : modules.sorted().toList()) {
-                final Path main = module.resolve("src/main/java");
-                if (!Files.isDirectory(main)) {
-                    continue;
-                }
-                try (final Stream<Path> walk = Files.walk(main)) {
-                    walk.filter(p -> p.toString().endsWith(".java")).sorted()
-                            .forEach(p -> files.add(ROOT.relativize(p)));
-                }
-            }
-        }
+    private static List<Site> mainSites() throws IOException {
+        final List<Path> files = JavaSources.files("src/main/java");
         assertThat(files).as("this module's own sources, read from the repository's root")
                 .contains(Path.of("app/src/main/java/dev/marregui/comando/app/App.java"));
-        return files;
-    }
-
-    /// The breaches of every check in one file's source text, in the order of their calls.
-    private static List<Site> sites(final String rel, final String text) {
-        final String masked = mask(text);
-        final List<Catch> catches = catches(masked);
         final List<Site> sites = new ArrayList<>();
-        final Matcher m = LOG_CALL.matcher(masked);
-        while (m.find()) {
-            final List<int[]> args = arguments(masked, m.end() - 1);
-            if (args.size() < 2) {
-                continue;
-            }
-            final int line = 1 + (int) text.substring(0, m.start()).chars().filter(c -> c == '\n').count();
-            int from = args.get(1)[0];
-            final int to = args.get(1)[1];
-            final Matcher supplier = SUPPLIER.matcher(masked.substring(from, to));
-            if (supplier.find()) {
-                from += supplier.end();
-            }
-            final String message = WHITESPACE.matcher(text.substring(from, to).strip()).replaceAll(" ");
-            final List<int[]> operands = operands(masked, from, to);
-            if (operands.size() > 1 || literal(masked, operands.getFirst())) {
-                if (!shaped(text, masked, operands)) {
-                    sites.add(new Site(rel, line, "shape", message));
-                }
-            }
-            if (!ascii(text, masked, operands)) {
-                sites.add(new Site(rel, line, "ascii", message));
-            }
-            final Catch within = innermost(catches, m.start());
-            final String level = text.substring(args.getFirst()[0], args.getFirst()[1]).strip();
-            if (within != null && LEVEL_CONSTANT.matcher(level).matches() && LOUD.matcher(level).find()
-                    && !keepsCause(text, masked, args, operands, within.name())) {
-                sites.add(new Site(rel, line, "cause", message));
-            }
+        for (final JavaSources.Unit unit : JavaSources.parse(files)) {
+            sites.addAll(sites(unit));
         }
         return sites;
     }
 
-    private static boolean shaped(final String text, final String masked, final List<int[]> operands) {
-        int depth = 0;
-        // a letter, a leading phrase or a choice at depth 0 so far: the text a tail must follow
-        boolean said = false;
-        // the pair of the open top-level tail that a value would join holds its key=
-        boolean keyed = false;
-        for (int j = 0; j < operands.size(); j++) {
-            final int[] op = operands.get(j);
-            final String content = content(text, masked, op);
-            if (j == 0 && content == null) {
-                said = true;
-                continue;
-            }
-            final String code = masked.substring(op[0], op[1]).strip();
-            if (content != null) {
-                for (int i = 0; i < content.length(); i++) {
-                    final char c = content.charAt(i);
-                    final boolean value = c == '{' && PLACEHOLDER.matcher(content).region(i, content.length())
-                            .lookingAt() || c == '%' && formats(code)
-                            && SPECIFIER.matcher(content).region(i, content.length()).lookingAt();
-                    final boolean key = c == '=' && i > 0 && isKeyChar(content.charAt(i - 1));
-                    if (c == '[') {
-                        keyed = keyed && depth > 0;
-                        depth++;
-                    } else if (c == ']') {
-                        depth = Math.max(0, depth - 1);
-                    } else if (depth == 0 && value) {
-                        return false;
-                    } else if (depth == 0 && Character.isLetter(c)) {
-                        said = true;
-                    } else if (depth == 1 && c == ',') {
-                        keyed = false;
-                    } else if (depth > 0 && (key || value)) {
-                        if (!said || value && !keyed) {
-                            return false;
-                        }
-                        keyed = true;
-                    }
-                }
-            } else if (depth == 0) {
-                if (!CHOICE.matcher(code).matches()) {
-                    return false;
-                }
-                said = true;
-            } else if (!said || !keyed && !namesKey(text, masked, operands, j)) {
-                return false;
-            } else {
-                keyed = true;
-            }
-        }
-        return true;
+    private static List<Site> sites(final String rel, final String text) throws IOException {
+        return sites(JavaSources.parse(rel, text));
     }
 
-    /// Whether the non-literal operand at `j` is a key held in a constant: the literal after it opens with `=`
-    /// (`"[" + ENV + '=' + value + ']'`).
-    private static boolean namesKey(final String text, final String masked, final List<int[]> operands, final int j) {
-        if (j + 1 >= operands.size()) {
+    /// The breaches of every check in one source, in the order of their calls.
+    private static List<Site> sites(final JavaSources.Unit unit) {
+        final CallScanner scanner = new CallScanner(unit);
+        scanner.scan(unit.tree(), null);
+        return scanner.sites;
+    }
+
+    private static boolean isLogCall(final MethodInvocationTree call) {
+        if (!(call.getMethodSelect() instanceof MemberSelectTree select) || !select.getIdentifier().contentEquals("log")
+                || call.getArguments().size() < 2) {
             return false;
         }
-        final String next = content(text, masked, operands.get(j + 1));
-        return next != null && next.startsWith("=");
+        final String receiver = switch (select.getExpression()) {
+            case IdentifierTree i -> i.getName().toString();
+            case MemberSelectTree m -> m.getIdentifier().toString();
+            default -> "";
+        };
+        return LOGGERS.contains(receiver) || isLevel(call.getArguments().getFirst());
     }
 
-    private static boolean isKeyChar(final char c) {
-        return Character.isLetterOrDigit(c) || c == '_';
+    private static boolean isLevel(final Tree argument) {
+        return LEVEL_CONSTANT.matcher(argument.toString()).matches();
     }
 
-    private static boolean formats(final String code) {
-        return FORMATTED.matcher(code).matches() || code.startsWith("String.format(");
+    /// The message of a log call: its second argument, or what a supplier there returns.
+    private static Tree message(final MethodInvocationTree call) {
+        final Tree argument = call.getArguments().get(1);
+        return argument instanceof LambdaExpressionTree l && l.getParameters().isEmpty() ? l.getBody() : argument;
     }
 
-    private static boolean ascii(final String text, final String masked, final List<int[]> operands) {
-        final StringBuilder literals = new StringBuilder();
-        for (final int[] op : operands) {
-            for (int i = op[0]; i < op[1]; i++) {
-                if (masked.charAt(i) == 'x' && text.charAt(i) != 'x') {
-                    literals.append(text.charAt(i));
-                } else {
-                    literals.append(' ');
-                }
-            }
+    /// The operands of `message`, split at its top-level `+`, left to right.
+    private static List<Operand> operands(final Tree message) {
+        final List<Operand> operands = new ArrayList<>();
+        Tree left = message;
+        while (left instanceof BinaryTree b && b.getKind() == Tree.Kind.PLUS) {
+            operands.addFirst(Operand.of(b.getRightOperand()));
+            left = b.getLeftOperand();
         }
-        if (literals.chars().anyMatch(c -> c > 127)) {
-            return false;
-        }
-        final Matcher escape = ESCAPE.matcher(literals);
-        while (escape.find()) {
-            if (Integer.parseInt(escape.group(1), 16) > 127) {
-                return false;
-            }
-        }
-        return true;
+        operands.addFirst(Operand.of(left));
+        return operands;
     }
 
-    private static boolean keepsCause(
-            final String text,
-            final String masked,
-            final List<int[]> args,
-            final List<int[]> operands,
-            final String name
-    ) {
-        final Pattern use = Pattern.compile("(?<![\\w$.])" + Pattern.quote(name) + "(?![\\w$])");
+    private static boolean isAscii(final Tree message) {
+        return !holds(message, t -> t instanceof LiteralTree l && l.getValue() != null
+                && l.getValue().toString().chars().anyMatch(c -> c > 127));
+    }
+
+    private static boolean keepsCause(final MethodInvocationTree call, final List<Operand> operands,
+            final String name) {
         // the thrown overload, log(level, message, thrown): the exception itself, not a part of it such as its
         // message, which a message without a placeholder never prints
-        for (int i = 2; i < args.size(); i++) {
-            if (masked.substring(args.get(i)[0], args.get(i)[1]).strip().equals(name)) {
-                return true;
-            }
+        if (call.getArguments().stream().skip(2).anyMatch(a -> isName(a, name))) {
+            return true;
         }
         final StringBuilder before = new StringBuilder();
         int depth = 0;
-        for (final int[] op : operands) {
-            final String content = content(text, masked, op);
-            if (content != null) {
-                for (int i = 0; i < content.length(); i++) {
-                    if (depth == 0 && content.charAt(i) != '[') {
-                        before.append(content.charAt(i));
-                    }
-                    if (content.charAt(i) == '[') {
-                        depth++;
-                    } else if (content.charAt(i) == ']') {
-                        depth = Math.max(0, depth - 1);
-                    }
+        for (final Operand operand : operands) {
+            if (operand.content() == null) {
+                if (depth > 0 && holds(operand.tree(), t -> isName(t, name))) {
+                    return true;
                 }
-            } else if (depth > 0 && use.matcher(masked.substring(op[0], op[1])).find()) {
-                return true;
+                continue;
+            }
+            for (final char c : operand.content().toCharArray()) {
+                if (c == '[') {
+                    depth++;
+                } else if (c == ']') {
+                    depth = Math.max(0, depth - 1);
+                } else if (depth == 0) {
+                    before.append(c);
+                }
             }
         }
         return HANDLED.matcher(before).find();
     }
 
-    /// The characters of a literal operand (a string, a text block, a char, or a string passed to `formatted` or
-    /// `String.format`), or `null` for any other operand.
-    private static String content(final String text, final String masked, final int[] op) {
-        int from = op[0];
-        while (from < op[1] && Character.isWhitespace(masked.charAt(from))) {
-            from++;
-        }
-        final String code = masked.substring(from, op[1]).strip();
-        if (code.startsWith("String.format(")) {
-            final int open = masked.indexOf('(', from);
-            final List<int[]> args = arguments(masked, open);
-            if (args.isEmpty()) {
-                return null;
-            }
-            // String.format(Locale, format, args...) puts the format second
-            final int[] format = args.size() > 1 && !literal(masked, args.getFirst()) ? args.get(1) : args.getFirst();
-            return literal(masked, format) ? content(text, masked, format) : null;
-        }
-        if (code.isEmpty() || code.charAt(0) != '"' && code.charAt(0) != '\'') {
-            return null;
-        }
-        final char quote = code.charAt(0);
-        final int width = code.startsWith("\"\"\"") ? 3 : 1;
-        int end = from + width;
-        while (end < op[1] && masked.charAt(end) == 'x') {
-            end++;
-        }
-        final boolean whole = masked.substring(end + width, op[1]).isBlank();
-        if (!whole && !(quote == '"' && FORMATTED.matcher(code).matches())) {
-            return null;
-        }
-        return text.substring(from + width, end);
+    private static boolean isName(final Tree tree, final String name) {
+        return tree instanceof IdentifierTree i && i.getName().contentEquals(name);
     }
 
-    private static boolean literal(final String masked, final int[] op) {
-        final String code = masked.substring(op[0], op[1]).strip();
-        return code.matches("(?s)(\"\"\"x*\"\"\"|\"x*\"|'x*')") || FORMATTED.matcher(code).matches()
-                || code.startsWith("String.format(");
-    }
+    /// Whether `tree` or a part of it passes `test`.
+    private static boolean holds(final Tree tree, final Predicate<Tree> test) {
+        return new TreeScanner<Boolean, Void>() {
+            @Override
+            public Boolean scan(final Tree node, final Void p) {
+                return node != null && (test.test(node) || Boolean.TRUE.equals(super.scan(node, p)));
+            }
 
-    /// The source with comments blanked and every character inside a string, text block or char literal replaced by
-    /// `x`, offsets kept, so brackets, commas and operators are read from code only.
-    private static String mask(final String text) {
-        final StringBuilder out = new StringBuilder(text);
-        int i = 0;
-        while (i < text.length()) {
-            final char c = text.charAt(i);
-            if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/') {
-                while (i < text.length() && text.charAt(i) != '\n') {
-                    out.setCharAt(i++, ' ');
-                }
-            } else if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '*') {
-                final int end = text.indexOf("*/", i + 2);
-                final int stop = end < 0 ? text.length() : end + 2;
-                for (; i < stop; i++) {
-                    if (text.charAt(i) != '\n') {
-                        out.setCharAt(i, ' ');
-                    }
-                }
-            } else if (text.startsWith("\"\"\"", i)) {
-                final int end = text.indexOf("\"\"\"", i + 3);
-                final int stop = end < 0 ? text.length() : end;
-                for (i += 3; i < stop; i++) {
-                    out.setCharAt(i, 'x');
-                }
-                i += 3;
-            } else if (c == '"' || c == '\'') {
-                i++;
-                while (i < text.length() && text.charAt(i) != c && text.charAt(i) != '\n') {
-                    out.setCharAt(i, 'x');
-                    if (text.charAt(i) == '\\' && i + 1 < text.length()) {
-                        out.setCharAt(++i, 'x');
-                    }
-                    i++;
-                }
-                i++;
-            } else {
-                i++;
+            @Override
+            public Boolean reduce(final Boolean a, final Boolean b) {
+                return Boolean.TRUE.equals(a) || Boolean.TRUE.equals(b);
             }
-        }
-        return out.toString();
-    }
-
-    /// The arguments of the call whose `(` is at `open`, each as `{from, to}` offsets.
-    private static List<int[]> arguments(final String masked, final int open) {
-        final List<int[]> args = new ArrayList<>();
-        int depth = 0;
-        int start = open + 1;
-        for (int i = open; i < masked.length(); i++) {
-            final char c = masked.charAt(i);
-            if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if (c == ')' || c == ']' || c == '}') {
-                depth--;
-                if (depth == 0) {
-                    if (!masked.substring(start, i).isBlank()) {
-                        args.add(new int[]{start, i});
-                    }
-                    return args;
-                }
-            } else if (c == ',' && depth == 1) {
-                args.add(new int[]{start, i});
-                start = i + 1;
-            }
-        }
-        return args;
-    }
-
-    /// The operands of the expression between `from` and `to`, split at its top-level `+`.
-    private static List<int[]> operands(final String masked, final int from, final int to) {
-        final List<int[]> ops = new ArrayList<>();
-        int depth = 0;
-        int start = from;
-        for (int i = from; i < to; i++) {
-            final char c = masked.charAt(i);
-            if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if (c == ')' || c == ']' || c == '}') {
-                depth--;
-            } else if (c == '+' && depth == 0) {
-                ops.add(new int[]{start, i});
-                start = i + 1;
-            }
-        }
-        ops.add(new int[]{start, to});
-        return ops;
-    }
-
-    private static List<Catch> catches(final String masked) {
-        final List<Catch> catches = new ArrayList<>();
-        final Matcher m = CATCH.matcher(masked);
-        while (m.find()) {
-            final List<int[]> header = arguments(masked, m.end() - 1);
-            if (header.isEmpty()) {
-                continue;
-            }
-            final String[] words = masked.substring(header.getFirst()[0], header.getFirst()[1]).strip().split("\\s+");
-            final int close = header.getFirst()[1];
-            final int open = masked.indexOf('{', close);
-            if (open < 0) {
-                continue;
-            }
-            int depth = 0;
-            for (int i = open; i < masked.length(); i++) {
-                if (masked.charAt(i) == '{') {
-                    depth++;
-                } else if (masked.charAt(i) == '}' && --depth == 0) {
-                    final String name = words[words.length - 1];
-                    if (!name.equals("_")) {
-                        catches.add(new Catch(open, i, name));
-                    }
-                    break;
-                }
-            }
-        }
-        return catches;
-    }
-
-    private static Catch innermost(final List<Catch> catches, final int at) {
-        Catch best = null;
-        for (final Catch c : catches) {
-            if (c.from() < at && at < c.to() && (best == null || c.from() > best.from())) {
-                best = c;
-            }
-        }
-        return best;
+        }.scan(tree, null);
     }
 
     /// A log call that breaks `check`, at `line` of the file at `rel`.
@@ -598,6 +366,194 @@ class LoggingRulesTest {
         }
     }
 
-    private record Catch(int from, int to, String name) {
+    /// One operand of a message: `content` holds the characters of a literal, or of the literal passed to `formatted`
+    /// or `String.format` (`formats`), and is `null` for any other operand.
+    private record Operand(Tree tree, String content, boolean formats) {
+
+        static Operand of(final Tree tree) {
+            if (tree instanceof MethodInvocationTree call
+                    && call.getMethodSelect() instanceof MemberSelectTree select) {
+                final String format = format(select, call.getArguments());
+                return new Operand(tree, format, format != null);
+            }
+            return new Operand(tree, literal(tree), false);
+        }
+
+        /// A parenthesised choice between literals: `(n > 0 ? "cleanly" : "early")`.
+        boolean isChoice() {
+            return tree instanceof ParenthesizedTree p && p.getExpression() instanceof ConditionalExpressionTree c
+                    && choosesText(c);
+        }
+
+        private static String format(final MemberSelectTree select, final List<? extends Tree> args) {
+            if (select.getIdentifier().contentEquals("formatted")) {
+                return literal(select.getExpression());
+            }
+            if (!select.getIdentifier().contentEquals("format") || !isName(select.getExpression(), "String")
+                    || args.isEmpty()) {
+                return null;
+            }
+            // String.format(Locale, format, args...) puts the format second
+            final String first = literal(args.getFirst());
+            return first != null || args.size() == 1 ? first : literal(args.get(1));
+        }
+
+        private static String literal(final Tree tree) {
+            return tree instanceof LiteralTree l
+                    && (l.getValue() instanceof String || l.getValue() instanceof Character)
+                    ? l.getValue().toString()
+                    : null;
+        }
+
+        private static boolean choosesText(final ConditionalExpressionTree choice) {
+            return literal(choice.getTrueExpression()) != null && (literal(choice.getFalseExpression()) != null
+                    || choice.getFalseExpression() instanceof ConditionalExpressionTree c && choosesText(c));
+        }
+    }
+
+    /// Finds the log calls of one source and runs every check on each.
+    private static final class CallScanner extends TreeScanner<Void, Void> {
+
+        private final JavaSources.Unit unit;
+        private final List<Site> sites = new ArrayList<>();
+        // the named catch parameters around the node being read, the innermost first
+        private final Deque<String> caught = new ArrayDeque<>();
+
+        CallScanner(final JavaSources.Unit unit) {
+            this.unit = unit;
+        }
+
+        @Override
+        public Void visitCatch(final CatchTree node, final Void p) {
+            final String name = node.getParameter().getName().toString();
+            // javac gives an unnamed parameter an empty name
+            if (name.isEmpty()) {
+                return super.visitCatch(node, p);
+            }
+            caught.push(name);
+            super.visitCatch(node, p);
+            caught.pop();
+            return null;
+        }
+
+        @Override
+        public Void visitMethodInvocation(final MethodInvocationTree node, final Void p) {
+            if (isLogCall(node)) {
+                check(node);
+            }
+            return super.visitMethodInvocation(node, p);
+        }
+
+        private void check(final MethodInvocationTree call) {
+            final Tree message = message(call);
+            final List<Operand> operands = operands(message);
+            if ((operands.size() > 1 || operands.getFirst().content() != null) && !new Shape().accepts(operands)) {
+                report(call, "shape", message);
+            }
+            if (!isAscii(message)) {
+                report(call, "ascii", message);
+            }
+            final Tree level = call.getArguments().getFirst();
+            if (!caught.isEmpty() && isLevel(level) && LOUD.matcher(level.toString()).find()
+                    && !keepsCause(call, operands, caught.peek())) {
+                report(call, "cause", message);
+            }
+        }
+
+        private void report(final MethodInvocationTree call, final String check, final Tree message) {
+            sites.add(new Site(unit.path().replace('\\', '/'), unit.line(call), check,
+                    WHITESPACE.matcher(unit.text(message)).replaceAll(" ")));
+        }
+    }
+
+    /// The `shape` check, its state as the operands of one message are read left to right.
+    private static final class Shape {
+
+        private int depth;
+        // a letter, a leading phrase or a choice at depth 0 so far: the text a tail must follow
+        private boolean said;
+        // the pair of the open top-level tail that a value would join holds its key=
+        private boolean keyed;
+
+        boolean accepts(final List<Operand> operands) {
+            for (int i = 0; i < operands.size(); i++) {
+                final Operand operand = operands.get(i);
+                if (operand.content() != null) {
+                    if (!acceptsText(operand)) {
+                        return false;
+                    }
+                } else if (i == 0) {
+                    said = true;
+                } else if (!acceptsValue(operand, i + 1 < operands.size() ? operands.get(i + 1).content() : null)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static boolean opens(final Pattern pattern, final String content, final int at) {
+            return pattern.matcher(content).region(at, content.length()).lookingAt();
+        }
+
+        private static boolean isKeyChar(final char c) {
+            return Character.isLetterOrDigit(c) || c == '_';
+        }
+
+        private boolean acceptsText(final Operand operand) {
+            final String content = operand.content();
+            for (int i = 0; i < content.length(); i++) {
+                final char c = content.charAt(i);
+                final boolean value = c == '{' && opens(PLACEHOLDER, content, i)
+                        || c == '%' && operand.formats() && opens(SPECIFIER, content, i);
+                final boolean key = c == '=' && i > 0 && isKeyChar(content.charAt(i - 1));
+                if (value || key) {
+                    if (!acceptsPart(value)) {
+                        return false;
+                    }
+                } else {
+                    move(c);
+                }
+            }
+            return true;
+        }
+
+        /// A `key=`, or a placeholder or specifier where `value` is set, inside a literal.
+        private boolean acceptsPart(final boolean value) {
+            if (depth == 0) {
+                return !value;
+            }
+            if (!said || value && !keyed) {
+                return false;
+            }
+            keyed = true;
+            return true;
+        }
+
+        private void move(final char c) {
+            if (c == '[') {
+                keyed = keyed && depth > 0;
+                depth++;
+            } else if (c == ']') {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0 && Character.isLetter(c)) {
+                said = true;
+            } else if (depth == 1 && c == ',') {
+                keyed = false;
+            }
+        }
+
+        /// An operand that is no literal, before the literal `next`: a key held in a constant when that opens with `=`
+        /// (`"[" + ENV + '=' + value + ']'`).
+        private boolean acceptsValue(final Operand operand, final String next) {
+            if (depth == 0) {
+                said = true;
+                return operand.isChoice();
+            }
+            if (!said || !keyed && (next == null || !next.startsWith("="))) {
+                return false;
+            }
+            keyed = true;
+            return true;
+        }
     }
 }

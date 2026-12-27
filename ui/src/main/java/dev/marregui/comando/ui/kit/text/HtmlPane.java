@@ -39,6 +39,7 @@ import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.async.Debouncer;
 import dev.marregui.comando.ui.kit.async.Edt;
+import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -104,6 +105,8 @@ public final class HtmlPane extends JEditorPane {
     private Ground styledGround = Theme.groundChosen();
     /** The tint the page's styles were made under. */
     private Tint styledTint = Theme.tint();
+    /** The page being rendered in the theme chosen; null when none is. */
+    private MarkdownPage recoloring;
 
     private int waitingIds;
 
@@ -213,11 +216,35 @@ public final class HtmlPane extends JEditorPane {
         super.removeNotify();
     }
 
-    /** Draws the page again when the ground or the tint chosen is not the one its styles were made under. */
+    /**
+     * Draws the page again when the ground or the tint chosen is not the one its styles were made under. A page of
+     * Markdown is rendered off the EDT, and stays as it is until that is done: a long one takes longer than a frame.
+     * Asked again while a render is under way, it starts no other: a theme chosen meanwhile is followed once it ends.
+     */
     public void followTheme() {
-        if (styledGround != Theme.groundChosen() || styledTint != Theme.tint()) {
-            restyle();
+        if (isStyledAsChosen()) {
+            return;
         }
+        final MarkdownPage shown = page;
+        if (shown == null) {
+            final String html = getText();
+            restyle();
+            setText(html);
+            return;
+        }
+        if (shown == recoloring) {
+            return;
+        }
+        recoloring = shown;
+        UiErrands.start("page-theme", () -> {
+            MarkdownPage again = null;
+            try {
+                again = shown.inTheThemeChosen();
+            } finally {
+                final MarkdownPage rendered = again;
+                Edt.later(() -> recolored(shown, rendered));
+            }
+        });
     }
 
     /** Shows {@code markdown} rendered here, its folder, marks and anchors those of the page shown before. */
@@ -248,12 +275,33 @@ public final class HtmlPane extends JEditorPane {
     }
 
     /**
+     * How far down the page the reader's place is: where the view is, or, while a change to the page has yet to put it
+     * back, where it will be put. EDT only.
+     */
+    public int keptPlace() {
+        return view.keptPlace();
+    }
+
+    /**
      * Whether the view is moving now only because the page changed: the caret's scroll that follows a change, and the
      * view put back where it was. A view that goes along with this one stays where it is then. False when the reader
      * moved the view since the change. EDT only.
      */
     public boolean movedByItsChange() {
         return view.movedByItsChange();
+    }
+
+    /**
+     * Whether a change to the page has yet to put the view back where the reader left it: until then the view is
+     * where the change took it. False once it is being taken to the reader's heading. EDT only.
+     */
+    public boolean awaitsPutBack() {
+        return view.awaitsPutBack();
+    }
+
+    /** Whether the reader was taken to a heading and the view is still there. EDT only. */
+    public boolean isAtHeading() {
+        return view.heading() != null;
     }
 
     /** Lays the page shown out as {@code anchors} says, the view where the reader left it. */
@@ -309,6 +357,9 @@ public final class HtmlPane extends JEditorPane {
         page = null;
         sizedFor = -1;
         waitingFor.clear();
+        if (!isStyledAsChosen()) {
+            restyle();
+        }
         setBody(bodyHtml);
     }
 
@@ -555,20 +606,34 @@ public final class HtmlPane extends JEditorPane {
         return "<pre class=\"code\"><code>" + MarkdownHtml.escape(source) + "</code></pre>";
     }
 
-    /** The page drawn again under its rules and the tint chosen. */
+    private boolean isStyledAsChosen() {
+        return styledGround == Theme.groundChosen() && styledTint == Theme.tint();
+    }
+
+    /** Puts {@code again}, {@code shown} rendered in the theme chosen, in its place; null when the render failed. */
+    private void recolored(final MarkdownPage shown, final MarkdownPage again) {
+        if (shown == recoloring) {
+            recoloring = null;
+        }
+        // another page shown since is in its own colours
+        if (shown != page || again == null) {
+            return;
+        }
+        if (again.isInTheThemeChosen()) {
+            putAgain(again);
+        } else {
+            followTheme();
+        }
+    }
+
+    /** An empty document under the rules of the ground and the tint chosen, for the page put next. */
     private void restyle() {
         styledGround = Theme.groundChosen();
         styledTint = Theme.tint();
-        final String html = page == null ? getText() : null;
         final HTMLEditorKit kit = (HTMLEditorKit) getEditorKit();
         kit.setStyleSheet(styles());
         // setText fills the document it has, which keeps its first style sheet: a new document takes the new rules
         setDocument(kit.createDefaultDocument());
-        if (page != null) {
-            redraw(page);
-        } else {
-            setText(html);
-        }
     }
 
     private void put(final MarkdownPage page) {
@@ -577,6 +642,9 @@ public final class HtmlPane extends JEditorPane {
         this.page = page;
         sizedFor = -1;
         waitingFor.clear();
+        if (!isStyledAsChosen() && page.isInTheThemeChosen()) {
+            restyle();
+        }
         setBody(fallBackInHeadings(page.htmlFor(this), Theme.serif()));
     }
 
@@ -637,10 +705,10 @@ public final class HtmlPane extends JEditorPane {
         });
     }
 
-    /** {@code shown} again while it is the page shown, at a new width or, rendered again, in new colours. */
+    /** {@code shown} again while it is the page shown, at a new width; {@link #followTheme} brings new colours. */
     private void redraw(final MarkdownPage shown) {
         if (shown != null && shown == page) {
-            putAgain(shown.inTheThemeChosen());
+            putAgain(shown);
         }
     }
 

@@ -1,11 +1,8 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JList;
 import javax.swing.JTree;
@@ -25,7 +22,7 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.view.ViewSpec;
 
-import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 
@@ -62,10 +59,10 @@ class LocateUiTest {
             Awaitility.await("its panel").atMost(WAIT)
                     .until(() -> loop.state().focusedPanel().title().equals("plan.md"));
 
-            final AbstractButton locate = await(AbstractButton.class, "Show in Files",
+            final AbstractButton locate = awaitInFrame(AbstractButton.class,
                     b -> "Show in Files".equals(b.getAccessibleContext().getAccessibleName()));
             SwingUtilities.invokeAndWait(locate::doClick);
-            final JTree files = await(JTree.class, "the Kit tree",
+            final JTree files = awaitInFrame(JTree.class,
                     t -> "Kit".equals(t.getAccessibleContext().getAccessibleName()));
             Awaitility.await("the file selected").atMost(WAIT).until(() -> onEdt(() -> {
                 final TreePath p = files.getSelectionPath();
@@ -81,11 +78,11 @@ class LocateUiTest {
             final PanelId own = loop.state().panels().stream().filter(p -> p.session().equals("helper")).findFirst()
                     .orElseThrow().id();
             loop.dispatch(new Intent.FocusPanel(own));
-            final AbstractButton toSession = await(AbstractButton.class, "Show in Sessions",
+            final AbstractButton toSession = awaitInFrame(AbstractButton.class,
                     b -> "Show in Sessions".equals(b.getAccessibleContext().getAccessibleName()));
             SwingUtilities.invokeAndWait(toSession::doClick);
             @SuppressWarnings("unchecked")
-            final JList<Object> sessions = await(JList.class, "the Sessions list",
+            final JList<Object> sessions = awaitInFrame(JList.class,
                     l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()));
             Awaitility.await("the session selected").atMost(WAIT)
                     .until(() -> onEdt(() -> selectedName(sessions).equals("helper")));
@@ -95,14 +92,5 @@ class LocateUiTest {
     private static String selectedName(final JList<Object> list) {
         final Object v = list.getSelectedValue();
         return v instanceof SessionState s ? s.name() : "";
-    }
-
-    private static <T extends Component> T await(final Class<T> type, final String what, final Predicate<T> which) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(what).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), type, c -> c.isShowing() && which.test(c))));
-            return out.get() != null;
-        });
-        return out.get();
     }
 }

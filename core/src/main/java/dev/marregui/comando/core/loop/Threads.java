@@ -3,7 +3,9 @@ package dev.marregui.comando.core.loop;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -17,25 +19,26 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * comando's threads by kind ({@code docs/architecture.md} §6). Two event loops (the EDT, the reducer), one
- * {@link Watchdog} and one stdout reader per running Claude session are platform threads; everything else runs on
- * virtual threads, which hold no operating-system thread while they wait on a queue, a lock, a socket or a process's
- * exit. A virtual thread blocked reading a file or a process pipe does hold one (measured on JDK 25), so such reads
- * are either short or on the session reader.
+ * {@link Watchdog}, one {@link DiskThread} while files are written and one stdout reader per running Claude session are
+ * platform threads; everything else runs on virtual threads, which hold no operating-system thread while they wait on a
+ * queue, a lock, a socket or a process's exit. A virtual thread blocked reading a file or a process pipe does hold one
+ * (measured on JDK 25), so such reads are either short or on the session reader; one that forces a file to the disk
+ * makes the scheduler add another, so forces are on the disk thread.
  */
 public final class Threads {
 
-    /** Every thread made here, held weakly: the JDK lists no virtual thread, and tests look for strands by name. */
+    /** Every virtual thread made here, held weakly: the JDK lists none, and tests look for strands by name. */
     private static final Map<Thread, Boolean> MADE = new WeakHashMap<>();
 
     private Threads() {
     }
 
     /**
-     * Every live thread made here, virtual ones included; for tests that check a close left none of an owner's. A
-     * thread made any other way is not listed: a virtual one started by {@code Thread.ofVirtual()} directly or by a
-     * library shows nowhere a test can read, since {@code Thread.getAllStackTraces()} holds platform threads only and
-     * only a JDK thread dump lists every virtual thread. A leak check reads this list for comando's virtual threads and
-     * {@code Thread.getAllStackTraces()} for the platform ones.
+     * Every live virtual thread made here; for tests that check a close left none of an owner's. A thread made any
+     * other way is not listed: a virtual one started by {@code Thread.ofVirtual()} directly or by a library shows
+     * nowhere a test can read, since {@code Thread.getAllStackTraces()} holds platform threads only and only a JDK
+     * thread dump lists every virtual thread. A leak check reads this list for comando's virtual threads and
+     * {@code Thread.getAllStackTraces()} for the platform ones, the disk thread among them.
      */
     public static List<Thread> alive() {
         synchronized (MADE) {
@@ -43,7 +46,7 @@ public final class Threads {
         }
     }
 
-    /** The live threads made here named {@code name}, virtual ones included, with the limit {@link #alive()} has. */
+    /** The live virtual threads made here named {@code name}, with the limit {@link #alive()} has. */
     public static List<Thread> alive(final String name) {
         synchronized (MADE) {
             return MADE.keySet().stream().filter(t -> t.isAlive() && t.getName().equals(name)).toList();
@@ -86,6 +89,18 @@ public final class Threads {
      */
     public static ExecutorService perTask(final String name) {
         return Executors.newThreadPerTaskExecutor(virtualFactory(name));
+    }
+
+    /**
+     * One daemon platform thread running its tasks in order, for calls that block in the kernel. It starts with a task
+     * and ends {@code idleMillis} after the last, so it needs no close. A task that finds {@code capacity} waiting is
+     * rejected.
+     */
+    static Executor platformStrand(final String name, final int capacity, final long idleMillis) {
+        final ThreadPoolExecutor strand = new ThreadPoolExecutor(1, 1, idleMillis, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(capacity), Thread.ofPlatform().name(name).daemon(true).factory());
+        strand.allowCoreThreadTimeOut(true);
+        return strand;
     }
 
     /** A virtual thread named {@code name}, not started, kept in the list {@link #alive} reads. */

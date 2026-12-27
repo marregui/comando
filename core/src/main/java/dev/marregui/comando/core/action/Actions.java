@@ -193,7 +193,8 @@ public final class Actions {
                     List.of(PANEL, Arg.required("connection", Type.STRING, "")), Set.of(Intent.BindConnection.class)),
             new Action("panel_run", Kind.ACT, "Runs text in a panel as ⌘⏎ does: SQL on its connection, or a prompt to "
                     + "its session. Read-only SQL runs at once; other SQL asks the user first and is refused on a "
-                    + "production connection. SQL runs only while the panel stays on the connection it has now.",
+                    + "production connection. SQL runs only while the panel stays on the connection it has now, and "
+                    + "is refused while a statement someone else started runs in the panel.",
                     List.of(PANEL, Arg.required("text", Type.STRING, ""),
                             Arg.optional("target", Type.STRING, "default: from the text, SQL or a prompt")
                             .among(List.of("", "sql", "claude"))),
@@ -201,8 +202,8 @@ public final class Actions {
             new Action("panel_cancel", Kind.ACT, "Cancels the SQL running in a panel, as Cancel does.", List.of(PANEL),
                     Set.of(Intent.CancelRun.class)),
             new Action("panel_refresh", Kind.ACT, "Runs a panel's last SQL again, as Refresh on its result does; "
-                    + "refused when sql is not its last statement or still runs. Read-only SQL runs at once; other "
-                    + "SQL asks the user first and is refused on a production connection.",
+                    + "refused when sql is not its last statement or still runs, or the panel has run none. Read-only "
+                    + "SQL runs at once; other SQL asks the user first and is refused on a production connection.",
                     List.of(PANEL, Arg.required("sql", Type.STRING, "")), Set.of(Intent.RefreshSql.class)),
             new Action("ui_set_editor", Kind.ACT, "Replaces a panel's text.", List.of(),
                     Set.of(Intent.EditPanel.class)),

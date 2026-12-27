@@ -235,23 +235,25 @@ class TerminalWidgetTest {
         assertThat(t.find("anything", true)).isZero(); // no shell yet: nothing to search
     }
 
-    /// Two lines sent before a slow shell prints its first output appear after that output, in order.
+    /// Two lines sent before a slow shell prints its first output appear after that output, in order, once each. The
+    /// shell turns the terminal's echo off just before that output: `cat` copies the first line while the terminal
+    /// echoes the second, and the copy can land inside the echo. Text sent too early is echoed, so it shows twice.
     @Test
     void textSentBeforeTheShellIsReadyArrivesAfterItsFirstOutputInOrder(@TempDir final Path dir) throws Exception {
         final AtomicReference<TerminalWidget> t = new AtomicReference<>();
         SwingUtilities.invokeAndWait(() -> {
-            t.set(new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 0.5; echo READY; exec cat")));
+            t.set(new TerminalWidget(dir, List.of("/bin/sh", "-c", "sleep 0.5; stty -echo; echo READY; exec cat")));
             t.get().send("first\n");
             t.get().send("second\n");
         });
         try {
-            Await.until("both lines, echoed and copied by cat",
-                    () -> count(Swing.onEdt(t.get()::screenText), "second") >= 2);
-            final String text = Swing.onEdt(t.get()::screenText);
-            assertThat(count(text, "second")).as("echo and cat's copy of both lines: %s", text).isEqualTo(2);
-            assertThat(text.indexOf("READY")).as("the shell's first output comes first: %s", text).isNotNegative()
-                    .isLessThan(text.indexOf("first"));
-            assertThat(text.indexOf("first")).isLessThan(text.indexOf("second"));
+            final AtomicReference<String> screen = new AtomicReference<>("");
+            Await.until("READY and the last line, copied by cat", () -> {
+                screen.set(Swing.onEdt(t.get()::screenText));
+                return screen.get().contains("READY") && screen.get().contains("second");
+            });
+            assertThat(screen.get().lines().map(String::strip).filter(l -> !l.isEmpty()))
+                    .as("the shell's first output, then each line once").containsExactly("READY", "first", "second");
         } finally {
             SwingUtilities.invokeAndWait(() -> t.get().close());
         }

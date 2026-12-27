@@ -8,6 +8,7 @@ import java.awt.Window;
 import java.awt.event.AWTEventListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.ComponentListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
 import java.util.HashMap;
@@ -88,6 +89,18 @@ final class LayoutKeeper {
     private final AWTEventListener windowLook = e -> {
         if (e.getID() == WindowEvent.WINDOW_OPENED && e.getSource() instanceof Window w) {
             appearance(w);
+        }
+    };
+    /** Starts the wait of {@link #layoutSaver} again each time the window moves or changes size. */
+    private final ComponentListener windowMoved = new ComponentAdapter() {
+        @Override
+        public void componentResized(final ComponentEvent e) {
+            layoutSaver.restart();
+        }
+
+        @Override
+        public void componentMoved(final ComponentEvent e) {
+            layoutSaver.restart();
         }
     };
     /** The panel whose divider the window shows; null before the first render. */
@@ -195,22 +208,14 @@ final class LayoutKeeper {
     void saveOnMove() {
         layoutSaver = new Timer(1_000, _ -> saveQuietly());
         layoutSaver.setRepeats(false);
-        parts.frame().addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(final ComponentEvent e) {
-                layoutSaver.restart();
-            }
-
-            @Override
-            public void componentMoved(final ComponentEvent e) {
-                layoutSaver.restart();
-            }
-        });
+        parts.frame().addComponentListener(windowMoved);
     }
 
     /** Stops the save timer, the key clock and the partition's theme. */
     void stop() {
         stopSideTheme.run();
+        // before the timer: a move still in the event queue would start it again, to save after the settings closed
+        parts.frame().removeComponentListener(windowMoved);
         if (layoutSaver != null) {
             layoutSaver.stop();
         }

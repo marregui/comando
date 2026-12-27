@@ -19,10 +19,14 @@ import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.BackgroundTask;
+import dev.marregui.comando.core.state.Checkpoint;
 import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.core.state.Noticeboard;
+import dev.marregui.comando.core.state.PanelSet;
 import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.core.state.PanelTabs;
 import dev.marregui.comando.core.state.Reflection;
 import dev.marregui.comando.core.state.RunStatus;
 import dev.marregui.comando.core.state.SessionEta;
@@ -30,6 +34,7 @@ import dev.marregui.comando.core.state.SessionInfo;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.state.SessionSubject;
 import dev.marregui.comando.core.state.SqlRun;
+import dev.marregui.comando.core.state.Usage;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -57,15 +62,16 @@ final class JsonSamples {
                 "/reflect --auto", "carried text", "lead", "family-1", 1_700_000_000_123L);
         final SessionInfo info = new SessionInfo("abc", "opus", "/w/eden", "2.1.296", "default",
                 List.of("interrupt", "rewind"), "high", "xhigh", "opus-4", "medium");
-        final SessionState session = new SessionState(edge, Status.OPEN, "no error", info, 2, 0.75, 120_000L,
-                1_000_000L, 1_700_000_000_500L, "running Bash", "main", 1_700_000_000_400L, "last failed",
+        final SessionState session = new SessionState(edge, Status.OPEN, "no error", info, 2,
+                new Usage(0.75, 120_000L, 1_000_000L), 1_700_000_000_500L, "running Bash", "main",
+                1_700_000_000_400L, "last failed",
                 List.of(new BackgroundTask("t1", "bash", "gradle build", 1_700_000_000_300L)), 1_700_000_000_200L, true,
-                1_700_000_000_100L, new Reflection(true, false, true), true, false, 3, true, true,
+                1_700_000_000_100L, new Reflection(true, false, true), new Checkpoint(true, false, 3, true, true),
                 new SessionSubject("comando", "main", "EDG-1", List.of("other")),
                 new SessionEta("build", 1_700_000_060_000L, "shipped", 1_700_000_600_000L, 30, 1_699_999_000_000L,
                         1_700_000_000_000L), true);
         final SqlRun run = new SqlRun(7L, one, "lab", "SELECT 1", RunStatus.RUNNING, 10, 2L, true, 3L, 4L, 5L, "boom",
-                6L, "a note", true, true);
+                6L, "a note", true, true, "eden", "request-1");
         final Approval approval = new Approval(9L, "eden", ApprovalKind.TOOL, "Bash", "{\"command\":\"ls\"}", "ls", 11L,
                 "toolu_1");
         final List<ViewState> views = List.of(
@@ -89,21 +95,21 @@ final class JsonSamples {
                 new ViewState(11L, "agent", new ViewSpec.Agent("eden", "toolu_2", "explore", "running"),
                         Placement.LOWER, false, "eden", 1L));
         return new AppState(
-                List.of(new PanelState(one, "one", "lab", "eden", false, false, false),
-                        new PanelState(two, "two", "", "", true, true, true)),
-                List.of(new PanelState(new PanelId("p3"), "closed", "lab", "eden", false, false, false)),
-                two,
+                new PanelSet(
+                        List.of(new PanelState(one, "one", "lab", "eden", false, false, false),
+                                new PanelState(two, "two", "", "", true, true, true)),
+                        List.of(new PanelState(new PanelId("p3"), "closed", "lab", "eden", false, false, false)),
+                        two),
                 List.of(new ConnectionState(lab, Status.FAILED, "refused")),
                 List.of(session),
                 List.of(new FolderRoot("Kit", "/kit", "INDEX.md", List.of("tmp"), "skills", true, "INDEX.md", "Brain")),
                 List.of(run),
                 List.of(approval),
                 views,
-                LowerTab.view(10L),
-                Map.of("p1", LowerTab.APPROVALS),
-                new Notice(Notice.Level.ERROR, "it failed", 13L, "eden"),
-                List.of(new Notice(Notice.Level.WARN, "careful", 14L),
-                        new Notice(Notice.Level.INFO, "fine", 15L, "lab")),
+                new PanelTabs(LowerTab.view(10L), Map.of("p1", LowerTab.APPROVALS)),
+                new Noticeboard(new Notice(Notice.Level.ERROR, "it failed", 13L, "eden"),
+                        List.of(new Notice(Notice.Level.WARN, "careful", 14L),
+                                new Notice(Notice.Level.INFO, "fine", 15L, "lab"))),
                 42L);
     }
 

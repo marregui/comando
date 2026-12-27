@@ -22,6 +22,8 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 
 import dev.marregui.comando.claude.ChildStderr;
+import dev.marregui.comando.claude.ChildTree;
+import dev.marregui.comando.claude.FormerProcesses;
 import dev.marregui.comando.claude.SessionProcesses;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
@@ -64,6 +66,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
      * start and turns, and each history read. The wait history reads had, a choice, ample for a slow disk.
      */
     private static final long ANSWER_WAIT_SECONDS = 30;
+    /**
+     * How long a start waits for its thread's former server: two whole stops, each {@link CodexRpc#close}'s two waits
+     * and the one after its kill, as the stop may begin only after a start under way on the removed session's strand.
+     */
+    private static final long FORMER_WAIT_MILLIS = 2 * 3 * CodexRpc.CLOSE_WAIT_MILLIS;
     /** The origin a stored thread's prompts are shown with. */
     private static final String HISTORY_ORIGIN = "history";
     /** A history reader's listener: what its server sends besides the answers is not shown. */
@@ -97,6 +104,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     private final Path ideaConfig;
     /** {@link #ANSWER_WAIT_SECONDS}, shorter in tests. */
     private final long answerWaitMillis;
+    /** Whether a signal reaches a process of a session ({@link ChildTree#ANY}). */
+    private final Predicate<ProcessHandle> reaches;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     /** Each run's session, from its start to its end; read by {@link #close} after the strands stop. */
     private final Map<Run, String> started = new ConcurrentHashMap<>();
@@ -105,6 +114,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
      * by {@link #forget} and {@link #close} as well.
      */
     private final Map<CodexRpc, Session> readers = new ConcurrentHashMap<>();
+    /**
+     * The runs asked to end and the sessions removed, which a start on their thread waits for. The sessions are read
+     * by {@link #close} as well, which ends their servers' stops.
+     */
+    private final FormerProcesses<Session, Run> former;
     private final TurnEffortEndpoint deep = new TurnEffortEndpoint(TurnEffortEndpoint.TIMEOUT);
     /** Written by {@link #close}; read by any thread that makes a session and by the strands' starts. */
     private volatile boolean closed;
@@ -127,10 +141,14 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final Function<String, CodexEvents> mapperFactory
     ) {
         this(sink, transcripts, mcp, settings, mapperFactory, CodexConfig.userCodexConfig(),
-                CodexConfig.userIdeaConfig(), TimeUnit.SECONDS.toMillis(ANSWER_WAIT_SECONDS));
+                CodexConfig.userIdeaConfig(), TimeUnit.SECONDS.toMillis(ANSWER_WAIT_SECONDS),
+                Duration.ofMillis(FORMER_WAIT_MILLIS), ChildTree.ANY);
     }
 
-    /** As the public constructor, with explicit configuration paths and answer wait for tests. */
+    /**
+     * As the public constructor, with explicit configuration paths and waits, and {@code reaches} in place of
+     * {@link ChildTree#ANY}, for tests.
+     */
     CodexAdapter(
             final IntentSink sink,
             final TranscriptRegistry transcripts,
@@ -139,7 +157,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             final Function<String, CodexEvents> mapperFactory,
             final Path codexConfig,
             final Path ideaConfig,
-            final long answerWaitMillis
+            final long answerWaitMillis,
+            final Duration formerWait,
+            final Predicate<ProcessHandle> reaches
     ) {
         this.sink = sink;
         this.transcripts = transcripts;
@@ -149,6 +169,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         this.codexConfig = codexConfig;
         this.ideaConfig = ideaConfig;
         this.answerWaitMillis = answerWaitMillis;
+        this.reaches = reaches;
+        this.former = new FormerProcesses<>(s -> s.conversation, run -> run.conversation, run -> run.rpc.ended(),
+                run -> run.rpc.serverAlive(), run -> run.rpc.living(), formerWait);
         this.processes = SessionProcesses.in(settings.runDir());
     }
 
@@ -272,12 +295,17 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         s.run(() -> readHistory(s, spec));
     }
 
+    /**
+     * Drops the session. A server still running gets the time a stop gives, its ticket revoked first. A session started
+     * on the same thread meanwhile waits for that end.
+     */
     @Override
     public void forget(final String name) {
         final Session s = sessions.remove(name);
         if (s == null) {
             return;
         }
+        former.leaving(s);
         s.run(() -> {
             final Run run = s.current;
             s.current = null;
@@ -286,6 +314,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
                     endRun(s.name, run);
                 }
             } finally {
+                former.left(s);
                 // a read still waiting for its answer: the strand refuses the answer's task once shut down
                 for (final CodexRpc rpc : List.copyOf(readers.keySet())) {
                     if (readers.remove(rpc, s)) {
@@ -316,11 +345,18 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         for (final Session s : sessions.values()) {
             strands.put(s.name, s.strand);
         }
+        // a removed session's server may be ending on its strand: the drain's interrupt kills it
+        int removed = 0;
+        for (final Session s : former.leaving()) {
+            removed++;
+            strands.put(s.name + "-removed-" + removed, s.strand);
+        }
         ExecutorStop.drain("codex", ExecutorStop.WAIT, strands);
         // what still runs after the strands stopped: no exit handler runs for it any more. Its tickets are revoked
         // first, here; each server then closes on an errand of its own, all within one grace period, so a close with
-        // many servers waits as long as with one. At its end the servers still running are killed, and the errands
-        // still closing are interrupted, which ends their waits at once
+        // many servers waits as long as with one: half the time a stop gives, so quitting stays short. At its end the
+        // servers still running are killed, and the errands still closing are interrupted, which ends their waits at
+        // once
         final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CodexRpc.CLOSE_WAIT_MILLIS);
         try (final Errands closing = new Errands("codex-close")) {
             final List<Thread> closers = new ArrayList<>();
@@ -350,7 +386,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     }
 
     private static void closeReader(final CodexRpc rpc, final Session owner) {
-        closeReader(rpc, owner, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CodexRpc.CLOSE_WAIT_MILLIS));
+        closeReader(rpc, owner, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * CodexRpc.CLOSE_WAIT_MILLIS));
     }
 
     private static void closeReader(final CodexRpc rpc, final Session owner, final long deadlineNanos) {
@@ -691,6 +727,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, unsafe);
             return;
         }
+        final String conversation = spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : "";
+        // before the look at whether the session was removed, below: a start on this thread after the removal finds it
+        // here and waits, or this one finds the removal
+        s.conversation = conversation;
         final String ended;
         try {
             ended = processes.endLeft(s.name, spec.claudeSessionId());
@@ -698,14 +738,20 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, "cannot start beside the session's former process: " + e.getMessage());
             return;
         }
-        if (closed) {
-            LOG.log(System.Logger.Level.DEBUG, "closed while the former process ended, start dropped [session="
-                    + s.name + ']');
+        if (!former.await(conversation, s, () -> dropped(s))) {
+            failStart(s, null, "cannot start beside the conversation's former process, which has not ended");
+            return;
+        }
+        if (dropped(s)) {
+            LOG.log(System.Logger.Level.DEBUG, "closed or removed while the former process ended, start dropped "
+                    + "[session=" + s.name + ']');
             return;
         }
         final Run run = new Run(mcp.register(s.name));
+        run.conversation = conversation;
         try {
-            run.rpc = CodexRpc.start(s.name, CodexConfig.serverCommand(settings), workDir, listener(s, run));
+            run.rpc = CodexRpc.start(s.name, CodexConfig.serverCommand(settings), workDir, listener(s, run),
+                    Process::descendants, reaches);
         } catch (final IOException e) {
             failStart(s, run, "cannot start " + settings.codexExecutable() + ": " + e.getMessage()
                     + "; install the Codex CLI, or set COMANDO_CODEX to its path");
@@ -719,8 +765,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         s.current = run;
         started.put(run, s.name);
         // a new or forked thread's id comes with the server's answer: until then the session's name finds it
-        run.kept = processes.started(s.name, spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : "",
-                run.rpc.handle());
+        run.kept = processes.started(s.name, conversation, run.rpc.handle());
         if (!ended.isEmpty()) {
             addNote(s, ended);
         }
@@ -862,6 +907,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             return;
         }
         s.threadId = result.path("thread").path("id").asString("");
+        s.conversation = s.threadId;
+        run.conversation = s.threadId;
         run.kept.conversation(s.threadId);
         s.cli = cli;
         final String model = result.path("model").asString(s.model);
@@ -1239,7 +1286,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
             run.deep.close();
         }
         mcp.unregister(s.name, run.ticket);
+        former.asked(run);
         run.close(); // the input and the reader of a server that exited on its own
+        former.killed(run);
         LOG.log(System.Logger.Level.INFO, "codex exited [session=" + s.name + ", code=" + code + ']');
         if (s.current != run) {
             return;
@@ -1269,6 +1318,11 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         sink.dispatch(new Intent.SessionExited(s.name, 0, ""));
     }
 
+    /** Whether a start of {@code s} is to start nothing: the adapter closes, or the session was removed. */
+    private boolean dropped(final Session s) {
+        return closed || Thread.currentThread().isInterrupted() || sessions.get(s.name) != s;
+    }
+
     private void failStart(final Session s, final Run run, final String message) {
         if (run != null) {
             mcp.unregister(s.name, run.ticket);
@@ -1292,7 +1346,9 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
     /** Revokes the run's ticket, then closes its server; its exit, reported by the close, then changes nothing. */
     private void endRun(final String name, final Run run) {
         if (revokeRun(name, run) && run.rpc != null) {
+            former.asked(run);
             run.close();
+            former.killed(run);
         }
     }
 
@@ -1348,7 +1404,10 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         };
     }
 
-    /** One server of a session. Strand-confined, but for {@link #close}, which reads it after the strands stop. */
+    /**
+     * One server of a session. Strand-confined, but for {@link CodexAdapter#close}, which reads it after the strands
+     * stop, and where a field says otherwise.
+     */
     private static final class Run {
         final McpGateway.Ticket ticket;
         CodexRpc rpc;
@@ -1356,6 +1415,8 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         /** The server's file in the run folder; null until it started. */
         SessionProcesses.Kept kept;
         boolean ended;
+        /** The thread it writes, empty until known. Written on its strand; read by the starts on the others'. */
+        volatile String conversation = "";
 
         Run(final McpGateway.Ticket ticket) {
             this.ticket = ticket;
@@ -1363,7 +1424,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
 
         /** Closes the server, which must have started, and lets its file go. */
         void close() {
-            close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CodexRpc.CLOSE_WAIT_MILLIS));
+            close(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * CodexRpc.CLOSE_WAIT_MILLIS));
         }
 
         void close(final long deadlineNanos) {
@@ -1374,7 +1435,7 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         }
     }
 
-    /** Per-session state; every field but {@link #forgotten} is confined to the strand. */
+    /** Per-session state; every field but {@link #conversation} is confined to the strand. */
     private final class Session {
         final String name;
         final Transcript transcript;
@@ -1408,6 +1469,12 @@ public final class CodexAdapter implements ClaudePort, AutoCloseable {
         String workDir = "";
         /** The running turn was steered to its end at the checkpoint threshold; one steer per turn. */
         boolean watermarkSent;
+        /**
+         * The thread its last start is on, empty until known. Written on its strand; read by the starts on the others',
+         * which wait for it once the session is removed.
+         */
+        volatile String conversation = "";
+
         Session(final String name) {
             this.name = name;
             this.transcript = transcripts.of(name);

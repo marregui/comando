@@ -332,7 +332,7 @@ final class TextSelection {
             final List<Placed> boxes,
             final List<String> texts
     ) {
-        if (item instanceof Items.StepsItem row && row.isOpen() && row.laidOut()) {
+        if (item instanceof StepsItem row && row.isOpen() && row.laidOut()) {
             final List<Item> steps = row.children();
             for (int k = 0, n = steps.size(); k < n; k++) {
                 copy(top, steps.get(k), sb, boxes, texts);

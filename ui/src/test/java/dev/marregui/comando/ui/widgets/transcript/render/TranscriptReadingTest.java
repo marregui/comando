@@ -58,11 +58,11 @@ class TranscriptReadingTest {
 
         final List<Item> top = canvas.topLevel();
         assertThat(top).hasSize(4);
-        final Items.HookGroupItem group = (Items.HookGroupItem) top.get(1);
+        final HookGroupItem group = (HookGroupItem) top.get(1);
         assertThat(group.size()).isEqualTo(3);
         assertThat(group.isOpen()).isFalse();
         assertThat(group.title()).isEqualTo("hooks · UserPromptSubmit, SessionStart (3)");
-        assertThat(((Items.HookGroupItem) top.get(3)).title()).as("a block between hooks starts a new group")
+        assertThat(((HookGroupItem) top.get(3)).title()).as("a block between hooks starts a new group")
                 .isEqualTo("hook · SessionStart");
         assertThat(canvas.itemCount()).as("every block keeps its item, for replacements").isEqualTo(6);
 
@@ -80,14 +80,14 @@ class TranscriptReadingTest {
     @Test
     void aHookReplyInJsonReadsAsTheContextItAdds() {
         final int at = add(new Block.Note(Block.NoteKind.HOOK, "UserPromptSubmit: " + CONTEXT_JSON, ""));
-        final Items.NoteItem hook = (Items.NoteItem) canvas.itemAt(at);
+        final NoteItem hook = (NoteItem) canvas.itemAt(at);
         assertThat(hook.shown())
                 .isEqualTo("UserPromptSubmit: Effort protocol: invoke deep first.\nSecond line of context.");
         // a reply that says more than the context is shown whole, so nothing is lost
         assertThat(
-                Items.NoteItem.additionalContext(
+                NoteItem.additionalContext(
                         "{\"hookSpecificOutput\":{\"additionalContext\":\"x\"},\"decision\":\"block\"}")).isNull();
-        assertThat(Items.NoteItem.additionalContext("plain output")).isNull();
+        assertThat(NoteItem.additionalContext("plain output")).isNull();
     }
 
     /// The Markdown export holds the hooks' full text, and find matches inside a closed group and opens it.
@@ -96,7 +96,7 @@ class TranscriptReadingTest {
         add(new Block.Note(Block.NoteKind.HOOK, "UserPromptSubmit: " + CONTEXT_JSON, ""));
         add(new Block.Note(Block.NoteKind.HOOK, "SessionStart:startup: hook output", ""));
         paint(900, 600);
-        final Items.HookGroupItem group = (Items.HookGroupItem) canvas.topLevel().getFirst();
+        final HookGroupItem group = (HookGroupItem) canvas.topLevel().getFirst();
 
         assertThat(canvas.markdown()).contains("Second line of context.").contains("SessionStart:startup: hook output");
         assertThat(canvas.find("second line of context", true)).isEqualTo(1);
@@ -113,9 +113,9 @@ class TranscriptReadingTest {
         final int shortNote = add(new Block.Note(Block.NoteKind.INTERRUPT, "Interrupted", ""));
         paint(900, 600);
 
-        final Items.NoteItem closed = (Items.NoteItem) canvas.itemAt(info);
+        final NoteItem closed = (NoteItem) canvas.itemAt(info);
         assertThat(closed.isOpen()).isFalse();
-        assertThat(((Items.NoteItem) canvas.itemAt(error)).isOpen()).isTrue();
+        assertThat(((NoteItem) canvas.itemAt(error)).isOpen()).isTrue();
         assertThat(canvas.itemAt(shortNote).toggle()).as("a one-line note has nothing more to show").isFalse();
 
         canvas.selectAll();
@@ -137,7 +137,7 @@ class TranscriptReadingTest {
         final int info = add(new Block.Note(Block.NoteKind.INFO, "first line\nsecond line\nneedle on the third", ""));
         paint(900, 600);
         assertThat(canvas.find("needle", true)).isEqualTo(1);
-        assertThat(((Items.NoteItem) canvas.itemAt(info)).isOpen()).isTrue();
+        assertThat(((NoteItem) canvas.itemAt(info)).isOpen()).isTrue();
     }
 
     /// A sub-agent card open while running stays open when it finishes; a closed tool card opens when it fails.
@@ -146,7 +146,7 @@ class TranscriptReadingTest {
         final Block.ToolCall agent = running("a1", "Agent",
                 "{\"description\":\"survey\",\"prompt\":\"List the classes.\"}");
         final int at = add(agent);
-        final Items.ToolItem card = (Items.ToolItem) canvas.itemAt(at);
+        final ToolItem card = (ToolItem) canvas.itemAt(at);
         assertThat(card.isOpen()).isTrue();
         add(new Block.AssistantText("sub", 0, "Step seven of the survey.", false, "a1"));
 
@@ -156,9 +156,9 @@ class TranscriptReadingTest {
         // a card that starts closed opens when it fails
         final Block.ToolCall bash = running("b1", "Bash", "{\"command\":\"false\"}");
         final int b = add(bash);
-        assertThat(((Items.ToolItem) canvas.itemAt(b)).isOpen()).isFalse();
+        assertThat(((ToolItem) canvas.itemAt(b)).isOpen()).isFalse();
         canvas.update(b, bash.withResult("exit 1", true));
-        assertThat(((Items.ToolItem) canvas.itemAt(b)).isOpen()).isTrue();
+        assertThat(((ToolItem) canvas.itemAt(b)).isOpen()).isTrue();
     }
 
     /// Streaming thinking is open and closes when it ends, unless the user toggled it meanwhile; thinking from history
@@ -166,7 +166,7 @@ class TranscriptReadingTest {
     @Test
     void thinkingOpensWhileItStreamsAndClosesWhenItEnds() {
         final int at = add(new Block.Thinking("m", 0, "Considering", 10, true, ""));
-        final Items.ThinkingItem thinking = (Items.ThinkingItem) canvas.itemAt(at);
+        final ThinkingItem thinking = (ThinkingItem) canvas.itemAt(at);
         assertThat(thinking.isOpen()).isTrue();
         canvas.update(at, new Block.Thinking("m", 0, "Considering the request", 20, true, ""));
         assertThat(thinking.isOpen()).isTrue();
@@ -175,7 +175,7 @@ class TranscriptReadingTest {
 
         // the user's choice wins: closed and reopened while streaming, it stays open at the end
         final int other = add(new Block.Thinking("m2", 0, "Weighing", 10, true, ""));
-        final Items.ThinkingItem chosen = (Items.ThinkingItem) canvas.itemAt(other);
+        final ThinkingItem chosen = (ThinkingItem) canvas.itemAt(other);
         chosen.toggle();
         chosen.toggle();
         canvas.update(other, new Block.Thinking("m2", 0, "Weighing it.", 20, false, ""));
@@ -183,7 +183,7 @@ class TranscriptReadingTest {
 
         // thinking from history arrives finished and stays closed
         final int history = add(new Block.Thinking("m3", 0, "Old reasoning", 10, false, ""));
-        assertThat(((Items.ThinkingItem) canvas.itemAt(history)).isOpen()).isFalse();
+        assertThat(((ThinkingItem) canvas.itemAt(history)).isOpen()).isFalse();
     }
 
     /// Find opens every closed card holding a match; clearing it closes them again except the card of the current match
@@ -199,22 +199,22 @@ class TranscriptReadingTest {
         }
         paint(900, 600);
         for (final int at : bashes) {
-            assertThat(((Items.ToolItem) canvas.itemAt(at)).isOpen()).isFalse();
+            assertThat(((ToolItem) canvas.itemAt(at)).isOpen()).isFalse();
         }
 
         assertThat(canvas.find("lane.java", true)).isEqualTo(4);
         assertThat(canvas.find("lane.java", true)).as("the second match is current").isEqualTo(4);
         for (final int at : bashes) {
-            assertThat(((Items.ToolItem) canvas.itemAt(at)).isOpen()).isTrue();
+            assertThat(((ToolItem) canvas.itemAt(at)).isOpen()).isTrue();
         }
-        final Items.ToolItem toggled = (Items.ToolItem) canvas.itemAt(bashes.get(3));
+        final ToolItem toggled = (ToolItem) canvas.itemAt(bashes.get(3));
         toggled.toggle();
         toggled.toggle();
 
         canvas.clearFind();
-        assertThat(((Items.ToolItem) canvas.itemAt(bashes.get(0))).isOpen()).isFalse();
-        assertThat(((Items.ToolItem) canvas.itemAt(bashes.get(1))).isOpen()).as("holds the current match").isTrue();
-        assertThat(((Items.ToolItem) canvas.itemAt(bashes.get(2))).isOpen()).isFalse();
+        assertThat(((ToolItem) canvas.itemAt(bashes.get(0))).isOpen()).isFalse();
+        assertThat(((ToolItem) canvas.itemAt(bashes.get(1))).isOpen()).as("holds the current match").isTrue();
+        assertThat(((ToolItem) canvas.itemAt(bashes.get(2))).isOpen()).isFalse();
         assertThat(toggled.isOpen()).as("the user toggled it during the find").isTrue();
     }
 
@@ -227,10 +227,10 @@ class TranscriptReadingTest {
         final int ib = add(b);
         paint(900, 600);
         canvas.find("echo", true);
-        assertThat(((Items.ToolItem) canvas.itemAt(ia)).isOpen()).isTrue();
+        assertThat(((ToolItem) canvas.itemAt(ia)).isOpen()).isTrue();
         canvas.find("beta", true);
-        assertThat(((Items.ToolItem) canvas.itemAt(ia)).isOpen()).isFalse();
-        assertThat(((Items.ToolItem) canvas.itemAt(ib)).isOpen()).isTrue();
+        assertThat(((ToolItem) canvas.itemAt(ia)).isOpen()).isFalse();
+        assertThat(((ToolItem) canvas.itemAt(ib)).isOpen()).isTrue();
     }
 
     /// The export quotes prompts, shows commands as code, clips long results with a count of the lines left out,
@@ -285,8 +285,8 @@ class TranscriptReadingTest {
         final int stopped = add(new Block.TurnEnd(0.12, 12_000, 1, true, "interrupted"));
         final int failed = add(new Block.TurnEnd(0.12, 12_000, 1, true, "API error"));
         final Style s = Style.of(0);
-        final Items.TurnItem interrupted = (Items.TurnItem) canvas.itemAt(stopped);
-        final Items.TurnItem failure = (Items.TurnItem) canvas.itemAt(failed);
+        final TurnItem interrupted = (TurnItem) canvas.itemAt(stopped);
+        final TurnItem failure = (TurnItem) canvas.itemAt(failed);
         assertThat(interrupted.summary()).isEqualTo("interrupted · 12.0 s");
         assertThat(interrupted.color(s)).isEqualTo(Theme.TRANSCRIPT_TEXT);
         assertThat(failure.color(s)).isEqualTo(Theme.DANGER);
@@ -357,7 +357,7 @@ class TranscriptReadingTest {
             }
         }
         for (final Item item : canvas.topLevel()) { // every turn's row open, or the kinds it holds do not paint
-            if (item instanceof Items.StepsItem row) {
+            if (item instanceof StepsItem row) {
                 row.toggle();
             }
         }

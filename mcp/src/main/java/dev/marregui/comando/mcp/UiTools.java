@@ -29,6 +29,7 @@ import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.FileView;
@@ -278,6 +279,18 @@ final class UiTools {
                 run.put("sql", McpTools.clip(r.sql(), 500));
                 run.put("status", r.status().name());
                 run.put("rows", r.rowCount());
+                if (!r.from().isEmpty()) {
+                    run.put("from", r.from());
+                }
+                if (!r.request().isEmpty()) {
+                    run.put("request", r.request());
+                }
+                if (!r.earlier().isEmpty()) {
+                    final ArrayNode earlier = run.putArray("earlier");
+                    for (final SqlRun.Earlier e : r.earlier()) {
+                        earlier.addObject().put("request", e.request()).put("status", e.status().name());
+                    }
+                }
                 final ResultRegistry registry = results.get();
                 if (registry != null && registry.get(r.requestId()) != null) {
                     run.put("result", McpTools.RESULT_PREFIX + r.requestId());

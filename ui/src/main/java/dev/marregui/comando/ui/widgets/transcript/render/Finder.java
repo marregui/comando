@@ -20,6 +20,8 @@ import dev.marregui.comando.ui.kit.text.CaseFold;
 final class Finder {
 
     private static final int[] NONE = new int[0];
+    /** The longest array asked for; a JVM may refuse the last few lengths under an int's largest. */
+    private static final int MAX_ARRAY = Integer.MAX_VALUE - 8;
 
     private final Host host;
     /** Items the current find opened; clearing the find closes them again. */
@@ -238,6 +240,17 @@ final class Finder {
     }
 
     /**
+     * The length an array of {@code length} grows to so that it holds {@code needed}: twice as long, or as long as an
+     * array may be when twice is past that; never less than {@code needed}.
+     */
+    static int grown(final int length, final int needed) {
+        if (needed < 0) {
+            throw new OutOfMemoryError("more matches than an array holds");
+        }
+        return (int) Math.max(needed, Math.min(2L * length, MAX_ARRAY));
+    }
+
+    /**
      * Adds what the texts of {@code item} depend on: the item, its block and whether it is open, then the same of the
      * items nested in it while it shows them.
      */
@@ -263,8 +276,8 @@ final class Finder {
         for (int k = 0; k < texts.size(); k++) {
             final String hay = CaseFold.fold(texts.get(k));
             for (int at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length())) {
-                if (n + 2 > out.length) {
-                    out = Arrays.copyOf(out, Math.max(8, out.length * 2));
+                if (out.length - n < 2) {
+                    out = Arrays.copyOf(out, Math.max(8, grown(out.length, n + 2)));
                 }
                 out[n++] = k;
                 out[n++] = at;
@@ -334,7 +347,7 @@ final class Finder {
 
     private void add(final int item, final int box, final int at) {
         if (count == matchItem.length) {
-            final int n = Math.max(64, count * 2);
+            final int n = Math.max(64, grown(count, count + 1));
             matchItem = Arrays.copyOf(matchItem, n);
             matchBox = Arrays.copyOf(matchBox, n);
             matchAt = Arrays.copyOf(matchAt, n);

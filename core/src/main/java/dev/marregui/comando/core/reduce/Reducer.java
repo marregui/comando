@@ -94,8 +94,8 @@ public final class Reducer {
      * session moved to the other engine with its conversation (ADR 0197), an edited session or connection that is
      * gone, a stopped session that another session would start (record 44), a command with nothing to send, text with
      * nothing to run, SQL whose panel is on no connection or not on the one it was judged for, a refresh of a
-     * statement that is not the panel's last or still runs, the last panel of the main tabs sent to the side
-     * (record 141).
+     * statement that is not the panel's last or still runs, or in a panel that ran none, an agent's SQL in a panel
+     * where a statement it did not start still runs, the last panel of the main tabs sent to the side (record 141).
      * The answer holds for {@code s}; intents queued before this one may still change the outcome.
      */
     public static Optional<String> refusal(final AppState s, final Intent intent) {

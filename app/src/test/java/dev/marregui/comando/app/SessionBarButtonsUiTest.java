@@ -36,7 +36,7 @@ import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
-import static dev.marregui.comando.testkit.Swing.collect;
+import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.first;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -163,9 +163,8 @@ class SessionBarButtonsUiTest {
 
     /** The visible {@code type} of {@code root} by its accessible name, or null. */
     private static <T extends JComponent> T named(final Container root, final Class<T> type, final String name) {
-        final List<T> out = new ArrayList<>();
-        collect(root, type, c -> name.equals(c.getAccessibleContext().getAccessibleName()) && c.isVisible(), out);
-        return out.isEmpty() ? null : out.getFirst();
+        return find(root, type,
+                (final T c) -> name.equals(c.getAccessibleContext().getAccessibleName()) && c.isVisible());
     }
 
     private static int indexIn(final Container row, final Component c) {

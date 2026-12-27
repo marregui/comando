@@ -17,7 +17,6 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import javax.swing.Box;
@@ -26,7 +25,8 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
-import javax.swing.SwingUtilities;
+
+import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.LinearTickets;
@@ -110,9 +110,12 @@ public final class Workspace {
     private final WhenShown asks;
     /** What a panel does when its file changes or goes outside comando. */
     private final OutsideChanges outside;
+    private final PanelStrip.Owner strips = new Strips();
+    /** The main tabs' strip; its front panel is the focused one. */
+    private final PanelStrip main;
 
     /** The right-hand partition's strip, where the side panels go; null until {@link #partition} hands it over. */
-    private JTabbedPane side;
+    private PanelStrip side;
     /** The focused panel at the last render: the partition brings a side panel forward when the focus moves to it. */
     private PanelId focusedBefore;
     private Consumer<PanelId> closer;
@@ -154,10 +157,6 @@ public final class Workspace {
         TabLook.apply(tabs);
         // the region's frame under the console style; none, and no room, under the plain one (record 151)
         tabs.setBorder(new BracketBorder());
-        tabs.putClientProperty(TabLook.CLOSE_CALLBACK, (IntConsumer) i -> {
-            final EditorPanel p = (EditorPanel) tabs.getComponentAt(i);
-            closer.accept(p.panel().id());
-        });
         final JButton add = new JButton(Icons.get("add"));
         add.setToolTipText(KeyText.of("New panel (⌘T)"));
         add.getAccessibleContext().setAccessibleName("New panel");
@@ -177,12 +176,6 @@ public final class Workspace {
         at.insets = new Insets(0, 0, 0, Theme.GAP);
         trailing.add(add, at);
         tabs.putClientProperty("JTabbedPane.trailingComponent", trailing);
-        tabs.addChangeListener(_ -> {
-            if (!rendering && tabs.getSelectedComponent() instanceof EditorPanel p) {
-                renderFront(tabs);
-                intents.dispatch(new Intent.FocusPanel(p.panel().id()));
-            }
-        });
         // a dragged tab moves its panel to where the tab it lands on sits among all panels, side ones included; the
         // render that follows puts the tabs in the state's order
         tabs.onMove((from, to) -> intents.dispatch(
@@ -197,27 +190,9 @@ public final class Workspace {
             @Override
             public void mousePressed(final MouseEvent e) {
                 cards.pressed(e);
-                focusOnPress(tabs, e);
-                popup(e);
-            }
-
-            @Override
-            public void mouseClicked(final MouseEvent e) {
-                pinOrRename(tabs, e);
-            }
-
-            @Override
-            public void mouseReleased(final MouseEvent e) {
-                popup(e);
-            }
-
-            private void popup(final MouseEvent e) {
-                final int i = tabs.indexAtLocation(e.getX(), e.getY());
-                if (e.isPopupTrigger() && i >= 0) {
-                    tabMenu(i).show(tabs, e.getX(), e.getY());
-                }
             }
         });
+        main = new PanelStrip(tabs, intents, strips);
     }
 
     /**
@@ -226,42 +201,8 @@ public final class Workspace {
      * first render.
      */
     public void partition(final SidePane pane) {
-        side = pane.strip();
-        marks.partition(side);
-        side.putClientProperty(TabLook.CLOSE_CALLBACK, (IntConsumer) i -> {
-            if (side.getComponentAt(i) instanceof EditorPanel p) {
-                closer.accept(p.panel().id());
-            }
-        });
-        side.addChangeListener(_ -> {
-            if (!rendering) {
-                renderFront(side);
-            }
-        });
-        side.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(final MouseEvent e) {
-                focusOnPress(side, e);
-                popup(e);
-            }
-
-            @Override
-            public void mouseClicked(final MouseEvent e) {
-                pinOrRename(side, e);
-            }
-
-            @Override
-            public void mouseReleased(final MouseEvent e) {
-                popup(e);
-            }
-
-            private void popup(final MouseEvent e) {
-                final int i = side.indexAtLocation(e.getX(), e.getY());
-                if (e.isPopupTrigger() && i >= 0 && side.getComponentAt(i) instanceof EditorPanel) {
-                    tabMenu(side, i).show(side, e.getX(), e.getY());
-                }
-            }
-        });
+        marks.partition(pane.strip());
+        side = new PanelStrip(pane.strip(), intents, strips);
     }
 
     public JComponent component() {
@@ -399,11 +340,12 @@ public final class Workspace {
      */
     public boolean bringForward(final PanelId id) {
         final EditorPanel view = panels.get(id);
-        final JTabbedPane strip = view == null ? null : holder(view);
-        if (strip != null && strip.getSelectedComponent() != view) {
-            strip.setSelectedComponent(view);
+        final PanelStrip strip = view == null ? null : holder(view);
+        if (strip == null) {
+            return false;
         }
-        return strip != null && strip == side;
+        strip.bringForward(view);
+        return strip == side;
     }
 
     /**
@@ -412,9 +354,10 @@ public final class Workspace {
      */
     public EditorPanel numbered(final int n) {
         int left = n;
-        for (final JTabbedPane strip : side == null ? List.of(tabs) : List.of(tabs, side)) {
-            for (int i = 0; i < strip.getTabCount() && left > 0; i++) {
-                if (strip.getComponentAt(i) instanceof EditorPanel p && --left == 0) {
+        for (final PanelStrip strip : side == null ? List.of(main) : List.of(main, side)) {
+            final JTabbedPane pane = strip.pane();
+            for (int i = 0; i < pane.getTabCount() && left > 0; i++) {
+                if (pane.getComponentAt(i) instanceof EditorPanel p && --left == 0) {
                     return p;
                 }
             }
@@ -453,12 +396,12 @@ public final class Workspace {
         if (p != null) {
             return p;
         }
-        return tabs.getSelectedComponent() instanceof EditorPanel v ? v : null;
+        return main.front();
     }
 
     /** The panel in front of the main tabs, as last rendered; the right side's tabs are not among them. */
     public Optional<PanelId> mainFront() {
-        return tabs.getSelectedComponent() instanceof EditorPanel v ? Optional.of(v.panel().id()) : Optional.empty();
+        return Optional.ofNullable(main.front()).map(v -> v.panel().id());
     }
 
     public EditorPanel panel(final PanelId id) {
@@ -481,113 +424,16 @@ public final class Workspace {
         rendering = true;
         try {
             cards.forgetTopicsOfNewConversations(s);
-            // remove panels the state no longer has
             final List<PanelId> ids = s.panels().stream().map(PanelState::id).toList();
-            for (final PanelId id : new ArrayList<>(panels.keySet())) {
-                if (!ids.contains(id)) {
-                    final EditorPanel gone = panels.remove(id);
-                    final PanelState was = gone.panel();
-                    final String deletedFile = outside.takeDeleted(id);
-                    // the preview tab is a passing look at a file: not reopened, so not in the closed list
-                    final boolean kept = !was.preview() && s.closedPanel(id).isPresent();
-                    final boolean document = !was.preview() && was.document();
-                    if (deletedFile == null && (kept || document)) {
-                        closed.addFirst(new ClosedPanel(id, was.title(), was.document(), texts.file(id).orElse(null),
-                                was.side()));
-                        while (closed.size() > CLOSED_KEPT) {
-                            closed.removeLast();
-                        }
-                    }
-                    marks.forget(id);
-                    cards.forget(id);
-                    final JTabbedPane strip = holder(gone);
-                    if (strip != null) {
-                        strip.remove(gone);
-                    }
-                    gone.editor().unmount();
-                    if (deletedFile != null) {
-                        intents.dispatch(new Intent.Notify(Notice.Level.INFO,
-                                "Removed " + was.title() + ": " + deletedFile
-                                + " was deleted outside comando", false));
-                    } else if (menu.closing(id)) {
-                        // a menu's close says it once, below
-                    } else if (kept) {
-                        intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Closed " + was.title()
-                                + KeyText.of("; ⌘⇧T or the Sessions tab reopens it"), false));
-                    } else if (document) {
-                        intents.dispatch(new Intent.Notify(Notice.Level.INFO,
-                                "Closed " + was.title() + KeyText.of(" — ⌘⇧T reopens it"), false));
-                    }
-                }
-            }
+            removeGone(s, ids);
             // a menu's close is done once none of its tabs is open: its one notice now
             menu.closed(ids);
-            // add new panels at their position in their strip, the main tabs or the partition's, update titles and
-            // bindings; a panel whose strip changed moves to it, the same component with its state
-            int mainAt = 0;
-            int sideAt = 0;
-            boolean movedIn = false;
-            for (final PanelState p : s.panels()) {
-                final JTabbedPane strip = p.side() && side != null ? side : tabs;
-                final int i = strip == tabs ? mainAt++ : sideAt++;
-                EditorPanel view = panels.get(p.id());
-                if (view == null) {
-                    view = new EditorPanel(p, intents, schemas);
-                    view.editor().load(texts.load(p.id()));
-                    view.outline(outlineWanted, on -> {
-                        outlineWanted = on;
-                        outlineKept.accept(on);
-                    });
-                    final PanelId id = p.id();
-                    view.editor().onChange(text -> texts.changed(id, text));
-                    view.onLocate((f, session) -> locator.accept(f, session));
-                    // a page shown again after an edit renders the saved file, not the last auto-save
-                    view.onSaveNow(texts::saveNow);
-                    view.onOpenFile((f, heading) -> {
-                        if (heading != null) {
-                            headingWhenOpen(f, heading);
-                        }
-                        opener.accept(f);
-                    });
-                    panels.put(p.id(), view);
-                    strip.insertTab(title(p), Icons.get("file"), view, null, Math.min(i, strip.getTabCount()));
-                    movedIn |= strip == side;
-                } else if (strip.indexOfComponent(view) != i) {
-                    final JTabbedPane was = holder(view);
-                    if (was != null) {
-                        was.remove(view);
-                    }
-                    strip.insertTab(title(p), Icons.get("file"), view, null, Math.min(i, strip.getTabCount()));
-                    // a tab put in again has the strip's colour: its grey, if any, is set again below
-                    marks.reinserted(p.id());
-                    movedIn |= strip == side && was != side;
-                }
-                refreshTab(p, s, view);
-                final Path file = texts.file(p.id()).orElse(null);
-                view.file(file, texts.document(p.id()));
-                asks.takeFile(file, view);
-                if (strip.getSelectedComponent() == view || p.id().equals(s.focused())) {
-                    view.render(p, s);
-                } else {
-                    view.hold(p, s);
-                }
-                asks.runWhenShown(p.id(), view);
-            }
-            // the strip holding the focused panel shows it; the partition only when the focus or the panel moved there,
-            // so a view the user brought forward over it stays
-            final EditorPanel focused = panels.get(s.focused());
-            final JTabbedPane holding = focused == null ? null : holder(focused);
-            if (holding == tabs && tabs.getSelectedComponent() != focused) {
-                tabs.setSelectedComponent(focused);
-            } else if (holding != null && holding == side && (movedIn || !s.focused().equals(focusedBefore))
-                    && side.getSelectedComponent() != focused) {
-                side.setSelectedComponent(focused);
-            }
-            focusedBefore = s.focused();
+            final boolean movedIn = placePanels(s);
+            bringFocusedForward(s, movedIn);
             // a tab added, moved or removed above may have brought another panel forward
-            renderFront(tabs);
+            main.renderFront();
             if (side != null) {
-                renderFront(side);
+                side.renderFront();
             }
             marks.spinWhileWorking();
             cards.placeCard();
@@ -599,6 +445,7 @@ public final class Workspace {
     }
 
     /** The menu of the main tab at {@code index}; see {@link #tabMenu(JTabbedPane, int)}. */
+    @TestOnly
     JPopupMenu tabMenu(final int index) {
         return tabMenu(tabs, index);
     }
@@ -610,7 +457,7 @@ public final class Workspace {
      * panel of the main tabs does not move: the main tabs keep one.
      */
     JPopupMenu tabMenu(final JTabbedPane strip, final int index) {
-        return menu.menu(strip, index, side, id -> closer.accept(id), this::closeTabs);
+        return menu.menu(strip, index, side == null ? null : side.pane(), id -> closer.accept(id), this::closeTabs);
     }
 
     /**
@@ -690,32 +537,116 @@ public final class Workspace {
         return tabs;
     }
 
-    /** Draws the panel in front of {@code strip} with the state last rendered; it was only held while hidden. */
-    private void renderFront(final JTabbedPane strip) {
-        if (shown != null && strip.getSelectedComponent() instanceof EditorPanel p) {
-            p.render(p.panel(), shown);
-        }
-    }
-
-    /** A press on a panel's tab focuses its panel, also when the tab is in front already and so selects nothing new. */
-    private void focusOnPress(final JTabbedPane strip, final MouseEvent e) {
-        final int i = strip.indexAtLocation(e.getX(), e.getY());
-        if (!e.isPopupTrigger() && SwingUtilities.isLeftMouseButton(e) && i >= 0 && shown != null
-                && strip.getComponentAt(i) instanceof EditorPanel v && !v.panel().id().equals(shown.focused())) {
-            intents.dispatch(new Intent.FocusPanel(v.panel().id()));
-        }
-    }
-
-    /** A double click on a panel's tab pins it when it is the preview tab, else asks for its new name. */
-    private void pinOrRename(final JTabbedPane strip, final MouseEvent e) {
-        final int i = strip.indexAtLocation(e.getX(), e.getY());
-        if (i >= 0 && e.getClickCount() == 2 && strip.getComponentAt(i) instanceof EditorPanel v) {
-            if (v.panel().preview()) {
-                intents.dispatch(new Intent.PinPanel(v.panel().id()));
-            } else {
-                rename(v);
+    /** Removes the panels not in {@code ids}, each remembered for a reopen and told in a notice as it closed. */
+    private void removeGone(final AppState s, final List<PanelId> ids) {
+        for (final PanelId id : new ArrayList<>(panels.keySet())) {
+            if (!ids.contains(id)) {
+                final EditorPanel gone = panels.remove(id);
+                final PanelState was = gone.panel();
+                final String deletedFile = outside.takeDeleted(id);
+                // the preview tab is a passing look at a file: not reopened, so not in the closed list
+                final boolean kept = !was.preview() && s.closedPanel(id).isPresent();
+                final boolean document = !was.preview() && was.document();
+                if (deletedFile == null && (kept || document)) {
+                    closed.addFirst(new ClosedPanel(id, was.title(), was.document(), texts.file(id).orElse(null),
+                            was.side()));
+                    while (closed.size() > CLOSED_KEPT) {
+                        closed.removeLast();
+                    }
+                }
+                marks.forget(id);
+                cards.forget(id);
+                final PanelStrip strip = holder(gone);
+                if (strip != null) {
+                    strip.pane().remove(gone);
+                }
+                gone.editor().unmount();
+                if (deletedFile != null) {
+                    intents.dispatch(new Intent.Notify(Notice.Level.INFO,
+                            "Removed " + was.title() + ": " + deletedFile
+                            + " was deleted outside comando", false));
+                } else if (menu.closing(id)) {
+                    // a menu's close says it once, below
+                } else if (kept) {
+                    intents.dispatch(new Intent.Notify(Notice.Level.INFO, "Closed " + was.title()
+                            + KeyText.of("; ⌘⇧T or the Sessions tab reopens it"), false));
+                } else if (document) {
+                    intents.dispatch(new Intent.Notify(Notice.Level.INFO,
+                            "Closed " + was.title() + KeyText.of(" — ⌘⇧T reopens it"), false));
+                }
             }
         }
+    }
+
+    /**
+     * Adds new panels at their position in their strip, the main tabs or the partition's, and updates titles and
+     * bindings; a panel whose strip changed moves to it, the same component with its state. Whether one came into the
+     * partition.
+     */
+    private boolean placePanels(final AppState s) {
+        int mainAt = 0;
+        int sideAt = 0;
+        boolean movedIn = false;
+        for (final PanelState p : s.panels()) {
+            final PanelStrip strip = p.side() && side != null ? side : main;
+            final int i = strip == main ? mainAt++ : sideAt++;
+            EditorPanel view = panels.get(p.id());
+            if (view == null) {
+                view = new EditorPanel(p, intents, schemas);
+                view.editor().load(texts.load(p.id()));
+                view.outline(outlineWanted, on -> {
+                    outlineWanted = on;
+                    outlineKept.accept(on);
+                });
+                final PanelId id = p.id();
+                view.editor().onChange(text -> texts.changed(id, text));
+                view.onLocate((f, session) -> locator.accept(f, session));
+                // a page shown again after an edit renders the saved file, not the last auto-save
+                view.onSaveNow(texts::saveNow);
+                view.onOpenFile((f, heading) -> {
+                    if (heading != null) {
+                        headingWhenOpen(f, heading);
+                    }
+                    opener.accept(f);
+                });
+                panels.put(p.id(), view);
+                strip.insert(title(p), view, i);
+                movedIn |= strip == side;
+            } else if (strip.pane().indexOfComponent(view) != i) {
+                final PanelStrip was = holder(view);
+                if (was != null) {
+                    was.pane().remove(view);
+                }
+                strip.insert(title(p), view, i);
+                // a tab put in again has the strip's colour: its grey, if any, is set again below
+                marks.reinserted(p.id());
+                movedIn |= strip == side && was != side;
+            }
+            refreshTab(p, s, view);
+            final Path file = texts.file(p.id()).orElse(null);
+            view.file(file, texts.document(p.id()));
+            asks.takeFile(file, view);
+            if (strip.front() == view || p.id().equals(s.focused())) {
+                view.render(p, s);
+            } else {
+                view.hold(p, s);
+            }
+            asks.runWhenShown(p.id(), view);
+        }
+        return movedIn;
+    }
+
+    /**
+     * Shows the focused panel in the strip that holds it; in the partition only when the focus or the panel moved
+     * there, so a view the user brought forward over it stays.
+     */
+    private void bringFocusedForward(final AppState s, final boolean movedIn) {
+        final EditorPanel focused = panels.get(s.focused());
+        final PanelStrip holding = focused == null ? null : holder(focused);
+        if (holding != null && (holding == main || movedIn || !s.focused().equals(focusedBefore))) {
+            holding.bringForward(focused);
+        }
+        focusedBefore = s.focused();
     }
 
     /** Where among all panels the main tab at {@code tab} sits: side panels take places in the state's order too. */
@@ -729,16 +660,16 @@ public final class Workspace {
     }
 
     /** The strip whose tab holds {@code view}, the main tabs or the partition's; null when neither does. */
-    private JTabbedPane holder(final EditorPanel view) {
-        if (tabs.indexOfComponent(view) >= 0) {
-            return tabs;
+    private PanelStrip holder(final EditorPanel view) {
+        if (main.holds(view)) {
+            return main;
         }
-        return side != null && side.indexOfComponent(view) >= 0 ? side : null;
+        return side != null && side.holds(view) ? side : null;
     }
 
     /** The tab's status, icon, title mark and tooltip for {@code p} in {@code s}; the card follows a new tooltip. */
     private void refreshTab(final PanelState p, final AppState s, final EditorPanel view) {
-        if (marks.refresh(p, s, view, holder(view))) {
+        if (marks.refresh(p, s, view, holder(view).pane())) {
             cards.updateCardOf(p.id().value());
         }
     }
@@ -748,5 +679,42 @@ public final class Workspace {
      * the right-hand partition, where it reopens (record 141).
      */
     public record ClosedPanel(PanelId id, String title, boolean document, Path file, boolean side) {
+    }
+
+    /** What the strips ask of the workspace; a press or a choice of the user's, never a render. */
+    private final class Strips implements PanelStrip.Owner {
+
+        @Override
+        public AppState shown() {
+            return shown;
+        }
+
+        @Override
+        public boolean rendering() {
+            return rendering;
+        }
+
+        @Override
+        public void close(final PanelId panel) {
+            closer.accept(panel);
+        }
+
+        @Override
+        public void cameForward(final PanelStrip strip) {
+            final EditorPanel front = strip.front();
+            if (strip == main && front != null) {
+                intents.dispatch(new Intent.FocusPanel(front.panel().id()));
+            }
+        }
+
+        @Override
+        public JPopupMenu menu(final JTabbedPane strip, final int index) {
+            return tabMenu(strip, index);
+        }
+
+        @Override
+        public void rename(final EditorPanel panel) {
+            Workspace.this.rename(panel);
+        }
     }
 }

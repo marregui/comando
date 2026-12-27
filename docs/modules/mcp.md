@@ -55,7 +55,7 @@ The tools, by family:
 |---|---|---|
 | Ask you | `approve`, `ask_user` | A card; the call waits for your answer. `approve` serves Claude Code's permission prompt; `ask_user` puts a question to you. |
 | Show you | `ui_show_table`, `ui_plot`, `ui_show_view`, `ui_notify`, `ui_open_file`, `ui_set_editor`, `ui_insert`, `ui_set_layout`, `ui_close_view`, `ui_get_state` | Intents to the event loop. |
-| Query | `db_run_sql`, `db_describe` | `QueryPort`; a statement that is not read-only waits for your card, as does one sent with `panel_run` or `panel_refresh`. |
+| Query | `db_run_sql`, `db_describe` | `QueryPort`; a statement that is not read-only waits for your card, as does one sent with `panel_run` or `panel_refresh`. Those two are refused while someone else's statement runs in the panel, and `panel_refresh` in a panel that ran none. |
 | Held results | `result_list`, `result_read`, `result_stats` | The results a panel holds. |
 | Sessions | `session_send`, `session_read` | Another session's prompt and transcript. |
 | Slack | `slack_read_thread` | A running Claude session with the Slack connector, given the thread to read as a prompt; the call waits for its answer. |

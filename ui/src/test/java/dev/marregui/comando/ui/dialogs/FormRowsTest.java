@@ -1,11 +1,14 @@
 package dev.marregui.comando.ui.dialogs;
 
 import java.awt.Component;
+import java.awt.GridBagLayout;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +16,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import dev.marregui.comando.ui.kit.async.OnEdt;
 import dev.marregui.comando.ui.kit.theme.Theme;
+import dev.marregui.comando.ui.panels.sessions.TabCard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -21,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   when it sits inside a field with a button.
 /// - The message line says what was refused first, then the first problem by its label, then the note; a problem is
 ///   outlined and red only when it is marked.
+/// - A hint starts 4 px in from its field, in a padded form and in one without padding.
 @ExtendWith(OnEdt.class)
 class FormRowsTest {
 
@@ -84,6 +89,19 @@ class FormRowsTest {
         assertThat(form.messageShown()).isEqualTo("a note");
         assertThat(message.getForeground()).isEqualTo(Theme.MUTED_STRONG);
         assertThat(facts.getAccessibleContext().getAccessibleName()).isEqualTo("Facts");
+    }
+
+    /// The line under a field starts at the field's text, 4 px in, rather than at its border.
+    @Test
+    void aHintStartsWhereItsFieldsTextDoes() {
+        for (final FormRows form : List.of(new FormRows(), new FormRows(new JPanel(new GridBagLayout()),
+                new TabCard()))) {
+            final JTextField name = new JTextField();
+            form.row("Name", name, name, "name", "tip", "a hint", "");
+            final Component hint = Arrays.stream(form.panel().getComponents())
+                    .filter(c -> "hint:name".equals(c.getName())).findFirst().orElseThrow();
+            assertThat(((GridBagLayout) form.panel().getLayout()).getConstraints(hint).insets.left).isEqualTo(4);
+        }
     }
 
     private static JLabel captionOf(final FormRows form, final Component input) {

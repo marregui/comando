@@ -12,9 +12,7 @@ import dev.marregui.comando.core.model.Status;
  * A configured session and its live status.
  *
  * @param pendingTurns      prompts sent and not yet answered by a {@code result}
- * @param costUsd           spend Claude Code reports for this process
- * @param contextTokens     the context size: input tokens, cache included, of the latest model call or turn
- * @param contextWindow     the model's context window as last reported, 0 when unknown
+ * @param usage             what the session has spent and how full its context is
  * @param activity          what the session is doing now ("calling the model", "compacting", a tool name), empty when
  *                          idle
  * @param branch            git branch of the working directory, empty when unknown
@@ -27,19 +25,7 @@ import dev.marregui.comando.core.model.Status;
  *                          still to come
  * @param startedMillis     when the session's process started, 0 while it does not run
  * @param reflection        whether the session is due its checkpoint
- * @param checkpointCompacts the session_checkpoint tool's command, or the automatic checkpoint's, runs: when its turn
- *                          ends, the conversation is compacted
- * @param checkpointArmed   a model call has read the context below the checkpoint threshold since the last checkpoint
- *                          command: the next turn that ends at or above it runs the automatic checkpoint
- * @param checkpointTurns   the turns still to end, the session's queue up to and including a checkpoint command or the
- *                          {@code /compact} that follows it; 0 when none is under way. See {@link #isCheckpointing()}
- * @param checkpointContinues the automatic checkpoint runs, its command or the {@code /compact} that follows it: when
- *                          the compaction's turn ends normally, the session is prompted to carry on with its work
- *                          (record 129's amendment); cleared on every way the checkpoint can end otherwise
- * @param carriedOn         the automatic checkpoint's carry-on prompt was sent and neither a prompt of the user's or
- *                          of another session's has run since nor a model call has read the context below the
- *                          threshold: a turn that ends at or above it then runs no automatic checkpoint, so a
- *                          compaction that cannot get below it does not repeat the checkpoint and its carry-on
+ * @param checkpoint        where the session stands with its checkpoint
  * @param subject           what the session's own writes say it works on (record 138)
  * @param eta               when the session says its step and its task's goal end; kept across turns and the
  *                          process's restarts until its next estimate, not saved
@@ -53,9 +39,7 @@ public record SessionState(
         String error,
         SessionInfo info,
         int pendingTurns,
-        double costUsd,
-        long contextTokens,
-        long contextWindow,
+        Usage usage,
         long lastActivityMillis,
         String activity,
         String branch,
@@ -66,11 +50,7 @@ public record SessionState(
         boolean handedOff,
         long startedMillis,
         Reflection reflection,
-        boolean checkpointCompacts,
-        boolean checkpointArmed,
-        int checkpointTurns,
-        boolean checkpointContinues,
-        boolean carriedOn,
+        Checkpoint checkpoint,
         SessionSubject subject,
         SessionEta eta,
         boolean stopped) {
@@ -80,29 +60,68 @@ public record SessionState(
         Objects.requireNonNull(status, "status");
         Objects.requireNonNull(error, "error");
         Objects.requireNonNull(info, "info");
+        Objects.requireNonNull(usage, "usage");
         Objects.requireNonNull(activity, "activity");
         Objects.requireNonNull(branch, "branch");
         Objects.requireNonNull(lastTurnError, "lastTurnError");
         Objects.requireNonNull(reflection, "reflection");
+        Objects.requireNonNull(checkpoint, "checkpoint");
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(eta, "eta");
         tasks = List.copyOf(tasks);
         if (pendingTurns < 0) {
             throw new IllegalArgumentException("pendingTurns is negative");
         }
-        if (checkpointTurns < 0) {
-            throw new IllegalArgumentException("checkpointTurns is negative");
-        }
     }
 
     public static SessionState closed(final SessionSpec spec) {
-        return new SessionState(spec, Status.CLOSED, "", SessionInfo.NONE, 0, 0.0, 0L, 0L, 0L, "", "", 0L, "",
-                List.of(), 0L, false, 0L, Reflection.FRESH, false, true, 0, false, false, SessionSubject.NONE,
+        return new SessionState(spec, Status.CLOSED, "", SessionInfo.NONE, 0, Usage.NONE, 0L, "", "", 0L, "",
+                List.of(), 0L, false, 0L, Reflection.FRESH, Checkpoint.FRESH, SessionSubject.NONE,
                 SessionEta.NONE, false);
     }
 
     public String name() {
         return spec.name();
+    }
+
+    /** See {@link Usage#costUsd}. */
+    public double costUsd() {
+        return usage.costUsd();
+    }
+
+    /** See {@link Usage#contextTokens}. */
+    public long contextTokens() {
+        return usage.contextTokens();
+    }
+
+    /** See {@link Usage#contextWindow}. */
+    public long contextWindow() {
+        return usage.contextWindow();
+    }
+
+    /** See {@link Checkpoint#compacts}. */
+    public boolean checkpointCompacts() {
+        return checkpoint.compacts();
+    }
+
+    /** See {@link Checkpoint#armed}. */
+    public boolean checkpointArmed() {
+        return checkpoint.armed();
+    }
+
+    /** See {@link Checkpoint#turns}. */
+    public int checkpointTurns() {
+        return checkpoint.turns();
+    }
+
+    /** See {@link Checkpoint#continues}. */
+    public boolean checkpointContinues() {
+        return checkpoint.continues();
+    }
+
+    /** See {@link Checkpoint#carriedOn}. */
+    public boolean carriedOn() {
+        return checkpoint.carriedOn();
     }
 
     public boolean isBusy() {
@@ -116,7 +135,7 @@ public record SessionState(
      * a checkpoint whose turn ended in any way, interrupted, failed or with its process, has lifted it.
      */
     public boolean isCheckpointing() {
-        return isBusy() && (checkpointTurns > 0 || checkpointCompacts);
+        return isBusy() && (checkpoint.turns() > 0 || checkpoint.compacts());
     }
 
     /**
@@ -125,8 +144,9 @@ public record SessionState(
      * no carry-on or checkpoint of this crossing stands in the way (record 129).
      */
     public boolean awaitsCheckpoint() {
-        return checkpointTurns > 1
-                || checkpointArmed && !carriedOn && !isCheckpointing() && !spec.checkpoint().isBlank();
+        return checkpoint.turns() > 1
+                || checkpoint.armed() && !checkpoint.carriedOn() && !isCheckpointing()
+                && !spec.checkpoint().isBlank();
     }
 
     /** No turn runs, but background work the session started has not ended: its answer is still to come. */
@@ -169,26 +189,26 @@ public record SessionState(
 
     /**
      * The background tasks Claude Code reports open now, the whole set; a task already known keeps the time comando
-     * first heard of it, a new one starts {@code now}. When the last one ends while no turn runs, the work has
-     * returned.
+     * first heard of it, a new one starts {@code nowMillis}. When the last one ends while no turn runs, the work
+     * has returned.
      */
-    public SessionState withTasks(final List<BackgroundTask> open, final long now) {
+    public SessionState withTasks(final List<BackgroundTask> open, final long nowMillis) {
         final List<BackgroundTask> next = new ArrayList<>(open.size());
         for (final BackgroundTask t : open) {
             final long heardMillis = tasks.stream().filter(k -> k.id().equals(t.id()))
-                    .mapToLong(BackgroundTask::startedMillis).findFirst().orElse(now);
+                    .mapToLong(BackgroundTask::startedMillis).findFirst().orElse(nowMillis);
             next.add(new BackgroundTask(t.id(), t.kind(), t.description(), heardMillis));
         }
         if (next.equals(tasks)) {
             return this;
         }
-        final long returned = !tasks.isEmpty() && next.isEmpty() && !isBusy() ? now : next.isEmpty() ? returnedMillis
-                : 0L;
+        final long returnedAtMillis = !tasks.isEmpty() && next.isEmpty() && !isBusy() ? nowMillis
+                : next.isEmpty() ? returnedMillis : 0L;
         final boolean added = next.stream().anyMatch(t -> tasks.stream().noneMatch(k -> k.id().equals(t.id())));
         final boolean handed = !next.isEmpty() && (handedOff || added && isBusy());
         return with(c -> {
             c.tasks = next;
-            c.returnedMillis = returned;
+            c.returnedMillis = returnedAtMillis;
             c.handedOff = handed;
         });
     }
@@ -218,7 +238,7 @@ public record SessionState(
             c.status = newStatus;
             c.error = newError;
             c.startedMillis = ended ? 0L : startedMillis;
-            c.checkpointContinues = !ended && checkpointContinues;
+            c.checkpoint = checkpoint.withContinues(!ended && checkpoint.continues());
             c.stopped = stays;
         });
     }
@@ -228,9 +248,12 @@ public record SessionState(
         return stopped ? this : with(c -> c.stopped = true);
     }
 
-    /** The process started at {@code at}; a start reported again for a process already running keeps the first time. */
-    public SessionState withStarted(final long at) {
-        return startedMillis > 0L ? this : with(c -> c.startedMillis = at);
+    /**
+     * The process started at {@code atMillis}; a start reported again for a process already running keeps the first
+     * time.
+     */
+    public SessionState withStarted(final long atMillis) {
+        return startedMillis > 0L ? this : with(c -> c.startedMillis = atMillis);
     }
 
     public SessionState withReflection(final Reflection newReflection) {
@@ -239,7 +262,7 @@ public record SessionState(
 
     /** Whether the end of the running turn compacts the conversation; see {@link #checkpointCompacts}. */
     public SessionState withCheckpointCompacts(final boolean compacts) {
-        return compacts == checkpointCompacts ? this : with(c -> c.checkpointCompacts = compacts);
+        return withCheckpoint(checkpoint.withCompacts(compacts));
     }
 
     /**
@@ -247,7 +270,7 @@ public record SessionState(
      * {@link #checkpointArmed}.
      */
     public SessionState withCheckpointArmed(final boolean armed) {
-        return armed == checkpointArmed ? this : with(c -> c.checkpointArmed = armed);
+        return withCheckpoint(checkpoint.withArmed(armed));
     }
 
     /**
@@ -255,17 +278,17 @@ public record SessionState(
      * {@link #checkpointContinues}.
      */
     public SessionState withCheckpointContinues(final boolean continues) {
-        return continues == checkpointContinues ? this : with(c -> c.checkpointContinues = continues);
+        return withCheckpoint(checkpoint.withContinues(continues));
     }
 
     /** Whether the carry-on prompt has run with no prompt of someone's since; see {@link #carriedOn}. */
     public SessionState withCarriedOn(final boolean carried) {
-        return carried == carriedOn ? this : with(c -> c.carriedOn = carried);
+        return withCheckpoint(checkpoint.withCarriedOn(carried));
     }
 
     /** The turns still to end before the running checkpoint, or its compaction, has; see {@link #checkpointTurns}. */
     public SessionState withCheckpointTurns(final int turns) {
-        return turns == checkpointTurns ? this : with(c -> c.checkpointTurns = turns);
+        return withCheckpoint(checkpoint.withTurns(turns));
     }
 
     /**
@@ -275,10 +298,10 @@ public record SessionState(
         return newInfo.equals(info) ? this : withInfo(newInfo, lastActivityMillis);
     }
 
-    public SessionState withInfo(final SessionInfo newInfo, final long at) {
+    public SessionState withInfo(final SessionInfo newInfo, final long atMillis) {
         return with(c -> {
             c.info = newInfo;
-            c.lastActivityMillis = at;
+            c.lastActivityMillis = atMillis;
         });
     }
 
@@ -288,24 +311,24 @@ public record SessionState(
      * session's declared task still runs, which spans turns; one that ends adds its length to the turn history and ends
      * a run of its own.
      */
-    public SessionState withTurns(final int pending, final long at) {
+    public SessionState withTurns(final int pending, final long atMillis) {
         final boolean starts = pendingTurns == 0 && pending > 0;
         final boolean ends = pendingTurns > 0 && pending == 0 && turnStartedMillis > 0L;
-        final long beganMillis = pending == 0 ? 0L : starts ? at : turnStartedMillis;
+        final long beganMillis = pending == 0 ? 0L : starts ? atMillis : turnStartedMillis;
         SessionEta nextEta = eta;
         if (starts && !(eta.run().running() && eta.run().source() != SessionEta.Run.Source.DEFAULT)) {
-            nextEta = eta.withRun(new SessionEta.Run(at, at + eta.defaultTurnMillis(), SessionEta.Run.Source.DEFAULT,
-                    -1, 0L, 0L));
+            nextEta = eta.withRun(new SessionEta.Run(atMillis, atMillis + eta.defaultTurnMillis(),
+                    SessionEta.Run.Source.DEFAULT, -1, 0L, 0L));
         } else if (ends) {
-            nextEta = eta.withTurn(at - turnStartedMillis);
+            nextEta = eta.withTurn(atMillis - turnStartedMillis);
             if (nextEta.run().running() && nextEta.run().source() == SessionEta.Run.Source.DEFAULT) {
-                nextEta = nextEta.withRun(nextEta.run().endedAt(at));
+                nextEta = nextEta.withRun(nextEta.run().endedAt(atMillis));
             }
         }
         final SessionEta changedEta = nextEta;
         return with(c -> {
             c.pendingTurns = pending;
-            c.lastActivityMillis = at;
+            c.lastActivityMillis = atMillis;
             c.turnStartedMillis = beganMillis;
             c.lastTurnError = starts ? "" : lastTurnError;
             c.returnedMillis = starts ? 0L : returnedMillis;
@@ -319,29 +342,22 @@ public record SessionState(
         return with(c -> c.lastTurnError = message);
     }
 
-    public SessionState withUsage(final double cost, final long tokens, final long window, final long at) {
+    public SessionState withUsage(final double cost, final long tokens, final long window, final long atMillis) {
         return with(c -> {
-            c.costUsd = cost;
-            c.contextTokens = tokens;
-            c.contextWindow = window;
-            c.lastActivityMillis = at;
+            c.usage = new Usage(cost, tokens, window);
+            c.lastActivityMillis = atMillis;
         });
     }
 
     /** The context as a model call or the stored conversation reports it; a value at 0 or below keeps the one known. */
     public SessionState withContext(final long tokens, final long window) {
-        final long t = tokens > 0 ? tokens : contextTokens;
-        final long w = window > 0 ? window : contextWindow;
-        return t == contextTokens && w == contextWindow ? this
-                : with(c -> {
-                    c.contextTokens = t;
-                    c.contextWindow = w;
-                });
+        final Usage next = usage.withContext(tokens, window);
+        return next.equals(usage) ? this : with(c -> c.usage = next);
     }
 
-    public SessionState withActivity(final String newActivity, final long at) {
+    public SessionState withActivity(final String newActivity, final long atMillis) {
         return with(c -> {
-            c.lastActivityMillis = at;
+            c.lastActivityMillis = atMillis;
             c.activity = newActivity;
         });
     }
@@ -358,6 +374,10 @@ public record SessionState(
         return newEta.equals(eta) ? this : with(c -> c.eta = newEta);
     }
 
+    private SessionState withCheckpoint(final Checkpoint next) {
+        return next.equals(checkpoint) ? this : with(c -> c.checkpoint = next);
+    }
+
     /** This state with the components {@code change} sets, and every other one as it is. */
     private SessionState with(final Consumer<Copy> change) {
         final Copy copy = new Copy(this);
@@ -372,9 +392,7 @@ public record SessionState(
         private String error;
         private SessionInfo info;
         private int pendingTurns;
-        private double costUsd;
-        private long contextTokens;
-        private long contextWindow;
+        private Usage usage;
         private long lastActivityMillis;
         private String activity;
         private String branch;
@@ -385,11 +403,7 @@ public record SessionState(
         private boolean handedOff;
         private long startedMillis;
         private Reflection reflection;
-        private boolean checkpointCompacts;
-        private boolean checkpointArmed;
-        private int checkpointTurns;
-        private boolean checkpointContinues;
-        private boolean carriedOn;
+        private Checkpoint checkpoint;
         private SessionSubject subject;
         private SessionEta eta;
         private boolean stopped;
@@ -400,9 +414,7 @@ public record SessionState(
             error = s.error;
             info = s.info;
             pendingTurns = s.pendingTurns;
-            costUsd = s.costUsd;
-            contextTokens = s.contextTokens;
-            contextWindow = s.contextWindow;
+            usage = s.usage;
             lastActivityMillis = s.lastActivityMillis;
             activity = s.activity;
             branch = s.branch;
@@ -413,21 +425,16 @@ public record SessionState(
             handedOff = s.handedOff;
             startedMillis = s.startedMillis;
             reflection = s.reflection;
-            checkpointCompacts = s.checkpointCompacts;
-            checkpointArmed = s.checkpointArmed;
-            checkpointTurns = s.checkpointTurns;
-            checkpointContinues = s.checkpointContinues;
-            carriedOn = s.carriedOn;
+            checkpoint = s.checkpoint;
             subject = s.subject;
             eta = s.eta;
             stopped = s.stopped;
         }
 
         private SessionState build() {
-            return new SessionState(spec, status, error, info, pendingTurns, costUsd, contextTokens, contextWindow,
-                    lastActivityMillis, activity, branch, turnStartedMillis, lastTurnError, tasks, returnedMillis,
-                    handedOff, startedMillis, reflection, checkpointCompacts, checkpointArmed, checkpointTurns,
-                    checkpointContinues, carriedOn, subject, eta, stopped);
+            return new SessionState(spec, status, error, info, pendingTurns, usage, lastActivityMillis, activity,
+                    branch, turnStartedMillis, lastTurnError, tasks, returnedMillis, handedOff, startedMillis,
+                    reflection, checkpoint, subject, eta, stopped);
         }
     }
 }

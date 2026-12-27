@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running Claude session; three are virtual threads, strands, errands and forks, of which there may be any number</title>
+  <title>comando's six kinds of thread: three use operating-system threads, the event loops, the watchdog and one reader per running Claude session; three are virtual threads, strands, errands and forks, of which there may be any number; one strand, the disk's, has an operating-system thread of its own</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
   </defs>
@@ -34,7 +34,7 @@
     <text x="56" y="194">owns the state or the toolkit; never blocks</text>
     <text x="56" y="298">must run while what it watches is stuck</text>
     <text x="56" y="402">reads a session's pipe, which holds a real thread</text>
-    <text x="536" y="194">work in order on one resource; its waits cost nothing</text>
+    <text x="536" y="194">work in order on one resource; the disk's is a platform thread</text>
     <text x="536" y="298">one blocking call for a gesture or an event, then gone</text>
     <text x="536" y="402">a helper its caller collects in the same call</text>
   </g>
@@ -43,6 +43,7 @@
       <text x="56" y="218">the EDT · comando-reducer</text>
       <text x="56" y="322">watchdog</text>
       <text x="56" y="426">claude-out-&lt;session&gt;</text>
+      <text x="944" y="218" text-anchor="end">disk-force</text>
     </g>
     <g fill="#6FAEE8">
       <text x="536" y="218">Threads.strand · Threads.timedStrand</text>
@@ -52,9 +53,9 @@
   </g>
 
   <g font-size="13" fill="#9AA0A6">
-    <rect x="40" y="466" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="478">platform threads: 2 + one per running Claude session</text>
+    <rect x="40" y="466" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="478">platform threads: 3 + one per running Claude session</text>
     <rect x="400" y="466" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="422" y="478">virtual threads, from the thread kit</text>
     <text x="960" y="478" text-anchor="end">comando · docs/architecture</text>
-    <text x="40" y="504">Outside the budget, by name: cdb, JavaFX, the MCP dispatcher and quitting. A build fails when other code starts a platform thread.</text>
+    <text x="40" y="504">Outside the budget: cdb, HTTP clients, JavaFX, the MCP dispatcher, quitting. A build fails when other code starts a platform thread.</text>
   </g>
 </svg>

@@ -502,6 +502,14 @@ public final class FilesTab {
         menu.onFolderMenu(extra);
     }
 
+    /**
+     * What runs a move to the Trash the user confirmed: it gets the files and folders that go and the move itself, and
+     * runs the move once nothing can write them again, or never.
+     */
+    public void onTrash(final BiConsumer<List<Path>, Runnable> before) {
+        menu.onTrash(before);
+    }
+
     TreeView tree() {
         return tree;
     }

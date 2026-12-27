@@ -49,7 +49,8 @@ import dev.marregui.comando.core.json.ObjectNode;
  * {@link Builder#omitNulls}; an empty {@link Optional} is null; a {@link Path} is its {@code file:} URI; an enum is its
  * {@link Enum#name()}; a collection or an array is an array; a map, keyed by text or by an enum, is an object in its
  * iteration order. An implementation of one of the {@linkplain Builder#typed typed} interfaces carries its class name
- * first, as {@value #TYPE}.
+ * first, as {@value #TYPE}. A component of a record the builder named in {@link Builder#inline} writes its own
+ * components as properties of the record that holds it, and reads them from there.
  * <p>
  * Reading: unknown properties are ignored; a missing or null property gives a primitive's default, an empty
  * {@code Optional}, or {@code null}. Scalars are coerced as Jackson did: a number or boolean read as text gives its
@@ -72,10 +73,11 @@ public final class Binder {
     private final String allowPrefix;
     private final boolean fields;
     private final Set<Class<?>> omitNulls;
+    private final Map<Class<?>, List<String>> inlined;
     private final ClassValue<Shape> shapes = new ClassValue<>() {
         @Override
         protected Shape computeValue(final Class<?> type) {
-            return Shape.of(type, fields);
+            return Shape.of(type, fields, inlined.get(type));
         }
     };
 
@@ -84,6 +86,7 @@ public final class Binder {
         this.allowPrefix = b.allowPrefix;
         this.fields = b.fields;
         this.omitNulls = Set.copyOf(b.omitNulls);
+        this.inlined = Map.copyOf(b.inlined);
     }
 
     /** A builder of a binder over record components, with no typed interface and no class allowed by name. */
@@ -388,19 +391,29 @@ public final class Binder {
         if (!type.isRecord()) {
             throw new JsonException("cannot write a value that is not a record", "type=" + type.getName());
         }
-        final Shape shape = shapes.get(type);
         final ObjectNode o = Json.object();
         if (isTyped(type)) {
             o.put(TYPE, type.getName());
         }
+        writeComponents(o, value);
+        return o;
+    }
+
+    private void writeComponents(final ObjectNode o, final Object value) {
+        final Class<?> type = value.getClass();
+        final Shape shape = shapes.get(type);
         final boolean skipNulls = omitNulls.contains(type);
         for (int i = 0; i < shape.names.length; i++) {
             final Object component = shape.get(i, value);
-            if (component != null || !skipNulls) {
+            if (isInlined(shape.types[i])) {
+                if (component == null) {
+                    throw new JsonException("cannot write an inlined record that is null", shape.details(value, i));
+                }
+                writeComponents(o, component);
+            } else if (component != null || !skipNulls) {
                 o.set(shape.names[i], write(component));
             }
         }
-        return o;
     }
 
     // ---- reading
@@ -514,7 +527,8 @@ public final class Binder {
         final Object[] args = new Object[shape.names.length];
         for (int i = 0; i < args.length; i++) {
             try {
-                args[i] = read(node.get(shape.names[i]), shape.types[i]);
+                args[i] = isInlined(shape.types[i]) ? readRecord(node, raw(shape.types[i]))
+                        : read(node.get(shape.names[i]), shape.types[i]);
             } catch (final JsonException e) {
                 throw new JsonException("cannot read a property",
                         "type=" + type.getName() + ", property=" + shape.names[i], e);
@@ -563,10 +577,15 @@ public final class Binder {
         return false;
     }
 
+    private boolean isInlined(final Type type) {
+        return type instanceof final Class<?> c && inlined.containsKey(c);
+    }
+
     /** A record's components, as names, generic types and readers, and its canonical constructor. */
     private record Shape(String[] names, Type[] types, Member[] readers, Constructor<?> constructor) {
 
-        static Shape of(final Class<?> type, final boolean fields) {
+        /** {@code properties} names the components in JSON, in their order; {@code null} for their own names. */
+        static Shape of(final Class<?> type, final boolean fields, final List<String> properties) {
             if (!type.isRecord()) {
                 throw new JsonException("cannot bind a type that is not a record", "type=" + type.getName());
             }
@@ -577,10 +596,10 @@ public final class Binder {
             final Class<?>[] raws = new Class<?>[components.length];
             try {
                 for (int i = 0; i < components.length; i++) {
-                    names[i] = components[i].getName();
+                    names[i] = properties == null ? components[i].getName() : properties.get(i);
                     types[i] = components[i].getGenericType();
                     raws[i] = components[i].getType();
-                    final AccessibleObject reader = fields ? type.getDeclaredField(names[i])
+                    final AccessibleObject reader = fields ? type.getDeclaredField(components[i].getName())
                             : components[i].getAccessor();
                     reader.setAccessible(true);
                     readers[i] = (Member) reader;
@@ -624,6 +643,7 @@ public final class Binder {
 
         private final List<Class<?>> typed = new ArrayList<>();
         private final Set<Class<?>> omitNulls = new HashSet<>();
+        private final Map<Class<?>, List<String>> inlined = new LinkedHashMap<>();
         private String allowPrefix = "";
         private boolean fields;
 
@@ -651,6 +671,24 @@ public final class Binder {
         /** Components of {@code type} that are {@code null} are left out of what it writes. */
         public Builder omitNulls(final Class<?> type) {
             omitNulls.add(type);
+            return this;
+        }
+
+        /**
+         * A component declared as {@code type} has no property of its own: the components of {@code type} are
+         * properties of the record that holds it, named {@code properties} in their order. So a record's components
+         * can be grouped in memory while what is stored keeps its shape. The component is never {@code null}, and no
+         * two properties of the holding record may have one name.
+         *
+         * @throws IllegalArgumentException when {@code properties} does not name each component of {@code type} once
+         */
+        public Builder inline(final Class<? extends Record> type, final String... properties) {
+            final int components = type.getRecordComponents().length;
+            if (Set.copyOf(List.of(properties)).size() != components || properties.length != components) {
+                throw new IllegalArgumentException("properties do not match the record's components [type="
+                        + type.getName() + ", components=" + components + ", properties=" + properties.length + ']');
+            }
+            inlined.put(type, List.of(properties));
             return this;
         }
 

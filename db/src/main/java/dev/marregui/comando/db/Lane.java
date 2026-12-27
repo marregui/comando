@@ -8,6 +8,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -22,6 +23,7 @@ import java.util.regex.Pattern;
 import org.postgresql.PGConnection;
 import org.postgresql.core.BaseConnection;
 import org.postgresql.core.TransactionState;
+import org.postgresql.util.PSQLState;
 
 import dev.marregui.comando.core.dispatch.Statements;
 import dev.marregui.comando.core.intent.Intent;
@@ -31,6 +33,7 @@ import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.result.ColumnKind;
 import dev.marregui.comando.core.result.ResultText;
+import dev.marregui.comando.core.state.Notice;
 
 /**
  * One connection and the single thread that uses it. A JDBC connection runs one statement at a time,
@@ -42,12 +45,23 @@ import dev.marregui.comando.core.result.ResultText;
  *
  * <p>Every call is answered whatever goes wrong: an unchecked exception (the credentials, the driver) fails the call
  * and leaves the connection in use; an {@link Error} fails it, closes the connection, whose protocol it may have left
- * half-way, and is thrown on.</p>
+ * half-way, and is thrown on. What the clean-up after it throws is logged and attached to it.</p>
  *
- * <p>The connection is in autocommit, where the PostgreSQL driver reads a statement's whole result into memory before
- * it answers the first row and ignores the fetch size. A run of one SELECT outside a transaction therefore runs in a
- * transaction of its own, which streams its rows and ends with it; anything else keeps autocommit, as some statements
- * refuse a transaction and the user may have begun one. The row cap goes to the driver in both cases.</p>
+ * <p>The connection is in autocommit, where the PostgreSQL driver, outside a transaction, reads a statement's whole
+ * result into memory before it answers the first row and ignores the fetch size. A run of one query ({@link #QUERY})
+ * therefore runs in a transaction of its own, which streams its rows and ends with it, or in the one the user began,
+ * where they stream too; anything else keeps autocommit, as some statements refuse a transaction. The row cap goes to
+ * the driver in every case; the cap in bytes bounds what is read only where the rows stream.</p>
+ *
+ * <p>A PostgreSQL server ends a transaction in which a statement fails: it refuses every one after it and answers a
+ * commit by rolling back. So a description, a schema load and an agent's statement run behind a savepoint while the
+ * user has a transaction open, and their failure goes back to there; an agent's that would end the transaction is
+ * refused. QuestDB has no savepoints and drops what the transaction wrote before a statement that fails: there an agent
+ * is refused, and a schema load waits for the transaction's end, the newest one only. A server that is neither (cdb)
+ * is asked as it is.</p>
+ *
+ * <p>The end of a transaction is told as what the server did: a commit it answers with a rollback, one that kept only
+ * part of the transaction, and the end of a transaction that was lost with its connection are told as failed.</p>
  *
  * <p>A lane lives while it holds a connection or has work queued: once its last task ends with no connection
  * (closed, lost, never opened), it stops its thread and leaves the adapter, so a closed, removed or renamed
@@ -67,17 +81,77 @@ final class Lane implements AutoCloseable {
     static final int QUERY_SECONDS = 60;
     /**
      * Added to a query's statement timeout to bound its socket reads: the driver's cancel may take its own
-     * {@code cancelSignalTimeout} (2 s, {@link #driverProperties}) and the server then has to say the statement ended,
+     * {@link #CANCEL_SIGNAL_SECONDS} and the server then has to say the statement ended,
      * so a server that answers ends the query by its statement timeout and keeps the connection; only one that stopped
      * answering meets this bound, which breaks the connection.
      */
     static final int QUERY_MARGIN_SECONDS = 5;
-    /** How long a close waits for the lane thread to end its task and close the connection. */
+    /**
+     * The pause before a cancel is sent again to a run that has not ended: one sent before the driver, or the server,
+     * has the statement is dropped. A choice: short beside {@code abortAfterMillis} (2 s by default), which ends it.
+     */
+    static final long CANCEL_AGAIN_MILLIS = 100L;
+    /**
+     * How long a close waits for the lane thread to end its task and close the connection. A choice, not measured:
+     * longer than {@code abortAfterMillis} (2 s by default), so that a statement which ignores its cancel is aborted
+     * within it, and short, as the user's quit waits for it. A login may outlast it, and is then closed as it ends.
+     */
     static final long CLOSE_WAIT_NANOS = TimeUnit.SECONDS.toNanos(3);
 
     private static final System.Logger LOG = System.getLogger(Lane.class.getName());
-    /** A statement that starts with SELECT; one behind a comment or a WITH is run in autocommit. */
-    private static final Pattern SELECT = Pattern.compile("SELECT\\b", Pattern.CASE_INSENSITIVE);
+    /**
+     * The first word of a statement that answers rows and that a transaction never refuses. The others that answer rows
+     * (EXPLAIN, SHOW, a write's RETURNING) run in autocommit, as all that is not a query does.
+     */
+    private static final Pattern QUERY = Pattern.compile("(?:SELECT|WITH|VALUES|TABLE)\\b", Pattern.CASE_INSENSITIVE);
+    /** The first word of a statement that commits a transaction, or the first half of a commit in two phases. */
+    private static final Pattern COMMIT = Pattern.compile("(?:COMMIT(?! PREPARED)|END|PREPARE TRANSACTION)\\b",
+            Pattern.CASE_INSENSITIVE);
+    /** The first words of a statement that ends a transaction by undoing it; going back to a savepoint does not. */
+    private static final Pattern ROLLBACK = Pattern.compile(
+            "(?:ROLLBACK(?! PREPARED|(?: WORK| TRANSACTION)? TO)|ABORT)\\b", Pattern.CASE_INSENSITIVE);
+    /** The first word of a statement that begins a transaction. */
+    private static final Pattern BEGIN = Pattern.compile("(?:BEGIN|START)\\b", Pattern.CASE_INSENSITIVE);
+    /** The first words of a statement that begins or ends a transaction, or changes its savepoints. */
+    private static final Pattern CONTROL = Pattern.compile(
+            "(?:BEGIN|START|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE|PREPARE TRANSACTION)\\b",
+            Pattern.CASE_INSENSITIVE);
+    /**
+     * The first words of a statement that begins a transaction or sets something in it, and so can run again. A
+     * snapshot the user names is theirs to keep, and may not be there to name again.
+     */
+    private static final Pattern OPENING = Pattern.compile(
+            "(?:BEGIN|START|SET(?!(?: SESSION)? TRANSACTION SNAPSHOT))\\b", Pattern.CASE_INSENSITIVE);
+    /** The savepoint of a query or a description; one of the user's own of that name is only hidden while it is set. */
+    private static final String SAVEPOINT = "comando_question";
+    /** How often the savepoint's end is tried. A choice: a cancel stops one statement, and a question gets few. */
+    private static final int RELEASES = 3;
+    /**
+     * How long a server may take to answer a health check before its connection is told lost. A choice, not measured:
+     * the lane's next task waits behind the check. Settled by the slowest answer seen of a server that was up.
+     */
+    private static final int HEALTH_SECONDS = 5;
+    /**
+     * The driver's bound on a login. A choice, not measured: a login through a tunnel or to a server that starts is
+     * slow, and the lane's queue waits for it. Settled by the longest login seen that succeeded.
+     */
+    private static final int LOGIN_SECONDS = 20;
+    /**
+     * The driver's bound on sending one cancel. A choice, not measured: no longer than {@code abortAfterMillis} (2 s by
+     * default), after which the run's connection is aborted and its cancel serves nothing.
+     */
+    private static final int CANCEL_SIGNAL_SECONDS = 2;
+    private static final String ROLLED_BACK = "The transaction was rolled back, not committed: a statement in it had"
+            + " failed, so the server kept none of its changes";
+    private static final String HALF_KEPT = "The commit was sent, but a statement of the transaction had failed:"
+            + " QuestDB then drops what was written before that statement, keeps what was written after it, and does"
+            + " not say so";
+    private static final String LOST = "The connection was lost while the transaction was open: the transaction was not"
+            + " committed, and what ran after the loss ran outside it";
+    private static final String LOST_UNSURE = "The connection was lost while the transaction was open: the server did"
+            + " not say whether it kept the transaction's changes";
+    /** The request id of a query or a description, which no request asked for. */
+    private static final long NO_REQUEST = -1L;
 
     private final String name;
     private final IntentSink sink;
@@ -97,22 +171,52 @@ final class Lane implements AutoCloseable {
      * {@link #QUERY_MARGIN_SECONDS}.
      */
     private final Object cancelFence = new Object();
-    /** Written by the lane thread; read by the timer and by the thread that closes the lane. */
+    /**
+     * Lane thread only: what ran since the user's transaction began, while it only began and set the transaction; empty
+     * once anything else ran.
+     */
+    private final List<String> opening = new ArrayList<>();
+    /**
+     * Guarded by this, as a close that gives up on the lane thread takes them too: the questions that wait for the
+     * transaction's end. Those of one schema load at most, a newer load's take their place, see {@link #defer}; a load
+     * asks one at a time, or one per table up to {@link DbAdapter#MAX_CATALOGUE_TABLES}.
+     */
+    private final List<Waiting> deferred = new ArrayList<>();
+    /**
+     * Written by the lane thread; read by the timer (the health check, the abort, a cancel sent again), by the threads
+     * that send the cancels and by the thread that closes the lane.
+     */
     private volatile Running running;
-    /** Written by the thread that closes the lane; read by the lane thread before each task and after its login. */
+    /**
+     * Written by the thread that closes the lane; read by the lane thread (before each task, after a login, between a
+     * description's two steps and as a task ends), by the threads that queue a query, and by the thread of a close, in
+     * a second one and in the tasks it runs once it gave up on the lane thread.
+     */
     private volatile boolean closed;
     /**
-     * Set when close runs the queued tasks on its own thread: the lane thread is still busy, and owns the connection.
-     * Written by the thread that closes the lane; read by the same thread in the tasks it runs and in a second close,
-     * and by the lane thread in the task that closes the connection.
+     * Set when close gave up on the lane thread and ran the queued tasks on its own. Written by the thread that closes
+     * the lane; read by the thread of a second close.
      */
     private volatile boolean drained;
     private int pending; // guarded by this: tasks accepted and not yet ended
     private boolean retired; // guarded by this
     private Running streaming; // guarded by cancelFence: the streamed run a cancel may be sent for
-    private Connection connection; // lane thread only
+    /** Lane thread only, until the lane is closed and its last task has ended: see {@link #ended}. */
+    private Connection connection;
     private ConnectionSpec opened; // lane thread only: what the connection was opened for, without its password
     private boolean timeoutRefused; // lane thread only: the connection's driver takes no network timeout
+    private boolean savepoint; // lane thread only: the question that runs has one to go back to
+    private boolean postgres; // lane thread only: the server said at login it is PostgreSQL, which has savepoints
+    private boolean questDb; // lane thread only: the server said at login it is QuestDB
+    private boolean begun; // lane thread only: the last statement left a transaction open
+    private boolean agents; // lane thread only: an agent began the open transaction, and the user ran nothing in it
+    private boolean committing; // lane thread only: the text that runs commits
+    private boolean failedOnQuestDb; // lane thread only: a statement failed since QuestDB last told no transaction
+    /**
+     * Lane thread only, see {@link #ended}: what to tell the user when they end the transaction that was lost with its
+     * connection; null for none. The lane lives on while it is set.
+     */
+    private String lost;
 
     Lane(final String name,
          final IntentSink sink,
@@ -172,61 +276,49 @@ final class Lane implements AutoCloseable {
     /** Queues a run of a request {@link Requests#queue queued} before; the lane ends it. */
     boolean execute(final long requestId, final ConnectionSpec spec, final String sql) {
         return work(() -> run(requestId, spec, sql), () -> {
+            tellCancelled(requestId);
             requests.end(requestId);
-            sink.dispatch(new Intent.SqlCancelled(requestId));
         });
     }
 
     /**
-     * Runs {@code sql} on this lane, after the runs already queued; rows come back as text. {@code wanted} is asked
-     * when the turn comes: false (the work was overtaken, such as a schema load the user's Disconnect followed) ends
-     * it with {@link Overtaken} without opening the connection again.
+     * Runs {@code sql} on this lane, after the runs already queued; rows come back as text. {@code load} is the schema
+     * load the query is part of, null for an agent's. One that is no longer wanted when its turn comes (the user's
+     * Disconnect followed it), or whose place a newer load took, ends with {@link Overtaken}, without opening the
+     * connection again.
      */
     boolean query(final ConnectionSpec spec,
                   final String sql,
                   final int maxRows,
                   final CompletableFuture<QueryPort.Rows> out,
-                  final BooleanSupplier wanted) {
-        final boolean accepted = work(() -> {
+                  final Load load) {
+        final boolean accepted = question(spec, load, out, () -> {
             if (out.isDone()) {
                 return; // the caller gave up while this waited behind other runs: it must not run later
             }
-            if (!wanted.getAsBoolean()) {
+            if (load != null && !load.wanted()) {
                 out.completeExceptionally(new Overtaken(name));
                 return;
             }
-            try {
-                ensureOpen(spec);
-            } catch (final SQLException | RuntimeException | Error e) {
-                failed(out, e);
-                return;
-            }
-            if (closed) { // during the login
-                out.completeExceptionally(closing());
-                return;
-            }
-            // the statement timeout's cancel reaches a server that answers; a network timeout bounds one that
-            // stopped answering, so it cannot hold the lane, and the next run opens the connection again if the
-            // timeout broke it
-            final boolean bounded = networkTimeout((querySeconds + QUERY_MARGIN_SECONDS) * 1000);
-            try (final Statement st = connection.createStatement()) {
-                st.setQueryTimeout(querySeconds);
+            ask(spec, querySeconds, sql, load != null, out, (st, answer) -> {
+                final String undone = undone(sql, false);
                 st.setMaxRows(rowLimit(maxRows));
-                if (!st.execute(sql)) {
-                    out.complete(new QueryPort.Rows(List.of(), List.of(), st.getLargeUpdateCount(), false));
+                if (!savepoint) {
+                    noteOpening(sql);
+                }
+                final boolean hasRows = st.execute(sql);
+                if (undone != null) {
+                    throw new IllegalStateException(undone);
+                }
+                if (!hasRows) {
+                    answer.complete(new QueryPort.Rows(List.of(), List.of(), st.getLargeUpdateCount(), false));
                     return;
                 }
                 try (final ResultSet rs = st.getResultSet()) {
-                    out.complete(textRows(rs, maxRows));
+                    answer.complete(textRows(rs, maxRows));
                 }
-            } catch (final SQLException | RuntimeException | Error e) {
-                failed(out, e);
-            } finally {
-                if (bounded) {
-                    networkTimeout(0);
-                }
-            }
-        }, () -> out.completeExceptionally(closing()));
+            });
+        });
         if (accepted && closed) {
             out.completeExceptionally(new IllegalStateException("connection " + name + " is closed"));
         }
@@ -235,42 +327,32 @@ final class Lane implements AutoCloseable {
 
     /**
      * Lists the columns of {@code table}: QuestDB's {@code SHOW COLUMNS} first, then the driver's metadata,
-     * whose query QuestDB does not accept.
+     * whose query QuestDB does not accept. {@code load} is as for {@link #query}.
      */
     boolean describe(final ConnectionSpec spec,
                      final String table,
                      final CompletableFuture<QueryPort.Rows> out,
-                     final BooleanSupplier wanted) {
-        return work(() -> {
-            if (!wanted.getAsBoolean()) {
+                     final Load load) {
+        final String sql = "SHOW COLUMNS FROM " + quote(table);
+        return question(spec, load, out, () -> {
+            if (load != null && !load.wanted()) {
                 out.completeExceptionally(new Overtaken(name));
                 return;
             }
-            try {
-                ensureOpen(spec);
-            } catch (final SQLException | RuntimeException | Error e) {
-                failed(out, e);
-                return;
-            }
-            if (closed) { // during the login
-                out.completeExceptionally(closing());
-                return;
-            }
-            // the statement timeout's cancel reaches a server that answers, and the driver's metadata takes none: a
-            // network timeout bounds both steps, so a server that stopped answering cannot hold the lane, and the next
-            // run opens the connection again if the timeout broke it
-            final boolean bounded = networkTimeout((describeSeconds + QUERY_MARGIN_SECONDS) * 1000);
-            try {
-                SQLException first;
-                try (final Statement st = connection.createStatement()) {
-                    st.setQueryTimeout(describeSeconds);
-                    try (final ResultSet rs = st.executeQuery("SHOW COLUMNS FROM " + quote(table))) {
-                        out.complete(textRows(rs, 10_000)); // a choice: more columns than a table is read for
-                        return;
-                    }
+            ask(spec, describeSeconds, sql, true, out, (st, answer) -> {
+                final SQLException first;
+                try (final ResultSet rs = st.executeQuery(sql)) {
+                    answer.complete(textRows(rs, 10_000)); // a choice: more columns than a table is read for
+                    return;
                 } catch (final SQLException e) {
                     first = e;
+                    failedOnQuestDb = questDb;
                 }
+                if (closed) { // the close may be what stopped the first step
+                    answer.completeExceptionally(closing());
+                    return;
+                }
+                backToSavepoint(st);
                 try (final ResultSet rs = connection.getMetaData().getColumns(null, null, table, null)) {
                     final List<List<String>> rows = new ArrayList<>();
                     while (rs.next()) {
@@ -279,21 +361,16 @@ final class Lane implements AutoCloseable {
                                 rs.getString("COLUMN_NAME"), rs.getString("TYPE_NAME"), rs.getString("IS_NULLABLE")));
                     }
                     if (rows.isEmpty()) {
-                        out.completeExceptionally(new IllegalStateException(message(first)));
+                        answer.completeExceptionally(new IllegalStateException(message(first)));
                     } else {
-                        out.complete(new QueryPort.Rows(List.of("column", "type", "nullable"), rows, -1L, false));
+                        answer.complete(
+                                new QueryPort.Rows(List.of("column", "type", "nullable"), rows, -1L, false));
                     }
                 } catch (final SQLException _) {
-                    out.completeExceptionally(new IllegalStateException(message(first), first));
+                    answer.completeExceptionally(new IllegalStateException(message(first), first));
                 }
-            } catch (final RuntimeException | Error e) {
-                failed(out, e);
-            } finally {
-                if (bounded) {
-                    networkTimeout(0);
-                }
-            }
-        }, () -> out.completeExceptionally(closing()));
+            });
+        });
     }
 
     /** A double-quoted identifier; embedded quotes are doubled. */
@@ -302,13 +379,13 @@ final class Lane implements AutoCloseable {
     }
 
     boolean disconnect() {
-        return submit(() -> {
-            try {
-                closeConnection();
-            } finally {
-                sink.dispatch(new Intent.ConnectionClosed(name));
-            }
-        });
+        return work(() -> {
+            final Throwable untold = cleanUp(null, this::tellOpenTransaction);
+            final Throwable failure = cleanUp(untold, this::closeConnection);
+            lost = null; // the user closed what a commit could be meant for
+            sink.dispatch(new Intent.ConnectionClosed(name));
+            rethrowError(failure);
+        }, () -> sink.dispatch(new Intent.ConnectionClosed(name))); // the lane's last task closes it
     }
 
     void checkHealth() {
@@ -319,12 +396,13 @@ final class Lane implements AutoCloseable {
             if (connection == null) {
                 return;
             }
-            boolean valid;
+            final boolean valid;
             try {
-                valid = connection.isValid(5);
-            } catch (final SQLException | RuntimeException e) {
+                valid = connection.isValid(HEALTH_SECONDS);
+            } catch (final SQLException | RuntimeException | Error e) {
                 LOG.log(System.Logger.Level.WARNING, "validity check failed [connection=" + name + ']', e);
-                valid = false;
+                rethrowError(cleanUp(e, () -> loseConnection("validity check failed")));
+                return;
             }
             if (!valid) {
                 loseConnection("validity check failed");
@@ -341,10 +419,10 @@ final class Lane implements AutoCloseable {
         props.setProperty("user", spec.user());
         props.setProperty("password", spec.password());
         props.setProperty("ApplicationName", "comando");
-        props.setProperty("loginTimeout", "20");
+        props.setProperty("loginTimeout", Integer.toString(LOGIN_SECONDS));
         props.setProperty("tcpKeepAlive", "true");
         props.setProperty("sslmode", spec.sslMode());
-        props.setProperty("cancelSignalTimeout", "2");
+        props.setProperty("cancelSignalTimeout", Integer.toString(CANCEL_SIGNAL_SECONDS));
         return props;
     }
 
@@ -365,13 +443,14 @@ final class Lane implements AutoCloseable {
         closed = true;
         final Running r = running;
         if (r != null) {
-            requests.cancel(r.requestId());
-        }
-        // the connection is the lane thread's: closed there, never by the tasks drained below on this thread
-        submit(() -> {
-            if (!drained) {
-                closeConnection();
+            if (r.requestId() == NO_REQUEST) {
+                cancelStatement(r);
+            } else {
+                requests.cancel(r.requestId());
             }
+        }
+        submit(() -> {
+            // the last task of a closed lane closes the connection as it ends: this one, when none is left
         });
         thread.shutdown();
     }
@@ -441,6 +520,12 @@ final class Lane implements AutoCloseable {
         return state != null && state.startsWith("08");
     }
 
+    /** What the server said of itself at login; nothing for a driver that is not PostgreSQL's. */
+    private static Map<String, String> reported(final Connection connection) throws SQLException {
+        return connection.isWrapperFor(PGConnection.class)
+                ? connection.unwrap(PGConnection.class).getParameterStatuses() : Map.of();
+    }
+
     /**
      * Whether a connection opened for {@code b} serves {@code a}: the same server, database, user and TLS mode. Another
      * password or production flag changes nothing of a login already made.
@@ -453,18 +538,288 @@ final class Lane implements AutoCloseable {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
     }
 
-    /** Fails {@code out} with {@code e}; an {@link Error} also costs the connection, and is thrown on. */
-    private void failed(final CompletableFuture<?> out, final Throwable e) {
-        out.completeExceptionally(e instanceof SQLException ? new IllegalStateException(message(e), e) : e);
-        if (e instanceof Error) {
+    /** The index of the statement's first word, past the empty statements before it, which run nothing. */
+    private static int firstWord(final String sql) {
+        int i = nextWord(sql, 0);
+        while (i < sql.length() && sql.charAt(i) == ';') {
+            i = nextWord(sql, i + 1);
+        }
+        return i;
+    }
+
+    /** The index of the first word from {@code from} on, past blanks, comments and opening parentheses. */
+    private static int nextWord(final String sql, final int from) {
+        int i = from;
+        while (i < sql.length()) {
+            final char c = sql.charAt(i);
+            final int end;
+            if (sql.startsWith("--", i)) {
+                end = Statements.lineCommentEnd(sql, i);
+            } else if (sql.startsWith("/*", i)) {
+                end = Statements.blockCommentEnd(sql, i);
+            } else if (c == '(' || Character.isWhitespace(c)) {
+                end = i + 1;
+            } else {
+                return i;
+            }
+            i = end < 0 ? sql.length() : end;
+        }
+        return i;
+    }
+
+    /** Whether the statement's first words, past blanks and comments and with one blank between them, are the ones. */
+    private static boolean starts(final Pattern words, final String sql) {
+        final StringBuilder start = new StringBuilder();
+        int i = firstWord(sql);
+        for (int n = 0; n < 4 && i < sql.length() && Character.isLetter(sql.charAt(i)); n++) { // the longest pattern's
+            while (i < sql.length() && Character.isJavaIdentifierPart(sql.charAt(i))) {
+                start.append(sql.charAt(i++));
+            }
+            start.append(' ');
+            i = nextWord(sql, i);
+        }
+        return words.matcher(start).lookingAt();
+    }
+
+    /** Whether {@code sql} is one statement, and a query. */
+    private static boolean isQuery(final String sql) {
+        return Statements.split(sql).size() == 1 && starts(QUERY, sql);
+    }
+
+    /** Whether a statement of {@code sql} begins or ends a transaction, or changes its savepoints. */
+    private static boolean controls(final String sql) {
+        return Statements.split(sql).stream().anyMatch(s -> starts(CONTROL, s));
+    }
+
+    /**
+     * Runs {@code question} for {@code out} on the connection {@code spec} asks for, as the running statement, so that
+     * the lane's close cancels it. The statement timeout's cancel reaches a server that answers, and the driver's
+     * metadata takes none: a network timeout bounds the whole of it, so a server that stopped answering cannot hold the
+     * lane, and the next run opens the connection again if the timeout broke it, which is told as a loss.
+     *
+     * <p>In an open transaction of a server with savepoints the question runs behind one, given up after it. {@code
+     * own} is for a question of comando's, {@code sql} for its text: it leaves nothing to keep, so a transaction the
+     * user has only begun is begun again after it, see {@link #beginAgain}.</p>
+     */
+    private void ask(final ConnectionSpec spec,
+                     final int seconds,
+                     final String sql,
+                     final boolean own,
+                     final CompletableFuture<QueryPort.Rows> out,
+                     final Question question) {
+        boolean bounded = false;
+        try {
+            ensureOpen(spec);
+            bounded = networkTimeout((seconds + QUERY_MARGIN_SECONDS) * 1000);
+            try (final Statement st = connection.createStatement()) {
+                running = new Running(NO_REQUEST, st, connection);
+                // read after running is written, as the close writes closed before it reads running (both volatile): a
+                // close from here on finds the statement, one before it is seen here
+                if (closed) {
+                    out.completeExceptionally(closing());
+                    return;
+                }
+                st.setQueryTimeout(seconds);
+                savepoint = false;
+                final boolean open = transactionState() == TransactionState.OPEN;
+                if (open && !agents) {
+                    refuse(sql);
+                }
+                if (open && postgres && !controls(sql)) {
+                    st.execute("SAVEPOINT " + SAVEPOINT);
+                    savepoint = true;
+                }
+                final CompletableFuture<QueryPort.Rows> answer = new CompletableFuture<>();
+                try {
+                    question.ask(st, answer);
+                } catch (final SQLException | RuntimeException e) {
+                    failedOnQuestDb = questDb;
+                    endApart(st, true);
+                    throw e;
+                }
+                if (!endApart(st, own) && !own) {
+                    throw new SQLException("The statement was undone: a cancel came as it ended");
+                }
+                answer.whenComplete((rows, e) -> { // told once the user's transaction is as they left it
+                    if (e == null) {
+                        out.complete(rows);
+                    } else {
+                        out.completeExceptionally(e);
+                    }
+                });
+            }
+        } catch (final SQLException | RuntimeException | Error e) {
+            failed(out, e);
+        } finally {
+            running = null;
+            if (broken()) {
+                loseConnection("the connection broke during a query"); // whose failure was answered without this
+            }
+            noteTransaction(true);
+            if (bounded && connection != null) {
+                liftNetworkTimeout();
+            }
+        }
+    }
+
+    /**
+     * Throws, with the reason, for a text that may not run in the transaction the user has open: any on QuestDB, whose
+     * transaction a failure would cost its rows, and one that ends the transaction or its savepoints on PostgreSQL.
+     */
+    private void refuse(final String sql) throws SQLException {
+        final String open = "The user has a transaction open on connection " + name;
+        if (questDb) {
+            throw new SQLException(open + ": QuestDB drops what they wrote in it when a later statement fails, so"
+                    + " nothing was run. Ask again once they have committed it or rolled it back");
+        }
+        if (postgres && controls(sql)) {
+            throw new SQLException(open + ", which is theirs to end: nothing was run, as the text begins or ends a"
+                    + " transaction or changes its savepoints");
+        }
+    }
+
+    /** Undoes a failed step of the question, so that the next one runs and the user's transaction can commit. */
+    private void backToSavepoint(final Statement st) throws SQLException {
+        if (savepoint && transactionState() == TransactionState.FAILED) {
+            st.execute("ROLLBACK TO SAVEPOINT " + SAVEPOINT);
+        }
+    }
+
+    /** Keeps {@code sql}, about to run for the user or an agent, while it only opens a transaction. */
+    private void noteOpening(final String sql) throws SQLException {
+        final boolean opens = Statements.split(sql).stream().allMatch(s -> starts(OPENING, s));
+        final boolean idle = transactionState() == TransactionState.IDLE;
+        final boolean untouched = idle || !opening.isEmpty();
+        if (idle || !opens) {
+            opening.clear();
+        }
+        if (opens && untouched) {
+            opening.add(sql);
+        }
+    }
+
+    /**
+     * Leaves the user's transaction as it was before the question, when that left {@code nothing} to keep. What an
+     * agent's statement did (rows, a lock, a setting) stays, and the transaction is then no longer only begun. False
+     * when it did not stay.
+     */
+    private boolean endApart(final Statement st, final boolean nothing) {
+        if (!savepoint) {
+            return true;
+        }
+        final boolean kept = releaseSavepoint(st);
+        if (kept && !nothing) {
+            opening.clear();
+        } else if (!opening.isEmpty()) {
+            beginAgain(st);
+        }
+        return kept;
+    }
+
+    /**
+     * Begins the user's transaction again, with what they set in it: the question was its first query, after which the
+     * server refuses SET TRANSACTION ISOLATION LEVEL and, from REPEATABLE READ on, shows no later commit. A connection
+     * that fails to is lost: kept, it would commit the user's next write alone.
+     */
+    private void beginAgain(final Statement st) {
+        try {
+            st.execute("ROLLBACK");
+            for (final String sql : opening) {
+                st.execute(sql);
+            }
+        } catch (final SQLException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot begin the transaction again [connection=" + name + ']', e);
             loseConnection(message(e));
         }
-        rethrowError(e);
+    }
+
+    /**
+     * Ends the question's savepoint. A cancel meant for the question may stop this instead, which would leave the
+     * user's transaction failed: then what the question did is undone, and the savepoint ended after. False when so.
+     */
+    private boolean releaseSavepoint(final Statement st) {
+        for (int attempt = 0; attempt < RELEASES && !broken(); attempt++) {
+            try {
+                backToSavepoint(st);
+                st.execute("RELEASE SAVEPOINT " + SAVEPOINT);
+                return attempt == 0;
+            } catch (final SQLException | RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "cannot release the savepoint [connection=" + name + ", attempt="
+                        + attempt + ']', e);
+            }
+        }
+        return false;
+    }
+
+    /** Fails {@code out} with {@code e}; an {@link Error} is thrown on, and as a broken connection costs it. */
+    private void failed(final CompletableFuture<?> out, final Throwable e) {
+        out.completeExceptionally(e instanceof SQLException ? new IllegalStateException(message(e), e) : e);
+        if (e instanceof Error || e instanceof final SQLException refused && isConnectionError(refused) || broken()) {
+            rethrowError(cleanUp(e, () -> loseConnection(message(e))));
+        }
+    }
+
+    /** Whether the connection held is closed, as the driver leaves one that broke or that the server ended. */
+    private boolean broken() {
+        try {
+            return connection != null && connection.isClosed();
+        } catch (final SQLException | RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "cannot tell whether the connection is closed [connection=" + name
+                    + ", cause=" + e.getMessage() + ']');
+            return false;
+        }
+    }
+
+    /** Keeps what the statement that ended, an agent's or the user's, left of a transaction. */
+    private void noteTransaction(final boolean agent) {
+        committing = false;
+        if (connection == null) {
+            return;
+        }
+        try {
+            final boolean open = transactionState() != TransactionState.IDLE;
+            agents = agent && open && (agents || !begun);
+            begun = open;
+        } catch (final SQLException | RuntimeException e) {
+            LOG.log(System.Logger.Level.DEBUG, "cannot tell the transaction's state [connection=" + name + ", cause="
+                    + e.getMessage() + ']');
+        }
+    }
+
+    /** Keeps what to tell the user of the transaction that ends with its connection, when one was open. */
+    private void noteLost() {
+        if (begun) {
+            lost = postgres && !committing ? LOST : LOST_UNSURE;
+        }
+    }
+
+    /**
+     * Runs a step of the clean-up after {@code failure}, null for none so far, and answers the failure to go on with:
+     * the first one, unless only the step's is an {@link Error}. What the step throws is logged, and the failure not
+     * answered is attached to the one that is.
+     */
+    private Throwable cleanUp(final Throwable failure, final Runnable step) {
+        try {
+            step.run();
+            return failure;
+        } catch (final RuntimeException | Error later) {
+            LOG.log(System.Logger.Level.WARNING, "clean-up failed [connection=" + name + ']', later);
+            if (failure == null || failure == later) {
+                return later;
+            }
+            if (later instanceof Error && !(failure instanceof Error)) {
+                later.addSuppressed(failure);
+                return later;
+            }
+            failure.addSuppressed(later);
+            return failure;
+        }
     }
 
     /** Closes the connection, when there is one, and tells it as lost. */
     private void loseConnection(final String reason) {
         if (connection != null) {
+            noteLost();
             try {
                 closeConnection();
             } finally {
@@ -487,6 +842,82 @@ final class Lane implements AutoCloseable {
             }
             return false;
         }
+    }
+
+    /** Lifts the bound of a query that has been answered; an {@link Error} costs the connection, and is thrown on. */
+    private void liftNetworkTimeout() {
+        try {
+            networkTimeout(0);
+        } catch (final Error e) {
+            rethrowError(cleanUp(e, () -> loseConnection(message(e))));
+        }
+    }
+
+    /**
+     * Queues a question as {@link #work(Runnable, Runnable)} does, whose {@code out} fails when the lane closes first;
+     * a schema load's may be {@link #deferred}.
+     */
+    private boolean question(
+            final ConnectionSpec spec,
+            final Load load,
+            final CompletableFuture<QueryPort.Rows> out,
+            final Runnable task
+    ) {
+        return work(() -> {
+            if (load != null && begun && questDb && connection != null && sameLogin(spec, opened)) {
+                defer(new Waiting(load, out, task));
+            } else {
+                task.run();
+            }
+        }, () -> out.completeExceptionally(closing()));
+    }
+
+    /**
+     * Has the question wait for the transaction's end. One load waits, the newest: it reads the schema as it is when it
+     * runs, so the questions of an older one end with {@link Overtaken}, whichever of the two came first.
+     */
+    private void defer(final Waiting question) {
+        final Load newest;
+        final List<Waiting> overtaken;
+        synchronized (this) {
+            final Load waits = deferred.isEmpty() ? question.load() : deferred.getFirst().load();
+            if (waits.number > question.load().number) {
+                newest = waits;
+                overtaken = List.of(question);
+            } else {
+                newest = question.load();
+                overtaken = waits == newest ? List.of() : List.copyOf(deferred);
+                if (waits != newest) {
+                    deferred.clear();
+                }
+                deferred.add(question);
+            }
+        }
+        for (final Waiting older : overtaken) {
+            newest.replace(older.load());
+            older.out().completeExceptionally(new Overtaken(name));
+        }
+    }
+
+    /**
+     * Runs what waited for the transaction's end, once it ended, its connection is gone or the lane closes. The lane
+     * thread and a close that gave up on it may both be here: each question is taken by one of them.
+     */
+    private void resume() {
+        final List<Waiting> due;
+        synchronized (this) {
+            if (deferred.isEmpty() || !closed && connection != null && begun) {
+                return;
+            }
+            due = List.copyOf(deferred);
+            deferred.clear();
+        }
+        Throwable failure = null;
+        for (final Waiting question : due) {
+            failure = cleanUp(failure,
+                    closed ? () -> question.out().completeExceptionally(closing()) : question.task());
+        }
+        rethrowError(failure);
     }
 
     /** Queues work that runs only while the lane is open: once it closes, a queued task does nothing. */
@@ -527,7 +958,11 @@ final class Lane implements AutoCloseable {
                 try {
                     task.run();
                 } finally {
-                    ended();
+                    try {
+                        resume();
+                    } finally {
+                        ended();
+                    }
                 }
             });
         } catch (final RejectedExecutionException _) {
@@ -537,12 +972,19 @@ final class Lane implements AutoCloseable {
         return true;
     }
 
-    /** On the lane thread, after each task: the last task to end with no connection stops the lane. */
+    /**
+     * After each task, on the thread that ran it. The last task to end with no connection stops the lane, unless the
+     * end of a lost transaction is still to be told. The last one of a closed lane closes the connection: the lane
+     * thread's, also when it outlived the close's wait (in a login, say), or the closing thread's, when the lane thread
+     * had ended its own; the lock hands the connection over.
+     */
     private void ended() {
-        boolean retire;
+        final boolean last;
+        final boolean retire;
         synchronized (this) {
             pending--;
-            retire = pending == 0 && connection == null && !closed;
+            last = closed && pending == 0;
+            retire = !closed && pending == 0 && connection == null && lost == null;
             if (retire) {
                 retired = true;
                 thread.shutdown();
@@ -550,6 +992,9 @@ final class Lane implements AutoCloseable {
         }
         if (retire) {
             onRetired.accept(this);
+        }
+        if (last) {
+            cleanUp(null, this::closeConnection); // logged, not thrown: the lane is over, and other lanes close next
         }
     }
 
@@ -560,49 +1005,134 @@ final class Lane implements AutoCloseable {
      */
     private void ensureOpen(final ConnectionSpec spec) throws SQLException {
         final boolean held = connection != null; // one the state may show as open, live or broken
-        final boolean live = held && !connection.isClosed();
-        if (live && sameLogin(spec, opened)) {
-            return;
-        }
         try {
+            final boolean live = held && !connection.isClosed();
+            if (live && sameLogin(spec, opened)) {
+                return;
+            }
             if (live) {
                 LOG.log(System.Logger.Level.INFO, "connection changed, closing the old one [connection=" + name
                         + ", url=" + opened.jdbcUrl() + ']');
+                tellOpenTransaction();
                 closeConnection();
+            }
+            if (held && !live) {
+                noteLost();
             }
             LOG.log(System.Logger.Level.INFO, "connecting [connection=" + name + ", url=" + spec.jdbcUrl() + ']');
             connection = DriverManager.getConnection(spec.jdbcUrl(), driverProperties(credentials.apply(spec)));
             opened = spec.withPassword("");
             timeoutRefused = false;
+            forgetTransaction();
+            final Map<String, String> reported = reported(connection);
+            postgres = reported.containsKey("IntervalStyle"); // since 8.4; servers of its protocol leave it out
+            questDb = reported.containsKey("questdb_version");
             connection.setAutoCommit(true);
         } catch (final SQLException | RuntimeException | Error e) {
             LOG.log(System.Logger.Level.WARNING, "cannot connect [connection=" + name + ", sqlState="
                     + (e instanceof final SQLException refused ? refused.getSQLState() : null) + ']', e);
-            try {
-                closeConnection();
-            } finally {
-                if (held) { // a query tells no failed connect, and none is open
-                    sink.dispatch(new Intent.ConnectionClosed(name));
-                }
+            final Throwable failure = cleanUp(e, this::closeConnection);
+            if (held) { // a query tells no failed connect, and none is open
+                sink.dispatch(new Intent.ConnectionClosed(name));
             }
+            rethrowError(failure);
             throw e;
         }
         sink.dispatch(new Intent.ConnectionOpened(name));
         LOG.log(System.Logger.Level.INFO, "connected [connection=" + name + ']');
     }
 
+    /**
+     * Says that the connection, about to be closed for the user's close or change of it, ends a transaction they left
+     * open. About no subject: a notice about the connection goes as soon as it opens again, before it is read.
+     */
+    private void tellOpenTransaction() {
+        try {
+            if (connection != null && transactionState() != TransactionState.IDLE) {
+                sink.dispatch(new Intent.Notify(Notice.Level.WARN, "Connection " + name
+                        + " was closed with a transaction open: the server rolls it back", false, ""));
+            }
+        } catch (final SQLException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "cannot tell an open transaction [connection=" + name + ']', e);
+        }
+    }
+
+    /** The transaction's state as the server last told it; idle for a driver that is not PostgreSQL's. */
+    private TransactionState transactionState() throws SQLException {
+        return connection.isWrapperFor(BaseConnection.class)
+                ? connection.unwrap(BaseConnection.class).getTransactionState() : TransactionState.IDLE;
+    }
+
+    /**
+     * What to tell of {@code sql}, about to run, when it begins with a commit the server will answer without an error
+     * and not do, or do in part, as a statement of the transaction failed; null for none. JDBC does not pass on the
+     * command the server says it ran, and QuestDB tells the failure nowhere. The end of a transaction that was lost
+     * with its connection is not sent: it is thrown as the statement's failure, to the user once.
+     */
+    private String undone(final String sql, final boolean users) throws SQLException {
+        final boolean commits = starts(COMMIT, sql);
+        final boolean idle = transactionState() == TransactionState.IDLE;
+        if (idle && lost != null && (commits || starts(ROLLBACK, sql))) {
+            final String told = lost;
+            if (users) {
+                lost = null;
+            }
+            throw new SQLException(told);
+        }
+        if (users && starts(BEGIN, sql)) {
+            lost = null;
+        }
+        committing = Statements.split(sql).stream().anyMatch(s -> starts(COMMIT, s));
+        failedOnQuestDb &= !idle;
+        if (!commits) {
+            return null;
+        }
+        if (failedOnQuestDb) {
+            return HALF_KEPT;
+        }
+        return transactionAborted() ? ROLLED_BACK : null;
+    }
+
+    /**
+     * Whether the server refuses every statement until the transaction ends, and so keeps nothing of it. The state it
+     * tells does not say so alone: cdb tells a failed statement the same way, runs the next ones and keeps the writes.
+     */
+    private boolean transactionAborted() throws SQLException {
+        if (transactionState() != TransactionState.FAILED) {
+            return false;
+        }
+        try (final Statement st = connection.createStatement()) {
+            st.execute("SELECT 1");
+            return false;
+        } catch (final SQLException e) {
+            if (PSQLState.IN_FAILED_SQL_TRANSACTION.getState().equals(e.getSQLState())) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
+    /** Tells a request cancelled, unless its end was told. */
+    private void tellCancelled(final long requestId) {
+        if (requests.tell(requestId)) {
+            sink.dispatch(new Intent.SqlCancelled(requestId));
+        }
+    }
+
     private void run(final long requestId, final ConnectionSpec spec, final String sql) {
         final long startNanos = System.nanoTime();
         try {
             if (requests.isCancelled(requestId)) {
-                sink.dispatch(new Intent.SqlCancelled(requestId));
+                tellCancelled(requestId);
                 return;
             }
             try {
                 ensureOpen(spec);
             } catch (final SQLException | RuntimeException | Error e) {
                 sink.dispatch(new Intent.ConnectionFailed(name, message(e)));
-                sink.dispatch(new Intent.SqlFailed(requestId, message(e), millisSince(startNanos)));
+                if (requests.tell(requestId)) { // a cancel may have, during the login
+                    sink.dispatch(new Intent.SqlFailed(requestId, message(e), millisSince(startNanos)));
+                }
                 rethrowError(e);
                 return;
             }
@@ -616,6 +1146,7 @@ final class Lane implements AutoCloseable {
     private void runOpened(final long requestId, final String sql, final long startNanos) {
         Statement st = null;
         boolean streamed = false;
+        Throwable failure = null;
         try {
             streamed = streams(sql);
             if (streamed) {
@@ -629,20 +1160,29 @@ final class Lane implements AutoCloseable {
             running = run;
             // the lane may have closed during the login; from here on its close sees the run and cancels it
             if (closed || !requests.start(requestId, () -> cancelStatement(run))) {
-                sink.dispatch(new Intent.SqlCancelled(requestId));
+                tellCancelled(requestId);
                 return;
             }
             sink.dispatch(new Intent.SqlStarted(requestId));
             if (streamed) {
                 stream(run);
             }
+            final String undone = undone(sql, true);
+            noteOpening(sql);
             final boolean hasRows = st.execute(sql);
             final long execMillis = millisSince(startNanos);
+            if (undone != null) {
+                if (requests.tell(requestId)) {
+                    sink.dispatch(new Intent.SqlFailed(requestId, undone, execMillis));
+                }
+                reportMoreResults(requestId, st);
+                return;
+            }
             if (!hasRows) {
                 final long updates = st.getLargeUpdateCount();
                 commitStreamed();
                 final long totalMillis = millisSince(startNanos);
-                sink.dispatch(new Intent.SqlCompleted(requestId, 0, updates, false, execMillis,
+                tellCompleted(new Intent.SqlCompleted(requestId, 0, updates, false, execMillis,
                         totalMillis - execMillis, totalMillis));
                 reportMoreResults(requestId, st);
                 return;
@@ -651,45 +1191,48 @@ final class Lane implements AutoCloseable {
                 reportMoreResults(requestId, st);
             }
         } catch (final SQLException | RuntimeException | Error e) {
+            failure = e;
+            failedOnQuestDb = questDb;
             stream(null); // the run is over once its cancel landed, as the driver's own cancel has it
-            if (requests.isCancelled(requestId)) {
-                sink.dispatch(new Intent.SqlCancelled(requestId));
-            } else {
-                sink.dispatch(new Intent.SqlFailed(requestId, message(e), millisSince(startNanos)));
+            final boolean cancelled = requests.isCancelled(requestId);
+            if (requests.tell(requestId)) {
+                sink.dispatch(cancelled ? new Intent.SqlCancelled(requestId)
+                        : new Intent.SqlFailed(requestId, message(e), millisSince(startNanos)));
             }
             if (e instanceof RuntimeException) {
                 LOG.log(System.Logger.Level.WARNING, "statement failed outside the server [connection=" + name
                         + ", request=" + requestId + ']', e);
             }
-            if (e instanceof Error || e instanceof final SQLException refused && isConnectionError(refused)) {
-                loseConnection(message(e));
+            if (e instanceof Error || e instanceof final SQLException refused && isConnectionError(refused)
+                    || broken()) {
+                failure = cleanUp(e, () -> loseConnection(message(e)));
             }
-            rethrowError(e);
         } finally {
-            try {
-                if (streamed) {
-                    endStreamed(); // while the statement still counts as running, so that an ignored cancel aborts it
-                }
-            } finally {
-                running = null; // whatever the end threw: a run left here would keep the health checks off
-                if (st != null) {
-                    try {
-                        st.close();
-                    } catch (final SQLException _) {
-                        // the statement's connection may be gone; nothing left to release
-                    }
-                }
+            if (streamed) {
+                // while the statement still counts as running, so that an ignored cancel aborts it
+                failure = cleanUp(failure, this::endStreamed);
             }
+            running = null; // whatever the end threw: a run left here would keep the health checks off
+            if (st != null) {
+                final Statement used = st;
+                failure = cleanUp(failure, () -> closeStatement(used));
+            }
+            noteTransaction(false);
+            rethrowError(failure);
         }
     }
 
-    /** Whether {@code sql} is one SELECT and the connection is a PostgreSQL driver's with no transaction open. */
+    /** Tells a run completed as its one end: what fails after it, in the results left or their close, tells none. */
+    private void tellCompleted(final Intent.SqlCompleted completed) {
+        if (requests.tell(completed.requestId())) {
+            sink.dispatch(completed);
+        }
+    }
+
+    /** Whether {@code sql} is one query and the connection is a PostgreSQL driver's with no transaction open. */
     private boolean streams(final String sql) throws SQLException {
-        final List<String> statements = Statements.split(sql);
-        return statements.size() == 1
-                && SELECT.matcher(statements.getFirst()).lookingAt()
-                && connection.isWrapperFor(BaseConnection.class)
-                && connection.unwrap(BaseConnection.class).getTransactionState() == TransactionState.IDLE;
+        return isQuery(sql) && connection.isWrapperFor(BaseConnection.class)
+                && transactionState() == TransactionState.IDLE;
     }
 
     /** Lets cancels through to {@code run}, or to none; waits for one on its way. */
@@ -713,7 +1256,7 @@ final class Lane implements AutoCloseable {
         r.statement().cancel();
     }
 
-    /** Commits a streamed SELECT, before it is told as completed: what it wrote (a function's rows) may be refused. */
+    /** Commits a streamed query, before it is told as completed: what it wrote (a function's rows) may be refused. */
     private void commitStreamed() throws SQLException {
         if (!connection.getAutoCommit()) {
             stream(null);
@@ -735,8 +1278,7 @@ final class Lane implements AutoCloseable {
             connection.setAutoCommit(true);
         } catch (final SQLException | RuntimeException | Error e) {
             LOG.log(System.Logger.Level.WARNING, "cannot end a run's transaction [connection=" + name + ']', e);
-            loseConnection(message(e));
-            rethrowError(e);
+            rethrowError(cleanUp(e, () -> loseConnection(message(e))));
         }
     }
 
@@ -783,7 +1325,7 @@ final class Lane implements AutoCloseable {
                 final boolean told = rows % batch == 0;
                 // before each round trip too: a cancel that reaches the server between two of them stops nothing
                 if ((told || rows % settings.fetchSize() == 0) && requests.isCancelled(requestId)) {
-                    sink.dispatch(new Intent.SqlCancelled(requestId));
+                    tellCancelled(requestId);
                     return false;
                 }
                 if (told) {
@@ -794,25 +1336,41 @@ final class Lane implements AutoCloseable {
             }
             commitStreamed();
             final long totalMillis = millisSince(startNanos);
-            sink.dispatch(new Intent.SqlCompleted(requestId, rows, -1L, truncated, execMillis,
+            tellCompleted(new Intent.SqlCompleted(requestId, rows, -1L, truncated, execMillis,
                     millisSince(fetchStartNanos), totalMillis));
             return true;
         }
     }
 
-    /**
-     * Sends the driver's cancel off the caller's thread (pgjdbc waits for the server to close the cancel
-     * socket) and arms the abort that unblocks a statement the server does not stop.
-     */
+    /** Cancels the statement, and arms the abort that unblocks one the server does not stop. */
     private void cancelStatement(final Running r) {
         timer.schedule(() -> abortIfStillRunning(r), settings.abortAfterMillis(), TimeUnit.MILLISECONDS);
+        cancelUntilEnded(r, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.abortAfterMillis()));
+    }
+
+    /**
+     * Sends the driver's cancel off the caller's thread (pgjdbc waits for the server to close the cancel socket), and
+     * again every {@link #CANCEL_AGAIN_MILLIS} until the run has ended or its abort is due at {@code abortNanos}: a
+     * cancel ahead of its statement is dropped without a word.
+     */
+    private void cancelUntilEnded(final Running r, final long abortNanos) {
         try {
             cancellers.execute(() -> {
+                if (running != r) {
+                    return;
+                }
                 try {
                     sendCancel(r);
+                    if (abortNanos - System.nanoTime() > 0) {
+                        timer.schedule(() -> cancelUntilEnded(r, abortNanos), CANCEL_AGAIN_MILLIS,
+                                TimeUnit.MILLISECONDS);
+                    }
                 } catch (final SQLException e) {
                     LOG.log(System.Logger.Level.WARNING, "cancel failed [connection=" + name
                             + ", request=" + r.requestId() + ']', e);
+                } catch (final RejectedExecutionException _) {
+                    LOG.log(System.Logger.Level.DEBUG, "adapter closed, cancel not sent again [connection=" + name
+                            + ']');
                 }
             });
         } catch (final RejectedExecutionException _) {
@@ -821,23 +1379,31 @@ final class Lane implements AutoCloseable {
     }
 
     private void abortIfStillRunning(final Running r) {
-        final Running now = running;
-        if (now == null || now.requestId() != r.requestId()) {
+        if (running != r) {
             return;
         }
         LOG.log(System.Logger.Level.WARNING, "statement ignored cancel, aborting connection [connection=" + name
                 + ", request=" + r.requestId() + ']');
         try {
-            now.connection().abort(Runnable::run);
+            r.connection().abort(Runnable::run);
         } catch (final SQLException e) {
             LOG.log(System.Logger.Level.WARNING, "abort failed [connection=" + name + ']', e);
         }
+    }
+
+    /** Forgets the transaction of a connection that ended, whose end is told or kept in {@link #lost} by the caller. */
+    private void forgetTransaction() {
+        opening.clear();
+        begun = false;
+        agents = false;
+        failedOnQuestDb = false;
     }
 
     /** Closes the connection, when there is one; an {@link Error} is thrown on, so the close is told in a finally. */
     private void closeConnection() {
         final Connection c = connection;
         connection = null;
+        forgetTransaction();
         if (c != null) {
             try {
                 c.close();
@@ -847,14 +1413,69 @@ final class Lane implements AutoCloseable {
         }
     }
 
-    /** Work the connection's close, removal or change overtook before its turn came: it did not run. */
-    static final class Overtaken extends IllegalStateException {
-        Overtaken(final String connection) {
-            super("connection " + connection + " was closed or changed before this ran");
+    /** Closes the statement; one whose connection is gone may fail to, and leaves nothing to release. */
+    private void closeStatement(final Statement st) {
+        try {
+            st.close();
+        } catch (final SQLException e) {
+            LOG.log(System.Logger.Level.DEBUG, "statement close failed [connection=" + name + ']', e);
         }
     }
 
-    /** The statement the lane runs now. */
+    /** Work that the connection's close, removal or change, or a newer schema load, overtook: it did not run. */
+    static final class Overtaken extends IllegalStateException {
+        Overtaken(final String connection) {
+            super("connection " + connection
+                    + " was closed or changed, or its schema asked for again, before this ran");
+        }
+    }
+
+    /** A load of the connection's schema, which asks one question or several. */
+    static final class Load {
+
+        /** The load's place among the adapter's: a later load has a higher one. */
+        private final long number;
+        private final BooleanSupplier wanted;
+        /**
+         * Written by the thread that asks for the load, and by the lane thread as the load takes another's place; read
+         * by the thread that answers the load's last question.
+         */
+        private volatile boolean show;
+
+        /** {@code wanted} turns false once the load is overtaken; {@code show} is whether the user is to see it. */
+        Load(final long number, final BooleanSupplier wanted, final boolean show) {
+            this.number = number;
+            this.wanted = wanted;
+            this.show = show;
+        }
+
+        boolean wanted() {
+            return wanted.getAsBoolean();
+        }
+
+        boolean show() {
+            return show;
+        }
+
+        /** Takes the place of {@code older}: what the user asked to see is still shown. */
+        private void replace(final Load older) {
+            if (older.show && older.wanted()) {
+                show = true;
+            }
+        }
+    }
+
+    /** What a query or a description does with its statement: it completes the answer, or throws. */
+    @FunctionalInterface
+    private interface Question {
+        void ask(Statement st, CompletableFuture<QueryPort.Rows> answer) throws SQLException;
+    }
+
+    /** A question that waits for the transaction's end, and the future it answers. */
+    private record Waiting(Load load, CompletableFuture<QueryPort.Rows> out, Runnable task) {
+    }
+
+    /** The statement the lane runs now, for the request of that id or for {@link #NO_REQUEST}. */
     private record Running(long requestId, Statement statement, Connection connection) {
     }
 }

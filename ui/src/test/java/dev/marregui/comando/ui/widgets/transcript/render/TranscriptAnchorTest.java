@@ -142,13 +142,13 @@ class TranscriptAnchorTest {
     @Test
     void anAnswerIsParsedAtItsFirstLayoutOnly() {
         load(400);
-        final List<Items.TextItem> answers = canvas.topLevel().stream().filter(Items.TextItem.class::isInstance)
-                .map(Items.TextItem.class::cast)
+        final List<TextItem> answers = canvas.topLevel().stream().filter(TextItem.class::isInstance)
+                .map(TextItem.class::cast)
                 .toList();
-        assertThat(answers).as("appended, not yet laid out").noneMatch(Items.TextItem::parsed);
+        assertThat(answers).as("appended, not yet laid out").noneMatch(TextItem::parsed);
         readAt(Math.max(0, canvas.contentHeight() - H));
         canvas.refineAll();
-        final long parsed = answers.stream().filter(Items.TextItem::parsed).count();
+        final long parsed = answers.stream().filter(TextItem::parsed).count();
         assertThat(parsed).as("the window's answers").isPositive().isLessThan(answers.size() / 4);
     }
 
@@ -161,10 +161,10 @@ class TranscriptAnchorTest {
         readAt(0);
         canvas.refineAll();
         final List<Item> items = canvas.topLevel();
-        final List<Items.TextItem> far = items.subList(items.size() - 50, items.size()).stream()
-                .filter(Items.TextItem.class::isInstance)
-                .map(Items.TextItem.class::cast).toList();
-        assertThat(far).isNotEmpty().noneMatch(Items.TextItem::parsed);
+        final List<TextItem> far = items.subList(items.size() - 50, items.size()).stream()
+                .filter(TextItem.class::isInstance)
+                .map(TextItem.class::cast).toList();
+        assertThat(far).isNotEmpty().noneMatch(TextItem::parsed);
     }
 
     /// After the idle pass ends at the end, a view that scrolls far has the idle pass run again around it.

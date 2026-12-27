@@ -159,7 +159,7 @@ final class SessionRules {
         final List<Effect> effects = new ArrayList<>();
         effects.add(new Effect.SaveSessions(sessionSpecs(next)));
         if (renamed) {
-            next = rebindSession(next, i.previousName(), spec.name());
+            next = withRunsOf(rebindSession(next, i.previousName(), spec.name()), i.previousName(), spec.name());
             next = retitleOwnPanel(next, spec.name());
             effects.add(new Effect.ForgetSession(i.previousName()));
             effects.add(savePanels(next));
@@ -209,7 +209,9 @@ final class SessionRules {
         next = next.withSessions(next.sessions().stream().filter(x -> !x.name().equals(name))
                 .map(x -> x.spec().createdBy().equals(name)
                         ? x.withSpec(orphaned(x.spec().withCreatedBy(creator), family)) : x).toList());
-        next = rebindSession(next, name, "");
+        // not the empty name, which is the user's, nor this one, which a new session may take: only the user may
+        // replace them
+        next = withRunsOf(rebindSession(next, name, ""), name, name + " (removed)");
         if (own.isPresent() || closedOwn.isPresent()) {
             next = notice(clock, next, Notice.Level.INFO, "Removed session " + name + " and its panel");
         }
@@ -382,19 +384,19 @@ final class SessionRules {
         }
         SessionState x = found.get();
         final boolean expected = x.status() == Status.CLOSING || i.exitCode() == 0;
-        final long now = clock.millis();
+        final long nowMillis = clock.millis();
         // the process took its turn or its background work with it: where the work got to is the outcome
         final boolean working = x.isBusy() || x.isAwaitingHandOff() && x.lastTurnError().isEmpty();
         x = x.withStatus(expected ? Status.CLOSED : Status.FAILED, expected ? "" : i.error())
-                .withTurns(0, now)
-                .withActivity("", now)
+                .withTurns(0, nowMillis)
+                .withActivity("", nowMillis)
                 .withoutTasks()
                 // the checkpoint's turn ended with the process: its conversation is not compacted, nor the session
                 // locked
                 .withCheckpointCompacts(false)
                 .withCheckpointTurns(0);
         if (working) {
-            x = finished(s, x, now);
+            x = finished(s, x, nowMillis);
         }
         final List<Effect> effects = new ArrayList<>();
         AppState next = ApprovalRules.withdrawApprovals(s.withSession(x), i.name(), "session ended", effects);
@@ -591,6 +593,11 @@ final class SessionRules {
         final List<PanelState> closed = s.closed().stream().map(p -> p.session().equals(from) ? p.withSession(to) : p)
                 .toList();
         return s.withPanels(panels, s.focused()).withClosed(closed);
+    }
+
+    /** The statements session {@code from} sent, as sent by {@code to}: a run is the session's, not its name's. */
+    private static AppState withRunsOf(final AppState s, final String from, final String to) {
+        return s.withRuns(s.runs().stream().map(r -> r.from().equals(from) ? r.withFrom(to) : r).toList());
     }
 
     /**

@@ -57,8 +57,12 @@ final class QueryRules {
             return Transition.of(notice(clock, s, Notice.Level.WARN, NOTHING_TO_RUN,
                     Notice.panel(panel.id().value())));
         }
-        return c.target() == Target.SQL ? runSql(clock, s, panel, c.text()) : TurnRules.runPrompt(clock, s, panel,
-                c.text(), i.from());
+        if (c.target() != Target.SQL) {
+            return TurnRules.runPrompt(clock, s, panel, c.text(), i.from());
+        }
+        final Optional<String> running = runningRefusal(s, panel, i.from());
+        return running.isPresent() ? notRun(clock, s, panel.id(), i.from(), running.get())
+                : runSql(clock, s, panel, c.text(), true, i.from(), i.request());
     }
 
     /** Why {@code i} runs nothing, as {@link #runText} decides it; empty when it would run. */
@@ -72,7 +76,8 @@ final class QueryRules {
         if (nothingToRun(c)) {
             return Optional.of(NOTHING_TO_RUN);
         }
-        return c.target() == Target.SQL ? connectionRefusal(s, found.get())
+        return c.target() == Target.SQL
+                ? runningRefusal(s, found.get(), i.from()).or(() -> connectionRefusal(s, found.get()))
                 : TurnRules.promptRefusal(s, found.get(), i.from());
     }
 
@@ -80,14 +85,20 @@ final class QueryRules {
      * A re-run of a panel's statement, a live plot's or an agent's: only while the panel's last run is that same
      * statement and no longer active, so a refresh decided on an older state never cancels or replaces a statement the
      * user ran since. An agent's that does not run is a notice to the user naming the agent; a live plot's is dropped
-     * silently.
+     * silently. A live plot repeats a statement, it does not send one: its run stays that of whoever sent the
+     * statement, who may replace it and finds it by the same request.
      */
     static Transition refreshSql(final Clock clock, final AppState s, final Intent.RefreshSql i) {
         final Optional<String> stale = staleRefusal(s, i);
         if (stale.isPresent()) {
             return i.from().isEmpty() ? Transition.of(s) : notRun(clock, s, i.panel(), i.from(), stale.get());
         }
-        return runSql(clock, s, s.panel(i.panel()).orElseThrow(), i.sql(), false);
+        final PanelState panel = s.panel(i.panel()).orElseThrow();
+        if (i.from().isEmpty()) {
+            final SqlRun repeated = s.runOf(i.panel()).orElseThrow();
+            return runSql(clock, s, panel, i.sql(), false, repeated.from(), repeated.request());
+        }
+        return runSql(clock, s, panel, i.sql(), false, i.from(), i.request());
     }
 
     /** Why {@code i} runs nothing, as {@link #refreshSql} decides it; empty when it would run. */
@@ -308,7 +319,10 @@ final class QueryRules {
                 "Test " + i.name() + ": " + i.message(), Notice.connection(i.name())));
     }
 
-    /** Why {@code i} no longer fits its panel: gone, moved to another connection, or its last run is not this one. */
+    /**
+     * Why {@code i} does not fit its panel: gone, moved to another connection, without a run, or its last run is not
+     * this one or still active.
+     */
     private static Optional<String> staleRefusal(final AppState s, final Intent.RefreshSql i) {
         final Optional<String> moved = movedRefusal(s, i.panel(), i.judged());
         if (moved.isPresent()) {
@@ -320,7 +334,7 @@ final class QueryRules {
         }
         final Optional<SqlRun> last = s.runOf(i.panel());
         if (last.isEmpty()) {
-            return Optional.empty();
+            return Optional.of("panel " + panel.get().title() + " has run no statement to refresh");
         }
         if (!last.get().sql().equals(i.sql())) {
             return Optional.of("the last statement of panel " + panel.get().title() + " is another one");
@@ -380,12 +394,18 @@ final class QueryRules {
                 : Optional.of("No connection called " + panel.connection());
     }
 
-    private static Transition runSql(final Clock clock, final AppState s, final PanelState panel, final String sql) {
-        return runSql(clock, s, panel, sql, true);
+    /**
+     * Why SQL that {@code from} sends may not replace what runs in {@code panel}: a run cancels the panel's active
+     * statement, and an agent's run may do that to its own only. The user's ({@code from} empty) replaces any.
+     */
+    private static Optional<String> runningRefusal(final AppState s, final PanelState panel, final String from) {
+        return from.isEmpty() ? Optional.empty() : s.runOf(panel.id())
+                .filter(r -> r.status().isActive() && !r.from().equals(from))
+                .map(_ -> "a statement someone else started is still running in panel " + panel.title());
     }
 
     private static Transition runSql(final Clock clock, final AppState s, final PanelState panel, final String sql,
-            final boolean showResults) {
+            final boolean showResults, final String from, final String request) {
         final String subject = Notice.panel(panel.id().value());
         final Optional<String> refused = connectionRefusal(s, panel);
         if (refused.isPresent()) {
@@ -411,7 +431,8 @@ final class QueryRules {
             next = next.withConnection(c.with(Status.OPENING, ""));
         }
         final long id = next.nextId();
-        next = next.withIdTaken().withRun(SqlRun.queued(id, panel.id(), c.name(), sql, !showResults));
+        final SqlRun run = SqlRun.queued(id, panel.id(), c.name(), sql, !showResults, from, request);
+        next = next.withIdTaken().withRun(previous.map(run::replacing).orElse(run));
         if (showResults) {
             next = next.withLowerTab(LowerTab.RESULTS);
         }

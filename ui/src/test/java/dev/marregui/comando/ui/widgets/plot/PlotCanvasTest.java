@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a single point gets room around it
 /// - time ticks fall on clock steps, and sub-second ranges get distinct labels
 /// - a point far outside the view keeps its side of the plot
+/// - a series with several points in each pixel column is drawn without gaps, each column to its extremes
 /// - the crosshair is drawn over the plot's picture, which is drawn again only for another size, scale, view or data
 class PlotCanvasTest {
 
@@ -116,6 +117,38 @@ class PlotCanvasTest {
             assertThat(canvas.layer.getWidth()).as("another size").isEqualTo(700);
             paint(canvas, 2);
             assertThat(canvas.layer.getWidth()).as("a screen of two pixels a point").isEqualTo(1400);
+        });
+    }
+
+    /// Ten points in each of 710 pixel columns, the values of even columns near 0 and those of odd ones near 10: at
+    /// y 5, where no point lies, every column still has the series' color, since a column reaches the last point of the
+    /// one before it. One value of 30 in the middle of a column shows at its height, in that column and not beside it.
+    @Test
+    void aDenseSeriesIsDrawnWithoutGapsToItsExtremes() throws Exception {
+        final int columns = 710; // the plot's width in a canvas of 800, so x is the pixel column
+        final int spike = 300;
+        final double[] x = new double[columns * 10 + 1];
+        final double[] y = new double[x.length];
+        for (int i = 0; i < x.length; i++) {
+            x[i] = i / 10 + i % 10 * 0.04;
+            y[i] = i / 10 % 2 * 10 + i % 10 * 0.01;
+        }
+        y[spike * 10 + 5] = 30;
+        SwingUtilities.invokeAndWait(() -> {
+            final PlotCanvas canvas = new PlotCanvas();
+            final PlotCanvas.Prepared data = PlotCanvas.prepare(
+                    new ViewSpec.Plot("x", "y", false, List.of(new ViewSpec.Series("s", x, y))));
+            canvas.setData(data);
+            canvas.setSize(800, 500);
+            paint(canvas, 1);
+            final Rectangle area = new Rectangle(70, 26, columns, 432);
+            final int color = data.series().getFirst().color().getRGB();
+            for (int c = 1; c < columns; c++) {
+                assertThat(canvas.layer.getRGB(area.x + c, canvas.py(5, area))).as("column " + c).isEqualTo(color);
+            }
+            final int top = canvas.py(30, area);
+            assertThat(canvas.layer.getRGB(area.x + spike, top)).as("the spike").isEqualTo(color);
+            assertThat(canvas.layer.getRGB(area.x + spike - 1, top)).as("beside it").isNotEqualTo(color);
         });
     }
 

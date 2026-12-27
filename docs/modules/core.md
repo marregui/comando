@@ -23,7 +23,7 @@ the window. They report back by telling `core` what happened.
 
 | Word | Type | Meaning | Size |
 |---|---|---|---|
-| State | `state.AppState` | Everything the app knows, as one immutable record | 14 fields |
+| State | `state.AppState` | Everything the app knows, as one immutable record | 10 fields |
 | Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 95 records |
 | Effect | `effect.Effect` | One thing to do in the outside world | 42 records |
 
@@ -70,8 +70,9 @@ are intents, and the slow work is the effects, done by other threads.
 ## 3. State, intents and effects
 
 `AppState` is a Java record. Its fields are mostly lists of smaller records: panels, connections, sessions, folders,
-SQL runs, approvals, views, notices. A change builds a new `AppState` through a `with…` method and shares
-everything it did not touch. Its constructor refuses a state with no panel, or a focus on a panel that is not there.
+SQL runs, approvals, views, notices. Fields that change together sit in a record of their own: `PanelSet` (open and
+closed panels, the focused one), `PanelTabs` and `Noticeboard`; in a session, `Usage` and `Checkpoint`. A change
+builds a new `AppState` through a `with…` method and shares everything it did not touch. Its constructor refuses a state with no panel, or a focus on a panel that is not there.
 
 `Intent` and `Effect` are *sealed* interfaces: the full list of their records sits in one file each.
 
@@ -114,6 +115,7 @@ exceptions are listed in [Architecture §6](../architecture.md#6-threads). It of
 | Independent jobs with one owner | `new Errands(owner).start(name, task)` | A thread per job; `close()` interrupts all and waits 2 s |
 | To stop executors on quit | `ExecutorStop.now(…)`, `ExecutorStop.drain(…)` | A bounded stop: 2 s by default |
 | A regular look at something | `Watchdog.shared().watch(look)` | One platform thread, a look every 100 ms |
+| A file forced to the disk | `DiskThread.shared().run(what, task, finish, undo)` | One platform thread, ended 5 s after its last task. `finish`, the move into place, runs only after `task`, the force; `undo` runs when either fails. The caller waits 10 s, then gets a failure, or, once `finish` has begun, waits until it ends. The event thread alone waits 100 ms and goes on, and `onLateFailure` hears what failed behind it; `core` has no AWT, so the application says which thread that is (`eventThreadIs`). `drain(millis)` waits for all of it at quit |
 | A child process with limits | `Processes.run(argv, timeout, maxOut)` | Exit code and output; past the limit the process tree is killed |
 | To know a queue's depth | `Queues.gauge(name)` | Depth and peak, readable with `Queues.read()` |
 
@@ -121,8 +123,8 @@ The full thread rules, kind by kind, are in [the architecture](../architecture.m
 [threads by kind with a budget](../adr/0082-threads-by-kind-with-a-budget.md).
 
 comando uses virtual threads for every strand, errand and fork; [Architecture §6](../architecture.md#6-threads) explains
-them. It keeps platform threads for the few that must never be starved: the loop, the watchdog and the reader of each
-Claude session's output.
+them. It keeps platform threads for the few that must never be starved, the loop, the watchdog and the reader of each
+Claude session's output, and for forcing files to the disk, which holds a real thread whichever kind asks.
 
 ## 5. SQL or a prompt?
 
@@ -143,7 +145,7 @@ comments.
 
 | Package | Main classes | What it gives you |
 |---|---|---|
-| `json`, `json.bind` | `Json`, `JsonNode`, `ObjectNode`, `ArrayNode`, `Binder` | A JSON parser and writer, and records to JSON and back |
+| `json`, `json.bind` | `Json`, `JsonNode`, `ObjectNode`, `ArrayNode`, `Binder` | A JSON parser and writer, and records to JSON and back; a record named with `inline` is written flat, its fields beside its owner's |
 | `files` | `Mapped`, `ByteScan`, `OwnerOnly` | Memory-mapped reads, byte search, owner-only permissions |
 | `model` | `AtomicFiles`, `VersionedLines`, `KitRoot`, `HomeDir` | Safe file writes, versioned file headers, where the kit is, `~` in paths |
 | `result` | `ResultView`, `ResultRegistry`, `ColumnKind`, `Formats`, `DecimalKey` | The shape of a query result, how a cell prints, and decimals ordered and counted by value |
@@ -158,9 +160,17 @@ Why comando owns its JSON code:
 Why every file is mapped: [every file is read mapped](../adr/0140-every-file-is-read-mapped.md).
 
 `model.AtomicFiles` makes every [atomic write](../workbench.md#72-store-files) of comando. It keeps the file's
-permissions, writes the file a link points to and leaves the link, and has the disk take the bytes before the move. `writeStringUnforced` skips that last step, for the one file whose
-loss costs nothing: a session process's record, written on the session's virtual thread, where a force would hold
-its carrier.
+permissions, writes the file a link points to and leaves the link, and has the disk take the bytes before the move.
+`DiskThread` does both last steps for every file, the force and the move, so a virtual thread that writes holds no
+operating-system thread. A write that fails removes its temporary file and leaves the target as it was.
+
+A write returns once the file is in place, on a platform thread as on a virtual one. It waits 10 s for a disk that does
+not answer and then gets the failure; the file is not moved after that. Once the move has begun nothing can call it
+back, so the writer waits for the move's own result, however long that takes: a write told as failed never replaces the
+file later. The event thread alone waits 100 ms, a bound its calls that follow a slow one share until the disk has been
+quick for 1 s, and goes on: the write ends behind it, in order, and a failure is logged and told to the listener of
+`onLateFailure`. `App` names the event thread as it starts, through `eventThreadIs`; until then no thread is taken for
+it. 64 writes can wait. One that finds no place within its bound fails, whichever thread asks.
 
 ## 7. What core may depend on
 
@@ -180,7 +190,7 @@ Run them with `./gradlew :core:test`. They need no display, no network and no da
 | Area | Tests |
 |---|---|
 | The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest`, `EffectRulesTest`, `UnsentTurnTest` |
-| The loop and threads | `StateLoopTest`, `ThreadKitTest`, `ExecutorStopTest`, `WatchdogTest`, `ProcessesTest`, `QueuesTest`, `NotifyLoggedTest` |
+| The loop and threads | `StateLoopTest`, `ThreadKitTest`, `ExecutorStopTest`, `WatchdogTest`, `DiskThreadTest`, `ProcessesTest`, `QueuesTest`, `NotifyLoggedTest` |
 | Routing | `EffectRouterTest`, `EnginePortTest` |
 | Intents and specs | `FromAgentTest`, `SessionSpecTest` |
 | SQL or a prompt | `ClassifierTest`, `BlocksTest`, `StatementsTest` |

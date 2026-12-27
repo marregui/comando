@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
@@ -48,8 +49,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a note with text denies with it; an empty note gives the primary answer; Escape returns to the card
 /// - a card's letters work from its viewer; arrows move between cards; a press on its text focuses it
 /// - after a card leaves, focus goes to the card in its place, or nowhere a key answers when the card was withdrawn
-/// - Always shows its rule and needs a second press within the window; a rule that may not be saved offers the session
-///   only
+/// - Always shows its rule and needs a second press within the window, whatever the wall clock does meanwhile; a rule
+///   that may not be saved offers the session only
 /// - a question starts with no choice and shows descriptions as text; the other answer is multi-line and sent by button
 /// - a plan is readable at once, before it is rendered
 /// - a plan can be approved with edits accepted; the age ticks while cards wait; a statement card names its connection
@@ -59,9 +60,11 @@ class ApprovalInboxTest {
 
     private final List<Intent> sent = new ArrayList<>();
     private final AtomicLong now = new AtomicLong(T0);
+    /// The monotonic clock; it starts below zero, as one may.
+    private final AtomicLong nanos = new AtomicLong(-T0);
     private final FakeFocus focus = new FakeFocus();
     private final ApprovalInbox inbox = new ApprovalInbox(new WidgetContext(sent::add, new ActionRegistry()),
-            now::get, focus);
+            now::get, nanos::get, focus, PermissionRules::rules);
 
     @AfterEach
     void unmount() {
@@ -272,7 +275,7 @@ class ApprovalInboxTest {
         assertThat(((JTextComponent) named(card, "confirm")).getText())
                 .isEqualTo("Press L again to always allow commands starting \"git commit\"");
 
-        now.addAndGet(ApprovalInbox.CONFIRM_MILLIS - 1);
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(ApprovalInbox.CONFIRM_MILLIS - 1));
         press(card, KeyEvent.VK_L, 0);
         assertThat(decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
     }
@@ -283,9 +286,33 @@ class ApprovalInboxTest {
         render(inbox, List.of(bash(1, "ls -la")));
         final Component card = cards().getFirst();
         press(card, KeyEvent.VK_L, 0);
-        now.addAndGet(ApprovalInbox.CONFIRM_MILLIS + 500);
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(ApprovalInbox.CONFIRM_MILLIS + 500));
         press(card, KeyEvent.VK_L, 0);
         assertThat(sent).isEmpty();
+        press(card, KeyEvent.VK_L, 0);
+        assertThat(decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
+    }
+
+    /// The wall clock set back an hour between the two presses: the window still ends when its time has passed.
+    @Test
+    void theWallClockSetBackDoesNotLengthenTheWindow() {
+        render(inbox, List.of(bash(1, "ls -la")));
+        final Component card = cards().getFirst();
+        press(card, KeyEvent.VK_L, 0);
+        now.addAndGet(-TimeUnit.HOURS.toMillis(1));
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(ApprovalInbox.CONFIRM_MILLIS + 1));
+        press(card, KeyEvent.VK_L, 0);
+        assertThat(sent).as("asked again").isEmpty();
+    }
+
+    /// The wall clock set forward an hour between the two presses: a second L within the window allows always.
+    @Test
+    void theWallClockSetForwardDoesNotEndTheWindow() {
+        render(inbox, List.of(bash(1, "ls -la")));
+        final Component card = cards().getFirst();
+        press(card, KeyEvent.VK_L, 0);
+        now.addAndGet(TimeUnit.HOURS.toMillis(1));
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(ApprovalInbox.CONFIRM_MILLIS));
         press(card, KeyEvent.VK_L, 0);
         assertThat(decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
     }

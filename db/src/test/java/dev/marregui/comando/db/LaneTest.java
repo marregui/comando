@@ -54,15 +54,15 @@ class LaneTest {
                 final long boundSeconds = QUERY_SECONDS + Lane.QUERY_MARGIN_SECONDS;
                 final CompletableFuture<QueryPort.Rows> first = new CompletableFuture<>();
                 final long startNanos = System.nanoTime();
-                assertThat(lane.query(spec, "SELECT 1", 10, first, () -> true)).isTrue();
+                assertThat(lane.query(spec, "SELECT 1", 10, first, null)).isTrue();
+                // queued behind it: a lane that loses its connection stops once it has no more work
+                final CompletableFuture<QueryPort.Rows> second = new CompletableFuture<>();
+                assertThat(lane.query(spec, "SELECT 2", 10, second, null)).isTrue();
                 assertThatThrownBy(() -> first.get(boundSeconds + 5, TimeUnit.SECONDS))
                         .isInstanceOf(ExecutionException.class);
                 final long tookSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos);
                 assertThat(tookSeconds).isBetween((long) QUERY_SECONDS, boundSeconds + 1);
                 assertThat(server.stalled()).isNotEmpty();
-
-                final CompletableFuture<QueryPort.Rows> second = new CompletableFuture<>();
-                assertThat(lane.query(spec, "SELECT 2", 10, second, () -> true)).isTrue();
                 assertThat(second.get(10, TimeUnit.SECONDS).rows()).isEmpty();
                 assertThat(server.startups()).hasValue(2);
             } finally {
@@ -90,15 +90,15 @@ class LaneTest {
                 final long boundSeconds = DESCRIBE_SECONDS + Lane.QUERY_MARGIN_SECONDS;
                 final CompletableFuture<QueryPort.Rows> described = new CompletableFuture<>();
                 final long startNanos = System.nanoTime();
-                assertThat(lane.describe(spec, "t", described, () -> true)).isTrue();
+                assertThat(lane.describe(spec, "t", described, null)).isTrue();
+                // queued behind it: a lane that loses its connection stops once it has no more work
+                final CompletableFuture<QueryPort.Rows> next = new CompletableFuture<>();
+                assertThat(lane.query(spec, "SELECT 2", 10, next, null)).isTrue();
                 assertThatThrownBy(() -> described.get(boundSeconds + 5, TimeUnit.SECONDS))
                         .isInstanceOf(ExecutionException.class);
                 final long tookSeconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startNanos);
                 assertThat(tookSeconds).isBetween((long) DESCRIBE_SECONDS, boundSeconds + 1);
                 assertThat(server.stalled()).isNotEmpty();
-
-                final CompletableFuture<QueryPort.Rows> next = new CompletableFuture<>();
-                assertThat(lane.query(spec, "SELECT 2", 10, next, () -> true)).isTrue();
                 assertThat(next.get(10, TimeUnit.SECONDS).rows()).isEmpty();
                 assertThat(server.startups()).hasValue(2);
             } finally {

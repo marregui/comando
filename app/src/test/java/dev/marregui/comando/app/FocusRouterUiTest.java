@@ -1,12 +1,9 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JEditorPane;
 import javax.swing.JTabbedPane;
 
@@ -24,6 +21,8 @@ import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,37 +78,28 @@ class FocusRouterUiTest {
             Awaitility.await("the view closed").atMost(WAIT)
                     .until(() -> loop.state().views().stream().noneMatch(v -> v.id() == id));
             Awaitility.await("its tab gone").atMost(WAIT).until(() -> onEdt(() -> find(frame(), JTabbedPane.class,
-                    t -> t.indexOfTab("notes") >= 0) == null));
+                    t -> t.isShowing() && t.indexOfTab("notes") >= 0) == null));
             assertThat(onEdt(() -> frame().getMostRecentFocusOwner())).as("nothing moved by a close in the background")
                     .isSameAs(text);
         }
     }
 
     /// The view's page: the editor pane in the lower area's tab titled {@code title}.
-    private static JEditorPane awaitView(final String title) throws Exception {
-        final AtomicReference<JEditorPane> out = new AtomicReference<>();
-        Awaitility.await("the view's page shows").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> {
-                final JTabbedPane tabs = find(frame(), JTabbedPane.class, t -> t.indexOfTab(title) >= 0);
-                return tabs == null ? null
-                        : find(tabs.getComponentAt(tabs.indexOfTab(title)), JEditorPane.class,
-                                JEditorPane::isFocusable);
-            }));
-            return out.get() != null;
+    private static JEditorPane awaitView(final String title) {
+        return await("the view's page shows", () -> {
+            final JTabbedPane tabs = find(frame(), JTabbedPane.class,
+                    t -> t.isShowing() && t.indexOfTab(title) >= 0);
+            return tabs == null ? null
+                    : find(tabs.getComponentAt(tabs.indexOfTab(title)), JEditorPane.class,
+                            e -> e.isShowing() && e.isFocusable());
         });
-        return out.get();
     }
 
-    private static Component editorOf(final PanelId id) throws Exception {
-        final AtomicReference<Component> out = new AtomicReference<>();
-        Awaitility.await("panel " + id.value() + " shows").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> {
-                final EditorPanel p = find(frame(), EditorPanel.class, e -> e.panel().id().equals(id));
-                return p == null ? null : p.editor().area();
-            }));
-            return out.get() != null;
+    private static Component editorOf(final PanelId id) {
+        return await("panel " + id.value() + " shows", () -> {
+            final EditorPanel p = find(frame(), EditorPanel.class, e -> e.isShowing() && e.panel().id().equals(id));
+            return p == null ? null : p.editor().area();
         });
-        return out.get();
     }
 
     private static void keyboardTo(final Component c) throws Exception {
@@ -117,20 +107,5 @@ class FocusRouterUiTest {
             c.requestFocusInWindow();
             return frame().getMostRecentFocusOwner() == c;
         }));
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && c.isShowing() && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
     }
 }

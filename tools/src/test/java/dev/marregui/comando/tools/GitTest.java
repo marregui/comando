@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// - A repository without commits, or a path missing from `HEAD`, has nothing before, whatever the user's locale.
 /// - Line ends compare as git commits them, and a link as its target.
 /// - A folder's repositories are the one above it or those directly inside it.
+/// - A run whose process starts while git closes is killed as it starts.
 /// - [Git#parse] reads every record kind and keeps at most [RepoStatus#MAX_CHANGES] changes, saying so.
 class GitTest {
 
@@ -365,6 +367,29 @@ class GitTest {
             assertThat(t.after()).isEqualTo("one\nTWO\n");
             final ChangeTexts link = git.texts(root, new RepoStatus.FileChange("link", "", RepoStatus.Kind.UNTRACKED));
             assertThat(link.after()).isEqualTo("t.txt");
+        }
+    }
+
+    /// A run that began just before [Git#close], and whose process starts after it, is killed as it starts instead of
+    /// going on to its time limit: it ends with SIGKILL's exit code, 137, not with the -1 of a run out of time.
+    @Test
+    void aRunStartingWhileGitClosesIsKilled(@TempDir final Path dir) throws Exception {
+        try (final Git git = new Git(fakeGit(dir, "slow", "exit 1", "exec sleep 30\n").toString())) {
+            final Runnable closeGit = git::close;
+            // the arguments are read between the check that git is open and the process's start
+            final List<String> closesGitWhenRead = new AbstractList<>() {
+                @Override
+                public String get(final int index) {
+                    return "status";
+                }
+
+                @Override
+                public int size() {
+                    closeGit.run();
+                    return 1;
+                }
+            };
+            assertThat(git.run(dir, closesGitWhenRead, 5_000L).exit()).isEqualTo(137);
         }
     }
 

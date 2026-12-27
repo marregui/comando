@@ -77,12 +77,12 @@ class TranscriptFoldTest {
         turn();
         add(end(372_000));
 
-        assertThat(shape()).containsExactly(Items.PromptItem.class, Items.StepsItem.class, Items.TextItem.class,
-                Items.TurnItem.class);
+        assertThat(shape()).containsExactly(PromptItem.class, StepsItem.class, TextItem.class,
+                TurnItem.class);
         assertThat(row().title()).isEqualTo("3 tools · 6 min");
         assertThat(row().isOpen()).isFalse();
         assertThat(row().failed()).isZero();
-        assertThat(((Items.TextItem) canvas.topLevel().get(2)).isReport()).as("the report stays").isTrue();
+        assertThat(((TextItem) canvas.topLevel().get(2)).isReport()).as("the report stays").isTrue();
         assertThat(((Block.ToolCall) canvas.blockAt(3)).toolUseId()).as("blocks keep their index").isEqualTo("t2");
     }
 
@@ -171,8 +171,8 @@ class TranscriptFoldTest {
         add(new Block.Note(Block.NoteKind.INFO, "a note", ""));
         add(end(40_000));
 
-        assertThat(shape()).containsExactly(Items.PromptItem.class, Items.StepsItem.class, Items.TextItem.class,
-                Items.NoteItem.class, Items.TurnItem.class);
+        assertThat(shape()).containsExactly(PromptItem.class, StepsItem.class, TextItem.class,
+                NoteItem.class, TurnItem.class);
         assertThat(row().title()).isEqualTo("no tools · 40 s");
     }
 
@@ -187,8 +187,8 @@ class TranscriptFoldTest {
         add(text("Both done."));
         add(end(1_000));
 
-        assertThat(shape()).containsExactly(Items.PromptItem.class, Items.ToolItem.class, Items.PromptItem.class,
-                Items.StepsItem.class, Items.TextItem.class, Items.TurnItem.class);
+        assertThat(shape()).containsExactly(PromptItem.class, ToolItem.class, PromptItem.class,
+                StepsItem.class, TextItem.class, TurnItem.class);
         assertThat(row().title()).startsWith("1 tool · ");
     }
 
@@ -291,7 +291,7 @@ class TranscriptFoldTest {
 
         assertThat(row().title()).isEqualTo("3 tools · 2 min");
         assertThat(stored.timed()).isFalse();
-        assertThat(((Items.TurnItem) canvas.topLevel().getLast()).summary()).isEmpty();
+        assertThat(((TurnItem) canvas.topLevel().getLast()).summary()).isEmpty();
     }
 
     /// A stored turn with no span gives no time, not a wrong one.
@@ -392,7 +392,7 @@ class TranscriptFoldTest {
         lay();
 
         final Item second = canvas.topLevel().get(4);
-        assertThat(second).isInstanceOf(Items.PromptItem.class);
+        assertThat(second).isInstanceOf(PromptItem.class);
         assertThat(canvas.promptTop(canvas.contentHeight(), false)).isEqualTo(canvas.topOf(second));
         assertThat(canvas.promptTop(canvas.topOf(second), false)).isEqualTo(canvas.topOf(canvas.topLevel().getFirst()));
         assertThat(canvas.promptTop(canvas.topOf(canvas.topLevel().getFirst()), true)).isEqualTo(canvas.topOf(second));
@@ -408,7 +408,7 @@ class TranscriptFoldTest {
         add(end);
 
         assertThat(folded()).isTrue();
-        assertThat(canvas.markdown()).isEqualTo(unfolded + new Items.TurnItem(end).markdown() + "\n\n");
+        assertThat(canvas.markdown()).isEqualTo(unfolded + new TurnItem(end).markdown() + "\n\n");
     }
 
     /// A reader on the report, away from the end, keeps the same line in view while the steps above it become a row.
@@ -558,7 +558,7 @@ class TranscriptFoldTest {
 
         canvas.setBackgroundTasks(List.of());
 
-        assertThat(canvas.topLevel()).allSatisfy(r -> assertThat(r instanceof Items.StepsItem row
+        assertThat(canvas.topLevel()).allSatisfy(r -> assertThat(r instanceof StepsItem row
                 && row.isOpen()).isFalse());
     }
 
@@ -909,9 +909,9 @@ class TranscriptFoldTest {
     }
 
     /** The turn's row, which must be there. */
-    private Items.StepsItem row() {
+    private StepsItem row() {
         for (final Item item : canvas.topLevel()) {
-            if (item instanceof Items.StepsItem fold) {
+            if (item instanceof StepsItem fold) {
                 return fold;
             }
         }
@@ -919,7 +919,7 @@ class TranscriptFoldTest {
     }
 
     private boolean folded() {
-        return canvas.topLevel().stream().anyMatch(Items.StepsItem.class::isInstance);
+        return canvas.topLevel().stream().anyMatch(StepsItem.class::isInstance);
     }
 
     private List<Class<?>> shape() {

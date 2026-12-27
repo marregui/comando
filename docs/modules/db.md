@@ -46,9 +46,27 @@ each connection name and each request id, so a cancel always finds the right one
 4. The lane ends with exactly one of `SqlCompleted`, `SqlFailed` or `SqlCancelled`, whatever goes wrong.
 
 In autocommit the PostgreSQL driver reads a whole result into memory before it answers the first row. So a run of one
-`SELECT`, with no transaction open, gets a transaction of its own, in which the driver fetches 5 000 rows at a time;
-the lane ends it before it says `SqlCompleted`. Every other text runs in autocommit: some statements refuse a
-transaction, and one you began is yours. That includes a `SELECT` behind a comment or a `WITH`.
+query, with no transaction open, gets a transaction of its own, in which the driver fetches 5 000 rows at a time; the
+lane ends it before it says `SqlCompleted`. A query is one statement whose first word, past blanks, comments and
+opening parentheses, is `SELECT`, `WITH`, `VALUES` or `TABLE`. In a transaction you began it streams too, and the lane
+leaves the transaction to you. Every other text runs in autocommit, as some statements refuse a transaction, and the
+driver reads its result whole: `EXPLAIN`, `SHOW`, a write with `RETURNING`, several statements at once.
+
+An agent's statement, a description and a schema load share the lane, so they can meet your open transaction. What the
+lane does then depends on the server, which says at login what it is.
+
+| Server | A question inside your open transaction | Your `COMMIT` after a statement of it failed |
+|---|---|---|
+| PostgreSQL | Runs behind a savepoint. When it fails, the lane goes back there, so your transaction and its writes stay. An agent's text that begins or ends a transaction, or changes its savepoints, is refused | Told as failed: the server rolls the transaction back and keeps none of its changes |
+| QuestDB, which has no savepoints and drops what you wrote when a later statement fails | An agent's is refused, with the reason. A schema load waits until your transaction ends | Told as failed: what you wrote before the failed statement is dropped, what you wrote after it is kept |
+| Any other, such as cdb | Runs as it is | On cdb, told as completed: cdb keeps the writes |
+
+A transaction an agent began, and in which you ran nothing, takes an agent's statements on every server.
+
+On PostgreSQL, when only your `BEGIN` and what you `SET` have run, the lane rolls them back and runs them again after a
+description, a schema load or an agent's statement that failed. Your first statement still finds a transaction just
+begun, and `now()` in it is a moment after the question. The lane does not do so after an agent's statement that
+succeeded, whose effects stay in your transaction, or when you named another transaction's snapshot.
 
 The result itself does not travel inside an intent. It sits in core's `ResultRegistry` under its request id, and the
 intents carry only the id and the count.
@@ -70,8 +88,8 @@ runs one `information_schema.columns` query, capped at 50 000 rows.
 |---|---|---|
 | `queryTimeoutSeconds` | 0 | No time limit on your own statements |
 | `maxRows` | 5 000 000 | Rows kept from one statement; the driver is asked for one more, to tell there were more |
-| `maxBytes` | 1 GB | About the bytes of rows kept from one statement, for a server behind JDBC |
-| `fetchSize` | 5 000 | Rows the driver fetches per round trip of a `SELECT` that streams |
+| `maxBytes` | 1 GB | About the bytes of rows kept from one statement, for a server behind JDBC; it bounds what is read only where the rows stream |
+| `fetchSize` | 5 000 | Rows the driver fetches per round trip of a query that streams |
 | `healthPeriodSeconds` | 60 | Time between health checks |
 | `abortAfterMillis` | 2 000 | How long a cancel may be ignored before the connection is dropped |
 
@@ -97,7 +115,13 @@ each side looks and writes in one step, under the lock.
 One of the two is second, and it sees what the first one wrote. So one of them acts, in every order. The same lock
 orders a result against its release: a result released while it loads does not come back.
 
-A cancel that arrives late would stop the wrong statement, the next one. While a `SELECT` streams, the cancel goes to
+The server is a third side, outside the lock. A cancel that reaches it before the statement does is dropped there. So
+the lane sends the cancel again every 100 ms until the run ends or its connection is dropped.
+
+A run cancelled while it waits behind another, or while the lane logs in for it, is told cancelled at once. Closing the
+lane cancels what runs, an agent's query or description included.
+
+A cancel that arrives late would stop the wrong statement, the next one. While a query streams, the cancel goes to
 the server through the connection, so the lane first shuts that way, and waits for a cancel under way, and only then
 ends the transaction.
 
@@ -105,6 +129,14 @@ A server can still ignore a cancel. The lane does not wait for good manners. The
 `abortAfterMillis`, 2 000 ms. If the statement is still running, `connection.abort()` drops the connection, the
 statement ends as `SqlCancelled`, and the next run opens a fresh one. The driver's cancel call is itself sent from
 a separate virtual thread, because it can block on the network.
+
+A connection you close or edit with a transaction open loses that transaction: the server rolls it back, and a warning
+says so. Quitting says nothing.
+
+A connection lost with your transaction open is told as lost. Unless you begin another transaction first, your next
+`COMMIT` or `ROLLBACK` is not sent. It is told as failed, saying that the transaction was not committed or, on a server
+other than PostgreSQL or when the connection broke during the commit, that the server did not say whether it kept the
+changes. What you ran in between ran outside the transaction.
 
 > **Learn: a race condition.** Two threads *race* when the result depends on which one gets there first, and one
 > of the orders is wrong. Races hide well: the bad order may happen once in a million runs, and never while you
@@ -191,11 +223,12 @@ stops answering or a driver that fails, because a real database does neither on 
 
 | Test | Against | What it pins down |
 |---|---|---|
-| `DbAdapterTest` | cdb, embedded in the test and served on the Postgres wire | Open, run, cancel, schema, Claude's queries, no lane left behind |
-| `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | A `SELECT` streams and leaves your transaction alone; cancel ends a running statement and never the next one; a withdrawn query never runs |
+| `DbAdapterTest` | cdb, embedded in the test and served on the Postgres wire | Open, run, cancel, schema, Claude's queries, inside your transaction too on a server without savepoints, no lane left behind |
+| `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | One query, whatever its shape, streams and leaves your transaction alone; a question inside it keeps its writes, one of comando's right after `BEGIN` leaves it as just begun, and an agent cannot end it; a commit the server rolls back, and the end of a transaction lost with its connection, are told as failed; an edit that ends a transaction says so; cancel ends a running statement, one sent ahead of it included, and never the next one; a withdrawn query never runs |
+| `DbAdapterQuestDbTest` | QuestDB in a container; skipped without Docker | Inside your transaction an agent is refused and a schema load waits, so your rows stay; a commit after a failed statement is told as failed, with what is kept; an agent's own transaction takes its statements |
 | `LaneTest` | A server that stops answering | Claude's queries and schema loads are bounded in time |
-| `LaneSpecChangeTest` | Stub servers on the Postgres wire | A connection edited while it connects, sits idle or runs a statement: the next statement runs on the new server only, and the old connection is closed; nothing runs once close has begun; a reopening that fails is told as closed |
-| `LaneFailuresTest` | A driver that fails on purpose | Every call is answered, whatever the credentials or the driver throw |
+| `LaneSpecChangeTest` | Stub servers on the Postgres wire | A connection edited while it connects, sits idle or runs a statement: the next statement runs on the new server only, and the old connection is closed; nothing runs once close has begun; a reopening that fails is told as closed, and a connection the server ended as lost |
+| `LaneFailuresTest` | A driver that fails on purpose | Every call is answered, whatever the credentials or the driver throw; a cancel before a run starts is told at once, one the driver was not ready for is sent again, and one that comes late does not cost your transaction; a close or an edit that ends a transaction is told; a close stops what runs and leaves no late login open |
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
 | `CdbAdapterTest`, `CdbAdapterIntegrationTest` | cdb in a temporary folder | Types, failures, sharing a folder, no strand left behind |
 | `CdbRoutingTest` | Both adapters behind `DbRouter` | Each connection reaches its own adapter, and so does its cancel |

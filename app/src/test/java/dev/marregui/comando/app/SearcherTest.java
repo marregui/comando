@@ -72,8 +72,7 @@ class SearcherTest {
         assertThat(first.sawTheEnd).as("the first source sees it ended").isTrue();
         assertThat(answered.hits).extracting(SearchHit::source).containsExactly("second", "second");
         assertThat(answered.ends).containsExactly("false/0");
-        // the next batch would be out by now: two periods after the second search ended
-        TimeUnit.MILLISECONDS.sleep(2L * Searcher.BATCH_MILLIS);
+        // the first's last hand-over and its end run before the second's end, on the one thread that hands over
         assertThat(silenced.hits).extracting(SearchHit::source).containsExactly("first");
         assertThat(silenced.ends).isEmpty();
     }
@@ -105,7 +104,7 @@ class SearcherTest {
         go.countDown();
 
         answered.awaitEnd();
-        TimeUnit.MILLISECONDS.sleep(2L * Searcher.BATCH_MILLIS);
+        // the first's last hand-over and its end run before the second's end, on the one thread that hands over
         assertThat(silenced.hits).isEmpty();
         assertThat(silenced.ends).isEmpty();
     }
@@ -122,7 +121,12 @@ class SearcherTest {
         searcher.cancel();
 
         Awaitility.await("the source ended").atMost(WAIT).untilTrue(source.sawTheEnd);
-        TimeUnit.MILLISECONDS.sleep(2L * Searcher.BATCH_MILLIS);
+        source.release.countDown();
+        final Heard next = new Heard();
+        searcher.search(QUERY, next);
+        next.awaitEnd();
+        assertThat(next.ends).containsExactly("false/3");
+        // the silenced search's end runs before the next one's, on the one thread that hands over
         assertThat(silenced.ends).isEmpty();
     }
 

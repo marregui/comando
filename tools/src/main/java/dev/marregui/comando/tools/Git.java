@@ -29,13 +29,15 @@ import dev.marregui.comando.core.model.RepoStatus;
  */
 final class Git implements AutoCloseable {
 
-    /** A run still going after this is killed. */
+    /** A run still going after this is killed (record 68). */
     static final long TIMEOUT_MILLIS = 10_000;
-    /** Output kept per run at most; a status past it is cut, a file past it not compared. */
+    /** Output kept per run at most; a status past it is cut, a file past it not compared (record 68). */
     static final int MAX_OUTPUT = 32 * 1024 * 1024;
-    /** A version larger than this is not compared. */
+    /** A version larger than this is not compared (record 68). */
     static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
-    /** Repositories found directly inside a folder at most. */
+    /**
+     * Repositories found directly inside a folder at most; set with the first version, no measurement recorded.
+     */
     static final int MAX_REPOS = 20;
     /** The bytes looked at for a NUL, as git does, to tell a binary file. */
     private static final int BINARY_PROBE = 8_000;
@@ -60,8 +62,7 @@ final class Git implements AutoCloseable {
     public void close() {
         closed = true;
         for (final Process p : live) {
-            Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
-            p.destroyForcibly();
+            kill(p);
         }
     }
 
@@ -312,6 +313,11 @@ final class Git implements AutoCloseable {
             }, null, null, Duration.ofMillis(timeoutMillis), MAX_OUTPUT, 4_096, p -> {
                 started[0] = p;
                 live.add(p);
+                // re-checked after the add: a close since the check above may have gone through the live runs before
+                // this one was among them
+                if (closed) {
+                    kill(p);
+                }
             });
             return new Run(r.exitCode(), r.stdout(), r.stderr(), r.cut());
         } catch (final InterruptedException _) {
@@ -322,6 +328,11 @@ final class Git implements AutoCloseable {
                 live.remove(started[0]);
             }
         }
+    }
+
+    private static void kill(final Process p) {
+        Processes.descendants(p.toHandle()).forEach(ProcessHandle::destroyForcibly);
+        p.destroyForcibly();
     }
 
     /**

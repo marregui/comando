@@ -61,6 +61,8 @@ final class FilesMenu {
     /** Adds the window's own items to a folder row's menu: the brain's backup, or the kit's backup and upgrade. */
     private BiConsumer<FolderRoot, JPopupMenu> folderMenu = (_, _) -> {
     };
+    /** Runs a confirmed move to the Trash of the paths it gets; set by {@link #onTrash}. */
+    private BiConsumer<List<Path>, Runnable> beforeTrash = (_, move) -> move.run();
 
     FilesMenu(
             final IntentSink intents,
@@ -99,6 +101,11 @@ final class FilesMenu {
     /** What a top-level row's menu gains from the window, after its own items. */
     void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
         folderMenu = extra;
+    }
+
+    /** See {@link FilesTab#onTrash}. */
+    void onTrash(final BiConsumer<List<Path>, Runnable> before) {
+        beforeTrash = before;
     }
 
     /**
@@ -281,7 +288,8 @@ final class FilesMenu {
                 + (folder.listedIn().isEmpty() ? "" : " Their own lines in " + folder.listedIn() + " are taken out.");
         final Object[] options = {"Move to Trash", "Cancel"};
         if (questions.ask(shown.get().tree(), Plain.text(text), "Move to the Trash", options) == 0) {
-            intents.dispatch(new Intent.DeleteFiles(folder.name(), paths.stream().map(Path::toString).toList()));
+            beforeTrash.accept(paths, () -> intents.dispatch(
+                    new Intent.DeleteFiles(folder.name(), paths.stream().map(Path::toString).toList())));
         }
     }
 }

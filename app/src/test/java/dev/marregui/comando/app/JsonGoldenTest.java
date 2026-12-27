@@ -29,8 +29,18 @@ import dev.marregui.comando.core.json.bind.TypeRef;
 import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.model.FolderRoot;
+import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
+import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.BackgroundTask;
+import dev.marregui.comando.core.state.LowerTab;
+import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.core.state.Reflection;
+import dev.marregui.comando.core.state.RunStatus;
+import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.view.ViewSpec;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -114,6 +124,75 @@ class JsonGoldenTest {
             thresholds.add(i < 3 ? 40 : 75);
         }
         assertThat(replay.thresholds()).isEqualTo(thresholds);
+    }
+
+    /// A state line written before the state's components were grouped, and before a run named who asked for it, reads
+    /// field by field as it was written, those two and the earlier requests empty; and the state is written back as
+    /// that line, those three added, so the version that wrote the line reads what this one writes.
+    @Test
+    void aStateLineWrittenBeforeTheGroupsReadsFieldByField(@TempDir final Path dir) throws IOException {
+        final String line = text("intent-log-ungrouped.jsonl");
+        final AppState read = IntentLog.read(Files.writeString(dir.resolve("old.jsonl"), line, StandardCharsets.UTF_8))
+                .initial();
+        final AppState sample = JsonSamples.state();
+        final PanelId one = new PanelId("p1");
+
+        assertThat(read.panels()).containsExactly(
+                new PanelState(one, "one", "lab", "eden", false, false, false),
+                new PanelState(new PanelId("p2"), "two", "", "", true, true, true));
+        assertThat(read.closed()).containsExactly(
+                new PanelState(new PanelId("p3"), "closed", "lab", "eden", false, false, false));
+        assertThat(read.focused()).isEqualTo(new PanelId("p2"));
+        assertThat(read.connections()).isEqualTo(sample.connections());
+        assertThat(read.folders()).isEqualTo(sample.folders());
+        assertThat(read.runs()).containsExactly(new SqlRun(7L, one, "lab", "SELECT 1", RunStatus.RUNNING, 10, 2L, true,
+                3L, 4L, 5L, "boom", 6L, "a note", true, true, "", ""));
+        assertThat(read.approvals()).isEqualTo(sample.approvals());
+        assertThat(read.views()).isEqualTo(sample.views());
+        assertThat(read.lowerTab()).isEqualTo(LowerTab.view(10L));
+        assertThat(read.panelTabs()).isEqualTo(Map.of("p1", LowerTab.APPROVALS));
+        assertThat(read.notice()).isEqualTo(new Notice(Notice.Level.ERROR, "it failed", 13L, "eden"));
+        assertThat(read.notices()).containsExactly(new Notice(Notice.Level.WARN, "careful", 14L),
+                new Notice(Notice.Level.INFO, "fine", 15L, "lab"));
+        assertThat(read.nextId()).isEqualTo(42L);
+
+        assertThat(read.sessions()).hasSize(1);
+        final SessionState session = read.sessions().getFirst();
+        final SessionState sampleSession = sample.sessions().getFirst();
+        assertThat(session.spec()).isEqualTo(sampleSession.spec());
+        assertThat(session.status()).isEqualTo(Status.OPEN);
+        assertThat(session.error()).isEqualTo("no error");
+        assertThat(session.info()).isEqualTo(sampleSession.info());
+        assertThat(session.pendingTurns()).isEqualTo(2);
+        assertThat(session.costUsd()).isEqualTo(0.75);
+        assertThat(session.contextTokens()).isEqualTo(120_000L);
+        assertThat(session.contextWindow()).isEqualTo(1_000_000L);
+        assertThat(session.lastActivityMillis()).isEqualTo(1_700_000_000_500L);
+        assertThat(session.activity()).isEqualTo("running Bash");
+        assertThat(session.branch()).isEqualTo("main");
+        assertThat(session.turnStartedMillis()).isEqualTo(1_700_000_000_400L);
+        assertThat(session.lastTurnError()).isEqualTo("last failed");
+        assertThat(session.tasks()).containsExactly(
+                new BackgroundTask("t1", "bash", "gradle build", 1_700_000_000_300L));
+        assertThat(session.returnedMillis()).isEqualTo(1_700_000_000_200L);
+        assertThat(session.handedOff()).isTrue();
+        assertThat(session.startedMillis()).isEqualTo(1_700_000_000_100L);
+        assertThat(session.reflection()).isEqualTo(new Reflection(true, false, true));
+        assertThat(session.checkpointCompacts()).isTrue();
+        assertThat(session.checkpointArmed()).isFalse();
+        assertThat(session.checkpointTurns()).isEqualTo(3);
+        assertThat(session.checkpointContinues()).isTrue();
+        assertThat(session.carriedOn()).isTrue();
+        assertThat(session.subject()).isEqualTo(sampleSession.subject());
+        assertThat(session.eta()).isEqualTo(sampleSession.eta());
+        assertThat(session.stopped()).isTrue();
+
+        final JsonNode written = Json.readTree(line).path("state");
+        final ObjectNode run = (ObjectNode) written.at("/runs/0");
+        run.put("from", "");
+        run.put("request", "");
+        run.putArray("earlier");
+        assertThat(Json.write(IntentLog.BINDER.toTree(read))).isEqualTo(Json.write(written));
     }
 
     /// A state an intent log wrote while comando had a Logbook tab still reads: its `logbook` property is ignored.

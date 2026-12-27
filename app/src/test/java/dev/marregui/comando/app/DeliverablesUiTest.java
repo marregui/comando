@@ -9,7 +9,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -29,6 +28,7 @@ import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
 import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
@@ -103,13 +103,8 @@ class DeliverablesUiTest {
 
     /// The view's rows, once the view shows.
     private static JTree files() {
-        final AtomicReference<JTree> out = new AtomicReference<>();
-        Awaitility.await("the Files written view").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), JTree.class, t -> t.isShowing()
-                    && ViewSpec.Deliverables.TITLE.equals(t.getAccessibleContext().getAccessibleName()))));
-            return out.get() != null;
-        });
-        return out.get();
+        return awaitInFrame(JTree.class,
+                t -> ViewSpec.Deliverables.TITLE.equals(t.getAccessibleContext().getAccessibleName()));
     }
 
     /// The label of each row the tree shows.

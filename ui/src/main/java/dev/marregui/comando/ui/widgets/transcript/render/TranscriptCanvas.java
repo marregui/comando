@@ -177,32 +177,32 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     public void append(final int index, final Block b) {
         final Item item = switch (b) {
             case Block.ToolCall call -> agents.newCard(call, index);
-            case Block.Note n when n.kind() == Block.NoteKind.HOOK -> new Items.NoteItem(n, true);
+            case Block.Note n when n.kind() == Block.NoteKind.HOOK -> new NoteItem(n, true);
             case Block.Note _, Block.UserPrompt _, Block.AssistantText _, Block.Thinking _, Block.TurnEnd _ ->
                     Items.of(b);
         };
         hold(index, item);
-        if (item instanceof Items.ToolItem card) {
+        if (item instanceof ToolItem card) {
             agents.added(card);
         }
-        final Items.ToolItem parent = b.parent().isEmpty() ? null : agents.card(b.parent());
+        final ToolItem parent = b.parent().isEmpty() ? null : agents.card(b.parent());
         final List<Item> siblings = parent != null ? parent.children() : items;
         Item shown = item;
-        if (item instanceof Items.NoteItem hook && hook.isHook()) {
-            if (!siblings.isEmpty() && siblings.getLast() instanceof Items.HookGroupItem group) {
+        if (item instanceof NoteItem hook && hook.isHook()) {
+            if (!siblings.isEmpty() && siblings.getLast() instanceof HookGroupItem group) {
                 group.add(hook);
                 parentOf.put(hook, group);
                 invalidateAncestors(parentOf.get(group));
                 restructured();
                 return;
             }
-            final Items.HookGroupItem group = new Items.HookGroupItem(hook);
+            final HookGroupItem group = new HookGroupItem(hook);
             parentOf.put(hook, group);
             shown = group;
         }
         // thinking says only that something takes time: it shows until the next item in its list takes its place
-        while (!(shown instanceof Items.ThinkingItem) && !siblings.isEmpty()
-                && siblings.getLast() instanceof Items.ThinkingItem thought) {
+        while (!(shown instanceof ThinkingItem) && !siblings.isEmpty()
+                && siblings.getLast() instanceof ThinkingItem thought) {
             if (parent != null) {
                 parent.removeLastChild();
             } else {
@@ -218,12 +218,12 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
             parent.addChild(shown);
             parentOf.put(shown, parent);
             invalidateAncestors(parent);
-            if (item instanceof Items.ToolItem card) {
+            if (item instanceof ToolItem card) {
                 agents.nested(parent, card);
             }
         } else {
             items.add(shown);
-            if (shown instanceof Items.TurnItem turn) {
+            if (shown instanceof TurnItem turn) {
                 folding.turnEnded(turn);
             }
         }
@@ -239,7 +239,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
         item.update(b);
         invalidateAncestors(parentOf.get(item));
-        if (item instanceof Items.ToolItem card) {
+        if (item instanceof ToolItem card) {
             agents.updated(card);
         }
         restructured();
@@ -265,7 +265,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
 
     @TestOnly
     public boolean isCardOpen(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
+        final ToolItem card = agents.card(toolUseId);
         return card != null && card.isOpen();
     }
 
@@ -274,7 +274,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      * or the step it sits in when that item is a turn's steps; false when there is no such card.
      */
     public boolean reveal(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
+        final ToolItem card = agents.card(toolUseId);
         if (card == null) {
             return false;
         }
@@ -297,7 +297,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         restructured();
         layout.ensureLaidOut();
         int y = layout.top(index);
-        if (top instanceof Items.StepsItem fold) {
+        if (top instanceof StepsItem fold) {
             layout.layOut(index);
             y = layout.top(index) + fold.topOf(step);
         }
@@ -334,7 +334,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
      */
     @TestOnly
     public String cardStatus(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
+        final ToolItem card = agents.card(toolUseId);
         return card == null ? "" : card.statusText(nowMillis());
     }
 
@@ -522,7 +522,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         layout.ensureLaidOut();
         int found = -1;
         for (int i = 0; i < items.size(); i++) {
-            if (items.get(i) instanceof Items.PromptItem) {
+            if (items.get(i) instanceof PromptItem) {
                 if (forward && layout.top(i) > y) {
                     return layout.top(i);
                 }
@@ -540,13 +540,13 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         boolean ended = false;
         for (int i = items.size() - 1; i >= 0; i--) {
             final Item item = items.get(i);
-            if (item instanceof Items.TextItem text && text.isReport()) {
+            if (item instanceof TextItem text && text.isReport()) {
                 return layout.top(i);
             }
-            if (ended && (item instanceof Items.TurnItem || item instanceof Items.PromptItem)) {
+            if (ended && (item instanceof TurnItem || item instanceof PromptItem)) {
                 return -1; // the turn before: its report is not what the last turn came to
             }
-            ended |= item instanceof Items.TurnItem;
+            ended |= item instanceof TurnItem;
         }
         return -1;
     }
@@ -617,14 +617,16 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
     }
 
     /** The tool calls nested in the card {@code toolUseId}, at any depth; -1 when there is no such card. For tests. */
+    @TestOnly
     int toolCount(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
+        final ToolItem card = agents.card(toolUseId);
         return card == null ? -1 : card.toolCount();
     }
 
     /** The latest tool call nested in the card {@code toolUseId}, as its status shows it. For tests. */
+    @TestOnly
     String lastTool(final String toolUseId) {
-        final Items.ToolItem card = agents.card(toolUseId);
+        final ToolItem card = agents.card(toolUseId);
         return card == null ? "" : card.lastTool();
     }
 
@@ -731,7 +733,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         ticker.want(agents.hasRunning());
     }
 
-    private void runningChanged(final Items.ToolItem card) {
+    private void runningChanged(final ToolItem card) {
         updateTicker();
         folding.runningChanged(card);
     }
@@ -778,7 +780,7 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
         final int i = layout.firstAt(e.getY());
         if (i < items.size() && e.getY() >= layout.top(i) && items.get(i).laidOut()) {
-            final Items.NoteItem note = diagnosticsAt(i, e);
+            final NoteItem note = diagnosticsAt(i, e);
             if (note != null) {
                 clearSelection();
                 clipboard.accept(note.diagnosticsText());
@@ -847,8 +849,8 @@ public final class TranscriptCanvas extends JComponent implements Scrollable, Ma
         }
     }
 
-    private Items.NoteItem diagnosticsAt(final int index, final MouseEvent e) {
-        return items.get(index) instanceof Items.NoteItem note
+    private NoteItem diagnosticsAt(final int index, final MouseEvent e) {
+        return items.get(index) instanceof NoteItem note
                 && note.copyDiagnosticsAt(e.getX() - PAD_X, e.getY() - layout.top(index)) ? note : null;
     }
 
