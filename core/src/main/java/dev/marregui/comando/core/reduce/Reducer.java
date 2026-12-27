@@ -92,8 +92,10 @@ public final class Reducer {
      * it. An agent's action tool asks before it sends, so a refusal is the tool's answer and not only a notice the
      * agent never reads: the checkpoint lock (record 130), a session, panel or connection name taken (record 88), a
      * session moved to the other engine with its conversation (ADR 0197), an edited session or connection that is
-     * gone, a stopped session that another session would start (record 44), a command with nothing to send, the last
-     * panel of the main tabs sent to the side (record 141).
+     * gone, a stopped session that another session would start (record 44), a command with nothing to send, text with
+     * nothing to run, SQL whose panel is on no connection or not on the one it was judged for, a refresh of a
+     * statement that is not the panel's last or still runs, the last panel of the main tabs sent to the side
+     * (record 141).
      * The answer holds for {@code s}; intents queued before this one may still change the outcome.
      */
     public static Optional<String> refusal(final AppState s, final Intent intent) {
@@ -116,14 +118,15 @@ public final class Reducer {
             case Intent.SessionCommand i -> TurnRules.locked(s, i.name()) && TurnRules.isCompact(i.command())
                     ? Optional.empty()
                     : TurnRules.commandRefusal(s, i.name(), i.command(), i.from());
-            case Intent.RunText i -> QueryRules.promptRefusal(s, i);
+            case Intent.RunText i -> QueryRules.runRefusal(s, i);
+            case Intent.RefreshSql i -> QueryRules.refreshRefusal(s, i);
             case Intent.PromptSession i -> TurnRules.promptSessionRefusal(s, i);
             case Intent.PlacePanel i -> PanelRules.placeRefusal(s, i);
             case Intent.ClosePanel i -> PanelRules.closeRefusal(s, i);
             case Intent.SessionEta i -> SessionRules.etaRefusal(i);
             case Intent.AddPanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.RemovePanel _, Intent.RenamePanel _,
                     Intent.MovePanel _, Intent.ReopenPanel _, Intent.FocusPanel _, Intent.BindConnection _,
-                    Intent.BindSession _, Intent.OpenSession _, Intent.RefreshSql _, Intent.RefreshView _,
+                    Intent.BindSession _, Intent.OpenSession _, Intent.RefreshView _,
                     Intent.ReloadView _, Intent.CancelRun _, Intent.SqlStarted _, Intent.SqlRows _,
                     Intent.SqlCompleted _,
                     Intent.SqlFailed _, Intent.SqlCancelled _, Intent.SqlWarning _, Intent.RemoveConnection _,
