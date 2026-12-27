@@ -202,6 +202,19 @@ final class ViewKeeper {
         }
     }
 
+    /** As {@link HtmlPane#keptPlace}. */
+    int keptPlace() {
+        if (keeping != null && pane.getParent() == heard) {
+            return placeFrom(keeping).y;
+        }
+        return pane.getParent() instanceof JViewport vp ? vp.getViewPosition().y : 0;
+    }
+
+    /** As {@link HtmlPane#awaitsPutBack}. */
+    boolean awaitsPutBack() {
+        return keeping != null && !jumping;
+    }
+
     /** As {@link HtmlPane#movedByItsChange}. */
     boolean movedByItsChange() {
         return ownMoves > 0 && !jumping && keeping != null && readerMoves == keeping.moves()
@@ -225,13 +238,7 @@ final class ViewKeeper {
             // before or between those moves: the place the reader last chose, else the place kept, plus how far the
             // reader's steps moved it since, unless the pane has left the viewport it was moved in
             if (pane.getParent() == heard) {
-                final boolean acrossChosen = readerJumpsX != kept.jumpsX();
-                final boolean downChosen = readerJumpsY != kept.jumpsY();
-                final int x = (acrossChosen ? jumpedTo.x : kept.at().x) + readerMoved.x
-                        - (acrossChosen ? 0 : kept.moved().x);
-                final int y = (downChosen ? jumpedTo.y : kept.at().y) + readerMoved.y
-                        - (downChosen ? 0 : kept.moved().y);
-                moving(() -> heard.setViewPosition(new Point(x, y)));
+                moving(() -> heard.setViewPosition(placeFrom(kept)));
             }
         } else if (kept.heading() != null) {
             moving(() -> pane.scrollToHeading(kept.heading()));
@@ -239,6 +246,15 @@ final class ViewKeeper {
             // drawn again as it joined a window, it may have left it since
             moving(() -> vp.setViewPosition(kept.at()));
         }
+    }
+
+    /** The place {@code kept}, or the one the reader chose since, moved as the reader's steps moved it since. */
+    private Point placeFrom(final Kept kept) {
+        final boolean acrossChosen = readerJumpsX != kept.jumpsX();
+        final boolean downChosen = readerJumpsY != kept.jumpsY();
+        return new Point((acrossChosen ? jumpedTo.x : kept.at().x) + readerMoved.x
+                - (acrossChosen ? 0 : kept.moved().x), (downChosen ? jumpedTo.y : kept.at().y) + readerMoved.y
+                - (downChosen ? 0 : kept.moved().y));
     }
 
     /** The view's place now, to keep, in {@code vp}, the pane's viewport, whose moves are heard from now on. */

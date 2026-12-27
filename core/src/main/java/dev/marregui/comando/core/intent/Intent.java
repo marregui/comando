@@ -156,12 +156,20 @@ public sealed interface Intent {
      * @param judged the connection the SQL policy let an agent's SQL run on, kept without its password: the SQL runs
      *               only while {@code panel} is open and bound to it, never in another panel. Empty for the user's own
      *               run, a prompt, and a line logged before this component existed
+     * @param request the id the action tool gave its caller for this SQL, which its run carries; empty for the user's
+     *                own run, a prompt, and a line logged before this component existed
      */
-    record RunText(PanelId panel, String text, Target target, String from, Optional<ConnectionSpec> judged)
-            implements FromAgent {
+    record RunText(PanelId panel, String text, Target target, String from, Optional<ConnectionSpec> judged,
+                   String request) implements FromAgent {
         public RunText {
             from = from == null ? "" : from;
             judged = withoutPassword(judged);
+            request = request == null ? "" : request;
+        }
+
+        public RunText(final PanelId panel, final String text, final Target target, final String from,
+                       final Optional<ConnectionSpec> judged) {
+            this(panel, text, target, from, judged, "");
         }
 
         public RunText(final PanelId panel, final String text, final Target target, final String from) {
@@ -181,11 +189,19 @@ public sealed interface Intent {
      * @param from the session or client that sent it through an action tool, named in the notice to the user when it
      *             does not run; empty for a live plot
      * @param judged as {@link RunText#judged()}
+     * @param request as {@link RunText#request()}
      */
-    record RefreshSql(PanelId panel, String sql, String from, Optional<ConnectionSpec> judged) implements FromAgent {
+    record RefreshSql(PanelId panel, String sql, String from, Optional<ConnectionSpec> judged, String request)
+            implements FromAgent {
         public RefreshSql {
             from = from == null ? "" : from;
             judged = withoutPassword(judged);
+            request = request == null ? "" : request;
+        }
+
+        public RefreshSql(final PanelId panel, final String sql, final String from,
+                          final Optional<ConnectionSpec> judged) {
+            this(panel, sql, from, judged, "");
         }
 
         /** A live plot's. */

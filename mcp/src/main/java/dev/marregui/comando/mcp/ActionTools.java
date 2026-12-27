@@ -11,8 +11,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -44,6 +45,7 @@ import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
+import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.state.ViewState;
 import dev.marregui.comando.core.view.Placement;
 
@@ -62,8 +64,10 @@ import dev.marregui.comando.core.view.Placement;
  * An action asks the reducer first whether it would refuse the intent ({@link Reducer#refusal}) and answers that
  * refusal; otherwise it answers {@code sent: <intent>}: the intent is applied in order, after what the window queued
  * before it, and a refusal that arises meanwhile (a checkpoint that began, a panel closed or moved off the connection
- * its SQL was judged for) is a notice naming the caller, which the user reads and the caller does not. The answer for
- * SQL in a panel therefore names that condition, and where the caller reads the run.
+ * its SQL was judged for, a statement someone else started there) is a notice naming the caller, which the user reads
+ * and the caller does not. The answer for SQL in a panel therefore names those conditions and a request id, which the
+ * panel's {@code lastRun} in {@code ui_get_state} carries when that very SQL is its last run, and its
+ * {@code earlier} list once a later run has replaced it.
  */
 final class ActionTools {
 
@@ -460,7 +464,8 @@ final class ActionTools {
             final PanelId panel = panel(s, args, false).id();
             final String again = text(args, "sql");
             return sendSql(caller, "panel_refresh", s, panel, again,
-                    judged -> new Intent.RefreshSql(panel, again, caller, Optional.of(judged)));
+                    (judged, request) -> new Intent.RefreshSql(panel, again, caller, Optional.of(judged),
+                            request));
         });
         all.put("approval_answer", (caller, s, args) -> approvalAnswer(caller, s, args));
         all.put("connection_save", (caller, s, args) -> connectionSave(caller, s, args));
@@ -676,23 +681,26 @@ final class ActionTools {
         // a prompt is no SQL, and a block of comments runs nothing: the reducer says so
         return c.target() != Target.SQL || Classifier.isCommentOnly(c.text())
                 ? send(run, done -> tell(caller, "panel_run", done))
-                : sendSql(caller, "panel_run", s, run.panel(), c.text(), judged ->
-                        new Intent.RunText(run.panel(), run.text(), run.target(), caller, Optional.of(judged)));
+                : sendSql(caller, "panel_run", s, run.panel(), c.text(), (judged, request) ->
+                        new Intent.RunText(run.panel(), run.text(), run.target(), caller, Optional.of(judged),
+                                request));
     }
 
     /**
      * Sends the intent that runs {@code text} on the connection of {@code panel}, if the reducer would run it and the
      * SQL policy lets it.
      *
-     * @param intent makes the intent for the connection judged: it runs on that one only, whatever is applied before it
+     * @param intent makes the intent for the connection judged and the request id the answer gives: it runs on that
+     *               connection only, whatever is applied before it
      */
     private String sendSql(final String caller, final String tool, final AppState s, final PanelId panel,
-                           final String text, final Function<ConnectionSpec, Intent> intent) {
+                           final String text, final BiFunction<ConnectionSpec, String, Intent> intent) {
         final Optional<ConnectionSpec> spec = connectionOf(s, panel);
         if (spec.isEmpty()) {
             return "refused: the panel has no known connection; bind one with panel_bind_connection first";
         }
-        final Intent run = intent.apply(spec.get());
+        final String request = UUID.randomUUID().toString();
+        final Intent run = intent.apply(spec.get(), request);
         // asked before the policy, so no card is raised for a statement that would not run
         final Optional<String> refused = Reducer.refusal(s, run).or(() ->
                 sql.refusal(caller, tool, spec.get(), text, () -> connectionOf(state.get(), panel)));
@@ -702,15 +710,17 @@ final class ActionTools {
         // read before the intent goes: after it, the last run may be this one
         final String last = state.get().runOf(panel).map(r -> "id " + r.requestId()).orElse("none");
         final String sent = send(run, done -> tell(caller, tool, done));
-        return sent.startsWith("refused") ? sent : sent + "; when its turn comes it runs only if the panel is still "
-                + "open on connection " + spec.get().name() + ", unchanged"
+        return sent.startsWith("refused") ? sent : sent + "; request " + request
+                + "; when its turn comes it runs only if the panel is still open on connection " + spec.get().name()
+                + ", unchanged"
                 + (run instanceof Intent.RefreshSql ? ", and its last statement is not another one or still running"
-                        : "")
+                        : ", and no statement someone else started is running there")
                 + ". Read the outcome in the panel's lastRun in ui_get_state, now " + last
-                + ": the same id means it has not run, not yet or not at all; a later id means a statement started "
-                + "since. With this text in sql, cut at 500 characters, it is this one only if no other caller ran "
-                + "the same text or one that starts the same; "
-                + "other SQL there does not tell whether this one ran before it";
+                + ": the same id means it has not run, not yet or not at all; a later id is this statement's run only "
+                + "with its request there. A run that a later one replaced is in lastRun.earlier, which keeps the "
+                + "panel's last " + SqlRun.EARLIER_KEPT + " replaced requests with the status each ended in: if it "
+                + "is in neither, it has not run, unless " + SqlRun.EARLIER_KEPT
+                + " are listed: an older one than those is no longer there";
     }
 
     private String viewClose(final AppState s, final JsonNode args) {

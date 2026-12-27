@@ -35,8 +35,8 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 
 ![The window as its classes: sidebar, workspace, side pane, lower panel and three bars, divided by three split panes](../images/mod-ui-window.svg)
 
-`ComandoUi` builds one `JFrame` from parts. Each part is a class in `ui.panels` or one of its subpackages, except
-`FindBar`, which lives in `ui.contract.capability`.
+`ComandoUi` opens one `JFrame`; `WindowParts` builds its parts and wires them to each other. Each part is a class in
+`ui.panels` or one of its subpackages, except `FindBar`, which lives in `ui.contract.capability`.
 
 | Region | Class | What it holds |
 |---|---|---|
@@ -47,15 +47,18 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 | Under the lower panel | `SessionBar` | The session of the panel in front: model, effort, context and its buttons. |
 | Bottom | `FindBar`, `StatusBar` | Find in the focused view; then a notice, plan usage and running work. |
 
-Six classes of `ui.shell` hold the frame together:
+Nine classes of `ui.shell` hold the frame together:
 
 | Class | Job |
 |---|---|
+| `WindowParts` | Builds the parts once, on the EDT, wires each to the others, and registers the widgets. |
+| `TranscriptFollower` | Draws the transcript in front again as its session writes. |
 | `ShellParts` | The record of the parts: frame, workspace, lower panel, side pane, sidebar and bars. |
 | `LayoutKeeper` | Owns the three `JSplitPane`s and where you drag their dividers. |
 | `FocusRouter` | Decides which part holds the keyboard, before and after each render. |
+| `Renderer` | Holds the parts drawn from the state, in order, and runs each through `RenderGuard`. |
 | `RenderGuard` | Renders each part on its own: a part that throws keeps its last picture, is logged once, and the others still draw. |
-| `WindowLayout`, `Settings` | Keep the arrangement in `settings.json` in the data root. |
+| `WindowLayout`, `Settings` | Keep the arrangement in `settings.json` in the data root. `Settings` writes it on a strand of its own, `settings`, off the EDT. Quitting makes a failed write once more and waits up to 2 s, 4 s when the newest values wait behind a write under way. Past that the write is given up and the log says so; a disk that answers later can still change the file. |
 
 ## 3. The render loop: the EDT and the reducer
 
@@ -113,9 +116,9 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 
 | Layer | Package | Main classes |
 |---|---|---|
-| shell | `ui.shell` | `ComandoUi`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
+| shell | `ui.shell` | `ComandoUi`, `WindowParts`, `TranscriptFollower`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
 | dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections; `Hooks` holds what it says for each kind), `FoldersDialog` and `JobsDialog` (each a `ListEditor`: a list beside the selected row's fields), `ImportSessionsDialog` |
-| panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
+| panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `PanelStrip` (the tabs of panels both of them show), `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
 | widgets | `ui.widgets.*` | One folder per widget, and `RowSort`, the stable sort of row numbers the grid and the plot share. In `changes`, `PendingWrites` holds a `ChangeEditor`'s edits on their way to disk: only the newest write's answer counts |
 | contract | `ui.contract` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
 | kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media`. In `text`, `MarkdownPage` renders Markdown off the EDT, `HtmlPane` shows it and `ViewKeeper` keeps the pane's view |
@@ -136,7 +139,7 @@ A widget keeps only what you are doing in it, such as a zoom or an unsaved edit.
 thread and imports no other widget. It receives a `WidgetContext`: an `IntentSink` to speak with,
 and an `ActionRegistry` to offer commands through.
 
-A view in the state is a `ViewSpec` record of `core`. `ComandoUi` registers one factory per type in `WidgetRegistry`,
+A view in the state is a `ViewSpec` record of `core`. `WindowParts` registers one factory per type in `WidgetRegistry`,
 and the picture lists all twelve. Panels place five more parts themselves, and the registry never looks them up:
 
 | Part | Where you meet it | Built on | Implements `Widget<V>` |
@@ -302,8 +305,8 @@ The reasons: [a theme is four tiers of tokens](../adr/0100-a-theme-is-four-tiers
 
 `ui` sees no adapter module and no JDBC. Where the window needs something from outside, it declares an interface and
 [`app`](app.md) implements it: `PanelTexts`, `ServerToggle` and `Setup`. `app` also hands over `SearchPort`,
-`TopicPort`, `DayIndex` and where a new checkpoint threshold goes, through `ComandoUi`'s setters `search`, `topics`,
-`dayIndex` and `checkpointThreshold`. Only `app` constructs `ComandoUi`, through `ComandoUi.Dependencies`.
+`TopicPort`, `DayIndex` and where a new checkpoint threshold goes, in the `ComandoUi.Options` it gives to
+`start`. Only `app` constructs `ComandoUi`, through `ComandoUi.Dependencies`.
 
 `UiArchitectureTest` holds these rules with ArchUnit: no widget imports another widget, a widget uses only the kit,
 the contract and `core`, the kit knows no layer above it, panels know no dialog and no shell, dialogs know no shell,

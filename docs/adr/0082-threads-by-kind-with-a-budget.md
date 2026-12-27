@@ -42,6 +42,13 @@ shows in `Thread.getAllStackTraces()`; tests find it with `Threads.alive(name)`,
 (`jcmd <pid> Thread.dump_to_file -format=json`) shows it. A process's stderr file is left in the temp folder only when
 comando dies before the process does.
 
+2026-12-27: the budget is three plus one per running session. The third is `disk-force`, a strand on a platform thread
+that forces every written file to the disk and ends after 5 s without one: a force on a virtual thread holds its
+carrier, and the scheduler starts another. `ThreadRulesTest` lets `Threads` start it, and no class but `AtomicFiles`
+force a file. The same thread moves the file into place, after its force. Only the event thread goes on after
+100 ms, so a write can fail behind it: a notice tells. Any other thread waits for its write, up to 10 s. Quitting waits up to 2 s for the strand, after every part has
+closed.
+
 ## 4. Alternatives
 
 | Option | Why rejected |

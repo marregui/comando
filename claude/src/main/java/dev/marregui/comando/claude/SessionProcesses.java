@@ -30,8 +30,7 @@ import dev.marregui.comando.core.model.AtomicFiles;
  * <p>
  * A process is known by its pid and its start time together, since an ended process's pid may be another's, and is
  * left alone while the comando that started it still runs. What a crash left is read once, when an adapter is made.
- * The files are not forced to the disk: a power cut ends the processes too, and an unreadable file is dropped. Any
- * thread.
+ * An unreadable file is dropped. Any thread.
  */
 public final class SessionProcesses {
 
@@ -84,7 +83,7 @@ public final class SessionProcesses {
         final Path file = dir.resolve(process.pid() + "-" + start.get().toEpochMilli() + SUFFIX);
         try {
             OwnerOnly.folder(dir);
-            AtomicFiles.writeStringUnforced(file, root.toString());
+            AtomicFiles.writeString(file, root.toString());
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.WARNING, "cannot keep the session's process [session=" + session + ", file="
                     + file + ']', e);
@@ -274,7 +273,7 @@ public final class SessionProcesses {
             }
             root.put("conversation", id);
             try {
-                AtomicFiles.writeStringUnforced(file, root.toString());
+                AtomicFiles.writeString(file, root.toString());
             } catch (final IOException e) {
                 root.put("conversation", before); // the next init writes it again
                 LOG.log(System.Logger.Level.WARNING, "cannot keep the session's conversation [file=" + file + ']', e);

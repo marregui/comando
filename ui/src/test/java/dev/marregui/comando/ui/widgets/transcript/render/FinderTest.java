@@ -12,12 +12,14 @@ import org.junit.jupiter.api.Test;
 import dev.marregui.comando.core.transcript.Block;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 /// [Finder] finds the find's text in the texts the transcript's boxes show.
 /// - a match's offsets index the box's own text, also after a char whose lowercase is longer than itself
 /// - case is folded as `equalsIgnoreCase` folds it, so a final sigma and a dotted capital I match their other forms
 /// - after a block changed, the next step of a find reads that item again and no other
 /// - a find of a new text goes to the first match at or after the current one, else to the first of all
+/// - the arrays of the matches grow to twice their length, and to no negative one past half of an `int`
 class FinderTest {
 
     /// In `"İstanbul: find me"` a find of "find" matches at 10, and the highlighted range is `find`: `İ` (U+0130)
@@ -106,6 +108,19 @@ class FinderTest {
             host.mark(finder);
             assertThat(finder.currentFind(((Boxes) host.items().get(0)).boxes.getFirst())).isZero();
         });
+    }
+
+    /// An array grows to twice its length, or to what is needed when that is more; from 2^30 on, where twice is past an
+    /// `int`, to the longest an array is made, or to what is needed; a need past an `int` is out of memory.
+    @Test
+    void aMatchArrayGrowsToNoLessThanItNeeds() {
+        assertThat(Finder.grown(64, 65)).isEqualTo(128);
+        assertThat(Finder.grown(0, 2)).isEqualTo(2);
+        final int half = 1 << 30;
+        assertThat(Finder.grown(half, half + 2)).isEqualTo(Integer.MAX_VALUE - 8);
+        assertThat(Finder.grown(Integer.MAX_VALUE - 8, Integer.MAX_VALUE - 6)).isEqualTo(Integer.MAX_VALUE - 6);
+        assertThatExceptionOfType(OutOfMemoryError.class)
+                .isThrownBy(() -> Finder.grown(Integer.MAX_VALUE, Integer.MIN_VALUE));
     }
 
     private static Boxes boxes(final String text) {

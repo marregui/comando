@@ -2,13 +2,9 @@ package dev.marregui.comando.ui.shell;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.Desktop;
 import java.awt.Frame;
 import java.awt.KeyboardFocusManager;
-import java.awt.Taskbar;
 import java.awt.event.InputEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,7 +15,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -31,7 +26,6 @@ import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.Timer;
-import javax.swing.WindowConstants;
 
 import org.jetbrains.annotations.TestOnly;
 
@@ -67,15 +61,11 @@ import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.SessionState;
-import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.PanelTexts;
-import dev.marregui.comando.ui.contract.WidgetContext;
-import dev.marregui.comando.ui.contract.WidgetRegistry;
-import dev.marregui.comando.ui.contract.capability.FindBar;
 import dev.marregui.comando.ui.dialogs.folders.FoldersDialog;
 import dev.marregui.comando.ui.dialogs.resource.ResourceDialog;
 import dev.marregui.comando.ui.dialogs.sessions.ImportSessionsDialog;
@@ -88,43 +78,18 @@ import dev.marregui.comando.ui.kit.async.Coalescer;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.EdtWatchdog;
 import dev.marregui.comando.ui.kit.async.UiErrands;
-import dev.marregui.comando.ui.kit.desktop.Links;
 import dev.marregui.comando.ui.kit.desktop.Platform;
-import dev.marregui.comando.ui.kit.desktop.WakeRepaint;
 import dev.marregui.comando.ui.kit.format.KeyText;
 import dev.marregui.comando.ui.kit.format.Labels;
-import dev.marregui.comando.ui.kit.media.OnePlaying;
-import dev.marregui.comando.ui.kit.media.VideoPlayer;
-import dev.marregui.comando.ui.kit.text.HitMarks;
-import dev.marregui.comando.ui.kit.text.Previews;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.ThemeFiles;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
-import dev.marregui.comando.ui.panels.SidePane;
-import dev.marregui.comando.ui.panels.StatusBar;
-import dev.marregui.comando.ui.panels.Workspace;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
-import dev.marregui.comando.ui.panels.lower.LowerPanel;
 import dev.marregui.comando.ui.panels.lower.TerminalAccess;
 import dev.marregui.comando.ui.panels.sessions.ConnectionRow;
-import dev.marregui.comando.ui.panels.sessions.SessionBar;
-import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
-import dev.marregui.comando.ui.widgets.changes.ChangesWidget;
-import dev.marregui.comando.ui.widgets.console.ConsoleWidget;
-import dev.marregui.comando.ui.widgets.deliverables.DeliverablesWidget;
-import dev.marregui.comando.ui.widgets.diff.DiffWidget;
-import dev.marregui.comando.ui.widgets.markdown.MarkdownWidget;
-import dev.marregui.comando.ui.widgets.plot.PlotWidget;
-import dev.marregui.comando.ui.widgets.search.SearchHub;
-import dev.marregui.comando.ui.widgets.search.SearchWidget;
-import dev.marregui.comando.ui.widgets.table.TableViewWidget;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
-import dev.marregui.comando.ui.widgets.text.TextWidget;
-import dev.marregui.comando.ui.widgets.transcript.AgentWidget;
-import dev.marregui.comando.ui.widgets.tree.TreeWidget;
-import dev.marregui.comando.ui.widgets.video.VideoWidget;
 
 /**
  * The Swing shell and the UI port. Builds the window from its parts and renders the state on the EDT, at most once
@@ -157,8 +122,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     /** The kit's scheduled jobs: the Kit tab's Jobs row and the window that edits them. */
     private final JobActions jobs;
     private final ActionRegistry actions = new ActionRegistry();
-    private final WidgetRegistry widgets = new WidgetRegistry();
-    private final RenderGuard guard = new RenderGuard();
+    private final Renderer renderer = new Renderer();
     private final Coalescer render = new Coalescer(this::render);
     private final Coalescer transcriptRender = new Coalescer(this::renderTranscript);
     /**
@@ -173,7 +137,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private final TerminalAccess terminals;
     /** The panels' HTML pages as agents reach them; both suppliers are read on the EDT, where the build sets parts. */
     private final PageAccess pages;
-    private final Runnable transcriptListener = transcriptRender::request;
+    /** Follows the transcript the Session tab shows. */
+    private final TranscriptFollower transcriptFollower = new TranscriptFollower(transcriptRender::request);
     /** The watched git repositories as last read, for the Changes view. */
     private final RepoChanges repoChanges = new RepoChanges();
     /** The files opened in a panel or the side pane: a new file opened once is no longer marked in the folder tabs. */
@@ -189,26 +154,14 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         }
         actions.refresh();
     };
-    /** Answers the search window: written once through {@link #search} before the build, read on the EDT. */
-    private volatile SearchPort search = SearchPort.NONE;
-    /** Reads the tabs' topics: written once through {@link #topics} before the build, read on the EDT by the build. */
-    private volatile TopicPort topics = TopicPort.NONE;
     /**
-     * The kit's day index, regenerated before a panel or the side pane shows it: written once through
-     * {@link #dayIndex} before the build, read on the EDT and by the errands that open files.
+     * What the application hands the window as it starts: written once, before the build, by the thread that calls
+     * {@link #start(Options)}; read on the EDT and, for the day index, by the errands that open files.
      */
-    private volatile DayIndex dayIndex = DayIndex.NONE;
-    /**
-     * Where the checkpoint threshold goes, in percent of a session's context window (record 129); nowhere until
-     * {@link #checkpointThreshold} sets it, on the thread that wires the application; read on the EDT.
-     */
-    private volatile IntConsumer checkpointThreshold = _ -> {
-    };
+    private volatile Options options = Options.NONE;
     /** The window's parts; null before the build. */
     private ShellParts parts;
     private LayoutKeeper layout;
-    /** The workspace's preview tab, which the Search and Files written views read files in (records 141, 143). */
-    private Previews previews;
     /** The session whose report a To read row asked for, until its transcript is in front; empty when none. */
     private String reportFor = "";
     /** The session whose transcript is to be searched for {@link #findQuery} once it is the one shown. */
@@ -226,8 +179,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private ResourceDialog<ConnectionSpec> connectionsDialog;
     private ResourceDialog<SessionSpec> sessionsDialog;
     private ImportSessionsDialog importDialog;
-    /** The transcript the Session tab follows. */
-    private Transcript watched;
     private EdtWatchdog watchdog;
     /**
      * When the stack of the EDT's last hang was logged, in epoch millis, where the stall's notice points; written by
@@ -289,8 +240,9 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         kit.show(status);
     }
 
-    /** Builds and shows the window; call from any thread. */
-    public void start() {
+    /** Builds and shows the window, given {@code given}; call from any thread. */
+    public void start(final Options given) {
+        options = given;
         Edt.later(this::build);
     }
 
@@ -298,21 +250,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     public void loopStopped() {
         Edt.later(() -> JOptionPane.showMessageDialog(frame(), "comando stopped; restart", "comando",
                 JOptionPane.ERROR_MESSAGE));
-    }
-
-    /** What the search window scans; set before {@link #start()}. None by default. */
-    public void search(final SearchPort port) {
-        search = port;
-    }
-
-    /** How the tabs' cards read each panel's topic; set before {@link #start()}. None by default. */
-    public void topics(final TopicPort port) {
-        topics = port;
-    }
-
-    /** The kit's day index, regenerated before it shows; set before {@link #start()}. None by default. */
-    public void dayIndex(final DayIndex index) {
-        dayIndex = index;
     }
 
     /** The panels' Terminals for agents (record 148): any thread but the EDT; refused until the window is built. */
@@ -326,12 +263,11 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     }
 
     /**
-     * Hands {@code sink} the checkpoint threshold kept in the settings, now and each time the palette changes it
-     * (record 129); set before {@link #start}.
+     * The checkpoint threshold kept in the settings, in percent of a session's context window (record 129); a later
+     * choice in the palette goes to {@link Options#checkpointThreshold}. Before the window starts, or on the EDT.
      */
-    public void checkpointThreshold(final IntConsumer sink) {
-        checkpointThreshold = sink;
-        sink.accept(windowLayout.checkpointThreshold());
+    public int checkpointThreshold() {
+        return windowLayout.checkpointThreshold();
     }
 
     @Override
@@ -464,6 +400,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         } finally {
             // the gestures' errands still running: interrupted and waited for, bounded
             UiErrands.closeAll();
+            // last, as the window's teardown saves the layout: its write, off the event thread, reaches the disk
+            windowLayout.close();
         }
     }
 
@@ -499,7 +437,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
      */
     void checkpointThresholdChosen(final int percent) {
         windowLayout.checkpointThreshold(percent);
-        checkpointThreshold.accept(windowLayout.checkpointThreshold());
+        options.checkpointThreshold().accept(windowLayout.checkpointThreshold());
     }
 
     /** The folder tabs' folders in their window; saving replaces them. */
@@ -542,6 +480,96 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     void openImport() {
         importDialog.show(deps.state().get());
+    }
+
+    /** The session dialog on a new session named {@code name}. */
+    void newSession(final String name) {
+        sessionsDialog.showNew(deps.state().get(), name);
+    }
+
+    /**
+     * What the sidebar's add, edit and clone menu items open in the session dialog; read at the click, as the sidebar
+     * is built before the dialogs.
+     */
+    ResourceActions.Editor sessionsEditor() {
+        return new ResourceActions.Editor() {
+            @Override
+            public void add() {
+                sessionsDialog.showNew(deps.state().get());
+            }
+
+            @Override
+            public void edit(final String name) {
+                sessionsDialog.show(deps.state().get(), name);
+            }
+
+            @Override
+            public void cloneOf(final String name) {
+                sessionsDialog.showClone(deps.state().get(), name);
+            }
+        };
+    }
+
+    /**
+     * Where a click on a notice goes: the log's entry it names, the panel it is about; empty for a notice about
+     * nothing to bring into view.
+     */
+    Optional<Runnable> noticeTarget(final Notice n) {
+        return switch (n.kind()) {
+            case "log" -> deps.logDir() == null ? Optional.empty() : millis(n.key()).map(at -> () -> showLogEntry(at));
+            case "panel" -> deps.state().get().panel(new PanelId(n.key()))
+                    .map(p -> () -> deps.intents().dispatch(new Intent.FocusPanel(p.id())));
+            default -> Optional.empty();
+        };
+    }
+
+    /** Brings the Session tab forward for {@code session}'s report, shown once its transcript is the one in front. */
+    void showReportOf(final String session) {
+        reportFor = session;
+        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
+    }
+
+    /**
+     * Opens a hit of the Search view: a file as a tab that stays, the preview tab that shows it pinned (record 141); a
+     * conversation a session holds in that session's panel, with the transcript's Find on the query; any other
+     * conversation by the Import dialog, which lists it.
+     */
+    void openHit(final SearchHit hit, final String query) {
+        if (hit.kind() != SearchHit.Kind.CONVERSATION) {
+            files.pinFile(Path.of(hit.source()));
+            return;
+        }
+        final Optional<String> session = sessionOf(hit.conversation());
+        if (session.isEmpty()) {
+            openImport();
+            return;
+        }
+        findFor = session.get();
+        findQuery = query;
+        deps.intents().dispatch(new Intent.OpenSession(findFor, deps.state().get().focused(), PanelId.random()));
+        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
+        // the session already in front renders nothing new
+        landOnFind(deps.state().get());
+    }
+
+    Optional<String> sessionOf(final String conversation) {
+        return deps.state().get().sessions().stream().map(SessionState::spec)
+                .filter(spec -> conversation.equals(spec.claudeSessionId())).map(SessionSpec::name).findFirst();
+    }
+
+    /** Opens, shows and closes the panels' files; null while the parts are built. */
+    PanelFiles files() {
+        return files;
+    }
+
+    /** The window's arrangement; null while the parts are built. */
+    LayoutKeeper layout() {
+        return layout;
+    }
+
+    /** What quitting does; null while the parts are built. */
+    QuitFlow quitFlow() {
+        return quitFlow;
     }
 
     /**
@@ -606,218 +634,62 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, later, false));
             }
         }
-        final WidgetContext ctx = new WidgetContext(deps.intents(), actions);
-        widgets.register(ViewSpec.Table.class, _ -> new TableViewWidget());
-        widgets.register(ViewSpec.Plot.class, _ -> new PlotWidget());
-        widgets.register(ViewSpec.Diff.class, _ -> new DiffWidget());
-        widgets.register(ViewSpec.Markdown.class, _ -> new MarkdownWidget());
-        widgets.register(ViewSpec.Text.class, _ -> new TextWidget((file, line) -> {
-            files.previewFile(file, HitMarks.line(line), true);
-            files.pinFile(file);
-        }));
-        // one video plays at a time, across every video view of the window
-        final OnePlaying videos = new OnePlaying();
-        widgets.register(ViewSpec.Video.class, _ -> new VideoWidget(() -> VideoPlayer.create(videos)));
-        widgets.register(ViewSpec.Tree.class, TreeWidget::new);
-        widgets.register(ViewSpec.Search.class, _ -> new SearchWidget(parts.searchHub()));
-        widgets.register(ViewSpec.Console.class, c -> new ConsoleWidget(c, deps.consoles()));
-        widgets.register(ViewSpec.Agent.class, c -> new AgentWidget(c, deps.transcripts()));
-        widgets.register(ViewSpec.Deliverables.class,
-                _ -> new DeliverablesWidget(new DeliverablesWidget.Focus() {
-                    @Override
-                    public String session() {
-                        return deps.state().get().focusedPanel().session();
-                    }
-
-                    @Override
-                    public Runnable listen(final Runnable change) {
-                        final StateLoop.Listener l = (_, _) -> change.run();
-                        deps.loop().addListener(l);
-                        return () -> deps.loop().removeListener(l);
-                    }
-                }, deps.transcripts(), openedFiles, previews));
-        widgets.register(ViewSpec.Changes.class, c -> new ChangesWidget(c, repoChanges, this::openFile,
-                new ChangesWidget.Actions() {
-            // the comparison window drops its edits to a file rolled back or removed, and closes; what was asked
-            // follows once its writes under way have answered, failed ones too, so none of them brings the file back
-            @Override
-            public void rollBack(final String root, final List<RepoStatus.FileChange> changes) {
-                parts.diffWindow().drop(root, changes.stream().map(RepoStatus.FileChange::path).toList())
-                        .whenComplete((_, _) -> deps.intents().dispatch(new Intent.RollBack(root, changes)));
-            }
-
-            @Override
-            public void remove(final String root, final List<String> paths) {
-                parts.diffWindow().drop(root, paths)
-                        .whenComplete((_, _) -> deps.intents().dispatch(new Intent.RemoveFiles(root, paths)));
-            }
-        }, ResourceActions.Questions.MODAL));
-
-        final JFrame frame = new JFrame(InstanceName.display(InstanceName.current()));
-        frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-        frame.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(final WindowEvent e) {
-                quitFlow.quit();
-            }
-        });
-        // the application menu's About comando opens comando's own card, worded by about.md
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_ABOUT)) {
-            Desktop.getDesktop().setAboutHandler(_ -> Edt.later(help::showAbout));
-        }
-        // Quit from the Dock, the application menu or a logout: without a handler the JDK calls System.exit on
-        // the AppKit thread, and closing then waits on an EDT that may need that thread. The handler runs the
-        // same quit as closing the window; when the user cancels it the response cancels a pending logout too, and
-        // when it goes ahead the response stays unanswered because the exit ends the process.
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
-            Desktop.getDesktop().setQuitHandler((_, response) -> Edt.later(() -> quitFlow.request(response)));
-        }
-        // a window left black by a display sleep is painted again when the screen wakes
-        WakeRepaint.install();
-        notifier = new Notifier(frame);
-        final DiffWindow diffWindow = new DiffWindow(frame, () -> {
-            final DiffWindow d = parts.diffWindow();
-            if (d.change() != null) {
-                deps.intents().dispatch(new Intent.OpenChange(d.root(), currentChange(d.root(), d.change()),
-                        ChangeAsk.REFRESH));
-            }
-        }, deps.intents(), deps.texts()::write, ResourceActions.Questions.MODAL);
-        AppIcon.install(frame);
-        // a named instance's Dock icon carries its name's first letter, so instances differ at a glance (record 122)
-        final String instance = InstanceName.current();
-        if (!instance.isEmpty() && Taskbar.isTaskbarSupported()
-                && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_BADGE_TEXT)) {
-            Taskbar.getTaskbar().setIconBadge(instance.substring(0, 1).toUpperCase(Locale.ROOT));
-        }
-        final LivePlots livePlots = new LivePlots(deps.intents(), deps.results());
-        UiErrands.start("pty-preload", TerminalWidget::preload);
-        final Workspace workspace = new Workspace(deps.intents(), deps.texts(), deps.schemas());
-        workspace.onAttention(notifier::attention);
-        workspace.onClose(this::closePanel);
-        workspace.onOpenFile(this::openFile);
-        workspace.outline(windowLayout.outlineShown(), windowLayout::outlineShown);
-        // a link double-clicked anywhere opens its file as a panel's page does: in a panel, at its heading (record 94)
-        Links.install((file, heading) -> {
-            if (heading != null) {
-                workspace.headingWhenOpen(file, heading);
-            }
-            openFile(file);
-        }, text -> deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, text, false)),
-                session -> deps.state().get().session(session).map(x -> Path.of(x.spec().workDir())).orElse(null));
-        workspace.topics(topics, deps.transcripts()::of);
-        deps.schemas().addListener(schemaListener);
-        final LowerPanel lower = new LowerPanel(ctx, deps.results(), deps.transcripts(), widgets);
-        workspace.onThemeChosen(this::themeChosen);
-        workspace.onRunsProgram(id -> lower.terminals().runningJob(id).isPresent());
-        final SidePane side = new SidePane(ctx, widgets);
-        // the panels moved to the right side are the partition's, beside its views
-        workspace.partition(side);
-        final SessionsSidebar sidebar = new SessionsSidebar(deps.intents(), new SessionsSidebar.Dialogs() {
-            @Override
-            public ResourceActions.Editor sessions() {
-                return editor(() -> sessionsDialog);
-            }
-
-            @Override
-            public void importSessions() {
-                openImport();
-            }
-
-            @Override
-            public void openFile(final Path file) {
-                ComandoUi.this.openFile(file);
-            }
-
-            @Override
-            public void editFile(final Path file) {
-                workspace.editWhenOpen(file.toAbsolutePath().normalize());
-                ComandoUi.this.openFile(file);
-            }
-
-            @Override
-            public void newSession(final String name) {
-                sessionsDialog.showNew(deps.state().get(), name);
-            }
-        }, deps.texts(), () -> actions.run("view.sidebar"));
         final MenuBuilder menus = new MenuBuilder(deps, actions);
-        sidebar.onTabMenu(menus::tabMenu);
-        // a session row shows the card a tab shows, the workspace's
-        sidebar.cards(workspace.rowCards());
-        sidebar.watchOpened(openedFiles);
-        final StatusBar status = new StatusBar(deps.intents(), this::noticeTarget);
-        // a To read row lands on the report of the session it opens (record 136)
-        status.onReport(this::showReportOf);
-        sidebar.onReport(this::showReportOf);
-        final SessionBar sessionBar = new SessionBar(deps.intents());
-        sessionBar.checkpointThreshold(windowLayout::checkpointThreshold);
-        // one card at a time: the bar's closes the tabs' and the rows'
-        sessionBar.onCard(workspace::hideCard);
-        // Wrap up empties the panel's editor as the panel's own Clear does
-        sessionBar.onClearPanel(workspace::clearText);
-        // a panel's "New session ‹title›…": the session dialog, named after the panel, which joins it (record 88)
-        sessionBar.onNewSession(name -> sessionsDialog.showNew(deps.state().get(), name));
-        kit.attach(sidebar::kitRelease);
-        // a panel's Locate button: its document in the folder tab that holds it, else its session in the Sessions tab
-        // (record 119)
-        workspace.onLocate((file, session) -> {
-            if (!sidebar.isShown()) {
-                layout.toggleSidebar();
-            }
-            if (file != null) {
-                sidebar.revealFile(file);
-            } else {
-                sidebar.revealSession(session);
-            }
-        });
-        sidebar.onFolderMenu(menus::folderMenu);
-        jobs.attach(sidebar);
-        final FindBar findBar = new FindBar();
-        final SearchHub.Opener hitOpener = new SearchHub.Opener() {
-            @Override
-            public void open(final SearchHit hit, final String query) {
-                openHit(hit, query);
-            }
-
-            @Override
-            public boolean inSession(final String conversation) {
-                return sessionOf(conversation).isPresent();
-            }
-
-            @Override
-            public void showInFiles(final SearchHit hit) {
-                if (!sidebar.isShown()) {
-                    layout.toggleSidebar();
-                }
-                sidebar.revealFile(Path.of(hit.source()));
-            }
-        };
-        // a file's hits are read in the preview tab of the workspace (record 141); built below, read at a hit's choice
-        previews = new Previews() {
-            @Override
-            public void preview(final Path file, final HitMarks marks, final boolean takeKeyboard) {
-                files.previewFile(file, marks, takeKeyboard);
-            }
-
-            @Override
-            public void pin(final Path file) {
-                files.pinFile(file);
-            }
-        };
-        final SearchHub searchHub = new SearchHub(() -> FolderRoot.withGroupRoots(deps.state().get().folders()),
-                () -> search, previews, hitOpener);
-        parts = new ShellParts(frame, workspace, lower, side, sidebar, status, sessionBar, findBar, diffWindow,
-                searchHub, livePlots);
+        final WindowParts window = new WindowParts(this, deps, options, actions, menus, windowLayout, openedFiles,
+                repoChanges);
+        deps.schemas().addListener(schemaListener);
+        parts = window.build();
+        notifier = window.notifier();
+        kit.attach(parts.sidebar()::kitRelease);
+        jobs.attach(parts.sidebar());
+        final JFrame frame = parts.frame();
         layout = new LayoutKeeper(deps, windowLayout, parts, this::render);
         focus = new FocusRouter(deps, parts, layout);
         files = new PanelFiles(deps, parts, focus, layout, windowLayout, openedFiles, render::request,
-                new IndexFirst(() -> dayIndex, deps.intents(), deps.texts()));
+                new IndexFirst(() -> options.dayIndex(), deps.intents(), deps.texts()));
         quitFlow = new QuitFlow(deps, parts, this::teardown);
         final JPanel south = new JPanel(new BorderLayout());
-        south.add(findBar, BorderLayout.NORTH);
-        south.add(status.component(), BorderLayout.SOUTH);
+        south.add(parts.findBar(), BorderLayout.NORTH);
+        south.add(parts.status().component(), BorderLayout.SOUTH);
         frame.getContentPane().add(layout.component(), BorderLayout.CENTER);
         frame.getContentPane().add(south, BorderLayout.SOUTH);
 
+        buildDialogs(frame);
+
+        // the areas paint the themes' swatches, which the commands and the menus show
+        final Map<String, String> areas = Menus.areas();
+        new Commands(this, deps, actions, parts, focus, layout, files, quitFlow, windowLayout).register(shortcut,
+                lowerTabKey, help, kit, jobs);
+        frame.setJMenuBar(menus.menuBar());
+        parts.workspace().corner(menus.cornerButtons());
+        actions.bind(frame.getRootPane());
+        actions.areas(areas);
+        keyPriority = KeyPriority.install(actions, frame, TerminalWidget::keepsKey);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                .addPropertyChangeListener("permanentFocusOwner", focusListener);
+        layout.watchKeys();
+        layout.restore();
+        addRenderedParts();
+        deps.loop().addListener(stateListener);
+        render();
+        frame.setVisible(true);
+        if (windowLayout.maximized()) {
+            frame.setExtendedState(frame.getExtendedState() | Frame.MAXIMIZED_BOTH);
+        }
+        layout.saveOnMove();
+        tickTimer = new Timer(1_000, _ -> tick());
+        tickTimer.start();
+        help.writeTutorial();
+        final EditorPanel p = parts.workspace().focused();
+        if (p != null) {
+            p.editor().requestFocus();
+        }
+        // started last: a probe posted during the build waits for the rest of it and reports the build itself
+        watchdog = new EdtWatchdog(this::hung, this::stalled);
+    }
+
+    /** The connections', the sessions' and the import's dialogs, over {@code frame}. */
+    private void buildDialogs(final JFrame frame) {
         connectionsDialog = new ResourceDialog<>(frame, new ResourceDialog.Config<>(
                 ConnectionKind.INSTANCE,
                 s -> s.connections().stream().map(ConnectionState::spec).toList(),
@@ -841,36 +713,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 (s, name) -> new Intent.OpenSession(name, s.focused(), PanelId.random())), deps.intents());
         sessionsDialog.conversations(deps.catalogue());
         importDialog = new ImportSessionsDialog(frame, deps.intents(), deps.catalogue());
-
-        // the areas paint the themes' swatches, which the commands and the menus show
-        final Map<String, String> areas = Menus.areas();
-        new Commands(this, deps, actions, parts, focus, layout, files, quitFlow, windowLayout).register(shortcut,
-                lowerTabKey, help, kit, jobs);
-        frame.setJMenuBar(menus.menuBar());
-        workspace.corner(menus.cornerButtons());
-        actions.bind(frame.getRootPane());
-        actions.areas(areas);
-        keyPriority = KeyPriority.install(actions, frame, TerminalWidget::keepsKey);
-        KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                .addPropertyChangeListener("permanentFocusOwner", focusListener);
-        layout.watchKeys();
-        layout.restore();
-        deps.loop().addListener(stateListener);
-        render();
-        frame.setVisible(true);
-        if (windowLayout.maximized()) {
-            frame.setExtendedState(frame.getExtendedState() | Frame.MAXIMIZED_BOTH);
-        }
-        layout.saveOnMove();
-        tickTimer = new Timer(1_000, _ -> tick());
-        tickTimer.start();
-        help.writeTutorial();
-        final EditorPanel p = workspace.focused();
-        if (p != null) {
-            p.editor().requestFocus();
-        }
-        // started last: a probe posted during the build waits for the rest of it and reports the build itself
-        watchdog = new EdtWatchdog(this::hung, this::stalled);
     }
 
     /** The EDT reached its hang limit: its stack goes to the log, where the stall's notice will take the user. */
@@ -900,19 +742,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "The window stopped responding for "
                     + Labels.elapsed(millis) + "; click to see where in the log", false, Notice.log(whereMillis)));
         }
-    }
-
-    /**
-     * Where a click on a notice goes: the log's entry it names, the panel it is about; empty for a notice about
-     * nothing to bring into view.
-     */
-    private Optional<Runnable> noticeTarget(final Notice n) {
-        return switch (n.kind()) {
-            case "log" -> deps.logDir() == null ? Optional.empty() : millis(n.key()).map(at -> () -> showLogEntry(at));
-            case "panel" -> deps.state().get().panel(new PanelId(n.key()))
-                    .map(p -> () -> deps.intents().dispatch(new Intent.FocusPanel(p.id())));
-            default -> Optional.empty();
-        };
     }
 
     /**
@@ -951,45 +780,51 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     }
 
     private void render() {
-        final AppState s = deps.state().get();
+        renderer.render(deps.state().get());
+    }
+
+    /** What a render draws, in the order it draws it; each part on its own, so one that throws stops no other. */
+    private void addRenderedParts() {
         // before the panes change: what just opened remembers where the keyboard was, what just closed gives it back
-        focus.beforeRender(s);
+        renderer.add("keyboard before", focus::beforeRender);
+        renderer.add("live plots", parts.livePlots()::onState);
+        renderer.add("sidebar", parts.sidebar()::render);
+        renderer.add("workspace", parts.workspace()::render);
+        // after the tabs: the lower area follows the main tabs' front panel, which a move to the right side changes
+        renderer.add("lower layout", this::renderLowerLayout);
+        renderer.add("lower panel", parts.lower()::render);
+        renderer.add("report", this::landOnReport);
+        renderer.add("find", this::landOnFind);
+        renderer.add("side pane", s -> layout.sidePane(s, parts.side().render(s)));
+        renderer.add("status bar", parts.status()::render);
+        renderer.add("session bar", parts.sessionBar()::render);
+        renderer.add("kit", kit::render);
+        renderer.add("connections", connectionsDialog::render);
+        renderer.add("sessions", sessionsDialog::render);
+        renderer.add("transcript followed", s -> watchTranscript(s.focusedPanel().session()));
+        renderer.add("keyboard after", focus::afterRender);
+        renderer.add("find bar", _ -> {
+            if (parts.findBar().isOpen() && !parts.findBar().targetShowing()) {
+                parts.findBar().close(); // the view it searched was closed
+            }
+        });
+        renderer.add("commands", _ -> actions.refresh());
+        renderer.add("title", _ -> {
+            if (!quitFlow.quitting()) {
+                // a render already asked for when quit began must not take back the closing title
+                parts.frame().setTitle(InstanceName.display(InstanceName.current()));
+            }
+        });
+    }
+
+    private void renderLowerLayout(final AppState s) {
         // a tab chosen on the panel that stayed focused; not one that came with another panel, nor one a request
         // brought forward or took away as it came or went (record 160)
         final boolean lowerAsked = !s.lowerTab().equals(focus.renderedLowerTab())
                 && s.focused().equals(renderedFocused) && s.approvals().size() == renderedApprovals;
         renderedApprovals = s.approvals().size();
         renderedFocused = s.focused();
-        guard.run("live plots", () -> parts.livePlots().onState(s));
-        guard.run("sidebar", () -> parts.sidebar().render(s));
-        guard.run("workspace", () -> parts.workspace().render(s));
-        // after the tabs: the lower area follows the main tabs' front panel, which a move to the right side changes
-        guard.run("lower layout", () -> layout.lowerFor(s, lowerAsked));
-        guard.run("lower panel", () -> parts.lower().render(s));
-        guard.run("report", () -> landOnReport(s));
-        guard.run("find", () -> landOnFind(s));
-        guard.run("side pane", () -> layout.sidePane(s, parts.side().render(s)));
-        guard.run("status bar", () -> parts.status().render(s));
-        guard.run("session bar", () -> parts.sessionBar().render(s));
-        guard.run("kit", () -> kit.render(s));
-        guard.run("connections", () -> connectionsDialog.render(s));
-        guard.run("sessions", () -> sessionsDialog.render(s));
-        watchTranscript(s.focusedPanel().session());
-        focus.afterRender(s);
-        if (parts.findBar().isOpen() && !parts.findBar().targetShowing()) {
-            parts.findBar().close(); // the view it searched was closed
-        }
-        actions.refresh();
-        if (!quitFlow.quitting()) {
-            // a render already asked for when quit began must not take back the closing title
-            parts.frame().setTitle(InstanceName.display(InstanceName.current()));
-        }
-    }
-
-    /** Brings the Session tab forward for {@code session}'s report, shown once its transcript is the one in front. */
-    private void showReportOf(final String session) {
-        reportFor = session;
-        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
+        layout.lowerFor(s, lowerAsked);
     }
 
     /** The report asked for, once the Session tab shows that session; a session removed meanwhile asks no more. */
@@ -1000,34 +835,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
             parts.lower().transcript().showReport();
             reportFor = "";
         }
-    }
-
-    /**
-     * Opens a hit of the Search view: a file as a tab that stays, the preview tab that shows it pinned (record 141); a
-     * conversation a session holds in that session's panel, with the transcript's Find on the query; any other
-     * conversation by the Import dialog, which lists it.
-     */
-    private void openHit(final SearchHit hit, final String query) {
-        if (hit.kind() != SearchHit.Kind.CONVERSATION) {
-            files.pinFile(Path.of(hit.source()));
-            return;
-        }
-        final Optional<String> session = sessionOf(hit.conversation());
-        if (session.isEmpty()) {
-            openImport();
-            return;
-        }
-        findFor = session.get();
-        findQuery = query;
-        deps.intents().dispatch(new Intent.OpenSession(findFor, deps.state().get().focused(), PanelId.random()));
-        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
-        // the session already in front renders nothing new
-        landOnFind(deps.state().get());
-    }
-
-    private Optional<String> sessionOf(final String conversation) {
-        return deps.state().get().sessions().stream().map(SessionState::spec)
-                .filter(spec -> conversation.equals(spec.claudeSessionId())).map(SessionSpec::name).findFirst();
     }
 
     /** The Find asked for, once the Session tab shows that session; a session removed meanwhile asks no more. */
@@ -1042,16 +849,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     /** Follows the transcript the Session tab shows, re-rendering it as the session writes. */
     private void watchTranscript(final String session) {
-        final Transcript t = session.isEmpty() ? null : deps.transcripts().of(session);
-        if (t != watched) {
-            if (watched != null) {
-                watched.removeListener(transcriptListener);
-            }
-            watched = t;
-            if (t != null) {
-                t.addListener(transcriptListener);
-            }
-        }
+        transcriptFollower.follow(session.isEmpty() ? null : deps.transcripts().of(session));
     }
 
     private void renderTranscript() {
@@ -1064,53 +862,6 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 parts.lower().terminals().forget(panel);
             }
         });
-    }
-
-    /**
-     * {@code shown}'s path as the repositories were last read: staged, committed or removed since it was opened, the
-     * file is read again as it now differs; a file that no longer differs is read as changed, and shows no differences.
-     */
-    private RepoStatus.FileChange currentChange(final String root, final RepoStatus.FileChange shown) {
-        for (final RepoStatus r : repoChanges.repos()) {
-            if (r.root().equals(root)) {
-                for (final RepoStatus.FileChange c : r.changes()) {
-                    if (c.path().equals(shown.path())) {
-                        return c;
-                    }
-                }
-                // a deletion committed stays a file that is not there
-                return new RepoStatus.FileChange(shown.path(), "",
-                        shown.kind() == RepoStatus.Kind.DELETED ? RepoStatus.Kind.DELETED : RepoStatus.Kind.MODIFIED);
-            }
-        }
-        return shown;
-    }
-
-    /**
-     * What the sidebar's add, edit and clone menu items open in the dialog; read at the click, as the sidebar is built
-     * before the dialogs.
-     */
-    private ResourceActions.Editor editor(final Supplier<ResourceDialog<?>> dialog) {
-        return new ResourceActions.Editor() {
-            @Override
-            public void add() {
-                dialog.get().showNew(deps.state().get());
-            }
-
-            @Override
-            public void edit(final String name) {
-                dialog.get().show(deps.state().get(), name);
-            }
-
-            @Override
-            public void cloneOf(final String name) {
-                dialog.get().showClone(deps.state().get(), name);
-            }
-        };
-    }
-
-    private void closePanel(final PanelId id) {
-        files.closePanel(id);
     }
 
     /** Runs one step of closing; a step that throws is logged and the next steps still run. */
@@ -1168,10 +919,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         step("listeners", () -> {
             deps.loop().removeListener(stateListener);
             deps.schemas().removeListener(schemaListener);
-            if (watched != null) {
-                watched.removeListener(transcriptListener);
-                watched = null;
-            }
+            transcriptFollower.follow(null);
         });
     }
 
@@ -1192,5 +940,18 @@ public final class ComandoUi implements UiPort, AutoCloseable {
             Path home,
             Path logDir,
             Runnable onQuit) {
+    }
+
+    /**
+     * What the application hands the window as it starts: {@code search} answers the search window, {@code topics}
+     * reads the panels' topics for the tabs' cards, {@code dayIndex} is the kit's day index, regenerated before a panel
+     * or the side pane shows it, and {@code checkpointThreshold} hears, on the EDT, each threshold chosen in the
+     * palette, in percent of a session's context window (record 129).
+     */
+    public record Options(SearchPort search, TopicPort topics, DayIndex dayIndex, IntConsumer checkpointThreshold) {
+
+        /** Finds nothing, reads no topic, has no day index and tells nobody the threshold. */
+        public static final Options NONE = new Options(SearchPort.NONE, TopicPort.NONE, DayIndex.NONE, _ -> {
+        });
     }
 }

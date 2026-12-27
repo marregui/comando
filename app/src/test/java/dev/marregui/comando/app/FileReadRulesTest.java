@@ -54,7 +54,7 @@ class FileReadRulesTest {
                 .check(ComandoClasses.MAIN);
         noClasses().that().doNotHaveFullyQualifiedName(Mapped.class.getName())
                 .and().doNotHaveFullyQualifiedName(Main.class.getName())
-                .and().doNotHaveFullyQualifiedName(MachineCdb.class.getName())
+                .and().doNotHaveFullyQualifiedName(MachineCdb.class.getPackageName() + ".CdbProcess")
                 .should().callMethodWhere(target(name("open")).and(target(owner(assignableTo(FileChannel.class)))))
                 .check(ComandoClasses.MAIN);
     }

@@ -1,7 +1,5 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +27,7 @@ import dev.marregui.comando.ui.kit.media.OnePlaying;
 import dev.marregui.comando.ui.kit.media.VideoPlayer;
 import dev.marregui.comando.ui.widgets.video.VideoWidget;
 
+import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -229,39 +228,9 @@ class VideoPlayerUiTest {
             final VideoWidget none = new VideoWidget(() -> {
                 throw new UnsupportedOperationException("no display here");
             });
-            return ((JLabel) named(none.component(), VideoWidget.UNAVAILABLE)).getText();
+            return find(none.component(), JLabel.class, l -> VideoWidget.UNAVAILABLE.equals(l.getName())).getText();
         });
         assertThat(why).isEqualTo("Cannot play videos here: no display here");
-    }
-
-    private static Component named(final Container in, final String name) {
-        for (final Component c : in.getComponents()) {
-            if (name.equals(c.getName())) {
-                return c;
-            }
-            if (c instanceof final Container inner) {
-                final Component found = named(inner, name);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static JSlider slider(final Container in) {
-        for (final Component c : in.getComponents()) {
-            if (c instanceof final JSlider found) {
-                return found;
-            }
-            if (c instanceof final Container inner) {
-                final JSlider found = slider(inner);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
     }
 
     private static Path fixture(final Path folder) throws Exception {
@@ -297,7 +266,7 @@ class VideoPlayerUiTest {
     }
 
     private JSlider seekBar() {
-        return slider(player.component());
+        return find(player.component(), JSlider.class, _ -> true);
     }
 
     private Path fixture() throws Exception {

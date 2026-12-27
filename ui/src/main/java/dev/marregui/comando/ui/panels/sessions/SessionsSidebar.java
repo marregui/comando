@@ -182,8 +182,12 @@ public final class SessionsSidebar {
         this(intents, dialogs, NO_TEXTS, toggle, questions);
     }
 
-    SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts, final Runnable toggle,
-            final ResourceActions.Questions questions) {
+    /**
+     * {@code toggle} hides or shows the sidebar, as ⌘B does; {@code questions} asks before a panel is removed or a file
+     * is moved to the Trash.
+     */
+    public SessionsSidebar(final IntentSink intents, final Dialogs dialogs, final PanelTexts texts,
+            final Runnable toggle, final ResourceActions.Questions questions) {
         this.intents = intents;
         this.dialogs = dialogs;
         EmptyText.over(sessions,
@@ -392,6 +396,11 @@ public final class SessionsSidebar {
     /** What a folder row's menu in the folder tabs gains from the window, after its own items. */
     public void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
         folderTabs.forEach(t -> t.onFolderMenu(extra));
+    }
+
+    /** What runs the folder tabs' moves to the Trash; see {@link FilesTab#onTrash}. */
+    public void onTrash(final BiConsumer<List<Path>, Runnable> before) {
+        folderTabs.forEach(t -> t.onTrash(before));
     }
 
     /** The kit's jobs as read, on the Kit tab's Jobs row; {@link KitJobs#NONE} takes the row away. */

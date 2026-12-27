@@ -27,9 +27,9 @@ import dev.marregui.comando.ui.panels.sessions.SessionsSidebar;
  * record 106): its bounds and whether it was maximised, the dividers (the lower one per panel), the sidebar's state
  * and tab, the side pane and the views it held, the theme (its ground and tint), Linear's site, the folder of the
  * last export, the last Gradle tasks, the outline's choice and the checkpoint threshold. The one place each key is
- * named; a method that changes a setting writes the file.
+ * named; a method that changes a setting has the file written, off the event thread.
  */
-final class WindowLayout {
+final class WindowLayout implements AutoCloseable {
 
     /**
      * True opens the window on no screen and never takes the desktop's focus, for tests that need a real window while
@@ -64,6 +64,12 @@ final class WindowLayout {
     WindowLayout(final Settings prefs) {
         this.prefs = prefs;
         this.offScreen = Boolean.getBoolean(OFF_SCREEN_PROPERTY);
+    }
+
+    /** Waits, bounded, for the settings' last write; never on the event thread. */
+    @Override
+    public void close() {
+        prefs.close();
     }
 
     /**

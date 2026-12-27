@@ -12,7 +12,7 @@ final class StepFolding {
 
     private final Finder finder;
     /** The turns' steps held open by a call that still works: each closes when its last one ends. */
-    private final List<Items.StepsItem> heldOpen = new ArrayList<>();
+    private final List<StepsItem> heldOpen = new ArrayList<>();
     private final List<Item> items;
     private final LazyLayout layout;
     private final Map<Item, Item> parentOf;
@@ -44,7 +44,7 @@ final class StepFolding {
     }
 
     /** {@code card} started or ended: its row opens when it works, and rows with no call left working close. */
-    void runningChanged(final Items.ToolItem card) {
+    void runningChanged(final ToolItem card) {
         if (card.isActive()) {
             openRowOf(card);
         }
@@ -54,7 +54,7 @@ final class StepFolding {
     }
 
     /** {@code turn}, just appended, ended its turn: the turn's report takes its frame and the steps before it fold. */
-    void turnEnded(final Items.TurnItem turn) {
+    void turnEnded(final TurnItem turn) {
         final int report = frameReport();
         if (report >= 0 && !turn.cutShort()) {
             foldSteps(report, turn.tookMillis());
@@ -65,7 +65,7 @@ final class StepFolding {
     private void closeHeld() {
         boolean closed = false;
         for (int k = heldOpen.size() - 1; k >= 0; k--) {
-            final Items.StepsItem fold = heldOpen.get(k);
+            final StepsItem fold = heldOpen.get(k);
             if (!fold.working()) {
                 heldOpen.remove(k);
                 final int i = items.indexOf(fold);
@@ -95,17 +95,17 @@ final class StepFolding {
     private void foldSteps(final int report, final long tookMillis) {
         int from = report;
         boolean steps = false;
-        while (from > 0 && !(items.get(from - 1) instanceof Items.PromptItem
-                || items.get(from - 1) instanceof Items.TurnItem)) {
+        while (from > 0 && !(items.get(from - 1) instanceof PromptItem
+                || items.get(from - 1) instanceof TurnItem)) {
             from--;
-            steps |= items.get(from) instanceof Items.ToolItem || items.get(from) instanceof Items.TextItem;
+            steps |= items.get(from) instanceof ToolItem || items.get(from) instanceof TextItem;
         }
         if (!steps) {
             return;
         }
         final boolean readerThere = layout.readerOn(from, report) || selection.meets(from, report);
         final List<Item> run = items.subList(from, report);
-        final Items.StepsItem fold = new Items.StepsItem(List.copyOf(run), tookMillis);
+        final StepsItem fold = new StepsItem(List.copyOf(run), tookMillis);
         final boolean working = fold.working();
         fold.fold().follow(working || readerThere);
         run.clear();
@@ -132,12 +132,12 @@ final class StepFolding {
     private int frameReport() {
         for (int i = items.size() - 2; i >= 0; i--) {
             final Item item = items.get(i);
-            if (item instanceof Items.TextItem text) {
+            if (item instanceof TextItem text) {
                 text.report(true);
                 return i;
             }
-            if (!(item instanceof Items.NoteItem || item instanceof Items.HookGroupItem
-                    || item instanceof Items.ThinkingItem)) {
+            if (!(item instanceof NoteItem || item instanceof HookGroupItem
+                    || item instanceof ThinkingItem)) {
                 return -1;
             }
         }
@@ -149,12 +149,12 @@ final class StepFolding {
      * session's open tasks after its blocks. The row opens as it would have held, unless it was held and the user
      * closed it; a row a find opened is held as well, so the next find does not close it over the working card.
      */
-    private void openRowOf(final Items.ToolItem card) {
+    private void openRowOf(final ToolItem card) {
         Item top = card;
         while (parentOf.get(top) != null) {
             top = parentOf.get(top);
         }
-        if (top instanceof Items.StepsItem fold && (!fold.isOpen() || fold.fold().revealed())
+        if (top instanceof StepsItem fold && (!fold.isOpen() || fold.fold().revealed())
                 && !heldOpen.contains(fold)) {
             fold.fold().follow(true);
             heldOpen.add(fold);

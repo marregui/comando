@@ -4,7 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [PlotCanvas#timeTicks] over ranges far wider than its largest step.
+/// [PlotCanvas#timeTicks] over ranges far wider than its largest step, and both kinds of ticks where more are asked
+/// for than an axis has.
 class PlotLongTimeAxisTest {
 
     private static final double YEAR_MILLIS = 365d * 86_400_000;
@@ -34,5 +35,13 @@ class PlotLongTimeAxisTest {
     @Test
     void twoThousandYearsHaveFewTicks() {
         assertThat(PlotCanvas.timeTicks(0, 2_000 * YEAR_MILLIS, 8).length).isLessThanOrEqualTo(20);
+    }
+
+    /// Asked for as many ticks as an `int` counts, over a range that has more steps than that, both axes have 1,000,
+    /// the most an axis has: the count does not wrap to none.
+    @Test
+    void moreStepsThanAnIntCountsAreCutToTheMostAnAxisHas() {
+        assertThat(PlotCanvas.timeTicks(0, Integer.MAX_VALUE, Integer.MAX_VALUE)).hasSize(1000);
+        assertThat(PlotCanvas.ticks(0, 1.4 * Integer.MAX_VALUE, Integer.MAX_VALUE)).hasSize(1000);
     }
 }

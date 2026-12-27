@@ -27,7 +27,12 @@ import dev.marregui.comando.core.model.ApprovalDecision;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.AppState;
+import dev.marregui.comando.core.state.Checkpoint;
 import dev.marregui.comando.core.state.LowerTab;
+import dev.marregui.comando.core.state.Noticeboard;
+import dev.marregui.comando.core.state.PanelSet;
+import dev.marregui.comando.core.state.PanelTabs;
+import dev.marregui.comando.core.state.Usage;
 import dev.marregui.comando.core.view.ViewSpec;
 
 /**
@@ -41,12 +46,20 @@ final class IntentLog implements StateLoop.IntentObserver, AutoCloseable {
 
     /**
      * Records by their fields, so an accessor that hides a value from the screen does not hide it from the log;
-     * values typed by an interface carry their record's class name, read back only from comando's own core types.
+     * values typed by an interface carry their record's class name, read back only from comando's own core types. The
+     * records that group components of the state are written flat, under the names version 1 has had since before
+     * the groups, so a log of either side reads on the other.
      */
     static final Binder BINDER = Binder.builder()
             .fields()
             .typed(ViewSpec.class, ApprovalDecision.class, Effect.class)
             .allowPrefix("dev.marregui.comando.core.")
+            .inline(PanelSet.class, "panels", "closed", "focused")
+            .inline(PanelTabs.class, "lowerTab", "panelTabs")
+            .inline(Noticeboard.class, "notice", "notices")
+            .inline(Usage.class, "costUsd", "contextTokens", "contextWindow")
+            .inline(Checkpoint.class, "checkpointCompacts", "checkpointArmed", "checkpointTurns",
+                    "checkpointContinues", "carriedOn")
             .build();
     /** The log's schema version (record 133); a log without one is version 1. */
     static final int VERSION = 1;

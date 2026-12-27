@@ -75,7 +75,12 @@ public final class MarkdownPage {
 
     /** This page, or it rendered again when another ground or tint was chosen since. */
     MarkdownPage inTheThemeChosen() {
-        return ground == Theme.groundChosen() && tint == Theme.tint() ? this : render(markdown, folder, marks, anchors);
+        return isInTheThemeChosen() ? this : render(markdown, folder, marks, anchors);
+    }
+
+    /** Whether the ground and the tint chosen now are those the page was rendered in. */
+    boolean isInTheThemeChosen() {
+        return ground == Theme.groundChosen() && tint == Theme.tint();
     }
 
     /** The page's HTML with its pictures and diagrams as {@code pane} shows them now. EDT only. */

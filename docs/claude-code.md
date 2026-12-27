@@ -116,7 +116,7 @@ result is kept to 64 kB of text and shown to 400 lines.
 | A prompt mid-turn | Claude Code folds it into the running turn or queues it. `result.queued_turn_count` says what is still queued, and the session is busy while that count is above zero. |
 | A turn ends | With nothing queued, comando posts "Turn finished" or "Turn failed: <message>" as a desktop notification while the window is not active. A turn that handed work to the background notifies when the turn after that work ends. |
 | Interrupt | comando writes a `control_request` with subtype `interrupt`. The turn ends marked "interrupted", in ivory, not red. The session stays open and no failure is notified. |
-| Stop | Interrupt, close stdin, SIGTERM after 3 s to what is left of the process tree, SIGKILL 2 s later. Nothing the session started outlives it. A prompt sent while stopping is refused with a notice and stays in the editor. |
+| Stop | Interrupt, close stdin, SIGTERM after 3 s to what is left of the process tree, SIGKILL 2 s later. What the session starts while it ends is stopped too, except what a process starts in about the last 20 ms before it exits. Removing a running session ends it by the same steps. A session started on the same conversation waits up to 11 s for the old process, and does not start if it has not ended. What the old process started and no signal ends, another user's process for one, is not waited for once the old process has ended and these steps have run; the log names its pid. Quitting ends every session with SIGTERM at once and SIGKILL 2 s later; one already stopping keeps the rest of its 5 s. A prompt sent while stopping is refused with a notice and stays in the editor. |
 | The process ends mid-tool | The tool card reads "no result: the session ended before the tool returned". |
 | A prompt after the input closed | An error note, and the turn ends "session input closed". |
 | A process that cannot start | Reported once, naming `COMANDO_CLAUDE` or the run folder when one of them is the cause. |
@@ -266,7 +266,7 @@ comando refuses to start the session, and says why, when:
 | Any other Claude Code command | Its turn ends in error: "… is a Claude Code command; Codex sessions do not have it". |
 | The checkpoint | The same threshold. A running turn that reaches it is told once to finish its step. |
 | Subagents | The same card and tab, read from Codex's threads; the limits in [§1.6](#16-subagents) do not apply. |
-| Stop | comando closes the process's input, waits up to 2 s, then ends what is left of its process tree. |
+| Stop | comando closes the process's input and waits up to 2 s, then SIGTERM to what is left of its process tree, SIGKILL 2 s later. When comando quits, 1 s each. Removing a running session ends it by the same steps. A session started on the same conversation waits up to 12 s for the old process, and does not start if it has not ended; what it started and no signal ends is treated as for Claude Code ([§1.3](#13-turns-interrupt-stop)). |
 
 **When Codex stops a turn.** Codex can stop a turn under its own usage policy, with the error `cyberPolicy`. The
 transcript keeps the turn's earlier output and adds the warning with the failure details Codex gave. **Copy
@@ -465,7 +465,7 @@ Rules every action follows:
 
 | Rule | Detail |
 |---|---|
-| The answer | An action first asks the reducer whether it would refuse the intent (`Reducer.refusal`), and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after what the window queued. For SQL in a panel the answer adds that it runs only if the panel is still open on the connection judged, and gives the id of the panel's last run as it was: in `ui_get_state`, the same id in `lastRun` means the SQL has not run, and a later one that a statement started since, which is the caller's only if no other caller ran the same text. |
+| The answer | An action first asks the reducer whether it would refuse the intent (`Reducer.refusal`), and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after what the window queued. For SQL in a panel the answer adds that it runs only if the panel is still open on the connection judged and unchanged, with no statement someone else started running there, and gives the id of the panel's last run and a request id of its own. In `ui_get_state`, the same id in `lastRun` means the SQL has not run; a later one is this SQL's run only when its `request` is the answer's. A run that a later one replaced is in `lastRun.earlier`: the panel's last 16 replaced requests, oldest first, each with the status it ended in. A request in neither place has not run, unless 16 are listed: an older one is no longer there. `lastRun.from` names who started the run; it follows a renamed session, and has ` (removed)` after the name once that session is removed. |
 | The creator | A session made by `session_new` or `session_import` records its caller in `createdBy`. Removing a session hands its children to its own creator, so no chain breaks. |
 | No self-approval | `approval_answer` refuses a card for any caller in the asker's creation family: the asker, its creators, and every session any of them made. Only you or an unrelated session answers it. A connection card and a terminal card take no agent's answer, only yours. |
 | Destructive tools | A destructive tool runs only for a caller you granted it in the data root's `agents.json`: `{"grants": {"<caller>": ["destructive"]}}`. `session_clear` and `session_remove` also run for the session's creator. |
@@ -596,12 +596,17 @@ tools, `db_run_sql`, `db_describe` and the `result_` tools ([§3.2](#32-the-tool
 every other tool: what can change something passes a gate first. This section is that gate.
 
 `db_run_sql` runs on the connection's lane, behind your own runs. It waits at most 90 s: a statement still queued
-is then withdrawn, and a running one ends at its 60 s statement timeout. Your ⌘. does not stop it.
+is then withdrawn, and a running one ends at its 60 s statement timeout. Your ⌘. does not stop it. While you have a
+transaction open, some statements are refused, and on QuestDB all ([Databases §2](databases.md#2-lanes)).
 
 SQL an agent runs in a panel, with `panel_run` or `panel_refresh`, passes the same gate before it reaches the panel:
 the policy below judges the text the panel would run, on the connection the panel is bound to. A write that was
 allowed runs only if the panel is still open and still bound to the connection judged; if it closed or moved to
 another connection meanwhile, nothing runs, and a notice naming the caller says so. Your own runs in a panel pass no gate.
+
+An agent does not replace a statement someone else started: while one runs in the panel, `panel_run` and
+`panel_refresh` are refused, and the panel is looked at again when the run is applied. An agent may replace its own
+statement, and you may replace any. `panel_refresh` is also refused in a panel that has run no statement.
 
 | Statement | Ordinary connection | Production connection |
 |---|---|---|

@@ -20,6 +20,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import org.jetbrains.annotations.TestOnly;
 
@@ -78,8 +79,18 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     static final String STOPPED_TOO_MANY = "Not updated any more: " + TAILS
             + " newer sub-agent views follow theirs. The transcript link on its card follows it again.";
     private static final System.Logger LOG = System.getLogger(ClaudeAdapter.class.getName());
-    /** How long close and forget wait for a process they killed: a choice, ample for the system to end it. */
-    private static final long KILLED_WAIT_MILLIS = 500;
+    /** How long a stop waits after the closed input before its SIGTERM: a choice, time for SessionEnd hooks. */
+    private static final long TERMINATE_AFTER_MILLIS = 3_000;
+    /** How long a stop, or a close, waits after the SIGTERM before its SIGKILL: a choice, time for a cleanup. */
+    private static final long KILL_AFTER_MILLIS = 2_000;
+    /** How long close and forget wait for a killed process, as a start does for a former one's. */
+    private static final long KILLED_WAIT_MILLIS = FormerProcesses.KILLED_WAIT_MILLIS;
+    /**
+     * How long a start waits for its conversation's former process: two whole stops with the wait after the kill, as
+     * the stop may be asked for only after a start under way on the removed session's strand.
+     */
+    private static final long FORMER_WAIT_MILLIS =
+            2 * (TERMINATE_AFTER_MILLIS + KILL_AFTER_MILLIS + KILLED_WAIT_MILLIS);
 
     private final IntentSink sink;
     private final TranscriptRegistry transcripts;
@@ -89,6 +100,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
     private final SessionProcesses processes;
     /** How long after a process's exit a child of it may hold its stdout open ({@link ClaudeProcess#DRAIN_MILLIS}). */
     private final Duration drain;
+    /** Whether a signal reaches a process of a session ({@link ChildTree#ANY}). */
+    private final Predicate<ProcessHandle> reaches;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
     private final ScheduledExecutorService timer =
             Threads.timedStrand("claude-timer");
@@ -116,6 +129,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
      * cut at its bound) is still ended.
      */
     private final Map<Run, String> started = new ConcurrentHashMap<>();
+    /**
+     * The runs asked to end and the sessions removed, which a start on their conversation waits for. The runs are read
+     * by {@link #close} as well, which ends what the timer no longer will.
+     */
+    private final FormerProcesses<Session, Run> former;
     /** The records of deliveries a later comando wrote whose user is told so, once each (record 133); any strand. */
     private final Set<Path> toldRefused = ConcurrentHashMap.newKeySet();
     /** Each process's stdin writer and exit waiter; closed at the end of {@link #close}, after the processes. */
@@ -144,17 +162,26 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
 
     public ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp,
             final ClaudeSettings settings) {
-        this(sink, transcripts, mcp, settings, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS));
+        this(sink, transcripts, mcp, settings, Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS),
+                Duration.ofMillis(FORMER_WAIT_MILLIS), ChildTree.ANY);
     }
 
-    /** As the public constructor, with {@code drain} in place of {@link ClaudeProcess#DRAIN_MILLIS}; for tests. */
+    /**
+     * As the public constructor, with {@code drain} in place of {@link ClaudeProcess#DRAIN_MILLIS},
+     * {@code formerWait} in place of {@link #FORMER_WAIT_MILLIS} and {@code reaches} in place of
+     * {@link ChildTree#ANY}; for tests.
+     */
     ClaudeAdapter(final IntentSink sink, final TranscriptRegistry transcripts, final McpGateway mcp,
-            final ClaudeSettings settings, final Duration drain) {
+            final ClaudeSettings settings, final Duration drain, final Duration formerWait,
+            final Predicate<ProcessHandle> reaches) {
         this.sink = sink;
         this.transcripts = transcripts;
         this.mcp = mcp;
         this.settings = settings;
         this.drain = drain;
+        this.reaches = reaches;
+        this.former = new FormerProcesses<>(s -> s.conversation, run -> run.conversation, run -> run.process.ended(),
+                Run::isAlive, run -> run.process.living(), formerWait);
         deleteStaleConfigs(settings.runDir());
         this.processes = SessionProcesses.in(settings.runDir());
     }
@@ -317,23 +344,23 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         });
     }
 
+    /**
+     * Drops the session. A process still running gets the time a stop gives, whether or not {@link #stop} came before
+     * (removing a running session stops it), its token revoked first; its files go once it ended. A session started on
+     * the same conversation meanwhile waits for that end, but not for what the process started and no signal ends.
+     */
     @Override
     public void forget(final String name) {
         final Session s = sessions.remove(name);
         if (s == null) {
             return;
         }
+        former.leaving(s);
         s.run(() -> {
-            if (s.current != null) {
-                started.remove(s.current);
-                if (s.current.isAlive()) {
-                    s.current.process.kill();
-                }
-                s.current.process.awaitExit(KILLED_WAIT_MILLIS);
-                s.current.process.closeInput(); // ends its stdin writer; no exit handler runs after forget
-                release(s.current);
-                deleteConfig(s.current);
-                mcp.unregister(name, s.current.ticket);
+            try {
+                endForgotten(s);
+            } finally {
+                former.left(s);
             }
         });
         s.strand.shutdown();
@@ -409,7 +436,10 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         }, 0, every.toMillis(), TimeUnit.MILLISECONDS);
     }
 
-    /** Stops every process (SIGTERM, then kill) and the strands. Idempotent. */
+    /**
+     * Stops every process (SIGTERM, then kill) and the strands. A process already being stopped keeps the rest of its
+     * stop's time, so a close lasts up to a stop's length then. Idempotent.
+     */
     @Override
     public void close() {
         if (closed) {
@@ -418,18 +448,19 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         closed = true;
         // a read that outlasts the wait sends nothing: it checks closed first
         ExecutorStop.now("claude", Map.of("plan-usage", planUsage, "subagent-tail", subagents));
-        // SIGTERM to every process, collected on each strand; the strands then stop, so no exit handler runs and
-        // this method cleans up after the processes itself: SIGKILL after the grace period, config files with
-        // their bearer tokens deleted, tokens revoked
+        // SIGTERM to every process no stop has asked to end, collected on each strand; the strands then stop, so no
+        // exit handler runs and this method cleans up after the processes itself: SIGKILL after the grace period,
+        // config files with their bearer tokens deleted, tokens revoked
         final Map<String, Run> runs = new ConcurrentHashMap<>();
         final Map<String, ExecutorService> strands = new LinkedHashMap<>();
         for (final Session s : sessions.values()) {
             s.run(() -> {
                 if (s.current != null) {
                     runs.put(s.name, s.current);
-                    if (s.current.isAlive()) {
+                    if (s.current.isAlive() && !s.current.stopping) {
                         s.current.stopping = true;
                         s.current.process.terminate();
+                        recordWhileEnding(s.current, KILL_AFTER_MILLIS);
                     }
                 }
             });
@@ -438,19 +469,33 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         // one bound for every session together, so a close with many sessions waits as long as with one
         ExecutorStop.drain("claude", ExecutorStop.WAIT, strands);
         // a run whose strand was cut before its SIGTERM task ran: ended here, without the grace
+        final Set<Run> stopping = former.asked();
         final Map<Run, String> ending = new IdentityHashMap<>();
         runs.forEach((name, run) -> ending.put(run, name));
         started.forEach((run, name) -> {
-            if (ending.putIfAbsent(run, name) == null) {
+            // a removed session's process is being stopped although it has no strand here
+            if (ending.putIfAbsent(run, name) == null && !stopping.contains(run)) {
                 LOG.log(System.Logger.Level.WARNING, "claude process not stopped by its strand, killed [session=" + name
                         + ']');
             }
         });
-        final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(KILL_AFTER_MILLIS);
+        // stopped before the close: Claude Code still at work keeps its stop's time, its SIGTERM coming from the timer,
+        // which ends last; where only what it started is left, that gets its SIGTERM here
+        final Map<Run, Long> stopEndNanos = new IdentityHashMap<>();
+        for (final Run run : stopping) {
+            if (run.isAlive()) {
+                stopEndNanos.put(run, run.askedNanos
+                        + TimeUnit.MILLISECONDS.toNanos(TERMINATE_AFTER_MILLIS + KILL_AFTER_MILLIS));
+            } else {
+                run.process.terminate();
+                stopEndNanos.put(run, deadlineNanos);
+            }
+        }
         for (final Map.Entry<Run, String> e : ending.entrySet()) {
             final Run run = e.getKey();
             if (run.process != null) {
-                run.process.awaitExit(Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())));
+                run.process.awaitTree(stopEndNanos.getOrDefault(run, deadlineNanos));
                 // also when Claude Code exited in time: a child that ignored the SIGTERM is still running
                 run.process.kill();
                 // a killed process is gone within milliseconds; its file goes with it, or stays for the next comando
@@ -461,6 +506,12 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             deleteConfig(run);
             mcp.unregister(e.getValue(), run.ticket);
         }
+        // no session's current process any more: what is left of its tree
+        stopEndNanos.keySet().removeAll(ending.keySet());
+        stopEndNanos.forEach((run, endNanos) -> {
+            run.process.awaitTree(endNanos);
+            run.process.kill();
+        });
         started.clear();
         helpers.close();
         ExecutorStop.now("claude", Map.of("claude-timer", timer));
@@ -754,6 +805,27 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
 
     // ---- strand work
 
+    /** Ends the process of the removed session {@code s}, if one runs, and lets go of what belongs to it. */
+    private void endForgotten(final Session s) {
+        final Run run = s.current;
+        if (run == null) {
+            return;
+        }
+        mcp.unregister(s.name, run.ticket);
+        try {
+            if (run.isAlive() && !run.stopping) {
+                endInSteps(run);
+            }
+            run.process.awaitExit(TERMINATE_AFTER_MILLIS + KILL_AFTER_MILLIS + KILLED_WAIT_MILLIS);
+        } finally {
+            // no exit handler runs after forget
+            started.remove(run);
+            run.process.closeInput(); // ends its stdin writer
+            release(run);
+            deleteConfig(run);
+        }
+    }
+
     private void startProcess(final Session s, final SessionSpec spec) {
         if (closed) {
             // a start queued behind close's SIGTERM task: close has collected the runs already
@@ -776,6 +848,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, "working directory does not exist: " + workDir);
             return;
         }
+        final String newId = spec.startMode() == StartMode.NEW ? UUID.randomUUID().toString() : "";
+        final String conversation = spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : newId;
+        // before the look at whether the session was removed, below: a start on this conversation after the removal
+        // finds it here and waits, or this one finds the removal
+        s.conversation = conversation;
         final String ended;
         try {
             ended = processes.endLeft(s.name, spec.claudeSessionId());
@@ -783,13 +860,17 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             failStart(s, null, "cannot start beside the session's former process: " + e.getMessage());
             return;
         }
-        if (closed) {
-            LOG.log(System.Logger.Level.DEBUG, "closed while the former process ended, start dropped [session="
-                    + s.name + ']');
+        if (spec.startMode() == StartMode.RESUME && !former.await(conversation, s, () -> dropped(s))) {
+            failStart(s, null, "cannot start beside the conversation's former process, which has not ended");
             return;
         }
-        final String newId = spec.startMode() == StartMode.NEW ? UUID.randomUUID().toString() : "";
+        if (dropped(s)) {
+            LOG.log(System.Logger.Level.DEBUG, "closed or removed while the former process ended, start dropped "
+                    + "[session=" + s.name + ']');
+            return;
+        }
         final Run run = new Run();
+        run.conversation = conversation;
         try {
             run.mcpConfig = writeConfig(s.name, run);
         } catch (final IOException e) {
@@ -806,12 +887,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             s.mapper.resetStreams();
             run.process = ClaudeProcess.start(s.name, argv, workDir, launch, helpers,
                     line -> s.run(() -> onLine(s, line)),
-                    code -> s.run(() -> onExit(s, run, code)), drain);
+                    code -> s.run(() -> onExit(s, run, code)), drain, reaches);
             s.current = run;
             started.put(run, s.name);
             // a fork's own id comes with its init: until then the session's name finds it
-            run.kept = processes.started(s.name, spec.startMode() == StartMode.RESUME ? spec.claudeSessionId() : newId,
-                    run.process.handle());
+            run.kept = processes.started(s.name, conversation, run.process.handle());
             s.live = true;
             s.startFailed = false;
             if (spec.startMode() == StartMode.NEW) {
@@ -846,6 +926,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             LOG.log(System.Logger.Level.ERROR, "claude start failed [session=" + s.name + ']', e);
             failStart(s, run, "cannot start " + settings.executable() + ": " + e);
         }
+    }
+
+    /** Whether a start of {@code s} is to start nothing: the adapter closes, or the session was removed. */
+    private boolean dropped(final Session s) {
+        return stopping() || sessions.get(s.name) != s;
     }
 
     private void failStart(final Session s, final Run run, final String message) {
@@ -902,19 +987,42 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             sink.dispatch(new Intent.SessionExited(s.name, 0, ""));
             return;
         }
+        endInSteps(run);
+    }
+
+    /**
+     * Asks the run's process to end: an interrupt and the end of its input now, then from {@link #timer} SIGTERM and
+     * SIGKILL to what is left. Returns at once.
+     */
+    private void endInSteps(final Run run) {
         run.stopping = true;
+        run.askedNanos = System.nanoTime();
         final ClaudeProcess p = run.process;
+        former.asked(run);
         // before the EOF: Claude Code exits on it, and its children are no longer its descendants once it has
         p.recordTree();
+        recordWhileEnding(run, TERMINATE_AFTER_MILLIS + KILL_AFTER_MILLIS);
         p.send(interruptRequest());
         p.closeInput();
         // whether or not Claude Code exited within the grace: a child it started may outlive it, so what is left of
-        // the recorded tree gets SIGTERM, then SIGKILL (own rule 12). The 3 s and 2 s are unmeasured, a choice: time
-        // for SessionEnd hooks, then for a child's own cleanup
+        // the recorded tree gets SIGTERM, then SIGKILL (own rule 12)
         timer.schedule(() -> {
             p.terminate();
-            timer.schedule(p::kill, 2, TimeUnit.SECONDS);
-        }, 3, TimeUnit.SECONDS);
+            timer.schedule(() -> {
+                p.kill();
+                former.killed(run);
+            }, KILL_AFTER_MILLIS, TimeUnit.MILLISECONDS);
+        }, TERMINATE_AFTER_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Keeps the record of what {@code run}'s process and its children start while they end, up to {@code millis}, so
+     * that the SIGTERM and the SIGKILL reach it too; the close's wait for the errands interrupts it.
+     */
+    private void recordWhileEnding(final Run run, final long millis) {
+        final ClaudeProcess p = run.process;
+        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+        helpers.start("claude-tree-" + p.pid(), () -> p.awaitTree(deadlineNanos));
     }
 
     private void refreshBranch(final Session s) {
@@ -990,7 +1098,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         return null;
     }
 
-    /** Whether the plan-usage task is to stop: the adapter closes, or its strand was interrupted by the close. */
+    /** Whether the calling strand's task is to stop: the adapter closes, or the close interrupted the strand. */
     private boolean stopping() {
         return closed || Thread.currentThread().isInterrupted();
     }
@@ -1011,7 +1119,7 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         }
     }
 
-    /** One process of a session, with what belongs to it alone. Strand-confined. */
+    /** One process of a session, with what belongs to it alone. Strand-confined, but where a field says otherwise. */
     private static final class Run {
         ClaudeProcess process;
         Path mcpConfig;
@@ -1019,6 +1127,10 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         /** The process's file in the run folder; null until it started. */
         SessionProcesses.Kept kept;
         boolean stopping;
+        /** When a stop asked it to end, from {@link System#nanoTime}; set before the run is among the asked. */
+        long askedNanos;
+        /** The conversation it writes, empty until known. Written on its strand; read by the starts on the others'. */
+        volatile String conversation = "";
 
         boolean isAlive() {
             return process != null && process.isAlive();
@@ -1042,6 +1154,11 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
         DeliveredPrompts delivered;
         /** A process of the session runs. Written on its strand; read by the sub-agent thread, which follows it. */
         volatile boolean live;
+        /**
+         * The conversation its last start is on, empty until known. Written on its strand; read by the starts on the
+         * others'.
+         */
+        volatile String conversation = "";
 
         Session(final String name) {
             this.name = name;
@@ -1061,6 +1178,8 @@ public final class ClaudeAdapter implements ClaudePort, AutoCloseable {
             this.mapper.metrics(metrics, ClaudeAdapter.this::agentSpend);
             this.mapper.conversations(id -> {
                 if (current != null && current.kept != null) {
+                    conversation = id;
+                    current.conversation = id;
                     current.kept.conversation(id);
                 }
             });

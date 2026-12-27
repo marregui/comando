@@ -26,9 +26,9 @@ Miguel decided that the reducer is watched; Claude decided how: per-intent timin
 ## 3. Consequences
 
 `StateLoop` owns the watchdog's look: started by `start`, stopped by `close` after the queued intents, so the shutdown
-is watched too. A queue backlog with every intent fast is not a stall; it is not measured. The watchdog thread was
-`reducer-watchdog`; since record 82 one platform thread, `watchdog`, runs the EDT's probe and the reducer's look every
-100 ms (`Watchdog`).
+is watched too. A queue backlog with every intent fast is not a stall; its depth and peak are a metric since
+2026-11-01 ([record 110](0110-metrics-for-calibration.md)). The watchdog thread was `reducer-watchdog`; since record
+82 one platform thread, `watchdog`, runs the EDT's probe and the reducer's look every 100 ms (`Watchdog`).
 
 ## 4. Alternatives
 

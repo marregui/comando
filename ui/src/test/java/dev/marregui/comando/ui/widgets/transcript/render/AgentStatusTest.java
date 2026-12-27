@@ -82,13 +82,13 @@ class AgentStatusTest {
         assertThat(canvas.toolCount("a1")).as("an update is not another call").isEqualTo(1);
     }
 
-    /// A long command is clipped to `Items.ToolItem.LAST_CHARS` characters ending in `…`.
+    /// A long command is clipped to `ToolItem.LAST_CHARS` characters ending in `…`.
     @Test
     void aLongLatestToolIsClipped() {
         add(agent("a1", "survey", ""));
         add(tool("b1", "Bash", "{\"command\":\"" + "x".repeat(200) + "\"}", "a1"));
 
-        assertThat(canvas.lastTool("a1")).hasSize(Items.ToolItem.LAST_CHARS).startsWith("Bash xxx").endsWith("…");
+        assertThat(canvas.lastTool("a1")).hasSize(ToolItem.LAST_CHARS).startsWith("Bash xxx").endsWith("…");
     }
 
     /// A finished card reads "done · 20 s · 1 tool"; a failed card and a finished non-sub-agent card have an empty
@@ -153,7 +153,7 @@ class AgentStatusTest {
         scroll.getViewport().doLayout();
         canvas.ensureLayout(canvas.getWidth());
         // the user closed it
-        final Items.ToolItem card = (Items.ToolItem) canvas.itemAt(80);
+        final ToolItem card = (ToolItem) canvas.itemAt(80);
         card.toggle();
         assertThat(canvas.isCardOpen("a1")).isFalse();
 

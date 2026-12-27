@@ -223,21 +223,20 @@ class LaneSpecChangeTest {
         Await.until("the old connection closed", WAIT, () -> old.ended() == 1);
     }
 
-    /// A connection the server ended, whose reopening fails in the next read, is told as closed: it was the last one
-    /// known as open.
+    /// A connection the server ended is told as lost by the read that finds it so, once: it was the last one known as
+    /// open, and no reopening has to fail first.
     @Test
-    void aLostConnectionWhoseReopeningFailsIsToldClosed() throws Exception {
+    void aConnectionTheServerEndedIsToldLostByTheNextRead() throws Exception {
         final ConnectionSpec spec = old.spec();
         read(spec, "SELECT 1").get(WAIT.toSeconds(), TimeUnit.SECONDS);
         old.close();
 
-        for (final String sql : List.of("SELECT 2", "SELECT 3")) {
-            final CompletableFuture<QueryPort.Rows> read = read(spec, sql);
-            assertThatThrownBy(() -> read.get(WAIT.toSeconds(), TimeUnit.SECONDS)).as(sql)
-                    .isInstanceOf(ExecutionException.class);
-        }
+        final CompletableFuture<QueryPort.Rows> read = read(spec, "SELECT 2");
+        assertThatThrownBy(() -> read.get(WAIT.toSeconds(), TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class);
 
-        assertThat(sink.await(Intent.ConnectionClosed.class, WAIT).name()).isEqualTo("c");
+        assertThat(sink.await(Intent.ConnectionLost.class, WAIT).name()).isEqualTo("c");
+        lane.close();
+        assertThat(sink.of(Intent.ConnectionLost.class)).hasSize(1);
     }
 
     /// The user quits while a write waits for the lane's first login: the write is told as cancelled and never sent.
@@ -263,7 +262,7 @@ class LaneSpecChangeTest {
     @Test
     void anAgentsQueryWaitingForItsLoginWhenTheLaneClosesIsNeverSent() {
         final CompletableFuture<QueryPort.Rows> out = new CompletableFuture<>();
-        closeDuringLogin(() -> lane.query(fresh.spec(), "DELETE FROM t", 10, out, () -> true));
+        closeDuringLogin(() -> lane.query(fresh.spec(), "DELETE FROM t", 10, out, null));
 
         assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS))
                 .hasMessageContaining("the statement did not run");
@@ -273,7 +272,7 @@ class LaneSpecChangeTest {
     @Test
     void aDescriptionWaitingForItsLoginWhenTheLaneClosesIsNeverSent() {
         final CompletableFuture<QueryPort.Rows> out = new CompletableFuture<>();
-        closeDuringLogin(() -> lane.describe(fresh.spec(), "t", out, () -> true));
+        closeDuringLogin(() -> lane.describe(fresh.spec(), "t", out, null));
 
         assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS))
                 .hasMessageContaining("the statement did not run");
@@ -301,7 +300,7 @@ class LaneSpecChangeTest {
 
     private CompletableFuture<QueryPort.Rows> read(final ConnectionSpec spec, final String sql) {
         final CompletableFuture<QueryPort.Rows> out = new CompletableFuture<>();
-        assertThat(lane.query(spec, sql, 10, out, () -> true)).isTrue();
+        assertThat(lane.query(spec, sql, 10, out, null)).isTrue();
         return out;
     }
 

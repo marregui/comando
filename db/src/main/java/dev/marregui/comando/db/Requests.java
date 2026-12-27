@@ -30,6 +30,21 @@ final class Requests {
     }
 
     /**
+     * As {@link #queue(long)}, and a cancel that comes before the {@link #start} runs {@code whenCancelled} at once, on
+     * its caller's thread, unless the request's end was {@link #tell told}: whoever asked need not wait for the turn or
+     * the login of a statement that will not run.
+     */
+    synchronized void queue(final long id, final Runnable whenCancelled) {
+        live.computeIfAbsent(id, _ -> new Request()).whenCancelled = whenCancelled;
+    }
+
+    /** True for the one caller that is to tell the request's end; false once it was told, or the request ended. */
+    synchronized boolean tell(final long id) {
+        final Request request = live.get(id);
+        return request != null && request.claimTell();
+    }
+
+    /**
      * Says the request is about to run its statement: from now on a cancel runs {@code stop}, on the caller's thread.
      * False when it was cancelled before this, and it must not run.
      */
@@ -53,7 +68,8 @@ final class Requests {
                 return;
             }
             request.cancelled = true;
-            stop = request.stop;
+            stop = request.stop == null && request.whenCancelled != null && request.claimTell()
+                    ? request.whenCancelled : request.stop;
         }
         if (stop != null) {
             stop.run(); // outside the lock: it reaches the driver's or the database's own locks
@@ -86,7 +102,17 @@ final class Requests {
     private static final class Request {
         private boolean cancelled;
         private boolean released;
+        private boolean told;
+        /** Tells the cancel of a request that has not started; null when that waits for its turn. */
+        private Runnable whenCancelled;
         /** Stops the statement the request runs; null before it runs one. */
         private Runnable stop;
+
+        /** True once: for the caller that is to tell the end. Called under the lock of the requests. */
+        private boolean claimTell() {
+            final boolean first = !told;
+            told = true;
+            return first;
+        }
     }
 }

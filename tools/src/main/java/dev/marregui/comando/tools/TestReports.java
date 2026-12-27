@@ -45,7 +45,10 @@ import dev.marregui.comando.core.view.ViewSpec;
 record TestReports(ViewSpec.TreeNode tree, Map<String, String> failures) {
 
     static final TestReports NONE = new TestReports(ViewSpec.TreeNode.NONE, Map.of());
-    /** Passed tests are listed only up to this many in all; failures always are. */
+    /**
+     * Passed tests are listed only up to this many in all; failures always are. Set with the first version, no
+     * measurement recorded.
+     */
     static final int MAX_PASSED = 2000;
     private static final System.Logger LOG = System.getLogger(TestReports.class.getName());
     /** The lines kept of a failure's stack: set with the first version, no measurement recorded. */

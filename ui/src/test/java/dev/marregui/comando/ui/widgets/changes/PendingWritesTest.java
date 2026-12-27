@@ -43,6 +43,20 @@ class PendingWritesTest {
         assertThat(writes.waiting()).containsExactly(two);
     }
 
+    /// The files inside a folder are those with a write under way and those whose write failed; a file stands for
+    /// itself, and one whose name only starts with the folder's is not inside it.
+    @Test
+    void theFilesInsideAFolderAreThoseWithEditsPending() {
+        final PendingWrites.Edits failed = edits("notes/A", "a");
+        final PendingWrites.Edits begun = edits("notes/deep/B", "b");
+        final PendingWrites.Edits beside = edits("notes.md", "c");
+        writes.answered(begin(failed), failed, false);
+        begin(begun);
+        begin(beside);
+        assertThat(writes.inside(failed.file().getParent())).containsExactlyInAnyOrder(failed.file(), begun.file());
+        assertThat(writes.inside(beside.file())).containsExactly(beside.file());
+    }
+
     /// The latest edits of a file are those under way, then those that failed; writing them again takes them off the
     /// waiting ones, and its success leaves nothing.
     @Test

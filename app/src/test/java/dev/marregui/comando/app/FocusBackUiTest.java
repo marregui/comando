@@ -1,12 +1,9 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 
@@ -25,6 +22,9 @@ import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.Swing.await;
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
+import static dev.marregui.comando.testkit.Swing.find;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,7 +79,8 @@ class FocusBackUiTest {
 
             // the keyboard in the sidebar's session list, outside every panel: closing the file gives it back there
             final Component list = onEdt(() ->
-                    find(frame(), JList.class, l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName())));
+                    find(frame(), JList.class, (final JList<?> l) -> l.isShowing()
+                            && "Sessions".equals(l.getAccessibleContext().getAccessibleName())));
             assertThat(list).isNotNull();
             keyboardTo(list);
             final PanelId d = open(loop, work.resolve("d.txt"));
@@ -160,7 +161,7 @@ class FocusBackUiTest {
             loop.dispatch(new Intent.FocusPanel(reviews));
             loop.dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
             Awaitility.await("reviews in front").atMost(WAIT).until(() -> loop.state().focused().equals(reviews));
-            final Component canvas = await(TranscriptCanvas.class);
+            final Component canvas = awaitInFrame(TranscriptCanvas.class, _ -> true);
             keyboardTo(canvas);
 
             // the double click on the document in the Session tab
@@ -227,15 +228,6 @@ class FocusBackUiTest {
                 .orElse(null);
     }
 
-    private static <T extends Component> T await(final Class<T> type) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), type, _ -> true)));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
     /** Opens {@code file} as a file link without a line opens it, and waits for its panel in front. */
     private static PanelId open(final StateLoop loop, final Path file) {
         loop.dispatch(new Intent.OpenFile("", file.toString(), 0));
@@ -246,16 +238,11 @@ class FocusBackUiTest {
                 .orElseThrow();
     }
 
-    private static Component editorOf(final PanelId id) throws Exception {
-        final AtomicReference<Component> out = new AtomicReference<>();
-        Awaitility.await("panel " + id.value() + " shows").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> {
-                final EditorPanel p = panelOf(frame(), id);
-                return p == null || !p.isShowing() ? null : p.editor().area();
-            }));
-            return out.get() != null;
+    private static Component editorOf(final PanelId id) {
+        return await("panel " + id.value() + " shows", () -> {
+            final EditorPanel p = find(frame(), EditorPanel.class, e -> e.isShowing() && e.panel().id().equals(id));
+            return p == null ? null : p.editor().area();
         });
-        return out.get();
     }
 
     private static void keyboardTo(final Component c) throws Exception {
@@ -272,35 +259,5 @@ class FocusBackUiTest {
                     : (EditorPanel) SwingUtilities.getAncestorOfClass(EditorPanel.class, owner);
             return p != null && p.panel().id().equals(id) && owner == p.editor().area();
         });
-    }
-
-    private static EditorPanel panelOf(final Component c, final PanelId id) {
-        if (c instanceof EditorPanel p && p.panel().id().equals(id)) {
-            return p;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final EditorPanel found = panelOf(child, id);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && c.isShowing() && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
     }
 }

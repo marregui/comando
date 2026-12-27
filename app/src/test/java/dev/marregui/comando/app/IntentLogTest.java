@@ -2,6 +2,7 @@ package dev.marregui.comando.app;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,7 +31,9 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.core.state.RunStatus;
 import dev.marregui.comando.core.state.SessionInfo;
+import dev.marregui.comando.core.state.SqlRun;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
@@ -242,6 +245,55 @@ class IntentLogTest {
         assertThat(IntentLog.parse("""
                 {"type":"RefreshSql","intent":{"panel":{"value":"p1"},"sql":"SELECT 1"}}
                 """)).isEqualTo(new Intent.RefreshSql(States.P1, "SELECT 1", "", Optional.empty()));
+    }
+
+    /// A run held in the state, a run and a refresh keep their sender and request through the log, and the held run the
+    /// earlier requests it replaced. In a log written before they had them, all three read as with none.
+    @Test
+    void aRunKeepsItsSenderAndRequestAndAnOlderLogsHasNone(@TempDir final Path dir) throws Exception {
+        final SqlRun run = SqlRun.queued(7L, States.P1, "lab", "SELECT 1", false, "eden", "r-1")
+                .replacing(SqlRun.queued(6L, States.P1, "lab", "SELECT 0", false, "eden", "r-0"))
+                .started(5L).withNote("a note", false).completed(1, -1L, false, 1L, 1L, 2L);
+        final AppState initial = States.twoPanels().withRun(run);
+        final List<Intent> sent = List.of(
+                new Intent.RunText(States.P1, "SELECT 1", Target.SQL, "eden", Optional.empty(), "r-2"),
+                new Intent.RefreshSql(States.P1, "SELECT 1", "eden", Optional.empty(), "r-3"));
+        try (final IntentLog log = new IntentLog(dir, initial, () -> 40)) {
+            sent.forEach(log::observe);
+        }
+        Path file;
+        try (final var files = Files.list(dir)) {
+            file = files.findFirst().orElseThrow();
+        }
+        final IntentLog.Replay replay = IntentLog.read(file);
+        assertThat(replay.initial().runOf(States.P1)).contains(run);
+        assertThat(replay.initial().runOf(States.P1).orElseThrow().request()).isEqualTo("r-1");
+        assertThat(replay.initial().runOf(States.P1).orElseThrow().earlier())
+                .containsExactly(new SqlRun.Earlier("r-0", RunStatus.CANCELLED));
+        assertThat(replay.intents()).isEqualTo(sent);
+
+        final List<String> older = new ArrayList<>();
+        for (final String line : Files.readAllLines(file)) {
+            final ObjectNode root = (ObjectNode) Json.readTree(line);
+            if (root.path("type").asString("").equals(IntentLog.STATE)) {
+                final ObjectNode held = (ObjectNode) root.path("state").path("runs").get(0);
+                held.remove("from");
+                held.remove("request");
+                held.remove("earlier");
+            } else {
+                ((ObjectNode) root.path("intent")).remove("request");
+            }
+            older.add(Json.write(root));
+        }
+        final IntentLog.Replay old = IntentLog.read(Files.write(dir.resolve("older.jsonl"), older));
+        final SqlRun read = old.initial().runOf(States.P1).orElseThrow();
+        assertThat(read.from()).isEmpty();
+        assertThat(read.request()).isEmpty();
+        assertThat(read.earlier()).isEmpty();
+        assertThat(read.note()).as("the rest is read").isEqualTo("a note");
+        assertThat(old.intents()).containsExactly(
+                new Intent.RunText(States.P1, "SELECT 1", Target.SQL, "eden", Optional.empty()),
+                new Intent.RefreshSql(States.P1, "SELECT 1", "eden", Optional.empty()));
     }
 
     /// The connection a run or a refresh was judged for is logged without its password.

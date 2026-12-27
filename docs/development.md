@@ -88,8 +88,8 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | Class | Checks |
 |---|---|
 | `UiReplayTest` | recorded intent logs replayed against the window, every adapter a recording fake; the window shows what the final state says |
-| `ThreadBudgetTest` | comando's own platform threads stay within their budget with the processor count plus four fake sessions running ([record 82](adr/0082-threads-by-kind-with-a-budget.md)) |
-| `QuitTeardownUiTest` | a step of the window's teardown or close that throws stops neither the quit nor the closing of the window's errands |
+| `ThreadBudgetTest` | comando's own platform threads stay within their budget with the processor count plus four fake sessions running; files forced to the disk by many virtual threads at once add no operating-system thread ([record 82](adr/0082-threads-by-kind-with-a-budget.md)) |
+| `QuitTeardownUiTest` | a step of the window's teardown or close that throws stops neither the quit nor the closing of the window's errands; a stopped state loop, and edits not written at quit, are told in a dialog; no layout is saved after quit; a file or a preview that cannot be read is told each time; a roll back or a removal waits for the comparison window's own write; a write that fails after its writer went on is told in a notice |
 | `OwnLogUiTest` | comando's log opened from Help shows the lines written after it opened, at its end, also after a restart |
 
 **Keys and focus**
@@ -237,7 +237,8 @@ a desktop application meets and the standard leaves open.
 
 1. A change to state is an intent; the reducer is the only writer of `AppState`.
 2. Threads follow G-7.10. A thread is of one of the six kinds of [Architecture](architecture.md) §6 and comes from
-   `Threads`, an owner's `Errands` or `Watchdog`; a new platform thread needs a new kind.
+   `Threads`, an owner's `Errands` or `Watchdog`; a new platform thread needs a new kind. One strand is a platform
+   thread, the disk's (`DiskThread`): a force to the disk holds a real one.
 3. Waits follow G-7.6, and every wait has an action on expiry.
 4. Nothing in `ui` imports an adapter module; no widget imports another widget.
 5. The EDT owns latency (G-7.11). Swing components and their models are created, read and written on the EDT only;
@@ -259,9 +260,12 @@ a desktop application meets and the standard leaves open.
     which a locale changes (G-5.7).
 13. A file comando owns is written whole through `AtomicFiles`: a temporary file beside it, its bytes forced to
     the disk, then a move over it (what an [atomic write](workbench.md#72-store-files) is). The file keeps its
-    permissions, and a link stays a link: the file it points to is written. One file is written whole but not
-    forced, a session process's record under `run/`: a power cut ends the process it names, and an unreadable
-    record is dropped at the next start.
+    permissions, and a link stays a link: the file it points to is written. The force and the move
+    both run on the disk thread (`DiskThread`), so no file is in place before the disk has its bytes. When
+    the call returns the file is in place. The writer waits at most 10 s, on a platform thread as on a virtual one: past
+    that the write fails and the old file stays, unless the move has begun, whose end it waits for. The event thread
+    alone waits at most 100 ms and goes on; the write ends behind it, and a failure then is logged and told in a notice.
+    A write that finds the disk thread's queue full for as long fails on any thread.
 14. The MCP server binds `127.0.0.1` only, answers only a request that carries a session's bearer token, refuses a
     browser `Origin` that is not loopback and bounds a request body.
 15. A password lives in the keychain (`Secrets`); a token comando issues lives in memory and in files created
@@ -279,7 +283,7 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 | Part | comando |
 |---|---|
 | 1. Version | v3.0.0, JDK 25. No `AGENTS.md` or `CLAUDE.md` in the repository yet to point an agent here (§12) |
-| 2. Hot paths | A path is hot when the p99 of its frame-time gate exceeds 4 ms. Hot: the transcript renderer (`ui.widgets.transcript.render`: `TranscriptCanvas`, `TextBox`; layouts kept within a window around the view and let go beyond it, only the clip painted), `:ui:transcriptGate`, p99 3.09 ms on the gate's document with each turn's row opened and 4.75 ms on a 1,500-line code fence ([ui](modules/ui.md)); the plot (`ui.widgets.plot`: `PlotCanvas`), `:ui:plotGate`: the plot is kept as an image and drawn again only when its size, view range, data, font or colours change, so a crosshair move paints the image and the crosshair, p99 1.88 ms; a zoom or a pan draws every series again, p99 30.23 ms, over the 16 ms budget (2026-12-26, one run under load). Not hot: the grid (`GridTable`), `:ui:gridGate`, p99 1.4–1.5 ms. `Transcript`, which the transcript renderer reads, publishes with release-acquire ordering (a volatile write after the data); so does `ColumnarResult`, which the grid reads. G-1 to G-3 and G-10.7 apply on the hot paths only; what they leave open there is in [§5.1](#51-not-applied) |
+| 2. Hot paths | A path is hot when the p99 of its frame-time gate exceeds 4 ms. Hot: the transcript renderer (`ui.widgets.transcript.render`: `TranscriptCanvas`, `TextBox`; layouts kept within a window around the view and let go beyond it, only the clip painted), `:ui:transcriptGate`, p99 3.09 ms on the gate's document with each turn's row opened and 4.75 ms on a 1,500-line code fence ([ui](modules/ui.md)); the plot (`ui.widgets.plot`: `PlotCanvas`), `:ui:plotGate`: the plot is kept as an image and drawn again only when its size, view range, data, font or colours change, so a crosshair move paints the image and the crosshair, p99 1.88 ms; a zoom or a pan draws every series again, a dense one as at most one filled bar per pixel column, p99 5.91 ms. Not hot: the grid (`GridTable`), `:ui:gridGate`, p99 1.4–1.5 ms. `Transcript`, which the transcript renderer reads, publishes with release-acquire ordering (a volatile write after the data); so does `ColumnarResult`, which the grid reads. G-1 to G-3 and G-10.7 apply on the hot paths only; what they leave open there is in [§5.1](#51-not-applied) |
 | 3. Applied and enforced | Listed below the table |
 | 4. Departures kept on purpose | Listed below the table |
 | 5. Not applied | [§5.1](#51-not-applied): each rule with its sites and why, and either the condition under which it does not fit or the change that must apply it |
@@ -302,8 +306,8 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 | G-10.2, G-10.8 (braces and the 120-character line limit), G-10.11, G-16.10 (`import module`) | the standard's Checkstyle configuration, copied to `config/checkstyle/checkstyle.xml`, on main and test code | Any report fails `build`. |
 | G-7.10 | `ThreadBudgetTest` | A platform thread, or one of the threads `Threads` made, alive after close, read from `Threads.alive()` |
 | G-11.7 | `TestDocsTest` | A top-level type or test method without a `///` comment (not `/** */`), in each `*Test.java` in every module's `src/test/java` |
-| G-5.3, G-6.5 for log calls | `LoggingRulesTest`, from the source of every module's `src/main/java` | A value outside the `[...]` tail, a value inside it without its own `key=`, a tail before the text, a non-ASCII message, or a warning or error in a `catch` that does not pass the caught exception unless its text names the handling. The log calls that predate it are listed in `logging-baseline.txt`, and a call not listed fails. |
-| G-10.1 by band | `MemberOrderRulesTest`, over every module's `src/main/java` and `src/test/java` | A member in an earlier band than one above it; not the order within a band. The baseline, `member-order-baseline.txt`, is empty; the test checks every file. |
+| G-5.3, G-6.5 for log calls | `LoggingRulesTest`, from javac's trees of every module's `src/main/java` | A value outside the `[...]` tail, a value inside it without its own `key=`, a tail before the text, a non-ASCII message, or a warning or error in a `catch` that does not pass the caught exception unless its text names the handling. The log calls that predate it are listed in `logging-baseline.txt`, and a call not listed fails. |
+| G-10.1 by band | `MemberOrderRulesTest`, over every module's `src/main/java`, `src/test/java` and `src/snapshot/java` | A member in an earlier band than one above it; not the order within a band. The baseline, `member-order-baseline.txt`, is empty; the test checks every file. |
 
 How `MemberOrderRulesTest` treats a field:
 
@@ -333,7 +337,6 @@ still applying at 1 s with the loop's stack.
 | G-14.6, G-14.11 | No JFR code outside the tests ([§6](#6-quality)). | — |
 | G-16.4, files | `FolderSearch` reads files on its forks, virtual threads, capped at half the cores, and `ClaudeAdapter` reads transcripts on virtual threads (the sub-agent tail's timed strand, a session's strand loading its history). Both read regular files only: `Mapped.open` refuses a FIFO, a device or a folder before opening it, so no read waits on a writer; what remains is a disk read's time. | comando has a bounded platform kind ([record 139](adr/0139-one-window-finds-in-files-and-conversations.md)) |
 | G-16.4, the grid's sort | The result grid sorts on a virtual thread too (`grid-sort`, one per header click), CPU-bound work kept off the event thread. A newer click or new rows drop an older sort's result, and the older thread stops at its next check (every 65,536 keys read, each merge pass), so two sorts can overlap briefly, each with its own keys. | the same |
-| G-16.4, forced writes | Every `AtomicFiles` write made on a strand or an errand, virtual threads both, forces its file to the disk, `writeStringUnforced` excepted: the stores, the tutorial, the opened files, the trash, the kit's repair, the machine's cdb, the diagrams and the pictures. A force holds its carrier, so the scheduler may start another, which stays 30 s once idle; `ThreadBudgetTest` bounds the carriers at the core count with the sessions idle. | the writes move to a platform thread |
 | G-4.7 | `Mapped`'s confined arenas carry no tag or byte count: each lives for one read on one thread and is closed by try-with-resources. | a leak report needs one |
 | G-7.11, G-7.10 for HTML pages and videos ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) | The first page or video view starts JavaFX on the EDT, once per process, and JavaFX's threads are the toolkit's, not the thread kit's, alive until the process exits. | a page renders off the EDT's start |
 
@@ -342,7 +345,8 @@ still applying at 1 s with the loop's stack.
 A rule here is not waived: a review still reports it. "Does not fit" names the condition under which the rule has
 nothing to act on; when the condition stops holding, the rule applies. Otherwise the last column names the change
 that must apply it: "a change to the file" means the next change to that file applies the rule to the whole file,
-not only to its changed lines. Every rule applies to every new or changed line. Counts are of 2026-12-26.
+not only to its changed lines. Every rule applies to every new or changed line. Counts are of 2026-12-26,
+those of G-11.5 and own rule 5 of 2026-12-27.
 
 | Rule | Class | Sites | Why not yet | Applied by |
 |---|---|---|---|---|
@@ -350,21 +354,18 @@ not only to its changed lines. Every rule applies to every new or changed line. 
 | G-8.4 | rule | `SubagentFiles` | Does not fit: a JSONL tail read at UI rate whose consumer, `core.json`'s `Json.readTree`, takes a `String` | when a tail is parsed below line level |
 | G-10.11 | rule | 12 fully qualified names in main code: `ui.kit.format.Json` 3, `EditorThemes` 5, `TerminalWidget` 4 (order and unused imports are enforced) | Each names a type whose simple name the file already uses for another: `Json`, `Theme`, `Color` | a change that renames our type or ends the clash |
 | G-10.10 | rule | doclint off | Doc comments predate the standard; doclint's count is not taken | its own change: count the reports of `-Xdoclint:all/private,-missing`, fix them, turn it on |
-| G-1.1, G-1.3, G-3.7 | rule, hot path | transcript: boxed-key maps (`TextBox.singles`, `TextBox.paragraphs`) and null tests on the paint path (`TextBox`, `Finder`) | The transcript turned hot on its 1,500-line fence (4.75 ms) | a change to the file |
-| G-1.7 | defect, hot path | `Finder`: `matchesIn` and `add` double their arrays with no guard against overflow | 2^30 matches are not reached by a conversation that fits in memory | a change to the file |
-| G-1.12 | defect | `PlotCanvas.timeTicks`: a `double` cast to `int` that saturates, then `+ 1` | The count is clamped to 1,000 after the sum, not before | a change to the file |
-| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted and a `Path2D` per series, each time a zoom or a pan draws the plot again (`PlotCanvas`); `TextBox` lambdas | A zoom or a pan is over the budget; its fix is one change | the plot's frame-time fix for zoom and pan |
+| G-1.1, G-1.3, G-3.7 | rule, hot path | transcript: boxed-key maps (`TextBox.singles`, `TextBox.paragraphs`) and null tests on the paint path (`TextBox`, `Finder`) | Measured: the frame gate's p99 stays within the 16 ms budget with them, 4.75 ms on the 1,500-line fence | a change to the file |
+| G-2.3, G-3.1, G-10.7 | rule, hot path | plot: tick text formatted and a `Path2D` per series, each time a zoom or a pan draws the plot again (`PlotCanvas`); `TextBox` lambdas | Measured: a zoom or a pan is within the budget with them | a change to the file |
 | G-15.6 | rule | intent queue, strands (a session's among them, timed strands included): unbounded | Measured, bound later per use pattern: each reports its depth and peak to the metrics table `comando_queue` | the bound each queue's use calls for |
-| G-5.3, G-6.5 | rule | the 16 log calls in `logging-baseline.txt`, not shaped `[key=value]`; `Pty` has no logger constant and looks its logger up at the call | Predates the standard | a change to the file |
+| G-5.3, G-6.5 | rule | the 15 log calls in `logging-baseline.txt`, not shaped `[key=value]`; `Pty` has no logger constant and looks its logger up at the call | Predates the standard | a change to the file |
 | G-10.5 | rule | methods named `length()` for a count: `Rich`, `TextBox`, `Console`, `TerminalTools` | Predates the standard | a change to the file |
-| G-10.12 | rule | limits with no comment on where the number comes from: `StateLoop` (`HANG_MILLIS`, `CLOSE_MILLIS`), `TopicSource` (`MAX_LAST`, `MAX_RESPONSE`, `RESPONSE_BLOCKS`), and the seconds `DbAdapter` and `Lane` give a login, a cancel and a validity test | Predates the rule | a change to the file |
-| G-11.5 | rule | 14 `Thread.sleep` calls in `*Test.java` files; those that wait for a condition break the rule. The hand-run mains `Snapshot` and the three gates hold 18 more and are not tests | Predates the standard | a change to the test |
-| G-13.5 | rule | `ToolCallItem.diffed`: surface for tests only, not marked | Predates the standard | a change to the file |
+| G-10.12 | rule | limits with no comment on where the number comes from: `StateLoop` (`HANG_MILLIS`, `CLOSE_MILLIS`) and `TopicSource` (`MAX_LAST`, `MAX_RESPONSE`, `RESPONSE_BLOCKS`) | Predates the rule | a change to the file |
+| G-11.5 | rule | 13 `Thread.sleep` calls in `*Test.java` files; those that wait for a condition break the rule. `SessionCardUiTest` and `UiKeysTest` also let a fixed time pass, through Awaitility. The three hand-run gates sleep too and are not tests | Predates the standard | a change to the test |
 | G-13.8 | rule | `Watchdog`'s `finally` untested; `Transcript`'s growth limit untested (2^31 blocks cannot be built in a test); `App`'s launch wiring untested | `Watchdog` needs fault injection. `App` has no test harness and its constructor creates the window and its resources. | a change to `Watchdog`; an `App` test harness |
 | G-14.1, G-14.4 | rule | kit backups log failures only; `context` and `window` metrics without unit | Predates the standard | a change to the file |
-| G-14.13 | rule | times named `now` without a unit: `EdtWatchdog`, `TabCards`, `StateLoop`, `SessionState`, `TurnRules`, `SessionRules`, `EffectRules`, `MetricsLog`, `MachineCdb` | Predates the standard | a change to the file |
-| G-16.1, G-16.2 | rule | chains of `instanceof` over the sealed `Block`: `SlackThreadRead.readResult`, `TranscriptText.answer`; one cast after a type test, in `UiKeysTest` | Predates the standard | a change to the file |
-| own rule 5 | rule | at most 12 test files build Swing components off the EDT (`MenuBarTest`, `CommandKeysTest`, `TranscriptWidgetTest`, ...), found by a text search for a test without `OnEdt` or `invokeAndWait` | Predates rule 5's test clause | a change to the test |
+| G-14.13 | rule | times named `now` without a unit: `EdtWatchdog`, `TabCards`, `StateLoop`, `EffectRules`, `MetricsLog` | Predates the standard | a change to the file |
+| G-16.1, G-16.2 | rule | chains of `instanceof` over the sealed `Block`: `SlackThreadRead.readResult`, `TranscriptText.answer` | Predates the standard | a change to the file |
+| own rule 5 | rule | 13 test files, all in `ui`, build Swing components off the EDT, and 10 classes under `OnEdt` build their canvas in a field, so on JUnit's thread | Predates rule 5's test clause | a change to the test |
 
 ## 6. Quality
 
@@ -389,15 +390,16 @@ not only to its changed lines. Every rule applies to every new or changed line. 
 | grid and plot frame time | `./gradlew :ui:gridGate`, `:ui:plotGate` | measured, not enforced: p99 printed, `HOT` above 4 ms, `OVER BUDGET` above 16 ms |
 | EDT responsiveness | always on: `EdtWatchdog` | a probe answered within 200 ms |
 | reducer responsiveness | always on: `StateLoop` and its watchdog look | each intent applied within 200 ms |
-| threads | `ThreadRulesTest`, `ThreadBudgetTest` | every thread of a known kind, within its budget, none alive after close ([Architecture](architecture.md)) |
+| threads | `ThreadRulesTest`, `ThreadBudgetTest` | every thread of a known kind, within its budget, none alive after close; a file forced to the disk only by `AtomicFiles`, on the disk thread ([Architecture](architecture.md)) |
 | file reads | `FileReadRulesTest` | every read through `Mapped`, but for the sites the test names (rule 16) |
 | layers | `UiArchitectureTest`, `CdbFacadeRulesTest` | `ui` calls no adapter and no widget imports another (rule 4); the `ui.panels` subpackages form no cycle and never use `ui.panels` itself; cdb, a library of its own, is reached through its facade package `dev.marregui.cdb` only, by the `Cdb*` classes of `db` only |
 | tools and gestures | `ActionParityTest` | every intent the window sends has an action an agent can call ([Claude Code](claude-code.md)) |
 
 **Profiling.** The application has no JFR code; only tests record with it: [testkit](modules/testkit.md)'s
-`ThrownExceptions`, and `SessionProcessesTest` for the forces of a file. You profile comando from outside like any JVM, with the JDK's own events, and its
-EDT stalls are in its log. The packaged runtime keeps `jdk.jfr`, `jdk.management.jfr` and `jdk.management.agent`, so
-the installed application can be recorded and watched over JMX ([record 54](adr/0054-comando-knows-nothing-of-jfr.md)).
+`ThrownExceptions`, and `AtomicFilesTest` and `SessionProcessesTest` for the thread that forces a file. You profile
+comando from outside like any JVM, with the JDK's own events, and its EDT stalls are in its log. The packaged runtime
+keeps `jdk.jfr`, `jdk.management.jfr` and `jdk.management.agent`, so the installed application can be recorded and
+watched over JMX ([record 54](adr/0054-comando-knows-nothing-of-jfr.md)).
 
 **Packages.** The packages are built with `jpackage` and a runtime of the modules listed in `app/build.gradle.kts`.
 Nothing is signed ([record 16](adr/0016-unsigned-macos-build.md)). [INSTALL.md](../INSTALL.md) is the install

@@ -18,7 +18,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.ObjectNode;
-import dev.marregui.comando.core.model.AtomicFiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ///
 /// - Finds a process by session name or by conversation, and ends no other.
 /// - Never ends a process whose start time differs, or whose own comando still runs.
-/// - Forces none of its files to the disk.
+/// - Has the disk thread force its files, never the thread that starts a session.
 /// - Drops the files of ended processes and unreadable ones; leaves a later version's.
 class SessionProcessesTest {
 
@@ -143,28 +142,28 @@ class SessionProcessesTest {
         assertThat(SessionProcesses.in(run).endLeft("new name", "c-2")).contains("[pid=" + p.pid() + ']');
     }
 
-    /// Neither a start nor a conversation forces the process's file to the disk: sessions start together on virtual
-    /// threads, each force would hold a carrier, and no process outlives a power cut. A forced write after them shows
-    /// that the recording sees a force.
+    /// A start and a conversation each force the process's file to the disk, as every file of comando's is, and never
+    /// on the thread that starts the session: sessions start together on virtual threads, and each force would hold a
+    /// carrier.
     @Test
-    void forcesNothingToTheDisk() throws Exception {
+    void forcesItsFilesOnTheDiskThread() throws Exception {
         final Process p = sleeper();
         final Path events = run.resolve("forces.jfr");
-        final List<RecordedEvent> forces;
         try (final Recording recording = new Recording()) {
             recording.enable("jdk.FileForce").withoutThreshold();
             recording.start();
-            SessionProcesses.in(run).started("work", "", p.toHandle()).conversation("c-5");
-            AtomicFiles.writeString(run.resolve("control.json"), "{}");
+            final Thread starter = Thread.ofVirtual().name("test-start")
+                    .start(() -> SessionProcesses.in(run).started("work", "", p.toHandle()).conversation("c-5"));
+            assertThat(starter.join(WAIT)).as("the start ended").isTrue();
             recording.stop();
             recording.dump(events);
-            forces = RecordingFile.readAllEvents(events);
         }
 
         assertThat(Json.readTree(Files.readString(file(p))).path("conversation").asString()).isEqualTo("c-5");
-        // the events name the temporary file, which holds the target's name; other tests' folders are not this one
-        assertThat(forces).extracting(e -> Path.of(e.getString("path"))).filteredOn(f -> f.startsWith(run))
-                .singleElement().satisfies(f -> assertThat(f.getFileName().toString()).startsWith(".control.json."));
+        // other tests' folders are not this one
+        final List<RecordedEvent> forces = RecordingFile.readAllEvents(events).stream()
+                .filter(e -> Path.of(e.getString("path")).startsWith(run)).toList();
+        assertThat(forces).hasSize(2).allSatisfy(e -> assertThat(e.getThread().getJavaName()).isEqualTo("disk-force"));
     }
 
     /// A conversation that could not be written, here for a folder in the file's place, is written when it is next

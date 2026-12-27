@@ -28,3 +28,8 @@ minutes. comando could not tell: nothing recorded the processes it started.
   the transcript shown, which the note says.
 - A session nobody starts again leaves its former process to end by itself.
 - A conversation open in a terminal is still not seen: record 4 holds for it.
+
+2026-12-27: a start also waits for a process this comando is still ending on the same conversation, after a stop or a
+removal: up to 11 s for Claude Code, 12 s for Codex. Past that the session does not start, and says why.
+What the old process started and no signal ends, another user's process for one, is not waited for
+once the old process has ended and its stop has run: it does not write the conversation. It is logged once with its pid.

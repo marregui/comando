@@ -1,13 +1,11 @@
 package dev.marregui.comando.app;
 
 import java.awt.Component;
-import java.awt.Frame;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
@@ -36,7 +34,9 @@ import dev.marregui.comando.ui.widgets.transcript.TranscriptView;
 import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
 import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 
 /// A session's transcript on screen follows the end after the user sends a prompt from a panel, even when the user had
@@ -77,7 +77,7 @@ class TranscriptFollowUiTest {
             app.start();
             final StateLoop loop = app.loop();
             Awaitility.await("the window").atMost(Duration.ofSeconds(20)).until(()
-                    -> loop.state().focused() != null && onEdt(() -> window() != null));
+                    -> loop.state().focused() != null && onEdt(() -> frame() != null));
             loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh(SESSION, home.toString())));
             loop.dispatch(new Intent.BindSession(loop.state().focusedPanel().id(), SESSION));
             Awaitility.await("the session's panel in front").atMost(WAIT).until(() -> SESSION.equals(loop.state()
@@ -92,7 +92,7 @@ class TranscriptFollowUiTest {
                 return null;
             });
             loop.dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
-            final JScrollBar bar = await(JScrollBar.class, b -> b.getParent() instanceof JScrollPane p
+            final JScrollBar bar = awaitInFrame(JScrollBar.class, b -> b.getParent() instanceof JScrollPane p
                     && p.getViewport().getView() instanceof TranscriptCanvas
                     && b.getOrientation() == JScrollBar.VERTICAL && b.getMaximum() > 10 * b.getVisibleAmount());
             Awaitility.await("at the end").atMost(WAIT).until(() -> onEdt(() -> atEnd(bar)));
@@ -100,7 +100,7 @@ class TranscriptFollowUiTest {
                 bar.setValue(bar.getMaximum() / 2);
                 return null;
             });
-            final JButton latest = await(JButton.class, b -> b.getText().contains("Latest"));
+            final JButton latest = awaitInFrame(JButton.class, b -> b.getText().contains("Latest"));
 
             loop.dispatch(new Intent.RunText(loop.state().focused(), "what next?", Target.CLAUDE));
             Awaitility.await("the prompt in view").atMost(WAIT).until(() -> onEdt(()
@@ -263,24 +263,6 @@ class TranscriptFollowUiTest {
 
     private static JButton latest(final TranscriptWidget widget) {
         return find(widget.component(), JButton.class, b -> b.getText().contains("Latest"));
-    }
-
-    private static <T extends Component> T await(final Class<T> type, final Predicate<T> which) {
-        final AtomicReference<T> out = new AtomicReference<>();
-        Awaitility.await(type.getSimpleName()).atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(window(), type, c -> c.isShowing() && which.test(c))));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static JFrame window() {
-        for (final Frame f : Frame.getFrames()) {
-            if (f instanceof JFrame j && f.isDisplayable() && f.getTitle().startsWith("comando")) {
-                return j;
-            }
-        }
-        return null;
     }
 
     private void show(final Component content, final String title) {

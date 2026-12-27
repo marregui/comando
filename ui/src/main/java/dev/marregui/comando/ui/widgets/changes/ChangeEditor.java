@@ -16,6 +16,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.BoundedRangeModel;
@@ -84,14 +86,21 @@ import dev.marregui.comando.ui.kit.vcs.RepoChanges;
  * the file shown again meanwhile shows them, not yet written. Of several writes of a file only the newest one's answer
  * counts. Roll back, in that side's menu, puts {@code HEAD}'s text in its place, as one edit that undo takes back,
  * saves it and takes the file out of the index; a file {@code HEAD} does not have, or one git renamed, goes back
- * through git, its version to the Trash. Remove moves the file to the Trash, from the same menu. Both wait for a write
- * of the file under way, which would bring the file back. A read of the file while it has edits not yet written is left
- * unshown: the edits win. Markdown that cannot be rendered goes back to its texts, a notice saying why. EDT only.
+ * through git, its version to the Trash. Remove moves the file to the Trash, from the same menu. Both wait for the
+ * writes of the file under way, which would bring the file back, at most {@link #DROP_BOUND}: past that nothing is
+ * done, and while such a write is awaited neither can be asked again, a notice saying so. A read of the file while it
+ * has edits not yet written is left unshown: the edits win. Markdown that cannot be rendered goes back to its texts, a
+ * notice saying why. EDT only.
  */
 public final class ChangeEditor implements Unmountable {
 
     /** How long the line match may take before the texts are compared as a whole. */
     public static final long DIFF_MILLIS = 2_000;
+    /**
+     * How long a rollback or a removal waits for the file's writes under way: a file is written in milliseconds, so
+     * one unanswered by then is on a disk that hangs, and the user is told rather than left waiting.
+     */
+    public static final Duration DROP_BOUND = Duration.ofSeconds(5);
     /** How long typing pauses before the differences are worked out again. */
     static final int RECOMPARE_MILLIS = 250;
     /** How often edits are written while they wait. */
@@ -109,6 +118,8 @@ public final class ChangeEditor implements Unmountable {
     private static final System.Logger LOG = System.getLogger(ChangeEditor.class.getName());
     /** How far apart, in pixels, the same block may sit on the two sides: a gap of a pixel is no block's height. */
     private static final int LEVEL_SLACK = 1;
+    private static final String NOT_ROLLED_BACK = "Not rolled back";
+    private static final String NOT_REMOVED = "Not removed";
     private static final String SAVE_TIP = "Saved every second, and when this window or comando closes";
 
     private final IntentSink intents;
@@ -140,11 +151,12 @@ public final class ChangeEditor implements Unmountable {
     private final Map<Integer, Integer> treeGaps = new HashMap<>();
     /** The edits being written, and those of files no longer shown whose write failed. */
     private final PendingWrites writes = new PendingWrites();
+    /** Holds a rollback or a removal until the file's writes have ended. */
+    private final WriteGate gate;
 
+    /** Tells whether a file is a symbolic link, from the disk: asked off the EDT. */
+    private Predicate<Path> links = Files::isSymbolicLink;
     private Runnable gone = () -> {
-    };
-    /** What follows the levelling under way: the view put back where a render wants it. */
-    private Runnable afterLevel = () -> {
     };
     /** Hears whether edits wait to be written: the window marks itself modified while they do. */
     private Consumer<Boolean> modified = _ -> {
@@ -170,8 +182,22 @@ public final class ChangeEditor implements Unmountable {
     private boolean loading;
     /** True while one rendered side follows the other's scroll. */
     private boolean following;
+    /**
+     * Where the last render found each rendered side, to be shown again once the sides are level: until then a page
+     * lacks its gaps and may be too short for the place. -1 once shown, and before the first render.
+     */
+    private int headPlace = -1;
+    private int treePlace = -1;
+    /** How many renders have not yet shown their place for the first time, in the event after their pages'. */
+    private int placings;
     /** Whether the reader scrolled a rendered side, by wheel, bar or keys, since the sides were last rendered. */
     private boolean readerScrolled;
+    /**
+     * Whether one of those scrolls was on a bar, or by a key that moves the caret. The steps a held bar repeats and the
+     * scroll to the caret come in events that are not the reader's input, so {@link #readerMoved} lacks them: the view
+     * stays where they took it.
+     */
+    private boolean readerMovedUncounted;
     /**
      * How far the reader's own scrolls moved the rendered sides since they were last rendered: moves of the side
      * scrolled, made while the reader's input is dispatched. It goes for both sides, which move alike once level. The
@@ -215,6 +241,7 @@ public final class ChangeEditor implements Unmountable {
         this.writer = writer;
         this.questions = questions;
         this.renderer = renderer;
+        gate = new WriteGate(intents, DROP_BOUND);
         previous = arrow("↑", KeyText.of("Previous difference (⇧F7)"), diff::previous);
         next = arrow("↓", "Next difference (F7)", diff::next);
         rollBack = IconMenus.item("Roll back to HEAD", "rollback", this::rollBack);
@@ -351,8 +378,9 @@ public final class ChangeEditor implements Unmountable {
         final long mine = ++asked;
         final String before = texts.before();
         final Path file = file();
+        final Predicate<Path> isLink = links;
         UiErrands.start("diff-compute", () -> {
-            final boolean link = Files.isSymbolicLink(file);
+            final boolean link = isLink.test(file);
             final SplitDiff.Model m = SplitDiff.compute(before, after, DIFF_MILLIS);
             Edt.later(() -> {
                 if (mine == asked) {
@@ -399,19 +427,33 @@ public final class ChangeEditor implements Unmountable {
 
     /** Drops the edits not yet written, as when the file is rolled back or removed from elsewhere. */
     public void discard() {
-        dropEdits();
+        edited = false;
+        if (change != null) {
+            writes.forget(file());
+        }
         updateButtons();
         say(Said.NOTHING);
     }
 
     /**
-     * Drops the edits waiting to be written of {@code paths} in {@code root}, changed elsewhere. Completes, on any
-     * thread, once the writes of them under way have answered: a file removed or rolled back before then is written
-     * again.
+     * Drops the edits waiting to be written of {@code files}, changed elsewhere, and of every file inside one that is
+     * a folder. Completes, on any thread, once the writes of them under way have answered: a file removed or rolled
+     * back before then is written again.
      */
-    public CompletableFuture<Void> forget(final String root, final Collection<String> paths) {
-        return CompletableFuture.allOf(paths.stream().map(p -> writes.forget(Path.of(root).resolve(p)))
+    public CompletableFuture<Void> forget(final Collection<Path> files) {
+        return CompletableFuture.allOf(files.stream().flatMap(f -> writes.inside(f).stream()).map(writes::forget)
                 .toArray(CompletableFuture[]::new));
+    }
+
+    /**
+     * Runs {@code drop}, which drops the edits of {@code files}, then {@code then} once their writes under way have
+     * ended, failed ones too; {@code drop} runs again before it, as more may have been typed meanwhile. A write that
+     * has not ended within {@link #DROP_BOUND} can still bring its file back, so {@code then} does not run, now or
+     * later: a notice that starts with {@code notDone} says why, and another how the write ended. Until a file's
+     * writes have ended, a further call for it runs nothing, and a notice says so.
+     */
+    public void afterWrites(final Set<Path> files, final String notDone, final Runnable drop, final Runnable then) {
+        gate.afterWrites(files, notDone, drop, then);
     }
 
     /** Switches a Markdown file between its texts compared and both sides rendered. */
@@ -432,8 +474,14 @@ public final class ChangeEditor implements Unmountable {
     }
 
     /** The file shown, in the working tree; null before the first. */
-    Path file() {
+    public Path file() {
         return root == null ? null : Path.of(root).resolve(change.path());
+    }
+
+    /** For tests: what tells whether a file is a symbolic link, in place of the disk. */
+    @TestOnly
+    void linksToldBy(final Predicate<Path> links) {
+        this.links = links;
     }
 
     /** For tests: whether the pages asked for are still being rendered. */
@@ -497,7 +545,8 @@ public final class ChangeEditor implements Unmountable {
     /**
      * A changed or removed file whose text is shown takes {@code HEAD}'s text as one edit, which undo takes back, is
      * saved and leaves the index. Any other goes back through git, after a question: its version to the Trash, and a
-     * file {@code HEAD} does not have, or a renamed one, leaves the window.
+     * file {@code HEAD} does not have, or a renamed one, leaves the window. Nothing is done while a rollback or a
+     * removal of the file waits for its write.
      */
     void rollBack() {
         if (change == null) {
@@ -507,6 +556,10 @@ public final class ChangeEditor implements Unmountable {
         final boolean inHead = kind == RepoStatus.Kind.MODIFIED || kind == RepoStatus.Kind.DELETED;
         if (inHead && arriving) {
             // not known yet whether its text may be edited
+            return;
+        }
+        final Path file = file();
+        if (gate.refuses(Set.of(file), NOT_ROLLED_BACK)) {
             return;
         }
         if (inHead && editable) {
@@ -524,19 +577,16 @@ public final class ChangeEditor implements Unmountable {
             intents.dispatch(new Intent.Unstage(root, List.of(change.path())));
             return;
         }
-        final String name = Path.of(change.path()).getFileName().toString();
+        final String name = file.getFileName().toString();
         final boolean leaves = !inHead && kind != RepoStatus.Kind.CONFLICTED;
+        final Intent back = new Intent.RollBack(root, List.of(change));
         final String question = kind == RepoStatus.Kind.UNTRACKED || kind == RepoStatus.Kind.ADDED
                 ? name + " is not in HEAD: rolling it back moves it to the Trash."
                 : "Roll back " + name + " to HEAD? The version you have goes to the Trash.";
         if (questions.ask(body, question, "Roll back", new Object[] {"Roll back", "Cancel"}) != 0) {
             return;
         }
-        final Intent back = new Intent.RollBack(root, List.of(change));
-        dropEdits().thenRun(() -> intents.dispatch(back));
-        if (leaves) {
-            gone.run();
-        }
+        afterWrites(Set.of(file), NOT_ROLLED_BACK, () -> dropEdits(file, leaves), () -> intents.dispatch(back));
     }
 
     /** Moves the file to the Trash, after a question; the window closes. */
@@ -544,14 +594,17 @@ public final class ChangeEditor implements Unmountable {
         if (change == null || change.kind() == RepoStatus.Kind.DELETED) {
             return;
         }
-        final String name = Path.of(change.path()).getFileName().toString();
+        final Path file = file();
+        if (gate.refuses(Set.of(file), NOT_REMOVED)) {
+            return;
+        }
+        final String name = file.getFileName().toString();
+        final Intent away = new Intent.RemoveFiles(root, List.of(change.path()));
         if (questions.ask(body, "Move " + name + " to the Trash? It can be put back from there.", "Remove",
                 new Object[] {"Move to Trash", "Cancel"}) != 0) {
             return;
         }
-        final Intent away = new Intent.RemoveFiles(root, List.of(change.path()));
-        dropEdits().thenRun(() -> intents.dispatch(away));
-        gone.run();
+        afterWrites(Set.of(file), NOT_REMOVED, () -> dropEdits(file, true), () -> intents.dispatch(away));
     }
 
     /** The lines and words of one side that {@code m} found changed: the newer side's when {@code gained}. */
@@ -745,6 +798,7 @@ public final class ChangeEditor implements Unmountable {
             return reason(failure);
         });
         final long number = writes.begin(edits, answer);
+        gate.began(edits.file(), answer);
         answer.thenAccept(reason -> Edt.later(() -> answered(number, edits, reason)));
         return answer;
     }
@@ -782,12 +836,17 @@ public final class ChangeEditor implements Unmountable {
     }
 
     /**
-     * Drops the edits of the file shown, one whose write may yet fail included: it is not written again. Completes once
-     * its write under way, if any, has answered.
+     * Drops the edits of {@code file}, those whose write may yet fail included: they are not written again. The file
+     * still shown goes from the window when it {@code leaves} the working tree.
      */
-    private CompletableFuture<?> dropEdits() {
-        edited = false;
-        return change == null ? CompletableFuture.completedFuture(null) : writes.forget(file());
+    private void dropEdits(final Path file, final boolean leaves) {
+        writes.forget(file);
+        if (file.equals(file())) {
+            discard();
+            if (leaves) {
+                gone.run();
+            }
+        }
     }
 
     /**
@@ -878,8 +937,9 @@ public final class ChangeEditor implements Unmountable {
         pagesAwaited = false;
         final JScrollBar headBar = headRendered.scroll().getVerticalScrollBar();
         final JScrollBar treeBar = treeRendered.scroll().getVerticalScrollBar();
-        final int headAt = keepPlace ? headBar.getValue() : 0;
-        final int treeAt = keepPlace ? treeBar.getValue() : 0;
+        // asked before the pages change: a side whose view has not yet been put back is not where its bar says
+        headPlace = keepPlace ? placeOf(headRendered, headPlace) : 0;
+        treePlace = keepPlace ? placeOf(treeRendered, treePlace) : 0;
         headGaps.clear();
         treeGaps.clear();
         headHeights = Map.of();
@@ -891,14 +951,10 @@ public final class ChangeEditor implements Unmountable {
         // a new page shows its top, and opening a gap keeps the view where it is: the view goes back once they are
         // open, unless the reader scrolled meanwhile, whose place wins
         readerScrolled = false;
+        readerMovedUncounted = false;
         readerMoved = 0;
         readerPlaced = -1;
-        afterLevel = () -> {
-            if (!readerScrolled) {
-                headBar.setValue(headAt);
-                treeBar.setValue(treeAt);
-            }
-        };
+        placings++;
         // levelling starts behind the events the render queued, the new page's first layout and paint among them: a
         // scroll queued while they ran comes before the first gap opens, which keeps the place it scrolled to. The
         // place, the top for a page that starts there, is shown before then, so a scroll made while the sides level
@@ -906,10 +962,53 @@ public final class ChangeEditor implements Unmountable {
         Edt.later(() -> {
             // a side the reader scrolled before the place is shown again, before or after the caret's scroll moved it:
             // the place, or where the reader placed the thumb, plus how far the reader moved it
-            keep(headBar, (readerPlaced >= 0 ? readerPlaced : headAt) + readerMoved, treeBar,
-                    (readerPlaced >= 0 ? readerPlaced : treeAt) + readerMoved);
+            placings--;
+            keep(headBar, movedFrom(headPlace), treeBar, movedFrom(treePlace));
             Edt.later(this::level);
         });
+    }
+
+    /**
+     * The reader's place on {@code side}: the one the last render still waits to show, {@code waiting}, with the
+     * reader's movement since, unless it is negative; else where the page keeps its view.
+     */
+    private int placeOf(final RenderedMarkdown side, final int waiting) {
+        return waiting >= 0 && !readerMovedUncounted ? movedFrom(waiting) : side.pane().keptPlace();
+    }
+
+    /** Where the reader is who was at {@code place} when the sides were last rendered. */
+    private int movedFrom(final int place) {
+        return (readerPlaced >= 0 ? readerPlaced : place) + readerMoved;
+    }
+
+    /**
+     * Shows the last render's place, moved as the reader scrolled it since, now that the sides are level and as long as
+     * the place needs. Until the event that shows it for the first time has run, it is shown again there. A reader
+     * taken to a heading since the render stays at the heading.
+     */
+    private void showPlace() {
+        if (headPlace >= 0 && !readerMovedUncounted && !headRendered.pane().isAtHeading()
+                && !treeRendered.pane().isAtHeading()) {
+            final JScrollBar headBar = headRendered.scroll().getVerticalScrollBar();
+            final JScrollBar treeBar = treeRendered.scroll().getVerticalScrollBar();
+            // a page too short for the place showed it nearer the top: a reader who scrolled to the top from there is
+            // at the top, not that far above the place
+            final boolean top = placings == 0 && readerMoved < 0 && headBar.getValue() == 0 && treeBar.getValue() == 0;
+            final int headAt = top ? 0 : readerScrolled ? movedFrom(headPlace) : headPlace;
+            final int treeAt = top ? 0 : readerScrolled ? movedFrom(treePlace) : treePlace;
+            // the gaps just opened lengthen the pages, which are laid out in a later event: shorter, they would cut
+            // the place
+            headRendered.scroll().getViewport().doLayout();
+            treeRendered.scroll().getViewport().doLayout();
+            headBar.setValue(headAt);
+            treeBar.setValue(treeAt);
+            headRendered.pane().viewPlaced();
+            treeRendered.pane().viewPlaced();
+        }
+        if (placings == 0) {
+            headPlace = -1;
+            treePlace = -1;
+        }
     }
 
     /** Puts each side's view at its place, neither following the other: until the sides level, no block lies level. */
@@ -947,10 +1046,7 @@ public final class ChangeEditor implements Unmountable {
      */
     private void level(final int passes) {
         if (levelled(passes)) {
-            final Runnable then = afterLevel;
-            afterLevel = () -> {
-            };
-            then.run();
+            showPlace();
         } else {
             Edt.later(() -> level(passes - 1));
         }
@@ -987,6 +1083,14 @@ public final class ChangeEditor implements Unmountable {
         treeHeights = b;
         headAnchors = pairs.stream().mapToInt(p -> a.get(p.left())).toArray();
         treeAnchors = pairs.stream().mapToInt(p -> b.get(p.right())).toArray();
+        // a side that went along with its heading as the pages changed took the other by where the blocks were before
+        final BoundedRangeModel headBar = headRendered.scroll().getVerticalScrollBar().getModel();
+        final BoundedRangeModel treeBar = treeRendered.scroll().getVerticalScrollBar().getModel();
+        if (head.isAtHeading()) {
+            follow(headBar, treeBar);
+        } else if (tree.isAtHeading()) {
+            follow(treeBar, headBar);
+        }
         return true;
     }
 
@@ -1111,15 +1215,21 @@ public final class ChangeEditor implements Unmountable {
         treeSeen = b.getValue();
         a.addChangeListener(_ -> {
             final int now = a.getValue();
-            countReaderMove(headSeen, now);
+            final int seen = headSeen;
             headSeen = now;
-            follow(a, b);
+            countReaderMove(seen, now);
+            if (now != seen || !staysAsItsLengthChanges(headRendered)) {
+                follow(a, b);
+            }
         });
         b.addChangeListener(_ -> {
             final int now = b.getValue();
-            countReaderMove(treeSeen, now);
+            final int seen = treeSeen;
             treeSeen = now;
-            follow(b, a);
+            countReaderMove(seen, now);
+            if (now != seen || !staysAsItsLengthChanges(treeRendered)) {
+                follow(b, a);
+            }
         });
         // the reader's own scrolls, told from the moves levelling makes: a scroll by wheel or trackpad, on the bar, or
         // by the keys that move the page up or down, which holds the keyboard; a copy or any other key moves nothing
@@ -1127,16 +1237,22 @@ public final class ChangeEditor implements Unmountable {
             @Override
             public void mousePressed(final MouseEvent e) {
                 readerScrolled = true;
+                readerMovedUncounted = true;
             }
         };
         final KeyAdapter onKeys = new KeyAdapter() {
             @Override
             public void keyPressed(final KeyEvent e) {
-                readerScrolled |= switch (e.getKeyCode()) {
-                    case KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_HOME,
-                         KeyEvent.VK_END -> true;
-                    default -> false;
-                };
+                switch (e.getKeyCode()) {
+                    case KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN -> readerScrolled = true;
+                    case KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME, KeyEvent.VK_END -> {
+                        readerScrolled = true;
+                        readerMovedUncounted = true;
+                    }
+                    default -> {
+                        // moves nothing
+                    }
+                }
             }
         };
         for (final RenderedMarkdown side : List.of(headRendered, treeRendered)) {
@@ -1167,6 +1283,16 @@ public final class ChangeEditor implements Unmountable {
                 readerMoved += now - seen;
             }
         }
+    }
+
+    /**
+     * Whether the other side stays where it is when {@code side}'s page only grows or shrinks. Sides not compared
+     * follow each other by the share of their length, which is another at the same place then. Compared, the blocks say
+     * where the other side belongs, which a page levelled again may have moved; but a page laid out before its view is
+     * put back is still at its caret, no place of the reader's.
+     */
+    private boolean staysAsItsLengthChanges(final RenderedMarkdown side) {
+        return side.pane().awaitsPutBack() || headAnchors.length == 0 && !comparisonShown();
     }
 
     private void follow(final BoundedRangeModel from, final BoundedRangeModel to) {

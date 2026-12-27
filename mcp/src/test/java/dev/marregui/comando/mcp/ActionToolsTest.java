@@ -278,6 +278,7 @@ class ActionToolsTest {
         // work, in panel one, is foreman's too: a checkpoint and a command go to a session with a panel
         state.set(state.get().withSession(state.get().session("work").orElseThrow()
                 .withSpec(States.WORK.withCreatedBy("foreman"))));
+        PanelRuns.ranInPanelTwo(state, "SELECT 1");
         final FakeServer cdb = new FakeServer("cdb", false);
         tools.servers(List.of(cdb));
         final String dir = home.toString().replace("\\", "\\\\");
@@ -691,8 +692,7 @@ class ActionToolsTest {
                 "DELETE FROM t");
     }
 
-    /// A write an agent sends through `panel_refresh` waits for the same card: the text is the call's, not the
-    /// panel's last run.
+    /// A write an agent sends through `panel_refresh`, the panel's last statement again, waits for the same card.
     @Test
     void anAgentsPanelRefreshOfAWriteWaitsForTheUsersCard() throws Exception {
         writeRunsOnlyOnTheUsersYes("panel_refresh", "{\"panel\":\"two\",\"sql\":\"DELETE FROM t\"}", "DELETE FROM t");
@@ -725,6 +725,7 @@ class ActionToolsTest {
     @Test
     void anAgentsPanelRefreshOfAWriteOnProductionIsRefused() throws Exception {
         productionInPanelTwo();
+        PanelRuns.ranInPanelTwo(state, "DELETE FROM t");
         refusedOnProduction("panel_refresh", "{\"panel\":\"two\",\"sql\":\"DELETE FROM t\"}");
     }
 
@@ -761,6 +762,7 @@ class ActionToolsTest {
                 "{\"panel\":\"two\",\"text\":\"SELECT 1\",\"target\":\"sql\"}").error()).isFalse();
         assertThat(executed()).containsExactly("SELECT 1");
         sink.clear();
+        PanelRuns.ranInPanelTwo(state, "SELECT 2");
         assertThat(call("foreman", "panel_refresh", "{\"panel\":\"two\",\"sql\":\"SELECT 2\"}").error()).isFalse();
         assertThat(executed()).containsExactly("SELECT 2");
         assertThat(sink.of(Intent.ApprovalRequested.class)).isEmpty();
@@ -823,6 +825,7 @@ class ActionToolsTest {
 
     /// Calls `tool` twice as an agent: denied, nothing runs; allowed, `sql` runs once.
     private void writeRunsOnlyOnTheUsersYes(final String tool, final String args, final String sql) throws Exception {
+        PanelRuns.ranInPanelTwo(state, sql);
         for (final boolean allow : List.of(false, true)) {
             sink.clear();
             final CompletableFuture<McpTools.Outcome> run =

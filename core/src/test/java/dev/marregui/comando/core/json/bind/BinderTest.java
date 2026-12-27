@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - scalars coerce as the files written before need, enums by name only
 /// - a typed value carries its class name, and a name outside the allowed prefix is refused before it is looked up
 /// - field visibility reads a record's fields, component visibility its accessors
+/// - an inlined record's components are properties of the record that holds it
 class BinderTest {
 
     private static final String PREFIX = "dev.marregui.comando.core.json.bind.BinderTest$Inside";
@@ -197,6 +198,30 @@ class BinderTest {
         assertThat(Json.write(PLAIN.toTree(new Pair("l", null)))).isEqualTo("{\"left\":\"l\",\"right\":null}");
     }
 
+    /// An inlined record's components stand in the record that holds it, in its place and under the names given, and
+    /// read back from there; the inlined record is built even when none of them is present.
+    @Test
+    void anInlinedRecordIsWrittenIntoItsHolder() {
+        final Binder flat = Binder.builder().fields().inline(Pair.class, "first", "second").build();
+        final Holder holder = new Holder(1, new Pair("l", null), 2);
+        final JsonNode written = flat.toTree(holder);
+        assertThat(Json.write(written)).isEqualTo("{\"before\":1,\"first\":\"l\",\"second\":null,\"after\":2}");
+        assertThat(flat.fromTree(written, Holder.class)).isEqualTo(holder);
+        assertThat(flat.fromTree(tree("{\"after\":3}"), Holder.class))
+                .isEqualTo(new Holder(0, new Pair(null, null), 3));
+        assertThatThrownBy(() -> flat.toTree(new Holder(1, null, 2))).isInstanceOf(JsonException.class);
+    }
+
+    /// The names of an inlined record must be one for each component, so a component added without its stored name is
+    /// refused when the binder is built.
+    @Test
+    void anInlinedRecordNamesEachOfItsComponentsOnce() {
+        assertThatThrownBy(() -> Binder.builder().inline(Pair.class, "first"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Binder.builder().inline(Pair.class, "first", "first"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     /// A constructor's refusal is a JSON failure whose message names the type and the property, not the value.
     @Test
     void aConstructorsRefusalIsAJsonFailure() {
@@ -294,6 +319,10 @@ class BinderTest {
                 throw new IllegalArgumentException("value must be positive");
             }
         }
+    }
+
+    /// A record holding a pair between two components of its own.
+    record Holder(int before, Pair pair, int after) {
     }
 
     /// A record with two components that can be null.

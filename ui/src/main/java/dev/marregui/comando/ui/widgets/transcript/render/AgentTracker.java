@@ -28,15 +28,15 @@ final class AgentTracker {
     /** The most ids kept across rebuilds; the oldest go first. */
     private static final int KEPT_IDS = 2048;
 
-    private final Map<String, Items.ToolItem> cards = new HashMap<>();
-    private final Set<Items.ToolItem> running = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<String, ToolItem> cards = new HashMap<>();
+    private final Set<ToolItem> running = Collections.newSetFromMap(new IdentityHashMap<>());
     /** The running top-level sub-agent cards, in the order they started. */
-    private final Set<Items.ToolItem> runningAgents = new LinkedHashSet<>();
+    private final Set<ToolItem> runningAgents = new LinkedHashSet<>();
     /** The cards whose result launched a sub-agent into the background. */
-    private final Set<Items.ToolItem> launched = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<ToolItem> launched = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<String> seenTasks = Collections.newSetFromMap(bounded());
     /**
-     * Each card's times (see {@link Items.ToolItem}) by tool-use id, kept across {@link #clear}: a session switch or
+     * Each card's times (see {@link ToolItem}) by tool-use id, kept across {@link #clear}: a session switch or
      * "Show earlier" rebuilds the cards, and a call five minutes in still reads five minutes.
      */
     private final Map<String, long[]> times = bounded();
@@ -44,19 +44,19 @@ final class AgentTracker {
     /** The card, hook group or turn's steps an item sits in; null at the top level. */
     private final UnaryOperator<Item> parentOf;
     /** Runs when the set of running cards may have changed. */
-    private final Consumer<Items.ToolItem> runningChanged;
+    private final Consumer<ToolItem> runningChanged;
     private final Runnable repaint;
 
     /** The session's background sub-agents now open, and every one this canvas has seen open, by id. */
     private Set<String> openTasks = Set.of();
     private Runnable agentsChanged = () -> { };
-    private Set<Items.ToolItem> waitingCards = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Set<ToolItem> waitingCards = Collections.newSetFromMap(new IdentityHashMap<>());
     private List<Approval> waitingFor = List.of();
 
     AgentTracker(
             final LongSupplier clock,
             final UnaryOperator<Item> parentOf,
-            final Consumer<Items.ToolItem> runningChanged,
+            final Consumer<ToolItem> runningChanged,
             final Runnable repaint
     ) {
         this.clock = clock;
@@ -75,28 +75,28 @@ final class AgentTracker {
     }
 
     /** A new card for {@code call}, at transcript index {@code index}, with the times its id had before a rebuild. */
-    Items.ToolItem newCard(final Block.ToolCall call, final int index) {
-        return new Items.ToolItem(call, index, times.getOrDefault(call.toolUseId(), Items.ToolItem.newTimes()));
+    ToolItem newCard(final Block.ToolCall call, final int index) {
+        return new ToolItem(call, index, times.getOrDefault(call.toolUseId(), ToolItem.newTimes()));
     }
 
     /** The card {@code card} was appended. */
-    void added(final Items.ToolItem card) {
+    void added(final ToolItem card) {
         cards.put(card.call().toolUseId(), card);
         track(card);
     }
 
     /** {@code card} was appended inside {@code parent}: it counts in every card it sits in, up to the top level. */
-    void nested(final Items.ToolItem parent, final Items.ToolItem card) {
-        final String label = Items.ToolItem.lastLabel(card.call());
+    void nested(final ToolItem parent, final ToolItem card) {
+        final String label = ToolItem.lastLabel(card.call());
         for (Item p = parent; p != null; p = parentOf.apply(p)) {
-            if (p instanceof Items.ToolItem t) {
+            if (p instanceof ToolItem t) {
                 t.toolAdded(card.call().toolUseId(), label);
             }
         }
     }
 
     /** The block of {@code card} was replaced. */
-    void updated(final Items.ToolItem card) {
+    void updated(final ToolItem card) {
         track(card);
         lastToolChanged(card);
         if (!waitingFor.isEmpty() || !waitingCards.isEmpty()) {
@@ -111,7 +111,7 @@ final class AgentTracker {
         }
     }
 
-    Items.ToolItem card(final String toolUseId) {
+    ToolItem card(final String toolUseId) {
         return cards.get(toolUseId);
     }
 
@@ -149,7 +149,7 @@ final class AgentTracker {
     /** The running top-level sub-agent cards, in the order they started. */
     List<TranscriptCanvas.RunningAgent> runningAgents() {
         final List<TranscriptCanvas.RunningAgent> out = new ArrayList<>(runningAgents.size());
-        for (final Items.ToolItem card : runningAgents) {
+        for (final ToolItem card : runningAgents) {
             final Block.ToolCall c = card.call();
             out.add(new TranscriptCanvas.RunningAgent(c.toolUseId(), card.summary(), card.runningSince(),
                     card.launchedAgent()));
@@ -180,7 +180,7 @@ final class AgentTracker {
      * Keeps the set of active cards, which drives the elapsed-time repaint, the running top-level sub-agents, and the
      * cards that launched a sub-agent into the background.
      */
-    private void track(final Items.ToolItem card) {
+    private void track(final ToolItem card) {
         final long nowMillis = clock.getAsLong();
         card.launchSeen(nowMillis);
         if (!card.launchedAgent().isEmpty()) {
@@ -211,7 +211,7 @@ final class AgentTracker {
      * reach the canvas before the list that holds it: a launch seen live counts as working for
      * {@link TranscriptCanvas#LAUNCH_GRACE_MILLIS}, unless the list already held it and let it go.
      */
-    private boolean inBackground(final Items.ToolItem card, final long nowMillis) {
+    private boolean inBackground(final ToolItem card, final long nowMillis) {
         final String id = card.launchedAgent();
         if (openTasks.contains(id)) {
             return true;
@@ -223,7 +223,7 @@ final class AgentTracker {
     /** Re-reads whether each launched sub-agent still works; repaints, and tells the listener, when one changed. */
     private void retrackLaunched() {
         boolean changed = false;
-        for (final Items.ToolItem card : List.copyOf(launched)) {
+        for (final ToolItem card : List.copyOf(launched)) {
             final boolean was = card.isActive();
             track(card);
             changed |= was != card.isActive();
@@ -235,12 +235,12 @@ final class AgentTracker {
     }
 
     /** A nested call changed (its input arrived): the cards showing it as their latest call show the new summary. */
-    private void lastToolChanged(final Items.ToolItem card) {
+    private void lastToolChanged(final ToolItem card) {
         String label = null;
         for (Item p = parentOf.apply(card); p != null; p = parentOf.apply(p)) {
-            if (p instanceof Items.ToolItem t && t.isLastTool(card.call().toolUseId())) {
+            if (p instanceof ToolItem t && t.isLastTool(card.call().toolUseId())) {
                 if (label == null) {
-                    label = Items.ToolItem.lastLabel(card.call());
+                    label = ToolItem.lastLabel(card.call());
                 }
                 t.lastToolChanged(label);
             }
@@ -248,13 +248,13 @@ final class AgentTracker {
     }
 
     private void resolveWaiting() {
-        final Set<Items.ToolItem> now = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<ToolItem> now = Collections.newSetFromMap(new IdentityHashMap<>());
         for (final Approval a : waitingFor) {
-            Items.ToolItem card = null;
+            ToolItem card = null;
             if (!a.toolUseId().isEmpty()) {
                 card = cards.get(a.toolUseId());
             } else {
-                for (final Items.ToolItem c : running) {
+                for (final ToolItem c : running) {
                     if (isTool(c.call().name(), a.toolName()) && (card == null || c.order() > card.order())) {
                         card = c;
                     }
@@ -267,10 +267,10 @@ final class AgentTracker {
         if (now.equals(waitingCards)) {
             return;
         }
-        for (final Items.ToolItem c : waitingCards) {
+        for (final ToolItem c : waitingCards) {
             c.setWaiting(now.contains(c));
         }
-        for (final Items.ToolItem c : now) {
+        for (final ToolItem c : now) {
             c.setWaiting(true);
         }
         waitingCards = now;

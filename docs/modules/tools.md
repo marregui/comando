@@ -44,7 +44,8 @@ by side, as the picture shows: the errand, the child process and the fork. The s
    the run wrote.
 5. One intent ends it: `CommandFinished`, with the exit code, the time taken, and a tree of test results. Failed
    tests come first, each linked to the line of test source its stack names. The tree's label counts the reports
-   that could not be read.
+   that could not be read. A run that fails inside comando is told finished too, once, with exit code -1 and the
+   reason in its console.
 
 `ToolSettings.now()` is read at each run and says which command starts it. The command line and the limits of the
 console are in [Workbench §5.2](../workbench.md#52-gradle-runs).
@@ -73,7 +74,8 @@ Trees stay fresh by polling. The app calls `pollFolders` with its period. Each r
 `folder-poll`: it reads the repositories of the open folders, then the open folders, and sends a tree only when an
 entry was added, removed, renamed or resized. Other repositories are read every sixth round. While the Changes view is
 open, every repository is read each round. A repository that is slow to read rests for ten times as long as its last
-read took. With no folder tab showing, or no comando window active, no tree is read at all.
+read took. With no folder tab showing, or no comando window active, no tree is read at all. A round that fails is
+logged and the next one still comes; only an `Error`, logged too, ends the polling.
 
 > **Learn: polling or watching.** There are two ways to learn that something changed. *Watching* means the system
 > rings you when it happens. *Polling* means you go and look every few seconds. Watching sounds better, and for one

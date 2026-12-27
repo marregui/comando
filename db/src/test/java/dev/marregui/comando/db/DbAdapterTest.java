@@ -332,6 +332,28 @@ class DbAdapterTest {
         assertThat(described.rows()).extracting(r -> r.getFirst()).containsExactly("ts", "v");
     }
 
+    /// A server that takes a BEGIN, knows no savepoint and goes on after a failed statement, as cdb does, describes a
+    /// table and answers the assistant's query inside the transaction. Its commit keeps the write, so it is told as
+    /// completed, although the server tells the transaction as failed.
+    @Test
+    void aServerWithoutSavepointsAnswersInsideATransactionAndCommitsIt() throws Exception {
+        db.query(spec, "CREATE TABLE IF NOT EXISTS unsaved (n LONG)", 1).get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        assertThat(db.query(spec, "SAVEPOINT here", 1)).as("cdb takes no savepoint").failsWithin(WAIT);
+        db.execute(1L, spec, "BEGIN");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+        db.execute(2L, spec, "INSERT INTO unsaved VALUES (7)");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+
+        assertThat(db.describe(spec, "unsaved").get(WAIT.toSeconds(), TimeUnit.SECONDS).rows())
+                .extracting(r -> r.getFirst()).containsExactly("n");
+        db.execute(3L, spec, "COMMIT");
+
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 3L, WAIT);
+        assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+        assertThat(db.query(spec, "SELECT n FROM unsaved", 2).get(WAIT.toSeconds(), TimeUnit.SECONDS).rows())
+                .containsExactly(List.of("7"));
+    }
+
     /// Loading the schema lists a table's columns with names (a quoted mixed-case one included) and types, and shows a
     /// tree whose table and column nodes insert a `SELECT … LIMIT 100` and the quoted column name.
     @Test

@@ -16,8 +16,11 @@ import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -61,6 +64,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /// [HtmlPane] shows rendered Markdown in the dark page style, with local pictures, diagrams and followable links.
 /// - The page is transparent over the window's ground, its text ivory and its code in the editor's colours.
@@ -72,6 +76,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///   stays where the reader put it, and so through a second change to the page made before the view is put back.
 /// - Diagrams drawn later take their place without rendering the rest of the page again.
 /// - A page styled before it joined a window takes the theme chosen since, and only then is drawn again.
+/// - A theme chosen renders the page again off the EDT, once however often the pane is asked to follow it; one
+///   chosen meanwhile is the one shown, and a render that failed can be asked for again.
 class HtmlPaneTest {
 
     /// The pane is not opaque, its body colour is the transcript text, and a Java fence carries the editor's keyword
@@ -652,24 +658,184 @@ class HtmlPaneTest {
     /// made now has them; the listener it starts then is what keeps it there.
     @Test
     void aPageStyledBeforeItJoinedAWindowTakesTheThemeChosenSince() throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
-            try {
-                final HtmlPane pane = new HtmlPane();
-                pane.setMarkdown("# Heading\n\nText.\n");
-                final String before = rule(pane, "td");
-                Theme.choose(Ground.FOG, Tint.SLATE_INK);
-                final HtmlPane fresh = new HtmlPane();
-                fresh.setMarkdown("# Heading\n\nText.\n");
-                assertThat(rule(fresh, "td")).as("the two grounds' rules differ").isNotEqualTo(before);
-                pane.addNotify();
-                assertThat(rule(pane, "td")).isEqualTo(rule(fresh, "td"));
-                assertThat(rule(pane, "h1")).isEqualTo(rule(fresh, "h1"));
-                pane.removeNotify();
-            } finally {
+        final HtmlPane[] panes = new HtmlPane[2];
+        try {
+            SwingUtilities.invokeAndWait(() -> {
                 Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+                panes[0] = new HtmlPane();
+                panes[0].setMarkdown("# Heading\n\nText.\n");
+                final String before = rule(panes[0], "td");
+                Theme.choose(Ground.FOG, Tint.SLATE_INK);
+                panes[1] = new HtmlPane();
+                panes[1].setMarkdown("# Heading\n\nText.\n");
+                assertThat(rule(panes[1], "td")).as("the two grounds' rules differ").isNotEqualTo(before);
+                panes[0].addNotify();
+            });
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                final String[] rules = new String[4];
+                SwingUtilities.invokeAndWait(() -> {
+                    rules[0] = rule(panes[0], "td");
+                    rules[1] = rule(panes[1], "td");
+                    rules[2] = rule(panes[0], "h1");
+                    rules[3] = rule(panes[1], "h1");
+                });
+                assertThat(rules[0]).isEqualTo(rules[1]);
+                assertThat(rules[2]).isEqualTo(rules[3]);
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+                if (panes[0] != null) {
+                    panes[0].removeNotify();
+                }
+            });
+        }
+    }
+
+    /// A page in a window takes a theme chosen on the EDT, its headings in the new colour, and no thread but a worker
+    /// reads the page's folder, which a render does for each picture: a long page takes longer to render than a frame.
+    @Test
+    void aThemeChosenRendersThePageOffTheEdt(@TempDir final Path dir) throws Exception {
+        final List<Boolean> onEdt = new CopyOnWriteArrayList<>();
+        final Path folder = heard(dir, () -> onEdt.add(SwingUtilities.isEventDispatchThread()));
+        final HtmlPane[] pane = new HtmlPane[1];
+        SwingUtilities.invokeAndWait(() -> Theme.choose(Ground.GRAPHITE, Tint.TREASURE));
+        try {
+            final MarkdownPage page = MarkdownPage.render("# Heading\n\n![a](a.png)\n", folder,
+                    MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+            final String[] heading = new String[3];
+            SwingUtilities.invokeAndWait(() -> {
+                pane[0] = new HtmlPane();
+                pane[0].addNotify();
+                pane[0].showPage(page);
+                heading[0] = rule(pane[0], "h1");
+                onEdt.clear();
+                Theme.choose(Ground.FOG, Tint.SLATE_INK);
+                heading[1] = rule(new HtmlPane(), "h1");
+            });
+            assertThat(heading[1]).as("the two tints' headings differ").isNotEqualTo(heading[0]);
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                SwingUtilities.invokeAndWait(() -> heading[2] = rule(pane[0], "h1"));
+                return heading[1].equals(heading[2]);
+            });
+            assertThat(onEdt).as("the folder's reads on the EDT").isNotEmpty().containsOnly(false);
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+                if (pane[0] != null) {
+                    pane[0].removeNotify();
+                }
+            });
+        }
+    }
+
+    /// Asked again and again while the theme chosen is rendered, the pane renders its page once; a theme chosen
+    /// meanwhile is the one the page ends in, though the render under way was of the one before.
+    @Test
+    void aThemeChosenWhileAnotherIsRenderedIsTheOneShown(@TempDir final Path dir) throws Exception {
+        final AtomicInteger reads = new AtomicInteger();
+        final CountDownLatch rendering = new CountDownLatch(1);
+        final CountDownLatch chosen = new CountDownLatch(1);
+        final AtomicBoolean holding = new AtomicBoolean();
+        final Path folder = heard(dir, () -> {
+            reads.incrementAndGet();
+            if (holding.get()) {
+                rendering.countDown();
+                awaited(chosen);
             }
         });
+        SwingUtilities.invokeAndWait(() -> Theme.choose(Ground.GRAPHITE, Tint.TREASURE));
+        final HtmlPane[] pane = new HtmlPane[1];
+        try {
+            final MarkdownPage page = MarkdownPage.render("# Heading\n\n![a](a.png)\n", folder,
+                    MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+            final int once = reads.getAndSet(0);
+            SwingUtilities.invokeAndWait(() -> {
+                pane[0] = new HtmlPane();
+                pane[0].addNotify();
+                pane[0].showPage(page);
+                holding.set(true);
+                Theme.choose(Ground.FOG, Tint.SLATE_INK);
+                pane[0].followTheme();
+            });
+            assertThat(awaited(rendering)).as("the first theme's render under way").isTrue();
+            final String[] heading = new String[2];
+            SwingUtilities.invokeAndWait(() -> {
+                Theme.choose(Ground.FOG, Tint.TREASURE);
+                pane[0].followTheme();
+                heading[0] = rule(new HtmlPane(), "h1");
+            });
+            holding.set(false);
+            chosen.countDown();
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                SwingUtilities.invokeAndWait(() -> heading[1] = rule(pane[0], "h1"));
+                return heading[0].equals(heading[1]);
+            });
+            assertThat(reads).as("the folder's reads: a render for each theme").hasValue(2 * once);
+        } finally {
+            chosen.countDown();
+            SwingUtilities.invokeAndWait(() -> {
+                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+                if (pane[0] != null) {
+                    pane[0].removeNotify();
+                }
+            });
+        }
+    }
+
+    /// A render for the theme chosen that fails leaves the page as it was, and the next time the pane is asked to
+    /// follow the theme it renders the page.
+    @Test
+    void aThemeWhoseRenderFailedIsFollowedWhenAskedAgain(@TempDir final Path dir) throws Exception {
+        final AtomicBoolean failing = new AtomicBoolean();
+        final CountDownLatch failed = new CountDownLatch(1);
+        final Path folder = heard(dir, () -> {
+            if (failing.get()) {
+                failed.countDown();
+                throw new IllegalStateException("the folder cannot be read");
+            }
+        });
+        SwingUtilities.invokeAndWait(() -> Theme.choose(Ground.GRAPHITE, Tint.TREASURE));
+        final HtmlPane[] pane = new HtmlPane[1];
+        try {
+            final MarkdownPage page = MarkdownPage.render("# Heading\n\n![a](a.png)\n", folder,
+                    MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
+            final String[] heading = new String[2];
+            final String[] before = new String[2];
+            final String[] after = new String[2];
+            SwingUtilities.invokeAndWait(() -> {
+                pane[0] = new HtmlPane();
+                pane[0].addNotify();
+                pane[0].showPage(page);
+                before[0] = rule(pane[0], "h1");
+                before[1] = pane[0].getText();
+                failing.set(true);
+                Theme.choose(Ground.FOG, Tint.SLATE_INK);
+                heading[0] = rule(new HtmlPane(), "h1");
+            });
+            assertThat(heading[0]).as("the two tints' headings differ").isNotEqualTo(before[0]);
+            assertThat(awaited(failed)).as("the render failed").isTrue();
+            SwingUtilities.invokeAndWait(() -> {
+                after[0] = rule(pane[0], "h1");
+                after[1] = pane[0].getText();
+            });
+            assertThat(after).as("the page after the failure").containsExactly(before);
+            failing.set(false);
+            await().atMost(Duration.ofSeconds(5)).until(() -> {
+                SwingUtilities.invokeAndWait(() -> {
+                    pane[0].followTheme();
+                    heading[1] = rule(pane[0], "h1");
+                });
+                return heading[0].equals(heading[1]);
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> {
+                Theme.choose(Ground.GRAPHITE, Tint.TREASURE);
+                if (pane[0] != null) {
+                    pane[0].removeNotify();
+                }
+            });
+        }
     }
 
     /// A page styled under the theme still chosen keeps its document as it joins a window: no page is drawn twice.
@@ -703,6 +869,29 @@ class HtmlPaneTest {
             }
         });
         assertThat(polygons).as("polygons drawn for the table's grid").hasValue(0);
+    }
+
+    /// Whether `latch` opens within 5 seconds; an interrupt counts as not.
+    private static boolean awaited(final CountDownLatch latch) {
+        try {
+            return latch.await(5, TimeUnit.SECONDS);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /// `dir`, each call of which runs `read` first: a render asks the folder for each picture it names.
+    private static Path heard(final Path dir, final Runnable read) {
+        return (Path) Proxy.newProxyInstance(HtmlPaneTest.class.getClassLoader(), new Class<?>[]{Path.class},
+                (_, method, args) -> {
+                    read.run();
+                    try {
+                        return method.invoke(dir, args);
+                    } catch (final InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     /// Presses or releases, by `id`, the left button on the thumb of `bar`, whose look is [Thumbed].

@@ -9,49 +9,36 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
-import com.sun.source.util.JavacTask;
 import com.sun.source.util.SourcePositions;
 import com.sun.source.util.TreeScanner;
-import com.sun.source.util.Trees;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import javax.lang.model.element.Modifier;
-import javax.tools.Diagnostic;
-import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileObject;
-import javax.tools.SimpleJavaFileObject;
-import javax.tools.StandardJavaFileManager;
-import javax.tools.ToolProvider;
 
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// G-10.1's member order, checked over every `src/main/java` and `src/test/java` file of every module: within each
-/// class, interface, enum and record body (nested, local and anonymous ones included), no member sits in an earlier
-/// band than a member above it. The bands, in order: enum constants; static final, static, final and plain fields,
-/// each split public, protected, package-private, private; static initialisers; instance initialisers (the rule names
-/// none, so they sit with the initialisers, before the constructors); constructors; public static methods; public
-/// methods; protected methods; package-private methods; private static methods; private methods; nested types.
-/// Record components are not members; an interface's constants are public static final fields, its methods public
-/// unless private, static by their modifier.
+/// G-10.1's member order, checked over every `src/main/java`, `src/test/java` and `src/snapshot/java` file of every
+/// module: within each class, interface, enum and record body (nested, local and anonymous ones included), no member
+/// sits in an earlier band than a member above it. The bands, in order: enum constants; static final, static, final and
+/// plain fields, each split public, protected, package-private, private; static initialisers; instance initialisers
+/// (the rule names none, so they sit with the initialisers, before the constructors); constructors; public static
+/// methods; public methods; protected methods; package-private methods; private static methods; private methods; nested
+/// types. Record components are not members; an interface's constants are public static final fields, its methods
+/// public unless private, static by their modifier.
 ///
 /// Bands only: the order inside a band (alphabetical, unless an initialiser reads another field or the order carries
 /// meaning) is not checked, as whether an order carries meaning cannot be decided from the source. One exception is
@@ -70,8 +57,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - the band model places each kind of member as the rule gives it
 class MemberOrderRulesTest {
 
-    // Gradle runs a module's tests in the module's folder
-    private static final Path ROOT = Path.of("..");
     private static final String BASELINE = "member-order-baseline.txt";
     private static final String BASELINE_SOURCE = "app/src/test/resources/dev/marregui/comando/app/" + BASELINE;
 
@@ -79,18 +64,12 @@ class MemberOrderRulesTest {
     /// still breaks them; each failure names the file, its first member out of order, its band and the fix.
     @Test
     void everyFileKeepsTheBandsOrIsListedInTheBaseline() throws IOException {
-        final List<Path> files = sourceFiles();
+        final List<Path> files = JavaSources.files("src/main/java", "src/test/java", "src/snapshot/java");
         assertThat(files).as("this test's own file, read from the repository's root")
                 .contains(Path.of("app/src/test/java/dev/marregui/comando/app/MemberOrderRulesTest.java"));
-        final List<JavaFileObject> sources = new ArrayList<>();
         final Map<String, Inversion> first = new TreeMap<>();
-        final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        try (final StandardJavaFileManager manager = compiler.getStandardFileManager(null, Locale.ROOT,
-                StandardCharsets.UTF_8)) {
-            manager.getJavaFileObjectsFromPaths(files.stream().map(ROOT::resolve).toList()).forEach(sources::add);
-            for (final Inversion inversion : inversions(compiler, manager, sources)) {
-                first.putIfAbsent(inversion.path(), inversion);
-            }
+        for (final Inversion inversion : inversions(JavaSources.parse(files))) {
+            first.putIfAbsent(inversion.path(), inversion);
         }
         final Set<String> baseline = baseline();
         final List<String> problems = new ArrayList<>();
@@ -110,10 +89,9 @@ class MemberOrderRulesTest {
     }
 
     /// A body in the rule's order passes, enum constants with bodies, interface methods, record components, a compact
-    /// constructor and a constant built from a private one of a later band included; each member out of order is
-    /// reported at its line with the first member above it of a later band, in anonymous bodies too.
+    /// constructor and a constant built from a private one of a later band included.
     @Test
-    void theBandModelPlacesEachKindOfMember() throws IOException {
+    void aBodyInTheRulesOrderPasses() throws IOException {
         final String clean = """
                 package p;
 
@@ -195,6 +173,13 @@ class MemberOrderRulesTest {
                     }
                 }
                 """;
+        assertThat(inversions("Colour.java", clean)).isEmpty();
+    }
+
+    /// Each member out of order is reported at its line with the first member above it of a later band, in anonymous
+    /// bodies too.
+    @Test
+    void eachMemberOutOfOrderIsReportedWithTheOneItBelongsAbove() throws IOException {
         final String bad = """
                 package p;
 
@@ -224,28 +209,20 @@ class MemberOrderRulesTest {
                     }
                 }
                 """;
-        final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        try (final StandardJavaFileManager manager = compiler.getStandardFileManager(null, Locale.ROOT,
-                StandardCharsets.UTF_8)) {
-            assertThat(inversions(compiler, manager, List.of(source("Colour.java", clean)))).isEmpty();
-            assertThat(inversions(compiler, manager, List.of(source("Bad.java", bad))).stream()
-                    .map(Inversion::describe)).containsExactly(
-                    "Bad.java:5: Q (public static final field) belongs above P (private static final field, line 4)",
-                    "Bad.java:10: api (public method) belongs above helper (private method, line 7)",
-                    "Bad.java:13: LATE (package-private static final field) belongs above P (private static final"
-                            + " field, line 4)",
-                    "Bad.java:18: afterInner (package-private method) belongs above helper (private method, line 7)",
-                    "Bad.java:21: Y (public static final field) belongs above x (private field, line 20)",
-                    "Bad.java:25: last (private method) belongs above Inner (nested type, line 15)");
-        }
+        assertThat(inversions("Bad.java", bad).stream().map(Inversion::describe)).containsExactly(
+                "Bad.java:5: Q (public static final field) belongs above P (private static final field, line 4)",
+                "Bad.java:10: api (public method) belongs above helper (private method, line 7)",
+                "Bad.java:13: LATE (package-private static final field) belongs above P (private static final"
+                        + " field, line 4)",
+                "Bad.java:18: afterInner (package-private method) belongs above helper (private method, line 7)",
+                "Bad.java:21: Y (public static final field) belongs above x (private field, line 20)",
+                "Bad.java:25: last (private method) belongs above Inner (nested type, line 15)");
     }
 
     /// A field held below the constants it reads, directly or through another one's initialiser, or below the static
-    /// or instance initialiser block that fills what it reads, passes; a method, a nested type or an unread field
-    /// between it and them is still reported, the first of them above it, and a member above them is reported as the
-    /// one to move down below the field, with the fields that read it.
+    /// or instance initialiser block that fills what it reads, passes.
     @Test
-    void aFieldHeldByWhatItReadsIsComparedWithTheMembersItCanPass() throws IOException {
+    void aFieldHeldByWhatItReadsPasses() throws IOException {
         final String held = """
                 package p;
 
@@ -275,6 +252,14 @@ class MemberOrderRulesTest {
                     final int size = m.size();
                 }
                 """;
+        assertThat(inversions("Held.java", held)).isEmpty();
+    }
+
+    /// A method, a nested type or an unread field between a field and the constants it reads is reported, the first of
+    /// them above it, and a member above them is reported as the one to move down below the field, with the fields that
+    /// read it.
+    @Test
+    void aFieldBelowAMemberItCanPassIsReported() throws IOException {
         final String passable = """
                 package p;
 
@@ -316,38 +301,15 @@ class MemberOrderRulesTest {
                     public static final int B = A + 1;
                 }
                 """;
-        final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        try (final StandardJavaFileManager manager = compiler.getStandardFileManager(null, Locale.ROOT,
-                StandardCharsets.UTF_8)) {
-            assertThat(inversions(compiler, manager, List.of(source("Held.java", held)))).isEmpty();
-            assertThat(inversions(compiler, manager, List.of(source("Passable.java", passable))).stream()
-                    .map(Inversion::describe)).containsExactly(
-                    "Passable.java:10: B (public static final field) belongs above m (private static method, line 6)",
-                    "Passable.java:16: B (public static final field) belongs above Z (private static final field,"
-                            + " line 15)",
-                    "Passable.java:25: B (public static final field) belongs above Shape (nested type, line 22)",
-                    "Passable.java:29: X (private static final field) belongs below B (public static final field,"
-                            + " line 31)",
-                    "Passable.java:35: X (private static final field) belongs below B (public static final field,"
-                            + " line 38), with what reads it: Y (private static final field, line 36)");
-        }
-    }
-
-    /** Every `.java` file under a module's `src/main/java` and `src/test/java`, relative to the root, in path order. */
-    private static List<Path> sourceFiles() throws IOException {
-        final List<Path> roots;
-        try (final Stream<Path> modules = Files.list(ROOT)) {
-            roots = modules.flatMap(m -> Stream.of(m.resolve("src/main/java"), m.resolve("src/test/java")))
-                    .filter(Files::isDirectory).sorted().toList();
-        }
-        final List<Path> files = new ArrayList<>();
-        for (final Path root : roots) {
-            try (final Stream<Path> walk = Files.walk(root)) {
-                walk.filter(p -> p.getFileName().toString().endsWith(".java")).filter(Files::isRegularFile)
-                        .map(ROOT::relativize).sorted().forEach(files::add);
-            }
-        }
-        return files;
+        assertThat(inversions("Passable.java", passable).stream().map(Inversion::describe)).containsExactly(
+                "Passable.java:10: B (public static final field) belongs above m (private static method, line 6)",
+                "Passable.java:16: B (public static final field) belongs above Z (private static final field,"
+                        + " line 15)",
+                "Passable.java:25: B (public static final field) belongs above Shape (nested type, line 22)",
+                "Passable.java:29: X (private static final field) belongs below B (public static final field,"
+                        + " line 31)",
+                "Passable.java:35: X (private static final field) belongs below B (public static final field,"
+                        + " line 38), with what reads it: Y (private static final field, line 36)");
     }
 
     /** The paths the baseline lists, one per line; blank lines and `#` comments are skipped. */
@@ -359,44 +321,18 @@ class MemberOrderRulesTest {
         }
     }
 
-    /**
-     * Every member out of its band in the given sources, by path and line. Parses only: a source that does not parse
-     * fails the test with javac's diagnostics.
-     */
-    private static List<Inversion> inversions(final JavaCompiler compiler, final StandardJavaFileManager manager,
-            final List<? extends JavaFileObject> sources) throws IOException {
-        final DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
-        final JavacTask task = (JavacTask) compiler.getTask(null, manager, diagnostics, List.of("-proc:none"), null,
-                sources);
-        final Iterable<? extends CompilationUnitTree> units = task.parse();
-        assertThat(diagnostics.getDiagnostics().stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
-                .map(d -> d.getSource().getName() + ":" + d.getLineNumber() + ": " + d.getMessage(Locale.ROOT)))
-                .as("sources that do not parse").isEmpty();
-        final SourcePositions positions = Trees.instance(task).getSourcePositions();
+    private static List<Inversion> inversions(final String name, final String text) throws IOException {
+        return inversions(List.of(JavaSources.parse(name, text)));
+    }
+
+    /** Every member out of its band in the given sources, by path and line. */
+    private static List<Inversion> inversions(final List<JavaSources.Unit> units) {
         final List<Inversion> found = new ArrayList<>();
-        for (final CompilationUnitTree unit : units) {
-            new BodyScanner(name(unit.getSourceFile()), unit, positions, found).scan(unit, null);
+        for (final JavaSources.Unit unit : units) {
+            new BodyScanner(unit.path(), unit.tree(), unit.positions(), found).scan(unit.tree(), null);
         }
         found.sort(Comparator.comparing(Inversion::path).thenComparingLong(i -> i.moved().line()));
         return found;
-    }
-
-    /** A file's path relative to the repository's root, or an in-memory source's own name. */
-    private static String name(final JavaFileObject file) {
-        final URI uri = file.toUri();
-        if ("file".equals(uri.getScheme())) {
-            return ROOT.toAbsolutePath().normalize().relativize(Path.of(uri)).toString();
-        }
-        return uri.getPath().substring(1);
-    }
-
-    private static JavaFileObject source(final String name, final String text) {
-        return new SimpleJavaFileObject(URI.create("string:///" + name), JavaFileObject.Kind.SOURCE) {
-            @Override
-            public CharSequence getCharContent(final boolean ignoreEncodingErrors) {
-                return text;
-            }
-        };
     }
 
     /** G-10.1's bands in the rule's order; a field band is split again by access. */

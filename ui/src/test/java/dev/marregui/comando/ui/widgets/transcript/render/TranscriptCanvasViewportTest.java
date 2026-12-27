@@ -193,7 +193,7 @@ class TranscriptCanvasViewportTest {
         final List<Item> items = canvas.topLevel();
         int last = -1;
         for (int i = 0; i < items.size(); i++) {
-            if (items.get(i) instanceof Items.PromptItem p && p.text().startsWith("Summarise what changed")) {
+            if (items.get(i) instanceof PromptItem p && p.text().startsWith("Summarise what changed")) {
                 last = i;
             }
         }

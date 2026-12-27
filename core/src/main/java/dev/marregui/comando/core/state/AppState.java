@@ -26,57 +26,36 @@ import dev.marregui.comando.core.model.PanelId;
  * connections and within sessions; at most one run per panel; a session has at most one panel of comando's own, open
  * or closed, and any number of documents attached (record 88).</p>
  *
- * @param folders the folders the folder tabs (Kit, Brain) show at their top level, in the user's order
- * @param closed  comando's own panels that are closed, most recently closed last: each keeps its file, title and
- *                bindings until it is removed; documents are not kept here
- * @param notice  the notice the status bar shows: an error stands until the user dismisses it, a newer error
- *                replaces it, or an event about the same subject clears it
- * @param notices the most recent notices, oldest first, at most {@link #NOTICE_HISTORY}, including those that did
- *                not reach the status bar because an error was standing
- * @param lowerTab  the lower tab selected for the focused panel
- * @param panelTabs the lower tab each other open panel had when it was last focused, by panel id: a panel focused
- *                  again selects its own, the Session tab when it has none, or when its own is gone (Approvals with
- *                  nothing waiting, a view closed)
+ * @param panelSet    the open panels, the closed ones and the focus
+ * @param folders     the folders the folder tabs (Kit, Brain) show at their top level, in the user's order
+ * @param tabs        the lower tab of every open panel
+ * @param noticeboard the notice the status bar shows, and the recent ones
  */
 public record AppState(
-        List<PanelState> panels,
-        List<PanelState> closed,
-        PanelId focused,
+        PanelSet panelSet,
         List<ConnectionState> connections,
         List<SessionState> sessions,
         List<FolderRoot> folders,
         List<SqlRun> runs,
         List<Approval> approvals,
         List<ViewState> views,
-        LowerTab lowerTab,
-        Map<String, LowerTab> panelTabs,
-        Notice notice,
-        List<Notice> notices,
+        PanelTabs tabs,
+        Noticeboard noticeboard,
         long nextId) {
 
     /** Notices kept for the history the status bar opens. */
     public static final int NOTICE_HISTORY = 50;
 
     public AppState {
-        panels = List.copyOf(panels);
-        closed = closed == null ? List.of() : List.copyOf(closed);
-        Objects.requireNonNull(focused, "focused");
+        Objects.requireNonNull(panelSet, "panelSet");
         connections = List.copyOf(connections);
         sessions = List.copyOf(sessions);
         folders = folders == null ? List.of() : List.copyOf(folders);
         runs = List.copyOf(runs);
         approvals = List.copyOf(approvals);
         views = List.copyOf(views);
-        Objects.requireNonNull(lowerTab, "lowerTab");
-        panelTabs = panelTabs == null ? Map.of() : Map.copyOf(panelTabs);
-        Objects.requireNonNull(notice, "notice");
-        notices = notices == null ? List.of() : List.copyOf(notices);
-        if (panels.isEmpty()) {
-            throw new IllegalArgumentException("state needs at least one panel");
-        }
-        if (panels.stream().noneMatch(p -> p.id().equals(focused))) {
-            throw new IllegalArgumentException("focused panel is not in the panel list [focused=" + focused + ']');
-        }
+        Objects.requireNonNull(tabs, "tabs");
+        Objects.requireNonNull(noticeboard, "noticeboard");
     }
 
     public static AppState initial(final List<PanelState> panels, final List<ConnectionState> connections,
@@ -87,16 +66,51 @@ public record AppState(
     public static AppState initial(final List<PanelState> panels, final List<ConnectionState> connections,
             final List<SessionState> sessions,
                                    final List<FolderRoot> folders) {
-        return new AppState(panels, List.of(), panels.getFirst().id(), connections, sessions, folders, List.of(),
-                List.of(), List.of(), LowerTab.SESSION, Map.of(), Notice.NONE, List.of(), 1L);
+        return new AppState(new PanelSet(panels, List.of(), panels.getFirst().id()), connections, sessions, folders,
+                List.of(), List.of(), List.of(), PanelTabs.FRESH, Noticeboard.EMPTY, 1L);
+    }
+
+    /** See {@link PanelSet#open}. */
+    public List<PanelState> panels() {
+        return panelSet.open();
+    }
+
+    /** See {@link PanelSet#closed}. */
+    public List<PanelState> closed() {
+        return panelSet.closed();
+    }
+
+    /** See {@link PanelSet#focused}. */
+    public PanelId focused() {
+        return panelSet.focused();
+    }
+
+    /** See {@link PanelTabs#selected}. */
+    public LowerTab lowerTab() {
+        return tabs.selected();
+    }
+
+    /** See {@link PanelTabs#kept}. */
+    public Map<String, LowerTab> panelTabs() {
+        return tabs.kept();
+    }
+
+    /** See {@link Noticeboard#standing}. */
+    public Notice notice() {
+        return noticeboard.standing();
+    }
+
+    /** See {@link Noticeboard#history}. */
+    public List<Notice> notices() {
+        return noticeboard.history();
     }
 
     public Optional<PanelState> panel(final PanelId id) {
-        return find(panels, p -> p.id().equals(id));
+        return find(panels(), p -> p.id().equals(id));
     }
 
     public PanelState focusedPanel() {
-        return panel(focused).orElseThrow();
+        return panel(focused()).orElseThrow();
     }
 
     public Optional<ConnectionState> connection(final String name) {
@@ -182,7 +196,7 @@ public record AppState(
 
     /** The open panels bound to the session: its own panel first, then the documents attached to it. */
     public List<PanelState> panelsBoundToSession(final String session) {
-        return panels.stream().filter(p -> p.session().equals(session))
+        return panels().stream().filter(p -> p.session().equals(session))
                 .sorted((a, b) -> Boolean.compare(a.document(), b.document())).toList();
     }
 
@@ -191,7 +205,7 @@ public record AppState(
      * one; documents attached to it are not its panel.
      */
     public Optional<PanelState> homePanel(final String session) {
-        return session.isEmpty() ? Optional.empty() : find(panels, p -> !p.document() && p.session().equals(session));
+        return session.isEmpty() ? Optional.empty() : find(panels(), p -> !p.document() && p.session().equals(session));
     }
 
     public int pendingApprovals(final String session) {
@@ -205,62 +219,60 @@ public record AppState(
     }
 
     public AppState withPanels(final List<PanelState> newPanels, final PanelId newFocused) {
-        final Map<String, LowerTab> tabs = new HashMap<>();
+        final PanelId focused = focused();
+        final Map<String, LowerTab> kept = new HashMap<>();
         for (final PanelState p : newPanels) {
-            final LowerTab kept = panelTabs.get(p.id().value());
-            if (kept != null) {
-                tabs.put(p.id().value(), kept);
+            final LowerTab own = panelTabs().get(p.id().value());
+            if (own != null) {
+                kept.put(p.id().value(), own);
             }
         }
         if (newFocused.equals(focused)) {
             return with(c -> {
-                c.panels = newPanels;
-                c.focused = newFocused;
-                c.panelTabs = tabs;
+                c.panelSet = panelSet.withOpen(newPanels, newFocused);
+                c.tabs = tabs.withKept(kept);
             });
         }
         if (newPanels.stream().anyMatch(p -> p.id().equals(focused))) {
-            tabs.put(focused.value(), lowerTab);
+            kept.put(focused.value(), lowerTab());
         }
-        final LowerTab tab = tabOf(tabs.remove(newFocused.value()));
+        final LowerTab tab = tabOf(kept.remove(newFocused.value()));
         return with(c -> {
-            c.panels = newPanels;
-            c.focused = newFocused;
-            c.lowerTab = tab;
-            c.panelTabs = tabs;
+            c.panelSet = panelSet.withOpen(newPanels, newFocused);
+            c.tabs = new PanelTabs(tab, kept);
         });
     }
 
     public AppState withClosed(final List<PanelState> newClosed) {
-        return with(c -> c.closed = newClosed);
+        return with(c -> c.panelSet = panelSet.withClosed(newClosed));
     }
 
     /** A closed panel of comando's own, by id. */
     public Optional<PanelState> closedPanel(final PanelId id) {
-        return find(closed, p -> p.id().equals(id));
+        return find(closed(), p -> p.id().equals(id));
     }
 
     /** Whether a panel, open or closed, has this title, ignoring case: a title names one panel to the tools. */
     public boolean titleTaken(final String title) {
-        return panels.stream().anyMatch(p -> p.title().equalsIgnoreCase(title)) || closed.stream()
+        return panels().stream().anyMatch(p -> p.title().equalsIgnoreCase(title)) || closed().stream()
                 .anyMatch(p -> p.title().equalsIgnoreCase(title));
     }
 
     /** The closed panel bound to the session, if any: its own panel, closed (a document is dropped when closed). */
     public Optional<PanelState> closedPanelOfSession(final String session) {
-        return session.isEmpty() ? Optional.empty() : find(closed, p -> p.session().equals(session));
+        return session.isEmpty() ? Optional.empty() : find(closed(), p -> p.session().equals(session));
     }
 
     public AppState withPanel(final PanelState panel) {
-        return withPanels(replace(panels, p -> p.id().equals(panel.id()), panel), focused);
+        return withPanels(replace(panels(), p -> p.id().equals(panel.id()), panel), focused());
     }
 
     /** The state with {@code id} focused; this one when it already is. */
     public AppState withFocused(final PanelId id) {
-        if (id.equals(focused)) {
+        if (id.equals(focused())) {
             return this;
         }
-        return withPanels(panels, id);
+        return withPanels(panels(), id);
     }
 
     public AppState withConnections(final List<ConnectionState> newConnections) {
@@ -308,15 +320,15 @@ public record AppState(
 
     /** The approvals; once none waits, no panel keeps Approvals as its tab, so a later request selects it afresh. */
     public AppState withApprovals(final List<Approval> newApprovals) {
-        Map<String, LowerTab> tabs = panelTabs;
-        if (newApprovals.isEmpty() && tabs.containsValue(LowerTab.APPROVALS)) {
-            tabs = new HashMap<>(panelTabs);
-            tabs.values().removeIf(LowerTab.APPROVALS::equals);
+        Map<String, LowerTab> kept = panelTabs();
+        if (newApprovals.isEmpty() && kept.containsValue(LowerTab.APPROVALS)) {
+            kept = new HashMap<>(kept);
+            kept.values().removeIf(LowerTab.APPROVALS::equals);
         }
-        final Map<String, LowerTab> keptTabs = tabs;
+        final PanelTabs newTabs = tabs.withKept(kept);
         return with(c -> {
             c.approvals = newApprovals;
-            c.panelTabs = keptTabs;
+            c.tabs = newTabs;
         });
     }
 
@@ -328,36 +340,33 @@ public record AppState(
      * The state with {@code tab} selected for panel {@code id}: now when it is focused, else when it is focused next.
      */
     public AppState withTabFor(final PanelId id, final LowerTab tab) {
-        if (id.equals(focused)) {
+        if (id.equals(focused())) {
             return withLowerTab(tab);
         }
-        if (panel(id).isEmpty() || tab.equals(panelTabs.get(id.value()))) {
+        if (panel(id).isEmpty() || tab.equals(panelTabs().get(id.value()))) {
             return this;
         }
-        final Map<String, LowerTab> tabs = new HashMap<>(panelTabs);
-        tabs.put(id.value(), tab);
-        return with(c -> c.panelTabs = tabs);
+        final Map<String, LowerTab> kept = new HashMap<>(panelTabs());
+        kept.put(id.value(), tab);
+        return with(c -> c.tabs = tabs.withKept(kept));
     }
 
     /** The state with {@code tab} selected; this one when it already is. */
     public AppState withLowerTab(final LowerTab tab) {
-        if (tab.equals(lowerTab)) {
+        if (tab.equals(lowerTab())) {
             return this;
         }
-        return with(c -> c.lowerTab = tab);
+        return with(c -> c.tabs = tabs.withSelected(tab));
     }
 
     /** The standing notice only; the history is unchanged. */
     public AppState withNotice(final Notice newNotice) {
-        return with(c -> c.notice = newNotice);
+        return with(c -> c.noticeboard = noticeboard.withStanding(newNotice));
     }
 
     /** The standing notice and the history. */
     public AppState withNotices(final Notice newNotice, final List<Notice> newNotices) {
-        return with(c -> {
-            c.notice = newNotice;
-            c.notices = newNotices;
-        });
+        return with(c -> c.noticeboard = new Noticeboard(newNotice, newNotices));
     }
 
     /** Returns this state with the id counter advanced; the id handed out is {@link #nextId()} of the receiver. */
@@ -401,41 +410,33 @@ public record AppState(
 
     /** The components of a state while a copy of it is made. */
     private static final class Copy {
-        private List<PanelState> panels;
-        private List<PanelState> closed;
-        private PanelId focused;
+        private PanelSet panelSet;
         private List<ConnectionState> connections;
         private List<SessionState> sessions;
         private List<FolderRoot> folders;
         private List<SqlRun> runs;
         private List<Approval> approvals;
         private List<ViewState> views;
-        private LowerTab lowerTab;
-        private Map<String, LowerTab> panelTabs;
-        private Notice notice;
-        private List<Notice> notices;
+        private PanelTabs tabs;
+        private Noticeboard noticeboard;
         private long nextId;
 
         private Copy(final AppState s) {
-            panels = s.panels;
-            closed = s.closed;
-            focused = s.focused;
+            panelSet = s.panelSet;
             connections = s.connections;
             sessions = s.sessions;
             folders = s.folders;
             runs = s.runs;
             approvals = s.approvals;
             views = s.views;
-            lowerTab = s.lowerTab;
-            panelTabs = s.panelTabs;
-            notice = s.notice;
-            notices = s.notices;
+            tabs = s.tabs;
+            noticeboard = s.noticeboard;
             nextId = s.nextId;
         }
 
         private AppState build() {
-            return new AppState(panels, closed, focused, connections, sessions, folders, runs, approvals, views,
-                    lowerTab, panelTabs, notice, notices, nextId);
+            return new AppState(panelSet, connections, sessions, folders, runs, approvals, views, tabs, noticeboard,
+                    nextId);
         }
     }
 }

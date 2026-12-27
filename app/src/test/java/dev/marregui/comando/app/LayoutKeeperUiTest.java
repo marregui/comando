@@ -1,12 +1,8 @@
 package dev.marregui.comando.app;
 
-import java.awt.Component;
-import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 
@@ -19,6 +15,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.view.Layout;
 
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
 import static dev.marregui.comando.testkit.Swing.frame;
 import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -109,29 +106,9 @@ class LayoutKeeperUiTest {
     }
 
     /// The split between the sidebar and the rest: the window's horizontal split whose left side is the sidebar.
-    private static JSplitPane outer() throws Exception {
-        final AtomicReference<JSplitPane> out = new AtomicReference<>();
-        Awaitility.await("the outer split").atMost(WAIT).until(() -> {
-            out.set(onEdt(() -> find(frame(), JSplitPane.class, p -> p.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
-                    && SwingUtilities.getAncestorOfClass(JSplitPane.class, p) == null)));
-            return out.get() != null;
-        });
-        return out.get();
-    }
-
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> which) {
-        if (type.isInstance(c) && c.isShowing() && which.test(type.cast(c))) {
-            return type.cast(c);
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, which);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
+    private static JSplitPane outer() {
+        return awaitInFrame(JSplitPane.class, p -> p.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+                && SwingUtilities.getAncestorOfClass(JSplitPane.class, p) == null);
     }
 
     private App start(final String name) {

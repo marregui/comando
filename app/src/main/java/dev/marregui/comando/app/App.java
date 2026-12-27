@@ -1,5 +1,6 @@
 package dev.marregui.comando.app;
 
+import java.awt.EventQueue;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -40,6 +41,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonException;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.loop.DiskThread;
 import dev.marregui.comando.core.loop.Errands;
 import dev.marregui.comando.core.loop.ExecutorStop;
 import dev.marregui.comando.core.loop.Queues;
@@ -113,6 +115,11 @@ public final class App implements AutoCloseable {
      * no metrics are kept, and the toggle works on a folder in the data root, never on the machine's.
      */
     static final String METRICS_PROPERTY = "comando.metrics";
+    /**
+     * How long a close waits for the files still on their way to the disk; chosen: enough for a slow disk to take what
+     * is queued, short enough that one that has stopped answering does not keep a quit from ending.
+     */
+    static final long DISK_DRAIN_MILLIS = 2_000;
     /** A part closing this long or longer is named in the log. */
     static final long SLOW_CLOSE_MILLIS = 100;
     private static final System.Logger LOG = System.getLogger(App.class.getName());
@@ -126,6 +133,8 @@ public final class App implements AutoCloseable {
     private final EnginePort engines;
     private final Errands errands;
     private final ComandoUi ui;
+    /** What {@link #start} hands the window. */
+    private final ComandoUi.Options windowOptions;
     private final ToolsAdapter tools;
     private final String claudeExecutable;
     private final KitRoot root;
@@ -181,6 +190,7 @@ public final class App implements AutoCloseable {
                     effects);
             owned.push(loop);
             store.onNotice(text -> loop.dispatch(new Intent.Notify(Notice.Level.WARN, text, false)));
+            own(tellLateFailures(loop));
             store.onFoldersChanged(folders -> loop.dispatch(new Intent.FoldersRead(folders)));
             // what is wrong with the kit's manifest is told, never dropped silently (record 133): the file refused
             // whole, or each entry left out, with the palette's repair, which rewrites the file without them
@@ -267,12 +277,14 @@ public final class App implements AutoCloseable {
                             e.lastPrompt(), e.modifiedMillis(), e.sizeBytes())).toList(),
                     cdb, setup, version, config.home(), config.logDir(), onQuit));
             // the tabs' topics: one reader, one Haiku process at a time, whatever the number of panels
-            ui.topics(own(new ClaudeTopics(config.claudeExecutable(), launch, config.runDir())));
+            final ClaudeTopics topics = own(
+                    new ClaudeTopics(config.claudeExecutable(), launch, config.runDir()));
             // the search window's answers: its threads end with the application (record 139)
-            ui.search(own(new Searcher(List.of(new FolderSearch(Searcher.SCANNERS, Searcher.MAX_HITS + 1),
-                    new TranscriptSearch(root.projects())))));
-            ui.checkpointThreshold(checkpointThreshold::set);
-            ui.dayIndex(DayIndex.of(root));
+            final Searcher searcher = own(new Searcher(List.of(
+                    new FolderSearch(Searcher.SCANNERS, Searcher.MAX_HITS + 1),
+                    new TranscriptSearch(root.projects()))));
+            checkpointThreshold.set(ui.checkpointThreshold());
+            windowOptions = new ComandoUi.Options(searcher, topics, DayIndex.of(root), checkpointThreshold::set);
             loop.onStopped(ui::loopStopped);
             // agents reach the panels' Terminals through the window, which refuses them until it is built (record 148)
             mcpTools.terminals(ui.terminals());
@@ -309,7 +321,7 @@ public final class App implements AutoCloseable {
      */
     public void start() {
         loop.start();
-        ui.start();
+        ui.start(windowOptions);
         // every folder's repository, for the folder tabs' git marks; the reducer says when folders or Changes change
         tools.watchRepos(loop.state().folders(), false);
         // the folder tabs' open folders stay in sync whether a tab shows or not; closed ones are not read
@@ -341,7 +353,10 @@ public final class App implements AutoCloseable {
         return loop;
     }
 
-    /** Closes everything in reverse order of creation; a failure in one does not stop the others. */
+    /**
+     * Closes everything in reverse order of creation; a failure in one does not stop the others. Returns once the
+     * files they wrote are on the disk, after {@link #DISK_DRAIN_MILLIS} at most.
+     */
     @Override
     public synchronized void close() {
         if (closed) {
@@ -358,6 +373,8 @@ public final class App implements AutoCloseable {
             }
             closeAll(owned);
         } finally {
+            // last: a part may write as it closes, and a process that ends takes the disk thread with it
+            DiskThread.shared().drain(DISK_DRAIN_MILLIS);
             LOG.log(System.Logger.Level.INFO,
                     "comando closed [millis=" + (System.nanoTime() - start) / 1_000_000 + ']');
         }
@@ -479,6 +496,17 @@ public final class App implements AutoCloseable {
         if (failed != null) {
             throw failed;
         }
+    }
+
+    /**
+     * Lets the event thread, which must not wait for a slow disk, leave its writes to complete behind it, and has
+     * {@code notices} told of each file that could then not be written, until the part returned here closes.
+     */
+    static AutoCloseable tellLateFailures(final IntentSink notices) {
+        DiskThread.shared().eventThreadIs(EventQueue::isDispatchThread);
+        DiskThread.shared().onLateFailure((what, failure) -> notices.dispatch(new Intent.Notify(Notice.Level.WARN,
+                "Cannot " + what + ": " + Store.reason(failure), false)));
+        return () -> DiskThread.shared().onLateFailure((_, _) -> { });
     }
 
     /**

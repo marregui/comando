@@ -50,10 +50,13 @@ class TranscriptTest {
                 }
             }
         });
-        for (int i = 0; i < 200_000; i++) {
-            t.append(new Block.Note(Block.NoteKind.INFO, "n", ""));
+        try {
+            for (int i = 0; i < 200_000; i++) {
+                t.append(new Block.Note(Block.NoteKind.INFO, "n", ""));
+            }
+        } finally {
+            stop.set(true);
         }
-        stop.set(true);
         reader.join(5_000);
         assertThat(reader.isAlive()).as("the reader still runs").isFalse();
         assertThat(failure.get()).isNull();
@@ -97,10 +100,13 @@ class TranscriptTest {
                 }
             }
         });
-        for (int i = 0; i < 50_000; i++) {
-            t.replace(0, ((Block.AssistantText) t.get(0)).appended(String.valueOf(i % 10)));
+        try {
+            for (int i = 0; i < 50_000; i++) {
+                t.replace(0, ((Block.AssistantText) t.get(0)).appended(String.valueOf(i % 10)));
+            }
+        } finally {
+            stop.set(true);
         }
-        stop.set(true);
         reader.join(5_000);
         assertThat(reader.isAlive()).isFalse();
         assertThat(failure.get()).isNull();
@@ -143,13 +149,16 @@ class TranscriptTest {
                 failure.set(e);
             }
         });
-        for (int round = 0; round < 20_000 && failure.get() == null; round++) {
-            for (int i = 0; i < 100; i++) {
-                t.append(new Block.Note(Block.NoteKind.INFO, "n", ""));
+        try {
+            for (int round = 0; round < 20_000 && failure.get() == null; round++) {
+                for (int i = 0; i < 100; i++) {
+                    t.append(new Block.Note(Block.NoteKind.INFO, "n", ""));
+                }
+                t.clear();
             }
-            t.clear();
+        } finally {
+            stop.set(true);
         }
-        stop.set(true);
         reader.join(5_000);
         assertThat(reader.isAlive()).as("the reader still runs").isFalse();
         assertThat(failure.get()).isNull();

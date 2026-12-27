@@ -32,7 +32,8 @@ from other sessions, comando's MCP tools and metrics. Since 2026-11-29 it holds 
    list beside its own; a refusal is a note in the session, not a failed start.
    The `config` map also carries `bypass_hook_trust` and a `PreToolUse` hook on the shell tools
    (`Bash|shell|exec_command`) that runs the kit's `kill-guard` and `instance-guard` through `bin/kit-python`, each
-   whose script exists; probed the same day, `kill-guard` denied a `pkill -f` unchanged.
+   whose script exists (since 2026-11-29 the other guards §4 names too); probed the same day, `kill-guard` denied a
+   `pkill -f` unchanged.
 4. **Prompts map onto turns.** A prompt is `turn/start`; Interrupt is `turn/interrupt`; `/model X` and `/effort X` change
    the next turn's. `/compact` (the compact buttons, the automatic checkpoint) is `thread/compact/start` on the running
    thread, with a note; its `contextCompaction` item shows as the compaction note a Claude session shows, and a refusal
@@ -68,8 +69,8 @@ from other sessions, comando's MCP tools and metrics. Since 2026-11-29 it holds 
   If a file's effect cannot be established, the session reports the file and refuses startup.
 - An imported or copied session forks the thread (`thread/fork`); a restarted one resumes it.
 - A session's engine is fixed by the model it starts with: `/model` of a Claude model on a Codex session is refused
-  with a note. Changing the model to another engine's in the session's dialog leaves a conversation id of the other
-  engine, and the next start fails; make a new session instead.
+  with a note. In the session's dialog a model of the other engine is refused while the session runs or keeps its
+  conversation (amended 2026-12-25, §2): pick a new conversation there, or make a new session.
 - A turn's end reports the prompts that wait behind it (amended 2026-12-22: it reported none, so a prompt queued
   behind the turn that crossed the checkpoint threshold ran as the reflect in comando's count, `/compact` came while the
   reflect ran and was refused, and the carry-on followed with nothing compacted). A turn is steered to its end at the

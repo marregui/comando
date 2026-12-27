@@ -234,7 +234,7 @@ final class LazyLayout {
      * below the fold stays where it is on screen. An open fold is placed by the step at the top of the view, whose
      * exact place in the fold may differ from the estimates above it: that step does not move.
      */
-    void spliceTops(final int from, final int to, final Items.StepsItem fold) {
+    void spliceTops(final int from, final int to, final StepsItem fold) {
         if (from >= tops.length) {
             return;
         }
@@ -296,7 +296,7 @@ final class LazyLayout {
             final int to,
             final long deadlineNanos
     ) {
-        return item instanceof Items.StepsItem fold
+        return item instanceof StepsItem fold
                 ? fold.layoutTo(width, s, to, deadlineNanos)
                 : item.layout(width, s);
     }
@@ -487,7 +487,7 @@ final class LazyLayout {
                 }
                 heights[i] = layOutTo(item, laidWidth, s, hi - tops[i], deadlineNanos);
                 changed = true;
-                left = item instanceof Items.StepsItem fold && fold.outOfTime();
+                left = item instanceof StepsItem fold && fold.outOfTime();
             }
         }
         if (!left) {
@@ -555,7 +555,7 @@ final class LazyLayout {
 
     /** The step of the open row at {@code i} shown at {@code y}; -1 when it is no row with its steps placed there. */
     private int stepAt(final int i, final int y) {
-        return items.get(i) instanceof Items.StepsItem fold ? fold.stepPlacedAt(y - tops[i]) : -1;
+        return items.get(i) instanceof StepsItem fold ? fold.stepPlacedAt(y - tops[i]) : -1;
     }
 
     /**
@@ -569,7 +569,7 @@ final class LazyLayout {
 
     /** The top within the row at {@code i} of its step at {@code step}; -1 when there is no such step placed. */
     private int stepTop(final int i, final int step) {
-        return step >= 0 && items.get(i) instanceof Items.StepsItem fold ? fold.topAt(step) : -1;
+        return step >= 0 && items.get(i) instanceof StepsItem fold ? fold.topAt(step) : -1;
     }
 
     private View view() {

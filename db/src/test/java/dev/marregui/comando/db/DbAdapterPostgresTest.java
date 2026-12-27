@@ -5,21 +5,28 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ConnectionSpec;
+import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.QueryPort;
 import dev.marregui.comando.core.result.ColumnKind;
 import dev.marregui.comando.core.result.ResultRegistry;
@@ -29,17 +36,23 @@ import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.testkit.RecordingSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 /// [DbAdapter] against PostgreSQL 16 in a container; skipped without Docker.
 ///
 /// - Integer, float, boolean, text, timestamp and null values take their result column kinds.
 /// - A cancel returns at once and ends a running statement.
-/// - One SELECT streams its rows, and leaves a transaction the user began alone.
-/// - A cancel stops a SELECT between its first row and its last, and no statement after it.
+/// - One query, whatever its shape, streams its rows, and leaves a transaction the user began alone.
+/// - A cancel stops a SELECT between its first row and its last, a statement it was ahead of, and none after it.
 /// - A result stops at its bound in bytes as at its bound in rows.
 /// - A query withdrawn while it waits on the lane never runs.
-/// - The schema comes from the information schema, a table's columns from the driver's metadata.
+/// - An edit of the connection moves the next statement to the new database, and says when it ended a transaction.
+/// - A close stops what runs and keeps what waits from the server; a session the server ended is replaced.
+/// - The schema comes from the information schema, a table's columns from the driver's metadata; neither they nor a
+///   statement of an agent's end a transaction the user began, and what an agent's statement did in it is kept.
+/// - A commit the server answers with a rollback is told as failed, and so is the end of a transaction that was lost
+///   with its connection.
 @Testcontainers(disabledWithoutDocker = true)
 class DbAdapterPostgresTest {
 
@@ -171,7 +184,7 @@ class DbAdapterPostgresTest {
             final ConnectionSpec held = new ConnectionSpec("held", "127.0.0.1", proxy.port(), spec.database(),
                     spec.user(), spec.password(), false, "disable");
             db.execute(100L, held, select);
-            db.execute(101L, held, "WITH s AS (SELECT pg_sleep(1)) SELECT * FROM s");
+            db.execute(101L, held, "DO $$ BEGIN PERFORM pg_sleep(1); END $$");
             await("the first rows").atMost(WAIT)
                     .until(() -> results.get(100L) != null && results.get(100L).rowCount() == 500);
             db.cancel(100L);
@@ -191,6 +204,144 @@ class DbAdapterPostgresTest {
         assertThat(done.truncated()).isTrue();
         assertThat(done.rows()).isEqualTo(10);
         assertThat(results.get(40L).rowCount()).isEqualTo(10);
+    }
+
+    /// Every shape of one query streams as a plain SELECT does: behind a comment, in parentheses or after a WITH, the
+    /// rows before a failure at the 700th are in the result.
+    @Test
+    void everyShapeOfAQueryStreamsItsRows() {
+        final String select = "SELECT 1 / (700 - x) v FROM generate_series(1, 900) x";
+        final List<String> shapes = List.of("-- a line\n" + select, "/* a /* nested */ block */ " + select,
+                "(" + select + ")", "WITH s AS (" + select + ") SELECT v FROM s", "with s as (" + select + ") table s");
+        for (int i = 0; i < shapes.size(); i++) {
+            final long id = 50L + i;
+            db.execute(id, spec, shapes.get(i));
+            sink.await(Intent.SqlFailed.class, f -> f.requestId() == id, WAIT);
+
+            assertThat(results.get(id)).as(shapes.get(i)).isNotNull();
+            assertThat(results.get(id).rowCount()).as(shapes.get(i)).isBetween(500, 699);
+        }
+    }
+
+    /// A WITH that writes is committed, as it was in autocommit: another session sees its row.
+    @Test
+    void aWithThatWritesIsCommitted() throws Exception {
+        elsewhere("CREATE TABLE written (id int)");
+        db.execute(60L, spec, "WITH w AS (INSERT INTO written VALUES (1) RETURNING id) SELECT id FROM w");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 60L, WAIT);
+
+        assertThat(elsewhere("SELECT count(*) FROM written")).isEqualTo("1");
+    }
+
+    /// A query in a transaction the user began streams too: the rows before a failure at the 700th are in the result.
+    @Test
+    void aQueryInTheUsersTransactionStreamsItsRows() {
+        db.execute(70L, spec, "BEGIN");
+        db.execute(71L, spec, "SELECT 1 / (700 - x) v FROM generate_series(1, 900) x");
+        db.execute(72L, spec, "ROLLBACK");
+        sink.await(Intent.SqlFailed.class, f -> f.requestId() == 71L, WAIT);
+
+        assertThat(results.get(71L)).isNotNull();
+        assertThat(results.get(71L).rowCount()).isBetween(500, 699);
+    }
+
+    /// Where rows do not stream, as in a text of two statements, the server is asked for no more than the rows kept and
+    /// one: a query that would fail at its 5,000th row completes, cut short.
+    @Test
+    void theRowLimitHoldsOnTheServerWhereRowsDoNotStream() {
+        db.execute(73L, spec, "SELECT 1 / (5000 - x) v FROM generate_series(1, 9000) x; SELECT 1");
+        final Intent.SqlCompleted done = sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 73L, WAIT);
+
+        assertThat(done.truncated()).isTrue();
+        assertThat(done.rows()).isEqualTo(1_000);
+    }
+
+    /// The connection is saved for another database while its first login is under way: what comes next runs in that
+    /// database, and the server's session in the old one ends.
+    @Test
+    void aStatementAfterAnEditWhileConnectingRunsInTheNewDatabase() throws Exception {
+        final CountDownLatch connecting = new CountDownLatch(1);
+        final CountDownLatch go = new CountDownLatch(1);
+        db.close();
+        db = new DbAdapter(sink, results, schemas, new DbSettings(0, 1_000, 500, 60, 1_000L), s -> {
+            connecting.countDown();
+            await("the edit").atMost(WAIT).until(() -> go.getCount() == 0);
+            return s;
+        });
+        final CompletableFuture<QueryPort.Rows> first = db.query(spec, "SELECT pg_backend_pid()", 1);
+        assertThat(connecting.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        final CompletableFuture<QueryPort.Rows> next = db.query(edited(), "SELECT current_database()", 1);
+        go.countDown();
+
+        assertMoved(cell(first), next);
+    }
+
+    /// The same edit while the connection is idle.
+    @Test
+    void aStatementAfterAnEditWhileIdleRunsInTheNewDatabase() throws Exception {
+        final String session = backend();
+
+        assertMoved(session, db.query(edited(), "SELECT current_database()", 1));
+    }
+
+    /// The connection is saved for another database while a transaction is open: the server rolls it back, and the user
+    /// is told.
+    @Test
+    void anEditDuringATransactionRollsItBackAndSaysSo() throws Exception {
+        elsewhere("CREATE TABLE moved (id int)");
+        db.execute(80L, spec, "BEGIN");
+        db.execute(81L, spec, "INSERT INTO moved VALUES (1)");
+        cell(db.query(edited(), "SELECT 1", 1));
+
+        assertThat(sink.of(Intent.Notify.class)).singleElement()
+                .satisfies(n -> assertThat(n.text()).contains("pg", "transaction"));
+        assertThat(elsewhere("SELECT count(*) FROM moved")).isEqualTo("0");
+    }
+
+    /// The user quits while a statement runs and a write waits behind it: the running one is cancelled, both are told
+    /// cancelled, and the write never reaches the table.
+    @Test
+    void aWriteWaitingWhenTheAdapterClosesNeverRuns() throws Exception {
+        final String slow = "SELECT pg_sleep(29)";
+        elsewhere("CREATE TABLE refused (id int)");
+        db.execute(90L, spec, slow);
+        db.execute(91L, spec, "INSERT INTO refused VALUES (1)");
+        await("the statement running on the server").atMost(WAIT).until(() -> running(slow));
+        db.close();
+
+        assertThat(sink.of(Intent.SqlCancelled.class)).extracting(Intent.SqlCancelled::requestId)
+                .containsExactly(90L, 91L);
+        assertThat(elsewhere("SELECT count(*) FROM refused")).isEqualTo("0");
+    }
+
+    /// The user quits while an agent's query runs: the server stops it at once.
+    @Test
+    void aQuitStopsAnAgentsQueryOnTheServer() {
+        final String slow = "SELECT pg_sleep(28)";
+        final CompletableFuture<QueryPort.Rows> out = db.query(spec, slow, 1);
+        await("the statement running on the server").atMost(WAIT).until(() -> running(slow));
+        db.close();
+
+        assertThat(out).isCompletedExceptionally();
+        await("the statement stopped").atMost(Duration.ofSeconds(10)).until(() -> !running(slow));
+    }
+
+    /// The server ends the session of a SELECT that streams, so its rollback fails: the connection is told lost once,
+    /// and the next write runs on a new one and is committed.
+    @Test
+    void aRollbackThatFailsLosesTheConnectionAndTheNextWriteIsCommitted() throws Exception {
+        final String slow = "SELECT x, pg_sleep(0.006) FROM generate_series(1, 100000) x";
+        elsewhere("CREATE TABLE after_loss (id int)");
+        final String session = backend();
+        db.execute(110L, spec, slow);
+        await("the first rows").atMost(WAIT)
+                .until(() -> results.get(110L) != null && results.get(110L).rowCount() == 500);
+        elsewhere("SELECT pg_terminate_backend(" + session + ")");
+        sink.await(Intent.SqlFailed.class, f -> f.requestId() == 110L, WAIT);
+        db.query(spec, "INSERT INTO after_loss VALUES (1)", 1).get(WAIT.toSeconds(), TimeUnit.SECONDS);
+
+        assertThat(sink.of(Intent.ConnectionLost.class)).hasSize(1);
+        assertThat(elsewhere("SELECT count(*) FROM after_loss")).isEqualTo("1");
     }
 
     /// [DbAdapter#query] leaves an insert unexecuted when its future is cancelled behind a one-second running query.
@@ -230,6 +381,360 @@ class DbAdapterPostgresTest {
         assertThat(rows.rows()).extracting(r -> r.getFirst()).containsExactly("id", "name");
     }
 
+    /// A table is described inside a transaction the user began, once for a table the server has and once for one it
+    /// has not: the first answers its columns, the second fails, and the user's insert is there after COMMIT. A
+    /// savepoint the user set before the descriptions still works after them.
+    @Test
+    void aDescriptionInsideTheUsersTransactionKeepsItsWrites() throws Exception {
+        elsewhere("CREATE TABLE kept (id int)");
+        db.execute(120L, spec, "BEGIN");
+        db.execute(121L, spec, "INSERT INTO kept VALUES (1)");
+        db.execute(122L, spec, "SAVEPOINT mine");
+        db.execute(123L, spec, "INSERT INTO kept VALUES (2)");
+        final CompletableFuture<QueryPort.Rows> known = db.describe(spec, "kept");
+        final CompletableFuture<QueryPort.Rows> unknown = db.describe(spec, "never_made");
+        db.execute(124L, spec, "ROLLBACK TO SAVEPOINT mine");
+        db.execute(125L, spec, "COMMIT");
+
+        assertThat(known.get(WAIT.toSeconds(), TimeUnit.SECONDS).rows()).extracting(List::getFirst)
+                .containsExactly("id");
+        assertThatThrownBy(() -> unknown.get(WAIT.toSeconds(), TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class);
+        assertCompleted(125L);
+        assertThat(elsewhere("SELECT string_agg(id::text, ',') FROM kept")).isEqualTo("1");
+    }
+
+    /// The schema is loaded inside a transaction the user began, as it is after each statement that changes it: the
+    /// load finds the table the transaction made, and the table and its row are there after COMMIT.
+    @Test
+    void aSchemaLoadInsideTheUsersTransactionKeepsItsWrites() throws Exception {
+        db.execute(130L, spec, "BEGIN");
+        db.execute(131L, spec, "CREATE TABLE made (id int)");
+        db.loadSchema(spec, false);
+        await("the schema told").atMost(WAIT).until(() -> !schemas.of("pg").tables().isEmpty()
+                || !sink.of(Intent.Notify.class).isEmpty());
+        db.execute(132L, spec, "INSERT INTO made VALUES (1)");
+        db.execute(133L, spec, "COMMIT");
+
+        assertCompleted(133L);
+        assertThat(sink.of(Intent.Notify.class)).isEmpty();
+        assertThat(schemas.of("pg").tables()).extracting(Schema.Table::name).contains("made");
+        assertThat(elsewhere("SELECT count(*) FROM made")).isEqualTo("1");
+    }
+
+    /// An agent's SELECT that fails inside a transaction the user began does not cost the user the transaction.
+    @Test
+    void anAgentsFailedSelectInsideTheUsersTransactionKeepsItsWrites() throws Exception {
+        elsewhere("CREATE TABLE beside (id int)");
+        db.execute(135L, spec, "BEGIN");
+        db.execute(136L, spec, "INSERT INTO beside VALUES (1)");
+        final CompletableFuture<QueryPort.Rows> failed = db.query(spec, "SELECT * FROM never_made", 1);
+        db.execute(137L, spec, "COMMIT");
+
+        assertCompleted(137L);
+        assertThat(failed).isCompletedExceptionally();
+        assertThat(elsewhere("SELECT count(*) FROM beside")).isEqualTo("1");
+    }
+
+    /// An agent's statement of any other kind that fails inside a transaction the user began does not cost the user the
+    /// transaction either; one of two statements undoes its first.
+    @ParameterizedTest
+    @ValueSource(strings = {"EXPLAIN SELECT * FROM never_made", "SHOW never_made", "DESCRIBE never_made",
+            "INSERT INTO never_made VALUES (1)", "INSERT INTO besides VALUES (2); SELECT * FROM never_made",
+            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM"})
+    void anAgentsFailedStatementInsideTheUsersTransactionKeepsItsWrites(final String sql) throws Exception {
+        elsewhere("DROP TABLE IF EXISTS besides");
+        elsewhere("CREATE TABLE besides (id int)");
+        db.execute(240L, spec, "BEGIN");
+        db.execute(241L, spec, "INSERT INTO besides VALUES (1)");
+        final CompletableFuture<QueryPort.Rows> failed = db.query(spec, sql, 1);
+        db.execute(242L, spec, "COMMIT");
+
+        assertCompleted(242L);
+        assertThat(failed).isCompletedExceptionally();
+        assertThat(elsewhere("SELECT string_agg(id::text, ',') FROM besides")).isEqualTo("1");
+    }
+
+    /// An agent's text that would end the user's transaction, or change its savepoints, is refused with the reason and
+    /// none of it runs: the user's ROLLBACK to their savepoint and their commit do what they say.
+    @ParameterizedTest
+    @ValueSource(strings = {"COMMIT", "/* done */ end", "ROLLBACK", "ABORT", "ROLLBACK TO SAVEPOINT never_set",
+            "RELEASE SAVEPOINT mine", "BEGIN", "INSERT INTO theirs VALUES (3); COMMIT", "PREPARE TRANSACTION 'theirs'"})
+    void anAgentCannotEndTheUsersTransaction(final String sql) throws Exception {
+        elsewhere("DROP TABLE IF EXISTS theirs");
+        elsewhere("CREATE TABLE theirs (id int)");
+        db.execute(245L, spec, "BEGIN; INSERT INTO theirs VALUES (1); SAVEPOINT mine; INSERT INTO theirs VALUES (2)");
+        final CompletableFuture<QueryPort.Rows> refused = db.query(spec, sql, 1);
+        db.execute(246L, spec, "ROLLBACK TO SAVEPOINT mine");
+        db.execute(247L, spec, "COMMIT");
+
+        assertThatThrownBy(() -> refused.get(WAIT.toSeconds(), TimeUnit.SECONDS))
+                .hasMessageContaining("transaction open");
+        assertCompleted(246L);
+        assertCompleted(247L);
+        assertThat(elsewhere("SELECT string_agg(id::text, ',') FROM theirs")).isEqualTo("1");
+    }
+
+    /// A transaction an agent began is the agent's to end.
+    @Test
+    void anAgentEndsItsOwnTransaction() throws Exception {
+        elsewhere("CREATE TABLE its_own (id int)");
+        for (final String sql : List.of("BEGIN", "INSERT INTO its_own VALUES (1)", "SAVEPOINT s",
+                "INSERT INTO its_own VALUES (2)", "ROLLBACK TO SAVEPOINT s", "COMMIT")) {
+            db.query(spec, sql, 1).get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        }
+
+        assertThat(elsewhere("SELECT string_agg(id::text, ',') FROM its_own")).isEqualTo("1");
+    }
+
+    /// An agent's query that wrote no row, as the first one in the user's transaction, keeps what else it did: the lock
+    /// it took and the setting it made are there for the user, also after a description.
+    @Test
+    void whatAnAgentsFirstQueryDidInsideTheUsersTransactionIsKept() throws Exception {
+        db.execute(250L, spec, "BEGIN");
+        cell(db.query(spec, "SELECT set_config('application_name', 'theirs', true)", 1));
+        cell(db.query(spec, "SELECT pg_advisory_xact_lock(4711) IS NULL", 1));
+        db.describe(spec, "pg_class").get(WAIT.toSeconds(), TimeUnit.SECONDS);
+
+        assertThat(cell(db.query(spec, "SELECT current_setting('application_name')", 1))).isEqualTo("theirs");
+        assertThat(elsewhere("SELECT pg_try_advisory_xact_lock(4711)")).as("free elsewhere").isEqualTo("f");
+        db.execute(251L, spec, "COMMIT");
+        assertCompleted(251L);
+    }
+
+    /// An agent's query that succeeded between the user's BEGIN and their SET TRANSACTION is the transaction's first
+    /// query, and is kept: the server refuses the level, and the user is told so.
+    @Test
+    void aTransactionsLevelIsRefusedAfterAnAgentsQuery() throws Exception {
+        db.execute(255L, spec, "BEGIN");
+        cell(db.query(spec, "SELECT 1", 1));
+        db.execute(256L, spec, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+
+        assertThat(sink.await(Intent.SqlFailed.class, f -> f.requestId() == 256L, WAIT).message())
+                .contains("before any query");
+        db.execute(257L, spec, "ROLLBACK");
+        assertCompleted(257L);
+    }
+
+    /// The server ends the session while an agent's query runs inside the user's transaction: the connection is told
+    /// lost, and the end of the transaction that was on it is told as failed. The next transaction is told as it goes.
+    @ParameterizedTest
+    @ValueSource(strings = {"COMMIT", "ROLLBACK"})
+    void theEndOfATransactionLostWithItsConnectionIsNotToldAsCompleted(final String end) throws Exception {
+        final String slow = "SELECT pg_sleep(27)";
+        elsewhere("CREATE TABLE IF NOT EXISTS gone (id int)");
+        final String session = backend();
+        db.execute(260L, spec, "BEGIN");
+        db.execute(261L, spec, "INSERT INTO gone VALUES (1)");
+        final CompletableFuture<QueryPort.Rows> running = db.query(spec, slow, 1);
+        await("the statement running on the server").atMost(WAIT).until(() -> running(slow));
+        elsewhere("SELECT pg_terminate_backend(" + session + ")");
+        sink.await(Intent.ConnectionLost.class, l -> l.name().equals("pg"), WAIT);
+        db.execute(262L, spec, end);
+
+        assertThat(sink.await(Intent.SqlFailed.class, f -> f.requestId() == 262L, WAIT).message())
+                .contains("connection was lost", "was not committed");
+        assertThat(running).isCompletedExceptionally();
+        assertThat(elsewhere("SELECT count(*) FROM gone")).isEqualTo("0");
+        db.execute(263L, spec, "BEGIN");
+        db.execute(264L, spec, "COMMIT");
+        assertCompleted(264L);
+        assertThat(sink.of(Intent.ConnectionLost.class)).hasSize(1);
+    }
+
+    /// The server ends the session while it commits: whether it kept the writes is not known, and a second COMMIT says
+    /// so rather than that they are lost.
+    @Test
+    void aCommitLostOnItsWayIsNotToldAsUndone() throws Exception {
+        elsewhere("CREATE TABLE unsure (id int)");
+        elsewhere("CREATE FUNCTION slow_check() RETURNS trigger LANGUAGE plpgsql AS "
+                + "$$ BEGIN PERFORM pg_sleep(26); RETURN NULL; END $$");
+        elsewhere("CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON unsure DEFERRABLE INITIALLY DEFERRED "
+                + "FOR EACH ROW EXECUTE FUNCTION slow_check()");
+        final String session = backend();
+        db.execute(270L, spec, "BEGIN");
+        db.execute(271L, spec, "INSERT INTO unsure VALUES (1)");
+        db.execute(272L, spec, "COMMIT");
+        await("the commit running on the server").atMost(WAIT).until(() -> running("COMMIT"));
+        elsewhere("SELECT pg_terminate_backend(" + session + ")");
+        sink.await(Intent.SqlFailed.class, f -> f.requestId() == 272L, WAIT);
+        db.execute(273L, spec, "COMMIT");
+
+        assertThat(sink.await(Intent.SqlFailed.class, f -> f.requestId() == 273L, WAIT).message())
+                .contains("connection was lost", "did not say whether");
+    }
+
+    /// The user takes the snapshot of a session that has ended since, with a comment in the statement: a description
+    /// neither names it again nor costs the user the connection, and the transaction still sees that snapshot.
+    @Test
+    void aQuestionKeepsTheSnapshotTheUserNamed() throws Exception {
+        elsewhere("CREATE TABLE exported (id int)");
+        db.execute(280L, spec, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        try (final Connection c = DriverManager.getConnection(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
+             final Statement s = c.createStatement()) {
+            c.setAutoCommit(false);
+            try (final ResultSet r = s.executeQuery("SELECT pg_export_snapshot()")) {
+                r.next();
+                db.execute(281L, spec, "SET /* theirs */ TRANSACTION -- x\n SNAPSHOT '" + r.getString(1) + "'");
+                sink.await(Intent.SqlCompleted.class, d -> d.requestId() == 281L, WAIT);
+            }
+        }
+        elsewhere("INSERT INTO exported VALUES (1)");
+        db.describe(spec, "exported").get(WAIT.toSeconds(), TimeUnit.SECONDS);
+
+        assertThat(cell(db.query(spec, "SELECT count(*) FROM exported", 1))).isEqualTo("0");
+        db.execute(282L, spec, "COMMIT");
+        assertCompleted(282L);
+        assertThat(sink.of(Intent.ConnectionLost.class)).isEmpty();
+    }
+
+    /// An agent's query that fails, a description or a schema load comes between the user's BEGIN and their SET
+    /// TRANSACTION, which the server takes only before the first query: the level is set, and what the user set before
+    /// it is kept.
+    @ParameterizedTest
+    @ValueSource(strings = {"failed query", "failed write", "description", "schema load"})
+    void aTransactionsLevelIsSetAfterAQuestion(final String question) throws Exception {
+        elsewhere("CREATE TABLE IF NOT EXISTS levels (id int)");
+        db.execute(210L, spec, "BEGIN");
+        db.execute(211L, spec, "SET LOCAL application_name = 'mine'");
+        switch (question) {
+            case "failed write" -> db.query(spec,
+                    "WITH w AS (INSERT INTO levels VALUES (0) RETURNING id) SELECT 1 / id FROM w", 1);
+            case "failed query" -> db.query(spec, "SELECT * FROM never_made", 1);
+            case "description" -> db.describe(spec, "levels");
+            default -> db.loadSchema(spec, false);
+        }
+        db.execute(212L, spec, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+        final CompletableFuture<QueryPort.Rows> level = db.query(spec,
+                "SELECT current_setting('transaction_isolation') || ' ' || current_setting('application_name')", 1);
+        db.execute(213L, spec, "COMMIT");
+
+        assertCompleted(212L);
+        assertThat(cell(level)).isEqualTo("serializable mine");
+        assertCompleted(213L);
+    }
+
+    /// A description asked right after the user's BEGIN does not fix what a REPEATABLE READ transaction sees: a row
+    /// committed before the user's own first query is there.
+    @Test
+    void aQuestionDoesNotFixTheUsersSnapshot() throws Exception {
+        elsewhere("CREATE TABLE seen (id int)");
+        db.execute(215L, spec, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        db.describe(spec, "seen").get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        elsewhere("INSERT INTO seen VALUES (1)");
+
+        assertThat(cell(db.query(spec, "SELECT count(*) FROM seen", 1))).isEqualTo("1");
+        db.execute(216L, spec, "ROLLBACK");
+        assertCompleted(216L);
+    }
+
+    /// An agent's query that writes, as the first one in the user's transaction, is committed with it.
+    @Test
+    void anAgentsWriteInsideTheUsersTransactionIsKept() throws Exception {
+        elsewhere("CREATE TABLE agents (id int)");
+        db.execute(220L, spec, "BEGIN");
+        final CompletableFuture<QueryPort.Rows> written = db.query(spec,
+                "WITH w AS (INSERT INTO agents VALUES (1) RETURNING id) SELECT id FROM w", 1);
+        db.execute(221L, spec, "COMMIT");
+
+        assertThat(cell(written)).isEqualTo("1");
+        assertCompleted(221L);
+        assertThat(elsewhere("SELECT count(*) FROM agents")).isEqualTo("1");
+    }
+
+    /// A question asked after the user's own first query leaves the transaction as it is: it goes on without the row
+    /// committed since that query.
+    @Test
+    void aQuestionKeepsTheSnapshotOfTheUsersQuery() throws Exception {
+        elsewhere("CREATE TABLE later (id int)");
+        db.execute(225L, spec, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        db.execute(226L, spec, "SELECT count(*) FROM later");
+        assertCompleted(226L);
+        elsewhere("INSERT INTO later VALUES (1)");
+        db.describe(spec, "later");
+
+        assertThat(cell(db.query(spec, "SELECT count(*) FROM later", 1))).isEqualTo("0");
+        db.execute(227L, spec, "COMMIT");
+        assertCompleted(227L);
+    }
+
+    /// The transaction a question was asked in cannot be begun again as it was, its role being gone: the connection is
+    /// told as lost, and none is kept on which the user's next write would commit alone.
+    @Test
+    void aTransactionThatCannotBeBegunAgainLosesTheConnection() throws Exception {
+        elsewhere("CREATE ROLE passing");
+        final String session = backend();
+        db.execute(230L, spec, "BEGIN");
+        db.execute(231L, spec, "SET ROLE passing");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 231L, WAIT); // a query would end what is begun
+        elsewhere("DROP ROLE passing");
+        db.describe(spec, "pg_class");
+
+        sink.await(Intent.ConnectionLost.class, l -> l.name().equals("pg"), WAIT);
+        await("the session ended").atMost(WAIT).until(() -> "0".equals(
+                elsewhere("SELECT count(*) FROM pg_stat_activity WHERE pid = " + session)));
+    }
+
+    /// The user commits a transaction one of whose statements failed, which the server answers by rolling it back: the
+    /// commit is told as failed, with what became of the writes, in every way of writing it. A ROLLBACK of such a
+    /// transaction, and a commit after a rollback to a savepoint, are told as completed.
+    @Test
+    void aCommitTheServerRollsBackIsNotToldAsCompleted() throws Exception {
+        elsewhere("CREATE TABLE undone (id int)");
+        long id = 140L;
+        for (final String end : List.of("COMMIT", "end", "/* done */ COMMIT WORK;", "COMMIT AND CHAIN",
+                "PREPARE TRANSACTION 'undone'", ";COMMIT", " ; ; /* done */ COMMIT")) {
+            failTransaction(id);
+            final long commit = id + 3;
+            db.execute(commit, spec, end);
+            assertThat(sink.await(Intent.SqlFailed.class, f -> f.requestId() == commit, WAIT).message()).as(end)
+                    .contains("rolled back");
+            db.execute(id + 4, spec, "ROLLBACK"); // of the transaction a chain began; no more than a warning elsewhere
+            id += 5;
+        }
+        failTransaction(id);
+        final CompletableFuture<QueryPort.Rows> agents = db.query(spec, "COMMIT", 1);
+        assertThatThrownBy(() -> agents.get(WAIT.toSeconds(), TimeUnit.SECONDS)).hasMessageContaining("rolled back");
+        assertThat(elsewhere("SELECT count(*) FROM undone")).isEqualTo("0");
+
+        failTransaction(id + 5);
+        db.execute(id + 8, spec, "ROLLBACK");
+        assertCompleted(id + 8);
+        db.execute(id + 9, spec, "BEGIN; INSERT INTO undone VALUES (2); SAVEPOINT mine");
+        db.execute(id + 10, spec, "SELECT * FROM never_made");
+        db.execute(id + 11, spec, "ROLLBACK TO SAVEPOINT mine");
+        db.execute(id + 12, spec, "COMMIT");
+        assertCompleted(id + 12);
+        assertThat(elsewhere("SELECT count(*) FROM undone")).isEqualTo("1");
+    }
+
+    /// A cancel sent to the server before the statement it is for, which the server drops, is sent again: the statement
+    /// ends as cancelled with its connection kept, whether its rows stream or not.
+    @Test
+    void aCancelAheadOfItsStatementStillStopsIt() throws Exception {
+        db.close();
+        final AtomicReference<DbAdapter> adapter = new AtomicReference<>();
+        final CountDownLatch cancelled = new CountDownLatch(2);
+        final IntentSink cancelling = i -> {
+            sink.dispatch(i);
+            if (i instanceof final Intent.SqlStarted started) {
+                adapter.get().cancel(started.requestId()); // on the lane's thread, before the statement is sent
+                cancelled.countDown();
+            }
+        };
+        db = new DbAdapter(cancelling, results, schemas, new DbSettings(0, 1_000, 500, 60, 25_000L));
+        adapter.set(db);
+        final String session = backend();
+        db.execute(200L, spec, "SELECT pg_sleep(20)");
+        db.execute(201L, spec, "DO $$ BEGIN PERFORM pg_sleep(20); END $$");
+        for (final long id : new long[]{200L, 201L}) {
+            sink.await(Intent.SqlCancelled.class, c -> c.requestId() == id, Duration.ofSeconds(15));
+        }
+
+        assertThat(cancelled.getCount()).isZero();
+        assertThat(backend()).isEqualTo(session);
+    }
+
     /// Whether a session of the container's server runs `sql` now, read on a connection of its own.
     private static boolean running(final String sql) throws SQLException {
         final String count = "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query = ?";
@@ -240,6 +745,53 @@ class DbAdapterPostgresTest {
                 return r.next() && r.getLong(1) > 0;
             }
         }
+    }
+
+    /// The connection saved for another database of the same server.
+    private static ConnectionSpec edited() {
+        return new ConnectionSpec("pg", spec.host(), spec.port(), "postgres", spec.user(), spec.password(), false,
+                "disable");
+    }
+
+    /// The first cell of the rows, which arrive within the bound.
+    private static String cell(final CompletableFuture<QueryPort.Rows> rows) throws Exception {
+        return rows.get(WAIT.toSeconds(), TimeUnit.SECONDS).rows().getFirst().getFirst();
+    }
+
+    /// Runs `sql` in a session of its own; the first cell of its result, or null for none.
+    private static String elsewhere(final String sql) throws SQLException {
+        try (final Connection c = DriverManager.getConnection(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
+             final Statement s = c.createStatement()) {
+            if (!s.execute(sql)) {
+                return null;
+            }
+            try (final ResultSet r = s.getResultSet()) {
+                return r.next() ? r.getString(1) : null;
+            }
+        }
+    }
+
+    /// The statement after the edit ran in the new database, and the old session `session` ended.
+    private static void assertMoved(final String session, final CompletableFuture<QueryPort.Rows> next)
+            throws Exception {
+        assertThat(cell(next)).isEqualTo("postgres");
+        await("the old session ended").atMost(WAIT).until(() -> "0".equals(
+                elsewhere("SELECT count(*) FROM pg_stat_activity WHERE pid = " + session)));
+    }
+
+    /// Begins a transaction with an insert and a statement that fails, as three runs from `id` on.
+    private void failTransaction(final long id) {
+        db.execute(id, spec, "BEGIN");
+        db.execute(id + 1, spec, "INSERT INTO undone VALUES (1)");
+        db.execute(id + 2, spec, "SELECT * FROM never_made");
+        sink.await(Intent.SqlFailed.class, f -> f.requestId() == id + 2, WAIT);
+    }
+
+    /// The run ends as completed, and no other way.
+    private void assertCompleted(final long requestId) throws Exception {
+        db.query(spec, "SELECT 1", 1).get(WAIT.toSeconds(), TimeUnit.SECONDS); // behind the run
+        assertThat(sink.of(Intent.SqlFailed.class)).noneMatch(f -> f.requestId() == requestId);
+        assertThat(sink.of(Intent.SqlCompleted.class)).anyMatch(c -> c.requestId() == requestId);
     }
 
     /// The server's session behind the connection.

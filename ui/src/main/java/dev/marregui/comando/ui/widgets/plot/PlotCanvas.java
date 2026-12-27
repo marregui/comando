@@ -30,7 +30,7 @@ import dev.marregui.comando.ui.widgets.RowSort;
 /**
  * Series over shared axes. Points are sorted by x once per data change; a paint finds the visible range
  * by binary search and reduces each pixel column to its minimum and maximum, so a series of millions of
- * points costs one linear pass and draws at most two vertices per pixel. That paint goes into an image, drawn again
+ * points costs one linear pass and draws at most one bar per pixel column. That paint goes into an image, drawn again
  * only for another size, scale, view, data, font or theme; the crosshair and the zoom box, which follow the mouse, are
  * drawn over it.
  */
@@ -45,6 +45,8 @@ final class PlotCanvas extends JComponent {
      * inside the int range.
      */
     private static final int FAR_PIXELS = 1 << 30;
+    /** The ticks an axis has at most. Chosen, not measured: far more than fit any screen. */
+    private static final double MAX_TICKS = 1000;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter TIME_MILLIS = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
             .withZone(ZoneOffset.UTC);
@@ -276,12 +278,7 @@ final class PlotCanvas extends JComponent {
         }
         final double step = roundStep(range, target);
         final double start = Math.ceil(lo / step) * step;
-        final int n = (int) Math.floor((hi - start) / step) + 1;
-        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = start + i * step;
-        }
-        return out;
+        return steps(start, hi, step);
     }
 
     static String number(final double v, final double range) {
@@ -312,12 +309,7 @@ final class PlotCanvas extends JComponent {
             }
         }
         final double start = Math.ceil(lo / step) * step;
-        final int n = (int) Math.floor((hi - start) / step) + 1;
-        final double[] out = new double[Math.max(0, Math.min(n, 1000))];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = start + i * step;
-        }
-        return out;
+        return steps(start, hi, step);
     }
 
     static String time(final double millis, final double range) {
@@ -332,6 +324,16 @@ final class PlotCanvas extends JComponent {
             return DATE_TIME.format(t);
         }
         return DATE.format(t);
+    }
+
+    /** {@code start} and each {@code step} after it up to {@code hi}, at most {@link #MAX_TICKS} of them. */
+    private static double[] steps(final double start, final double hi, final double step) {
+        // clamped before it narrows: a count past an int would wrap to none
+        final double[] out = new double[(int) Math.clamp(Math.floor((hi - start) / step) + 1, 0, MAX_TICKS)];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = start + i * step;
+        }
+        return out;
     }
 
     /** The step of 1, 2 or 5 times a power of ten that cuts {@code range} into about {@code target} parts. */
@@ -480,7 +482,7 @@ final class PlotCanvas extends JComponent {
         clip.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         for (final Sorted s : series) {
             clip.setColor(s.color);
-            clip.draw(path(s, a));
+            line(clip, s, a);
             dots(clip, s, a);
         }
         clip.dispose();
@@ -522,9 +524,14 @@ final class PlotCanvas extends JComponent {
         }
     }
 
-    /** One vertex pair (min, max) per pixel column for the visible points. */
-    private Path2D path(final Sorted s, final Rectangle a) {
-        final Path2D.Double p = new Path2D.Double();
+    /**
+     * Draws the visible points: a pixel column that holds several as one bar from its lowest to its highest, the others
+     * joined by lines. Bars are filled, not stroked: a stroke up and down each of 1,500 columns was most of a zoomed
+     * frame, 24 of its 27 ms over 4 series of 200,000 points.
+     */
+    private void line(final Graphics2D g, final Sorted s, final Rectangle a) {
+        final Trace trace = new Trace(g, a);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
         final int from = Math.max(0, lowerBound(s.x, viewX0) - 1);
         final int to = Math.min(s.x.length, lowerBound(s.x, viewX1) + 1);
         int column = Integer.MIN_VALUE;
@@ -532,7 +539,6 @@ final class PlotCanvas extends JComponent {
         double hi = 0;
         double first = 0;
         double last = 0;
-        boolean started = false;
         for (int i = from; i < to; i++) {
             final double y = s.y[i];
             if (!Double.isFinite(y) || !Double.isFinite(s.x[i])) {
@@ -541,7 +547,7 @@ final class PlotCanvas extends JComponent {
             final int c = px(s.x[i], a);
             if (c != column) {
                 if (column != Integer.MIN_VALUE) {
-                    started = emit(p, column, first, lo, hi, last, a, started);
+                    trace.column(column, py(first, a), py(hi, a), py(lo, a), py(last, a));
                 }
                 column = c;
                 lo = hi = first = last = y;
@@ -552,32 +558,10 @@ final class PlotCanvas extends JComponent {
             }
         }
         if (column != Integer.MIN_VALUE) {
-            emit(p, column, first, lo, hi, last, a, started);
+            trace.column(column, py(first, a), py(hi, a), py(lo, a), py(last, a));
         }
-        return p;
-    }
-
-    private boolean emit(
-            final Path2D.Double p,
-            final int column,
-            final double first,
-            final double lo,
-            final double hi,
-            final double last,
-            final Rectangle a,
-            final boolean started
-    ) {
-        if (!started) {
-            p.moveTo(column, py(first, a));
-        } else {
-            p.lineTo(column, py(first, a));
-        }
-        if (lo != hi) {
-            p.lineTo(column, py(lo, a));
-            p.lineTo(column, py(hi, a));
-        }
-        p.lineTo(column, py(last, a));
-        return true;
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.draw(trace.lines);
     }
 
     private void paintCrosshair(final Graphics2D g, final Rectangle a, final FontMetrics fm) {
@@ -617,6 +601,49 @@ final class PlotCanvas extends JComponent {
         for (final String l : lines) {
             g.drawString(l, bx + 8, y);
             y += fm.getHeight();
+        }
+    }
+
+    /** One series as it is drawn: the bars at once, the lines between them gathered into {@link #lines}. */
+    private static final class Trace {
+        private final Graphics2D g;
+        private final Rectangle area;
+        private final Path2D.Double lines = new Path2D.Double();
+        private int before = Integer.MIN_VALUE;
+        private int beforeY;
+
+        Trace(final Graphics2D g, final Rectangle area) {
+            this.g = g;
+            this.area = area;
+        }
+
+        /** Adds pixel column {@code x}: the pixel y of its first, highest, lowest and last point. */
+        void column(final int x, final int first, final int top, final int bottom, final int last) {
+            if (before == Integer.MIN_VALUE) {
+                lines.moveTo(x, first);
+            }
+            if (top == bottom) {
+                lines.lineTo(x, first);
+            } else {
+                // a bar beside the column before it reaches that one's last point; past a gap a line does
+                final boolean beside = before == x - 1;
+                if (!beside) {
+                    lines.lineTo(x, first);
+                }
+                bar(x, beside ? Math.min(top, beforeY) : top, beside ? Math.max(bottom, beforeY) : bottom);
+                lines.moveTo(x, last);
+            }
+            before = x;
+            beforeY = last;
+        }
+
+        /** Fills the part of the bar in the plot: its ends may lie {@link #FAR_PIXELS} away. */
+        private void bar(final int x, final int top, final int bottom) {
+            final int from = Math.max(top, area.y);
+            final int to = Math.min(bottom, area.y + area.height);
+            if (from <= to) {
+                g.fillRect(x, from, 1, to - from + 1);
+            }
         }
     }
 

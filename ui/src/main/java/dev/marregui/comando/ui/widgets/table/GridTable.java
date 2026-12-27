@@ -64,10 +64,9 @@ public final class GridTable implements Searchable, Copyable, Exportable {
     static final int MAX_MATCHES = 100_000;
     /**
      * The rows a run keeps by default ({@code DbSettings.DEFAULTS}), so any such result sorts. Its keys are then at
-     * most 40 MB of longs or doubles, for text about 280 MB of strings of 24 characters, or for decimals an estimated
-     * 640 MB (a key, its number and past 18 digits its magnitude), held for the sort's length beside two 20 MB
-     * permutations, within the 4 GB heap the app runs with. The sizes are computed, never measured: a heap dump
-     * taken while a decimal column of this many rows sorts would settle them.
+     * most 40 MB of longs or doubles, for text about 280 MB of strings of 24 characters (computed), held for the sort's
+     * length beside two 20 MB permutations. A sort of this many decimals held 383 MB at 16 digits and 783 MB at 40,
+     * permutations included (measured: the live heap at its merges), within the 4 GB heap the app runs with.
      */
     static final int MAX_SORT_ROWS = 5_000_000;
     /** Rows between two looks at whether a sort's result is still wanted while its keys are read. */

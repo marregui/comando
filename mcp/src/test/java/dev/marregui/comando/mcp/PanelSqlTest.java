@@ -9,6 +9,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +51,7 @@ class PanelSqlTest {
             new ConnectionSpec("prod", "db.internal", 5432, "sales", "app", "", true, "verify-full");
     private static final String RUN = "{\"panel\":\"two\",\"text\":\"DELETE FROM t\",\"target\":\"sql\"}";
     private static final String REFRESH = "{\"panel\":\"two\",\"sql\":\"DELETE FROM t\"}";
+    private static final Pattern REQUEST = Pattern.compile("; request ([0-9a-f-]{36});");
 
     private final RecordingSink sink = new RecordingSink();
     private final AtomicReference<AppState> state = new AtomicReference<>();
@@ -65,6 +68,7 @@ class PanelSqlTest {
     /// tool looks again: the write reaches no database, and the notice tells the caller why.
     @Test
     void anAllowedWriteBehindAQueuedRebindRunsNowhere() throws Exception {
+        PanelRuns.ranInPanelTwo(state, "DELETE FROM t");
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             sink.clear();
             final CompletableFuture<McpTools.Outcome> run = async(tool, tool.equals("panel_run") ? RUN : REFRESH);
@@ -85,6 +89,7 @@ class PanelSqlTest {
     @Test
     void anAllowedWriteBehindAQueuedCloseNeverRunsInThePanelInFront() throws Exception {
         apply(new Intent.BindConnection(States.P1, "prod"));
+        PanelRuns.ranInPanelTwo(state, "DELETE FROM t");
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             sink.clear();
             final CompletableFuture<McpTools.Outcome> run = async(tool, tool.equals("panel_run") ? RUN : REFRESH);
@@ -155,9 +160,18 @@ class PanelSqlTest {
         assertThat(targets()).containsExactly("local: SELECT 1");
     }
 
+    /// A refresh for a panel that never ran anything is refused with the reason and no card, a read and a write alike.
+    @Test
+    void aRefreshOfAPanelThatNeverRanAnythingIsRefusedWithoutACard() throws Exception {
+        final String reason = "panel two has run no statement to refresh";
+        refused("panel_refresh", REFRESH, reason);
+        refused("panel_refresh", "{\"panel\":\"two\",\"sql\":\"SELECT 1\"}", reason);
+    }
+
     /// The panel's statement changes while the card of a refresh waits: the allowed refresh is refused, not sent.
     @Test
     void aRefreshOvertakenWhileItsCardWaitsIsRefused() throws Exception {
+        PanelRuns.ranInPanelTwo(state, "DELETE FROM t");
         final CompletableFuture<McpTools.Outcome> run = async("panel_refresh", REFRESH);
         final Approval asked = asked();
         apply(new Intent.RunText(States.P2, "SELECT 1", Target.SQL));
@@ -166,6 +180,36 @@ class PanelSqlTest {
         assertThat(out.error()).as(out.text()).isTrue();
         assertThat(out.text()).contains("is another one");
         assertThat(sink.of(Intent.RefreshSql.class)).isEmpty();
+    }
+
+    /// An agent's run in a panel where the user's statement, or another agent's, still runs is refused with the reason
+    /// and no card, a read and a write alike; once that statement ends, the run goes.
+    @Test
+    void aRunOverAStatementAnotherStartedIsRefusedWithoutACard() throws Exception {
+        final String reason = "a statement someone else started is still running in panel two";
+        final String read = "{\"panel\":\"two\",\"text\":\"SELECT 1\"}";
+        for (final String other : List.of("", "mine")) {
+            apply(new Intent.RunText(States.P2, "SELECT 2", Target.SQL, other));
+            refused("panel_run", RUN, reason);
+            refused("panel_run", read, reason);
+            apply(new Intent.SqlCompleted(state.get().runOf(States.P2).orElseThrow().requestId(), 1, -1L, false, 1, 1,
+                    2));
+            assertThat(call("foreman", "panel_run", read).text()).startsWith("sent");
+            assertThat(targets()).as("after '%s'", other).containsExactly("local: SELECT 1");
+        }
+    }
+
+    /// The user starts a statement while the card of an agent's run waits: the allowed run is refused, not sent.
+    @Test
+    void aRunOvertakenWhileItsCardWaitsIsRefused() throws Exception {
+        final CompletableFuture<McpTools.Outcome> run = async("panel_run", RUN);
+        final Approval asked = asked();
+        apply(new Intent.RunText(States.P2, "SELECT 1", Target.SQL));
+        tools.resolve(asked, ApprovalDecision.allowOnce());
+        final McpTools.Outcome out = run.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        assertThat(out.error()).as(out.text()).isTrue();
+        assertThat(out.text()).contains("a statement someone else started is still running in panel two");
+        assertThat(sink.of(Intent.RunText.class)).isEmpty();
     }
 
     /// A read for a panel with no connection, and a block of comments, run nothing: both tools refuse them.
@@ -184,6 +228,7 @@ class PanelSqlTest {
     void aCardAnsweredWithATextRunsNothing() throws Exception {
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             state.set(initial());
+            PanelRuns.ranInPanelTwo(state, "DELETE FROM t");
             sink.clear();
             final CompletableFuture<McpTools.Outcome> run = async(tool, tool.equals("panel_run") ? RUN : REFRESH);
             final Approval asked = asked();
@@ -228,41 +273,54 @@ class PanelSqlTest {
     }
 
     /// SQL that repeats the panel's last statement: its caller tells a run from none by the id of `lastRun`, which the
-    /// answer names as it was. The id stays when the panel was rebound first, and is a later one when the SQL ran.
+    /// answer names as it was. The id stays when the panel was rebound first, and is a later one when the SQL ran, with
+    /// the request id the answer gave and the caller's name.
     @Test
     void theAnswerLetsACallerTellARunOfRepeatedSqlFromNone() throws Exception {
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             final String args = tool.equals("panel_run")
                     ? "{\"panel\":\"two\",\"text\":\"SELECT 1\"}" : "{\"panel\":\"two\",\"sql\":\"SELECT 1\"}";
             state.set(initial());
+            String now = "none";
+            if (tool.equals("panel_refresh")) {
+                PanelRuns.ranInPanelTwo(state, "SELECT 1");
+                now = "id " + state.get().runOf(States.P2).orElseThrow().requestId();
+            }
             sink.clear();
-            assertThat(call("foreman", tool, args).text()).as(tool).contains("lastRun in ui_get_state, now none:");
+            final String first = call("foreman", tool, args).text();
+            assertThat(first).as(tool).contains("lastRun in ui_get_state, now " + now + ':');
             state.set(reduced().state());
+            assertThat(lastRun().path("request").asString("")).as(tool).isEqualTo(request(first));
+            assertThat(lastRun().path("from").asString("")).as(tool).isEqualTo("foreman");
             final long before = lastRun().path("id").asLong(-1);
             assertThat(before).as(tool).isEqualTo(state.get().runOf(States.P2).orElseThrow().requestId());
             apply(new Intent.SqlCompleted(before, 1, -1L, false, 1, 1, 2));
 
             sink.clear();
             call("mine", "panel_bind_connection", "{\"panel\":\"two\",\"connection\":\"prod\"}");
-            assertThat(call("foreman", tool, args).text()).as(tool)
-                    .contains("lastRun in ui_get_state, now id " + before + ':',
-                            "the same id means it has not run, not yet or not at all");
+            final String second = call("foreman", tool, args).text();
+            assertThat(second).as(tool).contains("lastRun in ui_get_state, now id " + before + ':',
+                    "the same id means it has not run, not yet or not at all");
+            assertThat(request(second)).as("one id for each request").isNotEqualTo(request(first));
             state.set(reduced().state());
             assertThat(lastRun().path("id").asLong(-1)).as("not run").isEqualTo(before);
+            assertThat(lastRun().path("request").asString("")).as("not run").isEqualTo(request(first));
 
             apply(new Intent.BindConnection(States.P2, "local"));
             sink.clear();
-            call("foreman", tool, args);
+            final String third = call("foreman", tool, args).text();
             state.set(reduced().state());
             assertThat(lastRun().path("id").asLong(-1)).as("run").isGreaterThan(before);
+            assertThat(lastRun().path("request").asString("")).as("run").isEqualTo(request(third));
             assertThat(lastRun().path("sql").asString("")).isEqualTo("SELECT 1");
         }
     }
 
     /// Another statement comes in before a refresh, which then runs nothing: the answer named that condition, and what
-    /// `lastRun` shows then, a later id with other SQL, is not read as the refresh's run.
+    /// `lastRun` shows then, a later id with another request, is not read as the refresh's run.
     @Test
     void theAnswerToARefreshHoldsWhenAnotherStatementComesInFirst() throws Exception {
+        PanelRuns.ranInPanelTwo(state, "SELECT 1");
         call("mine", "panel_run", "{\"panel\":\"two\",\"text\":\"SELECT 2\"}");
         final String answer = call("foreman", "panel_refresh", "{\"panel\":\"two\",\"sql\":\"SELECT 1\"}").text();
 
@@ -270,36 +328,109 @@ class PanelSqlTest {
         state.set(reduced().state());
         assertThat(lastRun().path("sql").asString("")).isEqualTo("SELECT 2");
         assertThat(answer).contains("its last statement is not another one or still running",
-                "other SQL there does not tell whether this one ran before it");
+                "if it is in neither, it has not run");
+        assertThat(lastRun().path("request").asString("")).isNotEmpty().isNotEqualTo(request(answer));
+        assertThat(lastRun().has("earlier")).as("no run of the refresh was replaced").isFalse();
+        apply(new Intent.SqlCompleted(state.get().runOf(States.P2).orElseThrow().requestId(), 1, -1L, false, 1, 1, 2));
         sink.clear();
         assertThat(call("foreman", "panel_run", "{\"panel\":\"two\",\"text\":\"SELECT 1\"}").text())
                 .as("a run does not depend on the last statement").doesNotContain("its last statement");
     }
 
+    /// An agent's statement ends, a live plot repeats it, and later runs of others replace it: the agent still finds
+    /// its request and how it ended, in `lastRun` during the live plot's refresh and among its `earlier` ones after.
+    @Test
+    void aRunReplacedByLaterOnesIsStillFoundByItsRequest() throws Exception {
+        final String answer = call("foreman", "panel_run", "{\"panel\":\"two\",\"text\":\"SELECT 1\"}").text();
+        assertThat(answer).contains("lastRun.earlier");
+        state.set(reduced().state());
+        state.updateAndGet(PanelRuns::ended);
+        apply(new Intent.RefreshSql(States.P2, "SELECT 1"));
+        assertThat(lastRun().path("request").asString("")).as("while a live plot repeats it")
+                .isEqualTo(request(answer));
+
+        // the refresh is cut short, which is not how the agent's own run ended
+        apply(new Intent.RunText(States.P2, "SELECT 2", Target.SQL));
+        state.updateAndGet(PanelRuns::ended);
+        apply(new Intent.RunText(States.P2, "SELECT 3", Target.SQL));
+        assertThat(lastRun().has("request")).as("the user's").isFalse();
+        assertThat(lastRun().path("earlier").valueStream().toList()).singleElement().satisfies(e -> {
+            assertThat(e.path("request").asString("")).isEqualTo(request(answer));
+            assertThat(e.path("status").asString("")).isEqualTo("DONE");
+        });
+    }
+
+    /// The user's statement replaces an agent's that still runs: the agent finds its request as cancelled.
+    @Test
+    void aRunReplacedWhileItRunsIsFoundAsCancelled() throws Exception {
+        final String answer = call("foreman", "panel_run", "{\"panel\":\"two\",\"text\":\"SELECT 1\"}").text();
+        state.set(reduced().state());
+        apply(new Intent.RunText(States.P2, "SELECT 2", Target.SQL));
+        assertThat(lastRun().path("earlier").valueStream().toList()).singleElement().satisfies(e -> {
+            assertThat(e.path("request").asString("")).isEqualTo(request(answer));
+            assertThat(e.path("status").asString("")).isEqualTo("CANCELLED");
+        });
+    }
+
+    /// A panel keeps the last 16 requests whose runs were replaced: one more drops the oldest, which the answer names.
+    @Test
+    void theEarlierRequestsOfAPanelAreTheLastSixteen() throws Exception {
+        final List<String> requests = new ArrayList<>();
+        for (int i = 0; i < 18; i++) {
+            sink.clear();
+            final String answer = call("foreman", "panel_run", "{\"panel\":\"two\",\"text\":\"SELECT 1\"}").text();
+            assertThat(answer).contains("unless 16 are listed");
+            requests.add(request(answer));
+            state.set(reduced().state());
+            state.updateAndGet(PanelRuns::ended);
+        }
+        assertThat(lastRun().path("request").asString("")).isEqualTo(requests.getLast());
+        assertThat(lastRun().path("earlier").valueStream().map(e -> e.path("request").asString("")).toList())
+                .isEqualTo(requests.subList(1, 17));
+    }
+
     /// The user's run of the same SQL comes in first and the agent's runs nothing: `lastRun` has a later id with the
-    /// agent's SQL, and the answer does not claim that run for the agent.
+    /// agent's SQL and no request, so it is not the agent's.
     @Test
     void theAnswerDoesNotClaimAnotherCallersRunOfTheSameSql() throws Exception {
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             final String answer = answerBehindTheUsersRun(tool, "SELECT 1", "SELECT 1");
-            assertThat(answer).as(tool).contains("a later id means a statement started since",
-                    "it is this one only if", "no other caller ran the same text").doesNotContain("is its run");
+            assertThat(answer).as(tool).contains("a later id is this statement's run only with its request there");
+            assertThat(request(answer)).as(tool).isNotEmpty();
+            assertThat(lastRun().has("request")).as("the user's run names no request").isFalse();
+            assertThat(lastRun().has("from")).as("the user's run names no sender").isFalse();
         }
     }
 
-    /// The user's statement comes in first, shares its first 500 characters with the agent's, and the agent's runs
-    /// nothing: `lastRun` shows the same text for both, and the answer says that the text is cut.
+    /// Two agents send the same text to one panel and only the first one's runs: `lastRun` carries the first one's
+    /// request, so each tells whether the run is its own.
     @Test
-    void theAnswerSaysThatStatementsWithTheSameStartLookAlike() throws Exception {
+    void twoAgentsWithTheSameTextTellWhoseRunItIs() throws Exception {
+        final String args = "{\"panel\":\"two\",\"text\":\"SELECT 1\"}";
+        final String first = call("mine", "panel_run", args).text();
+        final String second = call("foreman", "panel_run", args).text();
+
+        assertThat(targets()).as("the second does not replace the first").containsExactly("local: SELECT 1");
+        state.set(reduced().state());
+        assertThat(lastRun().path("request").asString("")).isEqualTo(request(first)).isNotEqualTo(request(second));
+        assertThat(lastRun().path("from").asString("")).isEqualTo("mine");
+        assertThat(state.get().notice().text()).startsWith("foreman: the SQL did not run: ");
+    }
+
+    /// The user's statement comes in first, shares its first 500 characters with the agent's, and the agent's runs
+    /// nothing: `lastRun` shows the same text for both, and no request, so the agent does not take it for its own.
+    @Test
+    void statementsWithTheSameStartAreToldApartByTheirRequest() throws Exception {
         final String start = "SELECT '" + "x".repeat(600);
         final String answer = answerBehindTheUsersRun("panel_run", start + "a'", start + "b'");
-        assertThat(answer).contains("sql, cut at 500 characters", "or one that starts the same")
-                .doesNotContain("is its run");
+        assertThat(request(answer)).isNotEmpty();
+        assertThat(lastRun().has("request")).isFalse();
     }
 
     /// The notice that the SQL did not run is the one that stands: the caller's own notice comes before it.
     @Test
     void theNoticeThatTheSqlDidNotRunStands() throws Exception {
+        PanelRuns.ranInPanelTwo(state, "SELECT 1");
         for (final String tool : List.of("panel_run", "panel_refresh")) {
             sink.clear();
             call("mine", "panel_bind_connection", "{\"panel\":\"two\",\"connection\":\"prod\"}");
@@ -338,6 +469,13 @@ class PanelSqlTest {
             }
             LockSupport.parkNanos(1_000);
         }
+    }
+
+    /// The request id a tool's answer gives.
+    private static String request(final String answer) {
+        final Matcher m = REQUEST.matcher(answer);
+        assertThat(m.find()).as(answer).isTrue();
+        return m.group(1);
     }
 
     private void refused(final String tool, final String args, final String reason) throws Exception {

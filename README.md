@@ -62,7 +62,8 @@ Ask Claude Code:
 Install comando from https://github.com/marregui/comando/releases/latest
 ```
 
-Claude Code follows [INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens the [tutorial](docs/tutorial.md).
+No release is published yet: until the first one, [build from source](#build-from-source). Claude Code follows
+[INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens the [tutorial](docs/tutorial.md).
 
 | System | Release file |
 |---|---|

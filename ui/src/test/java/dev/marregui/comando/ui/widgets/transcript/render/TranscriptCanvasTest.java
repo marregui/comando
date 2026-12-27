@@ -59,8 +59,8 @@ class TranscriptCanvasTest {
         final Style style = new Style(font, font, 14);
         final Block.FailureDiagnostics details = new Block.FailureDiagnostics(
                 "cyberPolicy", Block.UNKNOWN_TIME, "", "", "test-thread", "test-turn", "", "Warning");
-        final Items.NoteItem plain = new Items.NoteItem(new Block.Note(Block.NoteKind.ERROR, details.text(), ""));
-        final Items.NoteItem policy = new Items.NoteItem(
+        final NoteItem plain = new NoteItem(new Block.Note(Block.NoteKind.ERROR, details.text(), ""));
+        final NoteItem policy = new NoteItem(
                 new Block.Note(Block.NoteKind.ERROR, details.text(), "", details));
         final int textHeight = plain.layout(500, style);
 
@@ -116,7 +116,7 @@ class TranscriptCanvasTest {
         canvas.append(0, new Block.UserPrompt("go", "p", ""));
         canvas.append(1, thought(0, ""));
         assertThat(canvas.topLevel().getLast()).as("while it is the latest, it shows")
-                .isInstanceOf(Items.ThinkingItem.class);
+                .isInstanceOf(ThinkingItem.class);
         canvas.append(2, thought(1, ""));
         canvas.append(3, call("t1", ""));
         assertThat(canvas.topLevel()).extracting(i -> i.getClass().getSimpleName())
@@ -126,7 +126,7 @@ class TranscriptCanvasTest {
         canvas.append(4, new Block.ToolCall("a", "Agent", "{}", "", Block.ToolStatus.RUNNING, ""));
         canvas.append(5, thought(0, "a"));
         canvas.append(6, new Block.AssistantText("s", 0, "found it", false, "a"));
-        assertThat(((Items.ToolItem) canvas.itemAt(4)).children()).as("inside a subagent's card too")
+        assertThat(((ToolItem) canvas.itemAt(4)).children()).as("inside a subagent's card too")
                 .extracting(i -> i.getClass().getSimpleName()).containsExactly("TextItem");
         paint(800, 400);
     }
@@ -139,8 +139,8 @@ class TranscriptCanvasTest {
         canvas.append(1, text("An old answer."));
         canvas.append(2, Block.TurnEnd.stored());
         canvas.append(3, new Block.Note(Block.NoteKind.INFO, "Stored conversation loaded", ""));
-        assertThat(((Items.TurnItem) canvas.itemAt(2)).summary()).as("a stored turn records no time").isEmpty();
-        assertThat(((Items.TurnItem) canvas.itemAt(2)).markdown()).isEmpty();
+        assertThat(((TurnItem) canvas.itemAt(2)).summary()).as("a stored turn records no time").isEmpty();
+        assertThat(((TurnItem) canvas.itemAt(2)).markdown()).isEmpty();
         paint(800, 300);
     }
 
@@ -160,11 +160,11 @@ class TranscriptCanvasTest {
         final String today = Labels.startedAt(nowMillis, nowMillis, ZoneId.systemDefault());
         assertThat(today).as("today reads as its time of day").matches("\\d\\d:\\d\\d");
         assertThat(Items.clock(nowMillis)).isEqualTo(today);
-        assertThat(((Items.TurnItem) canvas.itemAt(2)).summary()).isEqualTo("12.4 s · " + today);
-        assertThat(((Items.TurnItem) canvas.itemAt(3)).summary()).as("an earlier day reads with its day first")
+        assertThat(((TurnItem) canvas.itemAt(2)).summary()).isEqualTo("12.4 s · " + today);
+        assertThat(((TurnItem) canvas.itemAt(3)).summary()).as("an earlier day reads with its day first")
                 .isEqualTo(Labels.startedAt(yesterdayMillis, nowMillis, ZoneId.systemDefault()))
                 .matches("[A-Z][a-z]{2} \\d{1,2} \\d\\d:\\d\\d");
-        assertThat(((Items.PromptItem) canvas.itemAt(0)).label()).isEqualTo("you · panel one · " + today);
+        assertThat(((PromptItem) canvas.itemAt(0)).label()).isEqualTo("you · panel one · " + today);
     }
 
     /// Hovering a prompt's or a turn end's time shows the whole time, date, seconds and zone; nowhere else has a
@@ -218,7 +218,7 @@ class TranscriptCanvasTest {
         canvas.append(3, new Block.TurnEnd(0.1, 1_000, 2, false, ""));
         final int answer = pixels(paint(800, 300), Theme.TRANSCRIPT_TEXT);
         assertThat(answer).as("the turn's last answer and its time").isPositive();
-        assertThat(((Items.TextItem) canvas.itemAt(2)).isReport()).as("the turn's last answer is its report").isTrue();
+        assertThat(((TextItem) canvas.itemAt(2)).isReport()).as("the turn's last answer is its report").isTrue();
 
         canvas.append(4, new Block.Note(Block.NoteKind.INFO, "Stored conversation loaded", ""));
         assertThat(pixels(paint(800, 300), Theme.TRANSCRIPT_TEXT)).as("a note").isGreaterThan(answer);
@@ -259,9 +259,9 @@ class TranscriptCanvasTest {
         canvas.append(8, call("t2", ""));
         canvas.append(9, new Block.TurnEnd(0.1, 1_000, 2, true, "interrupted"));
         paint(800, 600);
-        assertThat(((Items.TextItem) canvas.itemAt(1)).isReport()).as("a text a tool call followed").isFalse();
-        assertThat(((Items.TextItem) canvas.itemAt(3)).isReport()).as("notes after it do not count").isTrue();
-        assertThat(((Items.TextItem) canvas.itemAt(7)).isReport())
+        assertThat(((TextItem) canvas.itemAt(1)).isReport()).as("a text a tool call followed").isFalse();
+        assertThat(((TextItem) canvas.itemAt(3)).isReport()).as("notes after it do not count").isTrue();
+        assertThat(((TextItem) canvas.itemAt(7)).isReport())
                 .as("a turn that ended on a tool call has none").isFalse();
     }
 
@@ -602,7 +602,7 @@ class TranscriptCanvasTest {
     private void loadOpen(final List<SyntheticSession.Step> steps) {
         load(steps);
         for (final Item item : canvas.topLevel()) {
-            if (item instanceof Items.StepsItem row) {
+            if (item instanceof StepsItem row) {
                 row.toggle();
             }
         }

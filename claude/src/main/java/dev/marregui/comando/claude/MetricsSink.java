@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -213,7 +212,7 @@ final class MetricsSink implements AutoCloseable {
      * answer; its JSON. Any answer but 200 is an {@link IOException}.
      */
     JsonNode exec(final URI base, final String sql, final Duration timeout) throws IOException, InterruptedException {
-        return exec(base, sql, timeout, endpoint.secret());
+        return CdbExec.ask(http, base, sql, timeout, endpoint.secret());
     }
 
     /** Lines the server took. */
@@ -256,36 +255,6 @@ final class MetricsSink implements AutoCloseable {
         LOG.log(System.Logger.Level.WARNING, "ignoring the shadow server, not a base URL [" + SHADOW_ENV + '=' + value
                 + ']');
         return null;
-    }
-
-    /** {@code request} with {@code secret} as {@code Authorization: Bearer}; unchanged when it is empty. */
-    private static HttpRequest.Builder authorized(final HttpRequest.Builder request, final Optional<String> secret) {
-        secret.ifPresent(s -> request.header("Authorization", "Bearer " + s));
-        return request;
-    }
-
-    private static String shortened(final String text) {
-        final String flat = text.replace('\n', ' ').replace('\r', ' ');
-        return flat.length() <= 300 ? flat : flat.substring(0, 300) + "...";
-    }
-
-    /** {@link #exec} with {@code secret} as its bearer, none when it is empty: the server's, or none for the shadow. */
-    private JsonNode exec(
-            final URI base,
-            final String sql,
-            final Duration timeout,
-            final Optional<String> secret
-    ) throws IOException, InterruptedException {
-        final String query = URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20");
-        final HttpRequest request = authorized(HttpRequest.newBuilder(base.resolve("/exec?query=" + query)), secret)
-                .timeout(timeout).GET().build();
-        final HttpResponse<String> answer = http.send(request,
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (answer.statusCode() != 200) {
-            throw new IOException("cdb refused a query [status=" + answer.statusCode() + ", answer="
-                    + shortened(answer.body()) + ']');
-        }
-        return Json.readTree(answer.body());
     }
 
     /**
@@ -443,7 +412,7 @@ final class MetricsSink implements AutoCloseable {
         final long total = failed.addAndGet(line.size());
         if (mayLogFailure(nanos.getAsLong())) {
             LOG.log(System.Logger.Level.WARNING, "cdb refused a line, its metrics row is lost [answer="
-                    + shortened(answer) + ", failedLines=" + total + ']');
+                    + CdbExec.shortened(answer) + ", failedLines=" + total + ']');
         }
     }
 
@@ -467,7 +436,7 @@ final class MetricsSink implements AutoCloseable {
         }
         if (answer.statusCode() != 204) {
             LOG.log(System.Logger.Level.DEBUG, "cdb refused a write [status=" + answer.statusCode() + ", answer="
-                    + shortened(answer.body()) + ']');
+                    + CdbExec.shortened(answer.body()) + ']');
         }
         return answer;
     }
@@ -527,7 +496,7 @@ final class MetricsSink implements AutoCloseable {
             final Optional<String> secret
     ) throws IOException, InterruptedException {
         for (final String ddl : MetricsLines.DDL) {
-            exec(base, ddl, within, secret);
+            CdbExec.ask(http, base, ddl, within, secret);
         }
     }
 
@@ -541,7 +510,8 @@ final class MetricsSink implements AutoCloseable {
         for (final String line : chunk) {
             body.append(line).append('\n');
         }
-        final HttpRequest request = authorized(HttpRequest.newBuilder(base.resolve("/write?precision=n")), secret)
+        final HttpRequest request = CdbExec
+                .authorized(HttpRequest.newBuilder(base.resolve("/write?precision=n")), secret)
                 .timeout(within).header("Content-Type", "text/plain; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8)).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

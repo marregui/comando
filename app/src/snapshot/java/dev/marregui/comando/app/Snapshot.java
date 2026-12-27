@@ -16,14 +16,18 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -34,13 +38,21 @@ import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.View;
+import javax.swing.text.html.ImageView;
 import javax.swing.tree.DefaultMutableTreeNode;
+
+import com.jediterm.terminal.ui.JediTermWidget;
+import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
 import dev.marregui.comando.claude.ClaudeSettings;
 import dev.marregui.comando.core.dispatch.Target;
@@ -60,9 +72,12 @@ import dev.marregui.comando.core.model.Status;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.SessionInfo;
+import dev.marregui.comando.core.transcript.Block;
+import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.view.Layout;
 import dev.marregui.comando.core.view.Placement;
 import dev.marregui.comando.core.view.ViewSpec;
+import dev.marregui.comando.testkit.Await;
 import dev.marregui.comando.ui.dialogs.folders.FoldersDialog;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.LocalImages;
@@ -70,6 +85,12 @@ import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
+import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
+
+import static dev.marregui.comando.testkit.Swing.awaitInFrame;
+import static dev.marregui.comando.testkit.Swing.find;
+import static dev.marregui.comando.testkit.Swing.frame;
+import static dev.marregui.comando.testkit.Swing.onEdt;
 
 /**
  * Starts comando on a scratch data root, drives it with intents and paints the window to PNG files:
@@ -142,52 +163,63 @@ public final class Snapshot {
                 "-c", "init.defaultBranch=main", "-C", dir.toString()));
         cmd.addAll(List.of(args));
         final Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-        p.getInputStream().readAllBytes();
-        if (!p.waitFor(30, TimeUnit.SECONDS) || p.exitValue() != 0) {
-            throw new IllegalStateException("git failed [args=" + String.join(" ", args) + ']');
+        final String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+        if (!p.waitFor(30, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("git did not end in time [args=" + String.join(" ", args)
+                    + ", waitSeconds=30, output=" + output + ']');
+        }
+        if (p.exitValue() != 0) {
+            throw new IllegalStateException("git failed [args=" + String.join(" ", args) + ", exit=" + p.exitValue()
+                    + ", output=" + output + ']');
+        }
+    }
+
+    /**
+     * Runs {@code question} on the event thread and waits for it; false when it threw, so a caller that waits asks
+     * again, or when this thread was interrupted, which it stays.
+     */
+    static boolean asked(final Runnable question) {
+        try {
+            SwingUtilities.invokeAndWait(question);
+            return true;
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (final InvocationTargetException _) {
+            return false;
         }
     }
 
     /** Whether the row labelled {@code label} of the tree named {@code name} is open; asked on the event thread. */
     static boolean rowExpanded(final String name, final String label) {
         final boolean[] open = new boolean[1];
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                final JTree t = tree(name);
-                for (int i = 0; t != null && i < t.getRowCount(); i++) {
-                    if (t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
-                            && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals(label)) {
-                        open[0] = t.isExpanded(i);
-                    }
+        return asked(() -> {
+            final JTree t = tree(name);
+            for (int i = 0; t != null && i < t.getRowCount(); i++) {
+                if (t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
+                        && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals(label)) {
+                    open[0] = t.isExpanded(i);
                 }
-            });
-        } catch (final Exception _) {
-            return false;
-        }
-        return open[0];
+            }
+        }) && open[0];
     }
 
     /** Whether the Kit tab knows the sample repository, so its row has the git icon and the flag. */
     static boolean repoMarked() {
         final boolean[] marked = new boolean[1];
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                final JTree t = tree("Kit");
-                for (int i = 0; t != null && i < t.getRowCount(); i++) {
-                    if (t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
-                            && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals("Repo")) {
-                        final Rectangle r = t.getRowBounds(i);
-                        final Component c = t.getCellRenderer()
-                                .getTreeCellRendererComponent(t, n, false, true, false, i, false);
-                        // the flag rides in a row of its own after the name
-                        marked[0] = r != null && c instanceof JPanel;
-                    }
+        return asked(() -> {
+            final JTree t = tree("Kit");
+            for (int i = 0; t != null && i < t.getRowCount(); i++) {
+                if (t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
+                        && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals("Repo")) {
+                    final Rectangle r = t.getRowBounds(i);
+                    final Component c = t.getCellRenderer()
+                            .getTreeCellRendererComponent(t, n, false, true, false, i, false);
+                    // the flag rides in a row of its own after the name
+                    marked[0] = r != null && c instanceof JPanel;
                 }
-            });
-        } catch (final Exception _) {
-            return false;
-        }
-        return marked[0];
+            }
+        }) && marked[0];
     }
 
     /** A user's double click on the row labelled {@code label}: press, release and click, twice. */
@@ -199,12 +231,12 @@ public final class Snapshot {
                 final int x = r.x + 30;
                 final int y = r.y + r.height / 2;
                 for (int count = 1; count <= 2; count++) {
-                    final long now = System.currentTimeMillis();
-                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_PRESSED, now, InputEvent.BUTTON1_DOWN_MASK, x, y,
-                            count, false, MouseEvent.BUTTON1));
-                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_RELEASED, now, 0, x, y, count, false,
+                    final long nowMillis = System.currentTimeMillis();
+                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_PRESSED, nowMillis,
+                            InputEvent.BUTTON1_DOWN_MASK, x, y, count, false, MouseEvent.BUTTON1));
+                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_RELEASED, nowMillis, 0, x, y, count, false,
                             MouseEvent.BUTTON1));
-                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_CLICKED, now, 0, x, y, count, false,
+                    t.dispatchEvent(new MouseEvent(t, MouseEvent.MOUSE_CLICKED, nowMillis, 0, x, y, count, false,
                             MouseEvent.BUTTON1));
                 }
                 return;
@@ -238,16 +270,18 @@ public final class Snapshot {
     static void findCommand(final String id) {
         final String text = switch (id) {
             case "files.settings" -> "Configure " + FoldersDialog.title();
-            default -> throw new IllegalArgumentException(id);
+            default -> throw new IllegalArgumentException("unknown command [id=" + id + ']');
         };
         for (final Frame f : Frame.getFrames()) {
             if (f instanceof JFrame jf && f.isVisible()) {
-                final AbstractButton tab = named(jf, "Kit");
+                final AbstractButton tab = find(jf, AbstractButton.class,
+                        b -> "Kit".equals(b.getAccessibleContext().getAccessibleName()));
                 if (tab != null) {
                     tab.dispatchEvent(new MouseEvent(tab, MouseEvent.MOUSE_PRESSED, System.currentTimeMillis(), 0, 4, 4,
                             1, true, MouseEvent.BUTTON3));
                     for (final Window w : Window.getWindows()) {
-                        final AbstractButton item = withText(w, text);
+                        final JMenuItem item = find(w, JMenuItem.class,
+                                b -> text.equals(b.getText()) && b.isShowing());
                         if (item != null) {
                             item.doClick();
                             return;
@@ -268,33 +302,23 @@ public final class Snapshot {
     /** Whether a dialog titled {@code title} is on screen; asked on the event thread. */
     static boolean dialogShown(final String title) {
         final boolean[] shown = new boolean[1];
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                for (final Window w : Window.getWindows()) {
-                    shown[0] |= w instanceof JDialog d && d.isVisible() && title.equals(d.getTitle());
-                }
-            });
-        } catch (final Exception _) {
-            return false;
-        }
-        return shown[0];
+        return asked(() -> {
+            for (final Window w : Window.getWindows()) {
+                shown[0] |= w instanceof JDialog d && d.isVisible() && title.equals(d.getTitle());
+            }
+        }) && shown[0];
     }
 
     /** Whether the visible window's tree {@code name} shows a row labelled {@code label}; asked on the event thread. */
     static boolean rowShown(final String name, final String label) {
         final boolean[] shown = new boolean[1];
-        try {
-            SwingUtilities.invokeAndWait(() -> {
-                final JTree t = tree(name);
-                for (int i = 0; t != null && i < t.getRowCount(); i++) {
-                    shown[0] |= t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
-                            && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals(label);
-                }
-            });
-        } catch (final Exception _) {
-            return false;
-        }
-        return shown[0];
+        return asked(() -> {
+            final JTree t = tree(name);
+            for (int i = 0; t != null && i < t.getRowCount(); i++) {
+                shown[0] |= t.getPathForRow(i).getLastPathComponent() instanceof DefaultMutableTreeNode n
+                        && n.getUserObject() instanceof ViewSpec.TreeNode node && node.label().equals(label);
+            }
+        }) && shown[0];
     }
 
     /** The visible window's tree named {@code name}, or null. */
@@ -311,17 +335,12 @@ public final class Snapshot {
         return null;
     }
 
-    static AppState await(final StateLoop loop, final Predicate<AppState> done, final long millis)
-            throws InterruptedException {
-        final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
-        while (System.nanoTime() - deadlineNanos < 0) {
-            final AppState s = loop.state();
-            if (done.test(s)) {
-                return s;
-            }
-            Thread.sleep(200);
+    static AppState await(final StateLoop loop, final Predicate<AppState> done, final long millis) {
+        try {
+            return Awaitility.await("the state").atMost(Duration.ofMillis(millis)).until(loop::state, done);
+        } catch (final ConditionTimeoutException _) {
+            return null;
         }
-        return null;
     }
 
     /** Waits until the panel titled {@code title} is in front, then for the window to render that state. */
@@ -374,7 +393,9 @@ public final class Snapshot {
         SwingUtilities.invokeAndWait(() -> {
             for (final Frame f : Frame.getFrames()) {
                 if (f instanceof JFrame jf && f.isVisible()) {
-                    final JToggleButton header = header(jf.getContentPane(), title);
+                    final JToggleButton header = find(jf.getContentPane(), JToggleButton.class,
+                            b -> title.equals(b.getText())
+                                    || title.equals(b.getAccessibleContext().getAccessibleName()));
                     if (header != null) {
                         header.doClick();
                         return;
@@ -502,15 +523,55 @@ public final class Snapshot {
         });
         app.start();
         final StateLoop loop = app.loop();
-        Thread.sleep(2500);
+        final String repo = Path.of(System.getProperty("user.dir")).getParent().toString();
+        started(home, out);
+        sampleViews(loop, repo, out);
+        sessionsTab(loop, repo, out);
+        markdownPreview(out);
+        brainTab(loop, out);
+        kitTab(loop, out);
+        final PanelId first = loop.state().focused();
+        documents(app, out);
+        help(app, config, out);
+        repository(loop, out);
+        changes(loop, sampleRepo, out);
+        selectSidebarTab("Sessions");
+        loop.dispatch(new Intent.FocusPanel(first));
+        expect(loop, "the first panel", st -> st.focused().equals(first), 5_000);
+        flushEdt();
+        plotAndTerminal(loop, out);
+        loop.dispatch(new Intent.ApprovalAnswered(1L, new ApprovalDecision.Deny("snapshot")));
+        loop.dispatch(new Intent.ApprovalAnswered(2L, new ApprovalDecision.Deny("snapshot")));
+
+        if (args.length > 2 && !args[2].isEmpty()) {
+            storedConversation(app, out, args[2]);
+        }
+        if (args.length > 3 && Boolean.parseBoolean(args[3])) {
+            tools(loop, out);
+        }
+        if (live) {
+            liveSession(app, out);
+        }
+        app.close();
+        System.out.println("intent log in " + config.logDir());
+        System.out.println("snapshots in " + out.toAbsolutePath());
+    }
+
+    /** The window as it starts, then a panel's file reloaded. */
+    private static void started(final Path home, final Path out) throws Exception {
+        awaitInFrame(RSyntaxTextArea.class, a -> a.getText().startsWith("-- Welcome to comando."));
+        flushEdt();
         shoot(out.resolve("01-start.png"));
         // a panel's file edited outside comando, as by another editor or Claude's Edit tool, shows in its panel
         Files.writeString(home.resolve("panels").resolve("scratch.md"),
                 "-- Edited outside comando, reloaded within a second.\nSELECT now();\n");
-        Thread.sleep(2500);
+        awaitInFrame(RSyntaxTextArea.class, a -> a.getText().startsWith("-- Edited outside comando"));
+        flushEdt();
         shoot(out.resolve("01b-reloaded-from-file.png"));
+    }
 
-        final String repo = Path.of(System.getProperty("user.dir")).getParent().toString();
+    /** A table, a plot and a diff a session shows, and its two questions waiting. */
+    private static void sampleViews(final StateLoop loop, final String repo, final Path out) throws Exception {
         loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("comando", repo).withModel("haiku")));
         loop.dispatch(new Intent.BindSession(loop.state().focused(), "comando"));
         loop.dispatch(new Intent.ShowView("comando", "primes", new ViewSpec.Table(List.of("n", "prime", "gap"),
@@ -519,9 +580,9 @@ public final class Snapshot {
         final double[] x = new double[2000];
         final double[] y = new double[2000];
         final double[] z = new double[2000];
-        final long t0 = 1_760_000_000_000L;
+        final long startMillis = 1_760_000_000_000L;
         for (int i = 0; i < x.length; i++) {
-            x[i] = t0 + i * 60_000L;
+            x[i] = startMillis + i * 60_000L;
             y[i] = 40 + 15 * Math.sin(i / 40.0) + (i % 300 == 0 ? 45 : 0);
             z[i] = 30 + 5 * Math.cos(i / 25.0);
         }
@@ -540,8 +601,13 @@ public final class Snapshot {
                         + "{\"label\":\"JavaFX\"}]}]}",
                 "Which toolkit?", System.currentTimeMillis())));
         loop.dispatch(new Intent.SelectLowerTab(LowerTab.APPROVALS));
-        Thread.sleep(1500);
+        tabInFront("side", "Lane.java");
+        tabInFront("lower", "Approvals (2)");
         shoot(out.resolve("02-approvals-and-side-diff.png"));
+    }
+
+    /** The sidebar's Sessions tab, then the sidebar hidden and shown again. */
+    private static void sessionsTab(final StateLoop loop, final String repo, final Path out) throws Exception {
         // the Sessions tab: a running session with its context past the checkpoint's threshold, the mouse over its row
         loop.dispatch(new Intent.SaveSession("", SessionSpec.fresh("eden", repo).withModel("opus").withEffort("high")));
         loop.dispatch(new Intent.SessionStarted("eden"));
@@ -562,15 +628,27 @@ public final class Snapshot {
         // the shot paints on the event thread, after the hover: nothing to wait for
         shoot(out.resolve("02a-sidebar-sessions.png"));
         loop.dispatch(new Intent.Arrange(new Layout(Layout.Toggle.HIDE, Layout.Toggle.KEEP, Double.NaN)));
-        Thread.sleep(2800);
+        Await.until("the sidebar hidden", () -> onEdt(
+                () -> find(frame(), AbstractButton.class, Snapshot::hidesSidebar) == null));
+        flushEdt();
         shoot(out.resolve("02b-sidebar-collapsed.png"));
         loop.dispatch(new Intent.Arrange(new Layout(Layout.Toggle.SHOW, Layout.Toggle.KEEP, Double.NaN)));
-        Thread.sleep(2800);
+        awaitInFrame(AbstractButton.class, Snapshot::hidesSidebar);
+        flushEdt();
+    }
+
+    /** The focused panel's Markdown preview, left as it was. */
+    private static void markdownPreview(final Path out) throws Exception {
         // before the folder tabs: the focused panel's Markdown preview, on with its Preview button, off with Edit
         button("Preview");
-        Thread.sleep(800);
+        awaitInFrame(HtmlPane.class, _ -> true);
+        flushEdt();
         shoot(out.resolve("02d-markdown-preview.png"));
         button("Edit");
+    }
+
+    /** The sidebar's Brain tab and its filter. */
+    private static void brainTab(final StateLoop loop, final Path out) throws Exception {
         // the sidebar's Brain tab, clicked as a user would: the scratchpad as a row, opened as by a click
         selectSidebarTab("Brain");
         expect(loop, "the scratchpad's row", _ -> rowShown("Brain", "SCRATCHPAD"), 10_000);
@@ -587,6 +665,10 @@ public final class Snapshot {
         SwingUtilities.invokeAndWait(() -> filesFilter().setText("lane"));
         shoot(out.resolve("02c2-sidebar-files-filter.png"));
         SwingUtilities.invokeAndWait(() -> filesFilter().setText(""));
+    }
+
+    /** The sidebar's Kit tab and the memory's index; Sessions is in front again after it. */
+    private static void kitTab(final StateLoop loop, final Path out) throws Exception {
         // the memory: its index leads it, and a double click opens it rendered, to edit like any file
         selectSidebarTab("Kit");
         SwingUtilities.invokeAndWait(() -> {
@@ -609,6 +691,11 @@ public final class Snapshot {
                 st -> st.panels().stream().anyMatch(p -> p.title().equals("MEMORY.md")), 10_000);
         shoot(out.resolve("02c3-sidebar-files-memory.png"));
         selectSidebarTab("Sessions");
+    }
+
+    /** Files opened from the folder tabs, and the window in every theme. */
+    private static void documents(final App app, final Path out) throws Exception {
+        final StateLoop loop = app.loop();
         // files opened from the folder tabs: a Markdown document opens rendered, its code in the editors' colours,
         // and a source file opens as text coloured as its language
         final Path docs = Files.createTempDirectory("comando-snapshot-docs");
@@ -655,14 +742,24 @@ public final class Snapshot {
                     }
                 }
                 """);
-        final PanelId first = loop.state().focused();
         SwingUtilities.invokeAndWait(() -> app.ui().openFile(plan));
-        Thread.sleep(4000); // mmdc draws the diagram in about 1.5 s, and the preview shows it then
+        // the text stands in for the diagram until mmdc has drawn it or failed, which it does within 30 s
+        Await.until("the document with its diagram", Duration.ofSeconds(40), () -> onEdt(
+                () -> find(frame(), HtmlPane.class, (final HtmlPane p) -> p.isShowing()
+                        && text(p).contains("Lane plan")
+                        && !text(p).contains("drawing the diagram")
+                        && imagesLoaded(p, p.getUI().getRootView(p))) != null));
+        flushEdt();
+        flushEdt();
         shoot(out.resolve("02e-markdown-document.png"));
         // a report with the pictures beside it, a PNG in images/ and an SVG in img/
         final Path report = reportWithPictures(docs);
         SwingUtilities.invokeAndWait(() -> app.ui().openFile(report));
         picturesRead(docs.resolve("images/p99-latency.png"), docs.resolve("img/write-path.svg"));
+        awaitInFrame(HtmlPane.class,
+                p -> text(p).contains("Lane report") && imagesLoaded(p, p.getUI().getRootView(p)));
+        flushEdt();
+        flushEdt();
         shoot(out.resolve("02e2-markdown-pictures.png"));
         // a link to a heading of another document, double-clicked in the report: the document opens at that heading
         final StringBuilder rollout = new StringBuilder("# Rollout\n\n");
@@ -682,10 +779,17 @@ public final class Snapshot {
         showing(loop, "ROLLOUT.md");
         shoot(out.resolve("02e4-link-to-a-heading.png"));
         SwingUtilities.invokeAndWait(() -> app.ui().openFile(source));
-        Thread.sleep(1500);
+        showing(loop, "Lane.java");
+        awaitInFrame(RSyntaxTextArea.class, a -> a.getText().startsWith("package dev.marregui.lane"));
+        flushEdt();
         shoot(out.resolve("02f-source-colours.png"));
         // the same window in every curated theme, half size, three a row (record 103)
         themes(out.resolve("02f2-themes.png"));
+    }
+
+    /** What the Help menu opens, and the About card. */
+    private static void help(final App app, final AppConfig config, final Path out) throws Exception {
+        final StateLoop loop = app.loop();
         // Help's tutorial and log open as documents from their files: the tutorial rendered, the log read-only at end
         menuItem("Help", "Tutorial");
         showing(loop, "tutorial.md");
@@ -717,6 +821,10 @@ public final class Snapshot {
         // About comando, as the application menu opens it: the card alone, at the Retina scale it is seen at
         SwingUtilities.invokeAndWait(() -> app.ui().showAbout());
         shootDialog("About comando", out.resolve("02k-about.png"));
+    }
+
+    /** A git repository in the Kit tab, and its Changes view. */
+    private static void repository(final StateLoop loop, final Path out) throws Exception {
         // a git repository among the folders: the Kit tab in git's colours, the Changes view beside the editor, and a
         // changed file compared side by side in the window that floats over comando's
         selectSidebarTab("Kit");
@@ -750,6 +858,10 @@ public final class Snapshot {
         expect(loop, "the changed file", _ -> rowShown(ViewSpec.Changes.TITLE, "Lane.java"), 15_000);
         flushEdt();
         shoot(out.resolve("02l-changes.png"));
+    }
+
+    /** Changed files compared in the floating window; the Changes view is closed after it. */
+    private static void changes(final StateLoop loop, final Path sampleRepo, final Path out) throws Exception {
         loop.dispatch(new Intent.OpenChange(sampleRepo.toString(),
                 new RepoStatus.FileChange("src/main/java/demo/Lane.java", "", RepoStatus.Kind.MODIFIED),
                 ChangeAsk.OPEN));
@@ -789,32 +901,20 @@ public final class Snapshot {
         shootDialog(readmeTitle, out.resolve("02m3-diff-rendered.png"));
         loop.state().views().stream().filter(v -> v.spec() instanceof ViewSpec.Changes).findFirst()
                 .ifPresent(v -> loop.dispatch(new Intent.CloseView(v.id())));
-        selectSidebarTab("Sessions");
-        loop.dispatch(new Intent.FocusPanel(first));
-        Thread.sleep(500);
+    }
+
+    /** The lower panel's plot and terminal. */
+    private static void plotAndTerminal(final StateLoop loop, final Path out) throws Exception {
         final long plotId = loop.state().views().stream().filter(v -> v.title().equals("delay")).findFirst()
                 .orElseThrow().id();
         loop.dispatch(new Intent.SelectLowerTab(LowerTab.view(plotId)));
-        Thread.sleep(800);
+        tabInFront("lower", "delay");
         shoot(out.resolve("03-plot.png"));
         loop.dispatch(new Intent.SelectLowerTab(LowerTab.TERMINAL));
-        Thread.sleep(3000);
+        // the shell's prompt: it comes once the user's shell has read its start files
+        awaitInFrame(JediTermWidget.class, t -> !t.getTerminalTextBuffer().getScreenLines().isBlank());
+        flushEdt();
         shoot(out.resolve("03b-terminal.png"));
-        loop.dispatch(new Intent.ApprovalAnswered(1L, new ApprovalDecision.Deny("snapshot")));
-        loop.dispatch(new Intent.ApprovalAnswered(2L, new ApprovalDecision.Deny("snapshot")));
-
-        if (args.length > 2 && !args[2].isEmpty()) {
-            storedConversation(loop, out, args[2]);
-        }
-        if (args.length > 3 && Boolean.parseBoolean(args[3])) {
-            tools(loop, out);
-        }
-        if (live) {
-            liveSession(loop, out);
-        }
-        app.close();
-        System.out.println("intent log in " + config.logDir());
-        System.out.println("snapshots in " + out.toAbsolutePath());
     }
 
     /**
@@ -931,46 +1031,6 @@ public final class Snapshot {
         return repo;
     }
 
-    private static void closeDialog(final String title) throws Exception {
-        SwingUtilities.invokeAndWait(() -> {
-            for (final Window w : Window.getWindows()) {
-                if (w instanceof JDialog d && d.isVisible() && title.equals(d.getTitle())) {
-                    d.setVisible(false);
-                }
-            }
-        });
-    }
-
-    private static AbstractButton named(final Component c, final String name) {
-        if (c instanceof AbstractButton b && name.equals(b.getAccessibleContext().getAccessibleName())) {
-            return b;
-        }
-        if (c instanceof Container k) {
-            for (final Component x : k.getComponents()) {
-                final AbstractButton b = named(x, name);
-                if (b != null) {
-                    return b;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static AbstractButton withText(final Component c, final String text) {
-        if (c instanceof JMenuItem b && text.equals(b.getText()) && b.isShowing()) {
-            return b;
-        }
-        if (c instanceof Container k) {
-            for (final Component x : k.getComponents()) {
-                final AbstractButton b = withText(x, text);
-                if (b != null) {
-                    return b;
-                }
-            }
-        }
-        return null;
-    }
-
     /** The filter field of the folder tab that shows in the visible window. */
     private static JTextField filesFilter() {
         for (final Frame f : Frame.getFrames()) {
@@ -990,7 +1050,7 @@ public final class Snapshot {
         for (final Frame f : Frame.getFrames()) {
             if (f instanceof JFrame jf && f.isVisible()) {
                 final JList<?> l = find(jf.getContentPane(), JList.class,
-                        x -> name.equals(x.getAccessibleContext().getAccessibleName()));
+                        (final JList<?> x) -> name.equals(x.getAccessibleContext().getAccessibleName()));
                 if (l != null) {
                     return l;
                 }
@@ -1028,19 +1088,43 @@ public final class Snapshot {
         }
     }
 
-    private static <T extends Component> T find(final Component c, final Class<T> type, final Predicate<T> match) {
-        if (type.isInstance(c) && match.test(type.cast(c))) {
-            return type.cast(c);
+    /**
+     * Whether every image under {@code view} has its pixels: Swing loads them on a thread of its own and draws a
+     * placeholder until then.
+     */
+    private static boolean imagesLoaded(final HtmlPane pane, final View view) {
+        if (view instanceof final ImageView image
+                && (image.getImage() == null || !pane.prepareImage(image.getImage(), pane))) {
+            return false;
         }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final T found = find(child, type, match);
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
+        return IntStream.range(0, view.getViewCount()).allMatch(i -> imagesLoaded(pane, view.getView(i)));
+    }
+
+    /** Waits until the pane named {@code pane} has the tab titled {@code title} in front, drawn from its state. */
+    private static void tabInFront(final String pane, final String title) throws Exception {
+        awaitInFrame(JTabbedPane.class, t -> pane.equals(t.getName()) && t.getSelectedIndex() >= 0
+                && title.equals(t.getTitleAt(t.getSelectedIndex())));
+        flushEdt();
+    }
+
+    /** The button that hides the sidebar: on screen while the sidebar is. */
+    private static boolean hidesSidebar(final AbstractButton b) {
+        return b.isShowing() && b.getToolTipText() != null && b.getToolTipText().startsWith("Hide the sidebar");
+    }
+
+    /**
+     * Waits until the transcript in front shows the last block of {@code session}'s conversation and {@code complete}
+     * holds for it, then for the scroll to the end that follows the layout.
+     */
+    private static void conversationShown(final App app, final String session, final Predicate<Block> complete)
+            throws Exception {
+        final Transcript blocks = app.transcripts().of(session);
+        awaitInFrame(TranscriptCanvas.class, c -> {
+            final int last = blocks.size() - 1;
+            return last >= 0 && complete.test(blocks.get(last)) && c.blockAt(last) == blocks.get(last);
+        });
+        flushEdt();
+        flushEdt();
     }
 
     /** A Gradle run in its console, in a build of its own whose wrapper only prints, so the shot needs no project. */
@@ -1055,23 +1139,28 @@ public final class Snapshot {
         expect(loop, "the Gradle run's end",
                 st -> st.views().stream().anyMatch(v -> v.spec() instanceof ViewSpec.Console c
                 && c.command().startsWith("gradle") && c.state() != ViewSpec.RunState.RUNNING), 120_000);
-        Thread.sleep(800);
+        awaitInFrame(RSyntaxTextArea.class, a -> a.getText().contains("BUILD SUCCESSFUL"));
+        flushEdt();
         shoot(out.resolve("08-gradle.png"));
     }
 
     /** A stored conversation shown in the transcript, scrolled to its end, then a find. */
-    private static void storedConversation(final StateLoop loop, final Path out, final String claudeSessionId)
+    private static void storedConversation(final App app, final Path out, final String claudeSessionId)
             throws Exception {
+        final StateLoop loop = app.loop();
         loop.dispatch(new Intent.SaveSession("",
                 SessionSpec.imported("history", System.getProperty("user.home"), claudeSessionId)));
         loop.dispatch(new Intent.BindSession(loop.state().focused(), "history"));
         loop.dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
-        Thread.sleep(4000);
+        // the note the load ends with
+        conversationShown(app, "history",
+                b -> b instanceof final Block.Note n && n.text().startsWith("Stored conversation "));
         shoot(out.resolve("05-stored-conversation.png"));
     }
 
     /** A real turn: Claude places a table through comando's MCP tool; every approval is allowed. */
-    private static void liveSession(final StateLoop loop, final Path out) throws Exception {
+    private static void liveSession(final App app, final Path out) throws Exception {
+        final StateLoop loop = app.loop();
         loop.addListener((prev, next) -> {
             for (final Approval a : next.approvals()) {
                 if (prev.approval(a.id()).isEmpty()) {
@@ -1088,7 +1177,7 @@ public final class Snapshot {
                 st -> st.views().stream().anyMatch(v -> v.title().equals("squares")), 120_000);
         expect(loop, "the turn's end", st -> st.session("comando").map(x -> !x.isBusy()).orElse(false), 120_000);
         loop.dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
-        Thread.sleep(1500);
+        conversationShown(app, "comando", _ -> true);
         shoot(out.resolve("04-live-session.png"));
         loop.dispatch(new Intent.StopSession("comando"));
         await(loop, st -> st.session("comando").map(x -> x.status() == Status.CLOSED).orElse(true), 15_000);
@@ -1103,7 +1192,7 @@ public final class Snapshot {
             final String what,
             final Predicate<AppState> done,
             final long millis
-    ) throws InterruptedException {
+    ) {
         if (await(loop, done, millis) == null) {
             throw new IllegalStateException("not shown [what=" + what + ", waitedMillis=" + millis + ']');
         }
@@ -1120,21 +1209,5 @@ public final class Snapshot {
             }
         }
         return false;
-    }
-
-    private static JToggleButton header(final Component c, final String title) {
-        if (c instanceof JToggleButton b
-                && (title.equals(b.getText()) || title.equals(b.getAccessibleContext().getAccessibleName()))) {
-            return b;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                final JToggleButton b = header(child, title);
-                if (b != null) {
-                    return b;
-                }
-            }
-        }
-        return null;
     }
 }

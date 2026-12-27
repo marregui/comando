@@ -157,7 +157,7 @@ class ToolsAdapterReposTest {
         try (final ToolsAdapter tools = adapter(new Git(fake.toString()))) {
             tools.watchRepos(folders, true);
             sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u1"), WAIT);
-            final long firstRead = System.nanoTime();
+            final long firstReadNanos = System.nanoTime();
             tools.pollFolders(Duration.ofMillis(20));
             // a fixed wait that checks nothing happens: without the back-off the poll runs status about three times
             Thread.sleep(1_500);
@@ -166,7 +166,7 @@ class ToolsAdapterReposTest {
             tools.watchRepos(folders, true);
 
             sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u2"), WAIT);
-            assertThat(System.nanoTime() - firstRead).as("the forced read came inside the back-off")
+            assertThat(System.nanoTime() - firstReadNanos).as("the forced read came inside the back-off")
                     .isLessThan(Duration.ofSeconds(5).toNanos());
             sink.await(Intent.ReposLoaded.class, r -> untracked(r).contains("u3"), WAIT);
         }
@@ -197,7 +197,7 @@ class ToolsAdapterReposTest {
                     folder("Memory", brain.resolve("MEMORY"))), true);
             final Intent.ReposLoaded loaded = sink.await(Intent.ReposLoaded.class, r -> r.repos().size() == 2, WAIT);
             assertThat(loaded.repos()).extracting(RepoStatus::root).containsExactly(kit.toString(), brain.toString());
-            assertThat(loaded.repos().get(0).changes()).extracting(RepoStatus.FileChange::path)
+            assertThat(loaded.repos().getFirst().changes()).extracting(RepoStatus.FileChange::path)
                     .containsExactly("hooks/guard.py");
             assertThat(loaded.repos().get(1).changes()).extracting(RepoStatus.FileChange::path)
                     .containsExactly("MEMORY/m.md");

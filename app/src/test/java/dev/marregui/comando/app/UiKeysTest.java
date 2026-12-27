@@ -88,6 +88,7 @@ import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Topic;
 import dev.marregui.comando.core.port.Clock;
 import dev.marregui.comando.core.port.IntentSink;
+import dev.marregui.comando.core.port.SearchPort;
 import dev.marregui.comando.core.port.TopicPort;
 import dev.marregui.comando.core.result.ResultRegistry;
 import dev.marregui.comando.core.schema.SchemaRegistry;
@@ -97,8 +98,10 @@ import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
+import dev.marregui.comando.core.view.DayIndex;
 import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.testkit.RecordingPorts;
+import dev.marregui.comando.testkit.Swing;
 import dev.marregui.comando.ui.PanelTexts;
 import dev.marregui.comando.ui.kit.action.Command;
 import dev.marregui.comando.ui.kit.desktop.Platform;
@@ -112,6 +115,7 @@ import dev.marregui.comando.ui.shell.ServerToggle;
 import dev.marregui.comando.ui.shell.Setup;
 import dev.marregui.comando.ui.widgets.transcript.render.TranscriptCanvas;
 
+import static dev.marregui.comando.testkit.Swing.onEdt;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The keyboard in a real window, with macOS's keys and with the other desktops', so CI on Linux checks that comando
@@ -162,7 +166,7 @@ class UiKeysTest {
         restore(Platform.KEYS_PROPERTY, keys);
         restore("comando.prefsNode", prefs);
         Preferences.userRoot().node(PREFS).removeNode();
-        Theme.tint(Tint.TREASURE);
+        resetTheme();
     }
 
     /// A document no session works in, a file opened to read, takes the whole height: the lower area and its divider
@@ -497,8 +501,9 @@ class UiKeysTest {
         press(w, KeyEvent.VK_SLASH, (mac ? META : CTRL) | InputEvent.SHIFT_DOWN_MASK); // Keyboard shortcuts
 
         final String table = await("the shortcuts table", () -> w.loop().state().views().stream()
-                .filter(v -> v.title().equals("Keyboard shortcuts") && v.spec() instanceof ViewSpec.Markdown)
-                .map(v -> ((ViewSpec.Markdown) v.spec()).markdown()).findFirst().orElse(null), WAIT_MILLIS);
+                .filter(v -> v.title().equals("Keyboard shortcuts")).map(v -> v.spec())
+                .filter(ViewSpec.Markdown.class::isInstance).map(ViewSpec.Markdown.class::cast)
+                .map(ViewSpec.Markdown::markdown).findFirst().orElse(null), WAIT_MILLIS);
         if (mac) {
             assertThat(table).contains("| ⌘⏎ |", "| ⌃⏎ |", "| ⌃1 |", "| ⌘1 |", "| ⇧⌘P |").doesNotContain("Ctrl+");
         } else {
@@ -587,236 +592,213 @@ class UiKeysTest {
         assertThat(onEdt(card::isShowing)).as("off the card, it closes").isFalse();
     }
 
-    /// The theme swatch sits left of New panel with Graphite gold ticked by default; choosing Midnight blue sets the
-    /// ground and Electric blue tint, keeps them in `settings.json`, repaints the report, sidebar, editor and panels at
-    /// once with the editor's zoom kept, and the next window opens with it.
+    /// The theme's button sits at the top right, left of New panel, the plots' button before it, with no shell or Clear
+    /// button; its tooltip names the theme, Graphite gold by default.
     @Test
-    void theThemeIsChosenBesideNewPanelEveryPanelTakesItAndTheNextWindowKeepsIt(@TempDir final Path home)
-            throws Exception {
+    void theThemeButtonSitsBesideNewPanelAndNamesTheTheme() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final AbstractButton swatch = swatch(w);
+        final List<String> row = onEdt(() -> Stream.of(swatch.getParent().getComponents())
+                .map(c -> ((JComponent) c).getAccessibleContext().getAccessibleName()).filter(Objects::nonNull)
+                .toList());
+        assertThat(row).as("left of New panel, the plots' button before it and no shell button")
+                .startsWith("Stop refreshing plots").endsWith("Choose the theme", "New panel")
+                .doesNotContain("Start the shell", "Stop the shell");
+        assertThat(hoverTip(swatch)).as("hovered, the tooltip shows and names the theme")
+                .contains("Theme: " + NamedTheme.GRAPHITE_GOLD.label + ";");
+        assertThat(NamedTheme.chosen()).as("by default").contains(NamedTheme.GRAPHITE_GOLD);
+        assertThat(onEdt(() -> find(w.frame(), AbstractButton.class,
+                b -> "Clear the Session tab".equals(b.getAccessibleContext().getAccessibleName()))))
+                .as("no Clear button").isEmpty();
+    }
+
+    /// The menu bar holds Edit, Find and Help; Help holds the palette, the connections' dialog and the help, and not
+    /// the theme, the shell, the plots or the server, which are buttons.
+    @Test
+    void theHelpMenuHoldsWhatIsNoButton() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final JMenuBar bar = w.frame().getJMenuBar();
+        final List<String> titles = onEdt(() -> {
+            final List<String> out = new ArrayList<>();
+            for (int i = 0; i < bar.getMenuCount(); i++) {
+                out.add(bar.getMenu(i).getText());
+            }
+            return out;
+        });
+        assertThat(titles).containsExactly("Edit", "Find", "Help");
+        final List<String> help = onEdt(() -> Stream.of(bar.getMenu(2).getMenuComponents())
+                .filter(JMenuItem.class::isInstance).map(JMenuItem.class::cast).map(JMenuItem::getText).toList());
+        assertThat(help).containsExactly("Command palette", "Manage connections…", "Tutorial", "Keyboard shortcuts",
+                "Markdown sheet", "Show the log", "Show cdb's log", "Reveal comando folder");
+    }
+
+    /// The chooser opens under the theme's button, right-aligned with it, on the themes of the chosen one's mode, the
+    /// dark ones, with the chosen one marked and its switch at Dark.
+    @Test
+    void theChooserOpensUnderItsButtonOnTheChosenThemesMode() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final AbstractButton swatch = swatch(w);
+        final JPanel chooser = openChooser(w);
+        assertThat(onEdt(() -> {
+            final Point s = swatch.getLocationOnScreen();
+            final Point at = chooser.getLocationOnScreen();
+            return List.of(at.x + chooser.getWidth() - (s.x + swatch.getWidth()), at.y - (s.y + swatch.getHeight()));
+        })).as("under the swatch, its right edge on the swatch's").containsExactly(0, Theme.SPACE_XS);
+        assertThat(cards(chooser)).as("the dark themes")
+                .containsExactlyElementsOf(darkThemes().stream().map(t -> t.label).toList());
+        assertThat(chosenCards(chooser)).as("the theme chosen is marked")
+                .containsExactly(NamedTheme.GRAPHITE_GOLD.label);
+        assertThat(mode(chooser)).as("the switch starts at the theme chosen's mode").isEqualTo("Dark");
+    }
+
+    /// The chooser's switch turns the whole window to the light twin of the theme chosen, each card into its twin in
+    /// the same place, with the chooser still open and the twin marked; switched back, the window has its dark theme.
+    @Test
+    void theSwitchTurnsTheWindowToTheThemesTwinAndBack() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final JPanel chooser = openChooser(w);
+        // L, as a click on the switch: the knob slides, then the window turns to the twin
+        act(chooser, "light");
+        assertThat(mode(chooser)).isEqualTo("Light");
+        await("the window turned light", () -> Theme.light(), WAIT_MILLIS);
+        // a dark theme without a twin, as the console's two, has no card under Light
+        final List<String> twins = darkThemes().stream()
+                .flatMap(d -> NamedTheme.builtIn().stream().filter(t -> t.twin.map(d.id::equals).orElse(false))
+                        .findFirst().stream()).map(t -> t.label).toList();
+        assertThat(cards(chooser)).as("each slot's twin").containsExactlyElementsOf(twins);
+        assertThat(onEdt(Theme::groundChosen)).as("the twin of graphite and gold, chosen").isEqualTo(Ground.PAPER);
+        assertThat(onEdt(() -> UIManager.getColor("Panel.background"))).isEqualTo(Ground.PAPER.color);
+        assertThat(onEdt(chooser::isShowing)).as("the chooser stays open").isTrue();
+        assertThat(chosenCards(chooser)).as("the twin marked").containsExactly(NamedTheme.PAPER_OCHRE.label);
+
+        act(chooser, "dark");
+        await("back to graphite and gold", () -> Theme.groundChosen() == Ground.GRAPHITE, WAIT_MILLIS);
+        assertThat(NamedTheme.chosen()).contains(NamedTheme.GRAPHITE_GOLD);
+    }
+
+    /// A theme chosen is the window's at once: the look, the sidebar, the panels, the editor with its zoom kept, the
+    /// report laid out before and the button's tooltip all take it.
+    @Test
+    void everyPartOfTheWindowTakesTheThemeChosen() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        final TranscriptCanvas canvas = reported(w);
+        assertThat(tintPixels(canvas, Tint.TREASURE)).as("the report's bar").isPositive();
+        final RSyntaxTextArea editor = await("an editor shown",
+                () -> find(w.frame(), RSyntaxTextArea.class, Component::isShowing).orElse(null), WAIT_MILLIS);
+        final Font zoomed = onEdt(() -> {
+            editor.setFont(editor.getFont().deriveFont(editor.getFont().getSize2D() + 4f));
+            return editor.getFont();
+        });
+
+        final JPanel chooser = openChooser(w);
+        choose(chooser, NamedTheme.MIDNIGHT_BLUE);
+        act(chooser, "close");
+
+        assertThat(Theme.groundChosen()).isEqualTo(Ground.MIDNIGHT);
+        assertThat(Theme.tint()).isEqualTo(Tint.ELECTRIC_BLUE);
+        assertThat(hoverTip(swatch(w))).as("the tooltip follows")
+                .contains("Theme: " + NamedTheme.MIDNIGHT_BLUE.label + ";");
+        assertThat(tintPixels(canvas, Tint.ELECTRIC_BLUE)).as("the answer laid out again in the tint, at once")
+                .isPositive();
+        assertThat(tintPixels(canvas, Tint.TREASURE)).isZero();
+        final Color ground = Ground.MIDNIGHT.color;
+        assertThat(UIManager.getColor("Panel.background")).as("the look's ground").isEqualTo(ground);
+        assertThat(onEdt(() -> find(w.frame(), JList.class,
+                l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()))
+                .map(Component::getBackground).orElse(null))).as("the sidebar's list").isEqualTo(ground);
+        assertThat(onEdt(editor::getBackground)).as("an editor").isEqualTo(ground);
+        assertThat(onEdt(() -> find(w.frame(), JPanel.class, p -> p.isShowing() && p.isOpaque())
+                .map(Component::getBackground).orElse(null))).as("a panel").isEqualTo(ground);
+        assertThat(onEdt(editor::getSelectionColor)).as("the editor's selection").isEqualTo(Theme.content().selection);
+        assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.RESERVED_WORD).foreground))
+                .as("keywords in the tint").isEqualTo(Tint.ELECTRIC_BLUE.body);
+        assertThat(onEdt(editor::getFont)).as("the editor's zoom").isEqualTo(zoomed);
+        assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.COMMENT_DOCUMENTATION).font.getSize2D()))
+                .as("its scheme at the zoomed size").isEqualTo(zoomed.getSize2D());
+    }
+
+    /// The chooser stays open on a choice, the mark on it, until Esc closes it with the last choice kept; opened again
+    /// it marks that choice, and each choice is written to `settings.json`.
+    @Test
+    void theChooserStaysOpenOnAChoiceAndEachChoiceIsKept(@TempDir final Path home) throws Exception {
         windowHome = home;
         final Path settings = home.resolve("settings.json");
-        try {
-            final Window w = open("mac");
-            settle(w);
-            final AbstractButton swatch = await("the theme button", () -> find(w.frame(), AbstractButton.class,
-                    b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName())).orElse(null),
-                            WAIT_MILLIS);
-            final List<String> row = onEdt(() -> Stream.of(swatch.getParent().getComponents())
-                    .map(c -> ((JComponent) c).getAccessibleContext().getAccessibleName()).filter(Objects::nonNull)
-                    .toList());
-            assertThat(row).as(
-                    "at the top right, left of New panel (record 104), the plots' button before it and no shell button")
-                    .startsWith("Stop refreshing plots").endsWith("Choose the theme", "New panel")
-                    .doesNotContain("Start the shell", "Stop the shell");
-            assertThat(hoverTip(swatch)).as("hovered, the tooltip shows and names the theme")
-                    .contains("Theme: " + NamedTheme.GRAPHITE_GOLD.label + ";");
-            assertThat(onEdt(() -> find(w.frame(), AbstractButton.class,
-                    b -> "Clear the Session tab".equals(b.getAccessibleContext().getAccessibleName()))))
-                            .as("no Clear button").isEmpty();
-            final List<String> help = onEdt(() -> {
-                final JMenuBar bar = w.frame().getJMenuBar();
-                final List<String> titles = new ArrayList<>();
-                for (int i = 0; i < bar.getMenuCount(); i++) {
-                    titles.add(bar.getMenu(i).getText());
-                }
-                assertThat(titles).as("Actions is Help now, after Find").containsExactly("Edit", "Find", "Help");
-                return Stream.of(bar.getMenu(2).getMenuComponents()).filter(JMenuItem.class::isInstance).map(c
-                        -> ((JMenuItem) c).getText()).toList();
-            });
-            assertThat(help).as("the palette, the connections' dialog (record 201) and the help; the theme, the shell, "
-                    + "the plots and the server are buttons")
-                    .containsExactly("Command palette", "Manage connections…", "Tutorial", "Keyboard shortcuts",
-                            "Markdown sheet", "Show the log", "Show cdb's log", "Reveal comando folder");
-            onEdt(() -> {
-                swatch.doClick();
-                return null;
-            });
-            // the chooser opens under the swatch, right-aligned with it, on the dark themes, the mode of the theme
-            // chosen; the toggle turns the window to the twin of the theme chosen and each card into its twin in the
-            // same place (record 128)
-            final JPanel chooser = await("the theme chooser", () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
-            assertThat(onEdt(() -> {
-                final Point s = swatch.getLocationOnScreen();
-                final Point at = chooser.getLocationOnScreen();
-                return List.of(at.x + chooser.getWidth() - (s.x + swatch.getWidth()),
-                        at.y - (s.y + swatch.getHeight()));
-            })).as("under the swatch, its right edge on the swatch's").containsExactly(0, Theme.SPACE_XS);
-            final List<JButton> cards = onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
-            final List<NamedTheme> darkOnes = NamedTheme.builtIn().stream().filter(t -> !t.ground.light).toList();
-            assertThat(onEdt(() -> cards.stream().map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
-                    .as("the dark themes").containsExactlyElementsOf(darkOnes.stream().map(t -> t.label).toList());
-            assertThat(onEdt(() -> cards.stream().filter(b -> b.getToolTipText().contains("; the theme chosen"))
-                    .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
-                    .as("the theme chosen is marked").containsExactly(NamedTheme.GRAPHITE_GOLD.label);
-            final JComponent modeSwitch = find(chooser, JComponent.class,
-                    c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName())).orElseThrow();
-            assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription()))
-                    .as("the switch starts at the theme chosen's mode")
-                    .isEqualTo("Dark");
-            // L, as a click on the switch: the knob slides, then the window turns to the twin
-            onEdt(() -> {
-                chooser.getActionMap().get("light").actionPerformed(null);
-                return null;
-            });
-            assertThat(onEdt(() -> modeSwitch.getAccessibleContext().getAccessibleDescription())).isEqualTo("Light");
-            await("the window turned light", () -> Theme.light() ? Boolean.TRUE : null, WAIT_MILLIS);
-            // a dark theme without a twin, as the console's two, has no card under Light
-            final List<String> twins = darkOnes.stream()
-                    .flatMap(d -> NamedTheme.builtIn().stream().filter(t -> t.twin.map(d.id::equals).orElse(false))
-                    .findFirst().stream()).map(t -> t.label).toList();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card"))
-                    .map(b -> b.getAccessibleContext().getAccessibleName()).toList())).as("each slot's twin")
-                    .containsExactlyElementsOf(twins);
-            // the toggle turns the whole window to the twin of the theme chosen, the chooser open on it
-            assertThat(onEdt(Theme::groundChosen)).as("the twin of graphite and gold, chosen").isEqualTo(Ground.PAPER);
-            assertThat(onEdt(() -> UIManager.getColor("Panel.background"))).isEqualTo(Ground.PAPER.color);
-            assertThat(onEdt(chooser::isShowing)).as("the chooser stays open").isTrue();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
-                            && b.getToolTipText().contains("; the theme chosen"))
-                            .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
-                    .as("the twin marked").containsExactly(NamedTheme.PAPER_OCHRE.label);
-            onEdt(() -> {
-                chooser.getActionMap().get("dark").actionPerformed(null);
-                return null;
-            });
-            await("back to graphite and gold", () -> Theme.groundChosen() == Ground.GRAPHITE ? Boolean.TRUE : null,
-                    WAIT_MILLIS);
-            assertThat(NamedTheme.chosen()).as("by default").contains(NamedTheme.GRAPHITE_GOLD);
+        final Window w = open("mac");
+        settle(w);
+        final TranscriptCanvas canvas = reported(w);
+        final JPanel chooser = openChooser(w);
+        choose(chooser, NamedTheme.MIDNIGHT_BLUE);
+        assertThat(onEdt(chooser::isShowing)).as("the chooser stays open on a choice").isTrue();
+        assertThat(chosenCards(chooser)).as("the theme just chosen marked")
+                .containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
+        act(chooser, "close");
+        assertThat(onEdt(chooser::isShowing)).as("Esc closes it, the last choice kept").isFalse();
+        awaitKept(settings, NamedTheme.MIDNIGHT_BLUE);
 
-            // a session bound to the panel, with a turn whose answer is its report, in the Session tab
-            w.loop().dispatch(new Intent.SaveSession("", SessionSpec.fresh("gilt", "/tmp")));
-            w.loop().dispatch(new Intent.BindSession(w.loop().state().focusedPanel().id(), "gilt"));
-            onEdt(() -> {
-                final Transcript t = w.transcripts().of("gilt");
-                t.append(new Block.UserPrompt("go", "p", ""));
-                t.append(new Block.AssistantText("m", 0, "# Result\n\nDone.", false, ""));
-                t.append(new Block.TurnEnd(0.1, 1_000, 2, false, ""));
-                t.changed();
-                return null;
-            });
-            w.loop().dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
-            settle(w);
-            final TranscriptCanvas canvas = await("the transcript",
-                    () -> find(w.frame(), TranscriptCanvas.class).orElse(null), WAIT_MILLIS);
-            await("the turn on the canvas", () -> canvas.contentHeight() > 100, WAIT_MILLIS);
-            assertThat(tintPixels(canvas, Tint.TREASURE)).as("the report's bar").isPositive();
-            final RSyntaxTextArea editor = await("an editor shown",
-                    () -> find(w.frame(), RSyntaxTextArea.class, Component::isShowing).orElse(null),
-                    WAIT_MILLIS);
-            final Font zoomed = onEdt(() -> {
-                editor.setFont(editor.getFont().deriveFont(editor.getFont().getSize2D() + 4f));
-                return editor.getFont();
-            });
+        final JPanel reopened = openChooser(w);
+        assertThat(chosenCards(reopened)).as("the chooser marks the theme chosen")
+                .containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
+        choose(reopened, NamedTheme.SLATE_SILVER);
+        act(reopened, "close");
+        assertThat(NamedTheme.chosen()).contains(NamedTheme.SLATE_SILVER);
+        awaitKept(settings, NamedTheme.SLATE_SILVER);
+        assertThat(tintPixels(canvas, Tint.SILVER)).as("the answer laid out again in it, at once").isPositive();
+    }
 
-            final JButton midnight = onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> NamedTheme.MIDNIGHT_BLUE.label.equals(b.getAccessibleContext().getAccessibleName()))
-                    .findFirst().orElseThrow());
-            onEdt(() -> {
-                midnight.doClick();
-                return null;
-            });
-            // the theme is the window's at once, and the chooser stays open to try the next, the ring on it
-            assertThat(onEdt(chooser::isShowing)).as("the chooser stays open on a choice").isTrue();
-            assertThat(onEdt(() -> all(chooser, JButton.class).stream()
-                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")
-                            && b.getToolTipText().contains("; the theme chosen"))
-                            .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
-                    .as("the theme just chosen marked").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
-            onEdt(() -> {
-                chooser.getActionMap().get("close").actionPerformed(null);
-                return null;
-            });
-            assertThat(onEdt(chooser::isShowing)).as("Esc closes it, the last choice kept").isFalse();
-            assertThat(Theme.groundChosen()).isEqualTo(Ground.MIDNIGHT);
-            assertThat(Theme.tint()).isEqualTo(Tint.ELECTRIC_BLUE);
-            assertThat(hoverTip(swatch)).as("the tooltip follows")
-                    .contains("Theme: " + NamedTheme.MIDNIGHT_BLUE.label + ";");
-            assertThat(setting(settings, "theme.ground")).as("kept in settings.json (record 106)")
-                    .isEqualTo("MIDNIGHT");
-            assertThat(setting(settings, "theme.tint")).as("kept").isEqualTo("ELECTRIC_BLUE");
-            assertThat(tintPixels(canvas, Tint.ELECTRIC_BLUE)).as("the answer laid out again in the tint, at once")
-                    .isPositive();
-            assertThat(tintPixels(canvas, Tint.TREASURE)).isZero();
-            final Color ground = Ground.MIDNIGHT.color;
-            assertThat(UIManager.getColor("Panel.background")).as("the look's ground").isEqualTo(ground);
-            assertThat(onEdt(() -> find(w.frame(), JList.class,
-                    l -> "Sessions".equals(l.getAccessibleContext().getAccessibleName()))
-                    .map(Component::getBackground).orElse(null))).as("the sidebar's list").isEqualTo(ground);
-            assertThat(onEdt(editor::getBackground)).as("an editor").isEqualTo(ground);
-            assertThat(onEdt(() -> find(w.frame(), JPanel.class, p -> p.isShowing() && p.isOpaque())
-                    .map(Component::getBackground).orElse(null))).as("a panel").isEqualTo(ground);
-            // the editor takes the theme's content palette, keeping its zoom (record 101)
-            assertThat(onEdt(editor::getSelectionColor)).as("the editor's selection")
-                    .isEqualTo(Theme.content().selection);
-            assertThat(onEdt(() -> editor.getSyntaxScheme().getStyle(TokenTypes.RESERVED_WORD).foreground))
-                    .as("keywords in the tint").isEqualTo(Tint.ELECTRIC_BLUE.body);
-            assertThat(onEdt(editor::getFont)).as("the editor's zoom").isEqualTo(zoomed);
-            assertThat(onEdt(() -> editor.getSyntaxScheme()
-                    .getStyle(TokenTypes.COMMENT_DOCUMENTATION).font.getSize2D()))
-                    .as("its scheme at the zoomed size").isEqualTo(zoomed.getSize2D());
+    /// The next window opens in the theme chosen in the one before it.
+    @Test
+    void theNextWindowKeepsTheThemeChosen(@TempDir final Path home) throws Exception {
+        windowHome = home;
+        final Window w = open("mac");
+        settle(w);
+        choose(openChooser(w), NamedTheme.SLATE_SILVER);
+        awaitKept(home.resolve("settings.json"), NamedTheme.SLATE_SILVER);
+        resetTheme();
+        open("mac");
+        assertThat(NamedTheme.chosen()).as("a new window in the theme kept").contains(NamedTheme.SLATE_SILVER);
+    }
 
-            // the chooser again: it marks the theme chosen
-            onEdt(() -> {
-                swatch.doClick();
-                return null;
-            });
-            final JPanel reopened = await("the theme chooser again",
-                    () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
-            final List<JButton> again = onEdt(() -> all(reopened, JButton.class).stream()
-                    .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).toList());
-            assertThat(onEdt(() -> again.stream().filter(b -> b.getToolTipText().contains("; the theme chosen"))
-                    .map(b -> b.getAccessibleContext().getAccessibleName()).toList()))
-                    .as("the chooser marks the theme chosen").containsExactly(NamedTheme.MIDNIGHT_BLUE.label);
-            final JButton slate = again.stream()
-                    .filter(b -> NamedTheme.SLATE_SILVER.label.equals(b.getAccessibleContext().getAccessibleName()))
-                    .findFirst().orElseThrow();
-            onEdt(() -> {
-                slate.doClick();
-                reopened.getActionMap().get("close").actionPerformed(null);
-                return null;
-            });
-            assertThat(NamedTheme.chosen()).contains(NamedTheme.SLATE_SILVER);
-            assertThat(setting(settings, "theme.ground")).isEqualTo("SLATE");
-            assertThat(setting(settings, "theme.tint")).isEqualTo("SILVER");
-            assertThat(tintPixels(canvas, Tint.SILVER)).as("the answer laid out again in it, at once").isPositive();
+    /// The gold kept before tints, under its old key and with no ground, opens in the theme of that gold.
+    @Test
+    void aGoldKeptBeforeThemesOpensInItsTheme(@TempDir final Path home) throws Exception {
+        windowHome = home;
+        Files.writeString(home.resolve("settings.json"), "{\"theme.gold\": \"CHAMPAGNE\"}");
+        open("mac");
+        assertThat(NamedTheme.chosen()).contains(NamedTheme.ESPRESSO_CHAMPAGNE);
+    }
 
-            final NamedTheme[] themes = NamedTheme.values();
-            paintSheet(w, 3, Stream.of(themes).map(t -> t.label).toArray(String[]::new), i -> {
-                Theme.ground(themes[i].ground);
-                Theme.tint(themes[i].tint);
-            }, Path.of("build/snapshots/themes.png"));
+    /// The window paints in every theme, half size, on one sheet to look at: `build/snapshots/themes.png`.
+    @Test
+    void theWindowPaintsInEveryTheme() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        reported(w);
+        final NamedTheme[] themes = NamedTheme.values();
+        final Path sheet = Path.of("build/snapshots/themes.png");
+        Files.deleteIfExists(sheet);
+        paintSheet(w, 3, Stream.of(themes).map(t -> t.label).toArray(String[]::new), i -> {
+            Theme.ground(themes[i].ground);
+            Theme.tint(themes[i].tint);
+        }, sheet);
+        assertThat(sheet).isNotEmptyFile();
+    }
 
-            // Clear, from the palette alone: it empties the Session tab once the turn has ended
-            final Command clear = w.ui().commands().stream().filter(c -> "transcript.clear".equals(c.id())).findFirst()
-                    .orElseThrow();
-            assertThat(onEdt(() -> clear.enabled().getAsBoolean())).as("Clear offered for the ended turn").isTrue();
-            onEdt(() -> {
-                clear.run().run();
-                return null;
-            });
-            assertThat(w.intents()).as("the Session tab cleared").contains(new Intent.ClearTranscript("gilt"));
-
-            SwingUtilities.invokeAndWait(() -> {
-                Theme.ground(Ground.GRAPHITE);
-                Theme.tint(Tint.TREASURE);
-            });
-            open("mac");
-            assertThat(NamedTheme.chosen()).as("a new window in the theme kept").contains(NamedTheme.SLATE_SILVER);
-
-            // the gold kept before tints, under its old key and with no ground, opens in the theme of that gold
-            Files.writeString(settings, "{\"theme.gold\": \"CHAMPAGNE\"}");
-            open("mac");
-            assertThat(NamedTheme.chosen()).as("the gold kept before themes").contains(NamedTheme.ESPRESSO_CHAMPAGNE);
-        } finally {
-            windowHome = null;
-            SwingUtilities.invokeAndWait(() -> {
-                Theme.ground(Ground.GRAPHITE);
-                Theme.tint(Tint.TREASURE);
-            });
-        }
+    /// Clear, from the palette alone, is offered once the turn has ended and empties the Session tab.
+    @Test
+    void clearFromThePaletteEmptiesTheSessionTabOfAnEndedTurn() throws Exception {
+        final Window w = open("mac");
+        settle(w);
+        reported(w);
+        final Command clear = w.ui().commands().stream().filter(c -> "transcript.clear".equals(c.id())).findFirst()
+                .orElseThrow();
+        assertThat(onEdt(() -> clear.enabled().getAsBoolean())).as("Clear offered for the ended turn").isTrue();
+        SwingUtilities.invokeAndWait(() -> clear.run().run());
+        assertThat(w.intents()).as("the Session tab cleared").contains(new Intent.ClearTranscript("gilt"));
     }
 
     /// More than 20 tooltips are found in the window, each one line of at most 80 characters with no line break and no
@@ -837,6 +819,94 @@ class UiKeysTest {
         assertThat(tips).as("one line of at most 80 characters")
                 .allSatisfy(t -> assertThat(t).doesNotContain("\n", "<br>").hasSizeLessThanOrEqualTo(80));
         assertThat(tips).as("no closing period").noneSatisfy(t -> assertThat(t.strip()).endsWith("."));
+    }
+
+    /** The theme a window without a kept one opens in, which every test starts from. */
+    private static void resetTheme() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Theme.ground(Ground.GRAPHITE);
+            Theme.tint(Tint.TREASURE);
+        });
+    }
+
+    private static AbstractButton swatch(final Window w) {
+        return await("the theme button", () -> find(w.frame(), AbstractButton.class,
+                b -> "Choose the theme".equals(b.getAccessibleContext().getAccessibleName())).orElse(null),
+                WAIT_MILLIS);
+    }
+
+    private static JPanel openChooser(final Window w) throws Exception {
+        final AbstractButton swatch = swatch(w);
+        SwingUtilities.invokeAndWait(swatch::doClick);
+        return await("the theme chooser", () -> themeChooser(w.frame()).orElse(null), WAIT_MILLIS);
+    }
+
+    private static List<NamedTheme> darkThemes() {
+        return NamedTheme.builtIn().stream().filter(t -> !t.ground.light).toList();
+    }
+
+    /** The names on the chooser's cards, in their order. */
+    private static List<String> cards(final JPanel chooser) {
+        return cards(chooser, _ -> true);
+    }
+
+    /** The names on the cards the chooser marks as the theme chosen. */
+    private static List<String> chosenCards(final JPanel chooser) {
+        return cards(chooser, b -> b.getToolTipText().contains("; the theme chosen"));
+    }
+
+    private static List<String> cards(final JPanel chooser, final Predicate<JButton> match) {
+        return onEdtUnchecked(() -> all(chooser, JButton.class).stream()
+                .filter(b -> b.getClass().getName().endsWith("ThemeChooser$Card")).filter(match)
+                .map(b -> b.getAccessibleContext().getAccessibleName()).toList());
+    }
+
+    /** The mode the chooser's switch stands at, Dark or Light. */
+    private static String mode(final JPanel chooser) {
+        return onEdtUnchecked(() -> find(chooser, JComponent.class,
+                c -> "Dark or light".equals(c.getAccessibleContext().getAccessibleName())).orElseThrow()
+                .getAccessibleContext().getAccessibleDescription());
+    }
+
+    /** Runs the chooser's {@code light}, {@code dark} or {@code close}, as its key does. */
+    private static void act(final JPanel chooser, final String action) throws Exception {
+        SwingUtilities.invokeAndWait(() -> chooser.getActionMap().get(action).actionPerformed(null));
+    }
+
+    private static void choose(final JPanel chooser, final NamedTheme theme) throws Exception {
+        final JButton card = onEdt(() -> all(chooser, JButton.class).stream()
+                .filter(b -> theme.label.equals(b.getAccessibleContext().getAccessibleName())).findFirst()
+                .orElseThrow());
+        SwingUtilities.invokeAndWait(card::doClick);
+    }
+
+    /** The Session tab's canvas, with session {@code gilt} on the panel and a turn whose answer is its report. */
+    private static TranscriptCanvas reported(final Window w) throws Exception {
+        w.loop().dispatch(new Intent.SaveSession("", SessionSpec.fresh("gilt", "/tmp")));
+        w.loop().dispatch(new Intent.BindSession(w.loop().state().focusedPanel().id(), "gilt"));
+        SwingUtilities.invokeAndWait(() -> {
+            final Transcript t = w.transcripts().of("gilt");
+            t.append(new Block.UserPrompt("go", "p", ""));
+            t.append(new Block.AssistantText("m", 0, "# Result\n\nDone.", false, ""));
+            t.append(new Block.TurnEnd(0.1, 1_000, 2, false, ""));
+            t.changed();
+        });
+        w.loop().dispatch(new Intent.SelectLowerTab(LowerTab.SESSION));
+        settle(w);
+        final TranscriptCanvas canvas = await("the transcript",
+                () -> find(w.frame(), TranscriptCanvas.class).orElse(null), WAIT_MILLIS);
+        await("the turn on the canvas", () -> canvas.contentHeight() > 100, WAIT_MILLIS);
+        return canvas;
+    }
+
+    /** Waits until {@code settings} holds {@code theme}: a choice is written after it shows, on another thread. */
+    private static void awaitKept(final Path settings, final NamedTheme theme) {
+        Awaitility.await("the theme written to the settings").atMost(Duration.ofMillis(WAIT_MILLIS))
+                .untilAsserted(() -> {
+                    assertThat(settings).exists();
+                    assertThat(setting(settings, "theme.ground")).isEqualTo(theme.ground.name());
+                    assertThat(setting(settings, "theme.tint")).isEqualTo(theme.tint.name());
+                });
     }
 
     /** A key's value in a window's {@code settings.json}, as text; null when it has none. */
@@ -1065,20 +1135,9 @@ class UiKeysTest {
     private static <T extends Component> List<T> all(final Container root, final Class<T> type) {
         return onEdtUnchecked(() -> {
             final List<T> out = new ArrayList<>();
-            collect(root, type, out);
+            Swing.collect(root, type, _ -> true, out);
             return out;
         });
-    }
-
-    private static <T extends Component> void collect(final Component c, final Class<T> type, final List<T> out) {
-        if (type.isInstance(c)) {
-            out.add(type.cast(c));
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, type, out);
-            }
-        }
     }
 
     private static <T extends Component> Optional<T> find(final Container root, final Class<T> type) {
@@ -1087,28 +1146,8 @@ class UiKeysTest {
 
     private static <T extends Component> Optional<T> find(final Container root, final Class<T> type,
             final Predicate<T> match) {
-        final AtomicReference<T> found = new AtomicReference<>();
-        onEdtUnchecked(() -> {
-            walk(root, type, match, found);
-            return null;
-        });
-        return Optional.ofNullable(found.get());
-    }
-
-    private static <T extends Component> void walk(final Component c, final Class<T> type, final Predicate<T> match,
-            final AtomicReference<T> found) {
-        if (found.get() != null) {
-            return;
-        }
-        if (type.isInstance(c) && c.isShowing() && match.test(type.cast(c))) {
-            found.set(type.cast(c));
-            return;
-        }
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                walk(child, type, match, found);
-            }
-        }
+        return Optional.ofNullable(onEdtUnchecked(
+                () -> Swing.find(root, type, (final T c) -> c.isShowing() && match.test(c))));
     }
 
     /** Waits until the state loop's state holds still for 150 ms and the EDT has run what it was given. */
@@ -1132,15 +1171,9 @@ class UiKeysTest {
         await(what, () -> condition.getAsBoolean() ? Boolean.TRUE : null, millis);
     }
 
-    private static <T> T onEdt(final Supplier<T> s) throws Exception {
-        final AtomicReference<T> r = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> r.set(s.get()));
-        return r.get();
-    }
-
     private static <T> T onEdtUnchecked(final Supplier<T> s) {
         try {
-            return SwingUtilities.isEventDispatchThread() ? s.get() : onEdt(s);
+            return SwingUtilities.isEventDispatchThread() ? s.get() : onEdt(s::get);
         } catch (final Exception e) {
             throw new IllegalStateException(e);
         }
@@ -1220,8 +1253,7 @@ class UiKeysTest {
         });
         final List<Frame> before = List.of(Frame.getFrames());
         loop.start();
-        ui.topics(topics);
-        ui.start();
+        ui.start(new ComandoUi.Options(SearchPort.NONE, topics, DayIndex.NONE, _ -> { }));
         // the frame this start opened; an earlier test's may not be gone yet
         final JFrame frame = onEdt(() -> (JFrame) Stream.of(Frame.getFrames())
                 .filter(f -> f instanceof JFrame && f.isShowing() && !before.contains(f)).findFirst().orElseThrow());

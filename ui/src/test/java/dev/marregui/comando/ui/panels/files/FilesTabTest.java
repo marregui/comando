@@ -445,10 +445,19 @@ class FilesTabTest {
                 "Their own lines in ALPHA.md are taken out.");
         assertThat(f.intents).as("cancelled: nothing moves").noneMatch(Intent.DeleteFiles.class::isInstance);
 
+        final List<List<Path>> held = new ArrayList<>();
+        final List<Runnable> moves = new ArrayList<>();
+        f.edt(() -> f.tab.onTrash((files, move) -> {
+            held.add(files);
+            moves.add(move);
+        }));
         f.edt(() -> {
             f.answer = 0;
             item(f.tab.menuFor(folder("work", file("a.py"))), "Move 2 entries to the Trash…").doClick();
         });
+        assertThat(held).containsExactly(List.of(Path.of("/s/READ-01.md"), Path.of("/s/2026-10-18/work")));
+        assertThat(f.intents).as("held by the window").noneMatch(Intent.DeleteFiles.class::isInstance);
+        f.edt(moves.getFirst()::run);
         assertThat(f.intents).filteredOn(Intent.DeleteFiles.class::isInstance)
                 .containsExactly(new Intent.DeleteFiles("Scratchpad", List.of("/s/READ-01.md", "/s/2026-10-18/work")));
 

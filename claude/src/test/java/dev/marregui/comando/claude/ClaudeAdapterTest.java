@@ -2,6 +2,7 @@ package dev.marregui.comando.claude;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.awaitility.Awaitility;
@@ -22,18 +24,28 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.json.ObjectNode;
+import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
+import dev.marregui.comando.core.model.StartMode;
 import dev.marregui.comando.core.port.McpGateway;
+import dev.marregui.comando.core.reduce.Reducer;
+import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.core.state.PanelState;
+import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.core.transcript.Transcript;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.testkit.Await;
+import dev.marregui.comando.testkit.FakeClock;
 import dev.marregui.comando.testkit.RecordingSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,12 +53,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// [ClaudeAdapter] owns each session process, its transcript, and its temporary MCP configuration.
 ///
 /// - Starts, sends to, and stops a session with one configuration file.
+/// - Never runs two processes on one conversation, whenever its session is removed and created again.
 /// - Surfaces startup and process failures in the session transcript.
 /// - Restores stored conversations without launching a process.
 /// - Closes unfinished tool calls when a stream or history ends.
 class ClaudeAdapterTest {
 
     private static final Duration WAIT = Duration.ofSeconds(15);
+    /// How long a process the close killed is given to be gone: ample for the system, short of anything's own end.
+    private static final Duration LATE_END = Duration.ofSeconds(5);
+    /// A start's wait for a former process that outlasts it: a stop takes several times as long to kill one.
+    private static final Duration SHORT_FORMER_WAIT = Duration.ofMillis(500);
+    /// A start's wait for a former process past the stop's SIGKILL, 5 s in, and the time given to a killed process.
+    private static final Duration PAST_THE_STOP = Duration.ofSeconds(8);
 
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();
@@ -74,6 +93,10 @@ class ClaudeAdapterTest {
     Path tmp;
     private ClaudeAdapter adapter;
     private Path runDir;
+    /// How long a start waits for a former process; a test shortens it before it makes the adapter.
+    private Duration formerWait = WAIT;
+    /// Which processes the adapter's signals reach; a test refuses some before it makes the adapter.
+    private Predicate<ProcessHandle> reaches = ChildTree.ANY;
 
     @BeforeEach
     void setUp() {
@@ -376,7 +399,7 @@ class ClaudeAdapterTest {
         exe.toFile().setExecutable(true);
         adapter = new ClaudeAdapter(sink, transcripts, gateway,
                 new ClaudeSettings(exe.toString(), runDir, tmp.resolve("projects"), UiInstructions.text("")),
-                Duration.ofMinutes(1));
+                Duration.ofMinutes(1), formerWait, reaches);
         final Path release = tmp.resolve("release");
         try {
             final SessionSpec spec = SessionSpec.fresh("work", tmp.toString());
@@ -526,6 +549,419 @@ class ClaudeAdapterTest {
                     .until(() -> ProcessHandle.of(child).map(h -> !h.isAlive()).orElse(true));
         } finally {
             ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /// Claude Code that works on after the interrupt and its closed input gets SIGTERM, with the time to clean up after
+    /// it: `cleaned` is written half a second after the signal.
+    @Test
+    void stopAsksAProcessThatIgnoresItsClosedInputToEnd() throws Exception {
+        final ClaudeAdapter a = startStubborn("sleep 0.5; echo cleaned >> rungs; exit 0");
+
+        a.stop("work");
+        sink.await(Intent.SessionExited.class, WAIT);
+
+        assertThat(Files.readAllLines(tmp.resolve("rungs"))).containsExactly("interrupt", "eof", "term", "cleaned");
+    }
+
+    /// Claude Code that ignores the interrupt, its closed input and the SIGTERM is killed.
+    @Test
+    void stopKillsAProcessThatIgnoresTheTerminate() throws Exception {
+        final ClaudeAdapter a = startStubborn("");
+
+        a.stop("work");
+        sink.await(Intent.SessionExited.class, WAIT);
+
+        assertThat(Files.readAllLines(tmp.resolve("rungs"))).containsExactly("interrupt", "eof", "term");
+    }
+
+    /// Removing a running session, which stops it and then forgets it, gives Claude Code the time a stop gives: it is
+    /// asked once to end, and cleans up after the SIGTERM.
+    @Test
+    void forgetGivesAStoppedProcessItsTimeToEnd() throws Exception {
+        final ClaudeAdapter a = startStubborn("sleep 0.5; echo cleaned >> rungs; exit 0");
+        final ProcessHandle claude = ProcessHandle.of(Long.parseLong(Files.readString(tmp.resolve("ready")).strip()))
+                .orElseThrow();
+
+        a.stop("work");
+        a.forget("work");
+
+        Awaitility.await("the removed session's process ends").atMost(WAIT).until(() -> !claude.isAlive());
+        assertThat(Files.readAllLines(tmp.resolve("rungs"))).containsExactly("interrupt", "eof", "term", "cleaned");
+    }
+
+    /// A session removed while its process runs and created again on its conversation, whenever that is during the
+    /// stop, starts its process once the removed one's has ended: the two never run together, and the first got every
+    /// step of a stop, each once.
+    @ParameterizedTest
+    @ValueSource(strings = {"nothing", "eof", "term", "end"})
+    void aConversationCreatedAgainWaitsForItsFormerProcess(final String after) throws Exception {
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+        final ProcessHandle former = rival(0);
+
+        a.forget("work");
+        Awaitility.await("the stop has come to: " + after).atMost(WAIT).until(() -> switch (after) {
+            case "nothing" -> true;
+            case "end" -> !former.isAlive();
+            default -> lines("rungs").contains(after);
+        });
+        a.start(resumed("work"));
+        awaitStarts(2);
+
+        assertThat(former.isAlive()).as("the former process once the new one started").isFalse();
+        Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+        assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+        assertThat(lines("rungs")).containsExactly("interrupt", "eof", "term");
+    }
+
+    /// A removed process that ends on its closed input holds the conversation's new process no longer than that: the
+    /// session created again, here under another name, starts without waiting for the SIGTERM's turn.
+    @Test
+    void aConversationCreatedAgainStartsWhenItsFormerProcessEnds() throws Exception {
+        final ClaudeAdapter a = startRival("sleep 0.5; exit 0");
+
+        a.forget("work");
+        a.start(resumed("again"));
+        awaitStarts(2);
+        Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+
+        assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+        assertThat(lines("rungs")).containsExactly("interrupt", "eof");
+    }
+
+    /// A session whose process had ended before it was removed starts again at once.
+    @Test
+    void aConversationWhoseProcessHadEndedStartsAgain() throws Exception {
+        final ClaudeAdapter a = startRival("exit 0");
+        rival(0).destroyForcibly();
+        sink.await(Intent.SessionExited.class, WAIT);
+
+        a.forget("work");
+        a.start(resumed("work"));
+        awaitStarts(2);
+        Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+
+        assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+    }
+
+    /// A session removed again while its start waits starts nothing; the one created after it waits for the first
+    /// process as well.
+    @Test
+    void aStartRemovedDuringItsWaitStartsNothing() throws Exception {
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+
+        a.forget("work");
+        a.start(resumed("work"));
+        Awaitility.await("the stop is under way").atMost(WAIT).until(() -> lines("rungs").contains("eof"));
+        a.forget("work");
+        a.start(resumed("work"));
+        awaitStarts(2);
+        Awaitility.await("the last process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+        a.close();
+
+        assertThat(sink.of(Intent.SessionStarted.class)).as("the first start and the last").hasSize(2);
+        assertThat(lines("pids")).hasSize(2);
+        assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+    }
+
+    /// Quitting while a start waits for the conversation's former process starts nothing and leaves nothing running.
+    @Test
+    void aCloseWhileAStartWaitsForTheFormerProcessStartsNothing() throws Exception {
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+        final ProcessHandle former = rival(0);
+
+        a.forget("work");
+        a.start(resumed("work"));
+        Awaitility.await("the stop is under way").atMost(WAIT).until(() -> lines("rungs").contains("eof"));
+        a.close();
+
+        Awaitility.await("the killed process's end").atMost(WAIT).until(() -> !former.isAlive());
+        assertThat(sink.of(Intent.SessionStarted.class)).as("the first start alone").hasSize(1);
+        assertThat(lines("pids")).hasSize(1);
+        assertThat(lines("rungs")).containsExactly("interrupt", "eof", "term");
+    }
+
+    /// What the former process started ends before the conversation's new process starts as well: here a child that
+    /// ignores SIGTERM, its Claude Code gone since its input closed.
+    @Test
+    void aConversationCreatedAgainWaitsForWhatItsFormerProcessStarted() throws Exception {
+        final ClaudeAdapter a = adapter("fake-claude-stubborn-child.sh");
+        a.start(resumed("work"));
+        sink.await(Intent.SessionStarted.class, WAIT);
+        final Path pidFile = tmp.resolve("child.pid");
+        Awaitility.await("the child wrote its pid").atMost(WAIT).until(() -> Files.exists(pidFile));
+        final ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(pidFile).strip())).orElseThrow();
+        try {
+            a.forget("work");
+            a.start(resumed("work"));
+            awaitStarts(2);
+
+            assertThat(child.isAlive()).as("the former process's child once the new one started").isFalse();
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    /// What Claude Code starts while it ends, here from its closed input to its exit, ends with it although it ignores
+    /// SIGTERM, before the conversation's new process starts; so does what such a child starts once Claude Code has
+    /// exited, the child itself gone by the SIGTERM.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "./late.sh & sleep 0.3; exit 0",
+            "./child.sh & sleep 0.1; exit 0"})
+    void whatIsStartedDuringAStopEndsWithIt(final String onEof) throws Exception {
+        writeLateChild();
+        final ClaudeAdapter a = startRival(onEof);
+
+        a.forget("work");
+        a.start(resumed("work"));
+        final long late = lateChild();
+        try {
+            awaitStarts(2);
+
+            assertThat(alive(late)).as("the late child once the new process started").isFalse();
+        } finally {
+            ProcessHandle.of(late).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /// What Claude Code starts between the SIGTERM of comando's close and its exit is running no more after the close.
+    @Test
+    void whatIsStartedDuringTheCloseEndsWithIt() throws Exception {
+        writeLateChild();
+        final ClaudeAdapter a = startStubborn("sleep 0.3; ./late.sh & sleep 0.6; exit 0");
+
+        a.close();
+
+        final long late = lateChild();
+        try {
+            Awaitility.await("the killed child's end").atMost(LATE_END).until(() -> !alive(late));
+        } finally {
+            ProcessHandle.of(late).ifPresent(ProcessHandle::destroyForcibly);
+        }
+    }
+
+    /// comando asks for no start of a session that is stopping, the adapter's one case of a start beside a process
+    /// about to end: neither its Start nor its fresh start has an effect until the exit is told, and a start then runs
+    /// a process of its own.
+    @Test
+    void aStoppingSessionIsNotStartedUntilItsProcessExited() throws Exception {
+        final ClaudeAdapter a = startRival("sleep 0.5; exit 0");
+        final Reducer reducer = new Reducer(new FakeClock());
+        final AppState open = reducer.apply(
+                AppState.initial(List.of(new PanelState(new PanelId("p1"), "one", "", "")), List.of(),
+                        List.of(SessionState.closed(resumed("work")))),
+                new Intent.StartSession("work")).state();
+        final AppState stopping = reducer.apply(
+                reducer.apply(open, sink.await(Intent.SessionStarted.class, WAIT)).state(),
+                new Intent.StopSession("work")).state();
+
+        a.stop("work");
+
+        assertThat(reducer.apply(stopping, new Intent.StartSession("work")).effects()).isEmpty();
+        assertThat(reducer.apply(stopping, new Intent.StartFresh("work", "")).effects()).isEmpty();
+        final AppState stopped = reducer.apply(stopping, sink.await(Intent.SessionExited.class, WAIT)).state();
+        assertThat(reducer.apply(stopped, new Intent.StartSession("work")).effects())
+                .containsExactly(new Effect.StartClaude(resumed("work")));
+        a.start(resumed("work"));
+        Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+        assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+    }
+
+    /// A start whose conversation's former process outlasts the wait fails with a message and starts nothing; once that
+    /// process ended, the next start succeeds.
+    @Test
+    void aStartFailsWhenItsFormerProcessDoesNotEnd() throws Exception {
+        formerWait = SHORT_FORMER_WAIT;
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+        final ProcessHandle former = rival(0);
+
+        a.forget("work");
+        a.start(resumed("work"));
+        final Intent.SessionExited failed = sink.await(Intent.SessionExited.class, WAIT);
+
+        assertThat(former.isAlive()).as("the former process at the failure").isTrue();
+        assertThat(failed.exitCode()).isEqualTo(-1);
+        assertThat(failed.error())
+                .isEqualTo("cannot start beside the conversation's former process, which has not ended");
+        assertThat(sink.of(Intent.SessionStarted.class)).as("the first start alone").hasSize(1);
+        Awaitility.await("the former process ends").atMost(WAIT).until(() -> !former.isAlive());
+        assertThat(lines("pids")).hasSize(1);
+        a.start(resumed("work"));
+        awaitStarts(2);
+    }
+
+    /// A child that no signal ends, as another user's, does not keep its conversation from starting: once Claude Code
+    /// has ended and its stop has run to the SIGKILL, the start proceeds, once, and the child's pid is logged once.
+    @Test
+    void aChildNoSignalEndsDoesNotKeepItsConversationFromStarting() throws Exception {
+        final List<Long> refused = new CopyOnWriteArrayList<>();
+        final Path pidFile = tmp.resolve("child.pid");
+        reaches = h -> !holdsPid(pidFile, h, refused);
+        final ClaudeAdapter a = startRival("sleep 61 > /dev/null 2>&1 & echo $! > child.tmp; mv child.tmp child.pid; "
+                + "sleep 0.3; exit 0");
+        final ProcessHandle former = rival(0);
+
+        try (final LogLines log = LogLines.of(FormerProcesses.class)) {
+            a.forget("work");
+            a.start(resumed("work"));
+            Awaitility.await("the child runs").atMost(WAIT).until(() -> Files.exists(pidFile));
+            final long child = Long.parseLong(Files.readString(pidFile).strip());
+            try {
+                awaitStarts(2);
+
+                assertThat(alive(child)).as("the child once the new process started").isTrue();
+                assertThat(former.isAlive()).as("the former Claude Code").isFalse();
+                assertThat(refused).as("the SIGTERM and the SIGKILL tried on the child").hasSize(2);
+                Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+                a.forget("work");
+                a.start(resumed("work"));
+                awaitStarts(3);
+                Awaitility.await("the next one runs").atMost(WAIT).until(() -> lines("pids").size() == 3);
+
+                assertThat(log.lines()).singleElement().asString().contains("pids=[" + child + "]");
+                assertThat(sink.of(Intent.SessionExited.class)).as("starts refused").isEmpty();
+                assertThat(tmp.resolve("beside")).as("a process that found another at its start").doesNotExist();
+            } finally {
+                ProcessHandle.of(child).ifPresent(ProcessHandle::destroyForcibly);
+            }
+        }
+    }
+
+    /// A Claude Code that outlives every signal of its stop keeps its conversation from starting: the start is
+    /// refused, and one after its end succeeds.
+    @Test
+    void aStartFailsWhenItsFormerProcessOutlivesEverySignal() throws Exception {
+        formerWait = PAST_THE_STOP;
+        final List<Long> refused = new CopyOnWriteArrayList<>();
+        final Path pidFile = tmp.resolve("first.pid");
+        reaches = h -> !holdsPid(pidFile, h, refused);
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+        final ProcessHandle former = rival(0);
+        Files.writeString(pidFile, former.pid() + "\n");
+        try {
+            a.forget("work");
+            a.start(resumed("work"));
+            final Intent.SessionExited failed = sink.await(Intent.SessionExited.class, WAIT);
+
+            assertThat(former.isAlive()).as("the former process at the failure").isTrue();
+            assertThat(refused).as("the SIGTERM and the SIGKILL tried on it").hasSizeGreaterThanOrEqualTo(2);
+            assertThat(failed.error())
+                    .isEqualTo("cannot start beside the conversation's former process, which has not ended");
+            assertThat(lines("pids")).as("the first process alone").hasSize(1);
+            former.destroyForcibly();
+            Awaitility.await("the former process ends").atMost(WAIT).until(() -> !former.isAlive());
+            a.start(resumed("work"));
+            awaitStarts(2);
+        } finally {
+            former.destroyForcibly();
+        }
+    }
+
+    /// A session of another conversation starts while the removed one's process still has its time to end.
+    @Test
+    void aNewConversationDoesNotWaitForARemovedOne() throws Exception {
+        final ClaudeAdapter a = startRival("while :; do sleep 0.05; done");
+        final ProcessHandle former = rival(0);
+
+        a.forget("work");
+        a.start(SessionSpec.fresh("work", tmp.toString()));
+        Awaitility.await("the new process runs").atMost(WAIT).until(() -> lines("pids").size() == 2);
+
+        assertThat(lines("beside")).as("it found the removed one's process").hasSize(1);
+        Awaitility.await("the removed one's process ends").atMost(WAIT).until(() -> !former.isAlive());
+    }
+
+    /// The application's close sends SIGTERM at once, with the time to clean up after it.
+    @Test
+    void closeGivesAProcessTimeToEndOnTheTerminate() throws Exception {
+        final ClaudeAdapter a = startStubborn("sleep 0.5; echo cleaned >> rungs; exit 0");
+
+        a.close();
+
+        assertThat(Files.readAllLines(tmp.resolve("rungs"))).containsExactly("term", "cleaned");
+    }
+
+    /// The application's close kills Claude Code when it ignores the SIGTERM.
+    @Test
+    void closeKillsAProcessThatIgnoresTheTerminate() throws Exception {
+        final ClaudeAdapter a = startStubborn("");
+        final ProcessHandle claude = ProcessHandle.of(Long.parseLong(Files.readString(tmp.resolve("ready")).strip()))
+                .orElseThrow();
+        try {
+            a.close();
+
+            assertThat(Files.readAllLines(tmp.resolve("rungs"))).startsWith("term");
+            Awaitility.await("the killed process's end").atMost(WAIT).until(() -> !claude.isAlive());
+        } finally {
+            claude.destroyForcibly();
+        }
+    }
+
+    /// Quitting while a stopped session's child still has its time to end leaves nothing running: Claude Code has
+    /// exited on its closed input, the child it started ignores SIGTERM, and comando closes before the stop's kill.
+    @Test
+    void closeEndsTheChildOfASessionBeingStopped() throws Exception {
+        final Path exe = tmp.resolve("fake-claude-stubborn-child.sh");
+        try (final InputStream in = getClass().getResourceAsStream("/fake-claude-stubborn-child.sh")) {
+            Files.write(exe, in.readAllBytes());
+        }
+        assertThat(exe.toFile().setExecutable(true)).isTrue();
+        // a short drain: the exit is handled while the child, which holds the output, still has its time
+        adapter = new ClaudeAdapter(sink, transcripts, gateway,
+                new ClaudeSettings(exe.toString(), runDir, tmp.resolve("projects"), UiInstructions.text("")),
+                Duration.ofMillis(50), formerWait, reaches);
+        adapter.start(SessionSpec.fresh("work", tmp.toString()));
+        sink.await(Intent.SessionStarted.class, WAIT);
+        final Path pidFile = tmp.resolve("child.pid");
+        Awaitility.await("the child wrote its pid").atMost(WAIT).until(() -> Files.exists(pidFile));
+        final ProcessHandle child = ProcessHandle.of(Long.parseLong(Files.readString(pidFile).strip())).orElseThrow();
+        try {
+            adapter.stop("work");
+            sink.await(Intent.SessionExited.class, WAIT);
+
+            adapter.close();
+
+            Awaitility.await("the child ended").atMost(WAIT).until(() -> !child.isAlive());
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
+    /// A session stopped or removed just before comando quits keeps the rest of its time: Claude Code, still at work a
+    /// second after its input closed, ends by itself, not by the SIGTERM a quit sends to the others at once.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void closeLeavesASessionJustStoppedItsTimeToEnd(final boolean removed) throws Exception {
+        final ClaudeAdapter a = startStubborn("sleep 1; echo cleaned >> rungs; exit 0", "exit 1");
+
+        if (removed) {
+            a.forget("work");
+        } else {
+            a.stop("work");
+        }
+        Awaitility.await("its input closed").atMost(WAIT).until(() -> lines("rungs").contains("eof"));
+        a.close();
+
+        assertThat(lines("rungs")).containsExactly("interrupt", "eof", "cleaned");
+    }
+
+    /// A session stopped just before comando quits that ignores its closed input and the SIGTERM gets each once, and
+    /// is gone after the close.
+    @Test
+    void closeKillsASessionJustStoppedThatIgnoresTheTerminate() throws Exception {
+        final ClaudeAdapter a = startStubborn("");
+        final ProcessHandle claude = ProcessHandle.of(Long.parseLong(Files.readString(tmp.resolve("ready")).strip()))
+                .orElseThrow();
+        try {
+            a.stop("work");
+            Awaitility.await("its input closed").atMost(WAIT).until(() -> lines("rungs").contains("eof"));
+            a.close();
+
+            Awaitility.await("the killed process's end").atMost(WAIT).until(() -> !claude.isAlive());
+            assertThat(lines("rungs")).containsExactly("interrupt", "eof", "term");
+        } finally {
+            claude.destroyForcibly();
         }
     }
 
@@ -805,6 +1241,23 @@ class ClaudeAdapterTest {
                 + "\",\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n";
     }
 
+    /// Whether `h` is the process whose pid is in `pidFile`, `h`'s pid then added to `asked`.
+    private static boolean holdsPid(final Path pidFile, final ProcessHandle h, final List<Long> asked) {
+        try {
+            if (!Files.exists(pidFile) || Long.parseLong(Files.readString(pidFile).strip()) != h.pid()) {
+                return false;
+            }
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        asked.add(h.pid());
+        return true;
+    }
+
+    private static boolean alive(final long pid) {
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
     private ClaudeAdapter adapter(final String script) throws IOException {
         final Path exe = tmp.resolve(script);
         try (final InputStream in = getClass().getResourceAsStream("/" + script)) {
@@ -830,8 +1283,126 @@ class ClaudeAdapterTest {
 
     private ClaudeAdapter adapterAt(final String executable, final Path run) {
         adapter = new ClaudeAdapter(sink, transcripts, gateway,
-                new ClaudeSettings(executable, run, tmp.resolve("projects"), UiInstructions.text("")));
+                new ClaudeSettings(executable, run, tmp.resolve("projects"), UiInstructions.text("")),
+                Duration.ofMillis(ClaudeProcess.DRAIN_MILLIS), formerWait, reaches);
         return adapter;
+    }
+
+    /// Starts `work` on a stand-in that writes to `rungs` each thing it is asked to end by and goes on, but for what
+    /// `onTerm` does after a SIGTERM; returns once its trap is set and its pid is in `ready`.
+    private ClaudeAdapter startStubborn(final String onTerm) throws IOException {
+        return startStubborn("", onTerm);
+    }
+
+    /// As [#startStubborn(String)], with `onEof` run once its input closed.
+    private ClaudeAdapter startStubborn(final String onEof, final String onTerm) throws IOException {
+        final Path exe = tmp.resolve("stubborn.sh");
+        Files.writeString(exe, """
+                #!/bin/sh
+                trap 'echo term >> rungs; %s' TERM
+                echo $$ > ready.tmp && mv ready.tmp ready
+                while IFS= read -r line; do
+                  case "$line" in
+                    *'"subtype":"interrupt"'*) echo interrupt >> rungs ;;
+                  esac
+                done
+                echo eof >> rungs
+                %s
+                while :; do sleep 0.05; done
+                """.formatted(onTerm.isEmpty() ? ":" : onTerm, onEof));
+        assertThat(exe.toFile().setExecutable(true)).isTrue();
+        final ClaudeAdapter a = adapterAt(exe.toString(), runDir);
+        a.start(SessionSpec.fresh("work", tmp.toString()));
+        sink.await(Intent.SessionStarted.class, WAIT);
+        Awaitility.await("the trap is set").atMost(WAIT).until(() -> Files.exists(tmp.resolve("ready")));
+        return a;
+    }
+
+    /// Starts `work`, which resumes the conversation of [#resumed(String)], on a stand-in that adds its pid to `pids`
+    /// and, when a process already named there still lives, a line to `beside`. The first one writes to `rungs` what
+    /// it is asked to end by, runs `onEof` once its input closed and ignores SIGTERM; a later one ends when asked.
+    /// Returns once the first one runs.
+    private ClaudeAdapter startRival(final String onEof) throws IOException {
+        final Path exe = tmp.resolve("rival.sh");
+        Files.writeString(exe, """
+                #!/bin/sh
+                first=yes
+                [ -f pids ] && first=no
+                [ $first = yes ] && trap 'echo term >> rungs' TERM
+                for p in $(cat pids 2>/dev/null); do
+                  kill -0 "$p" 2>/dev/null && echo "$$ beside $p" >> beside
+                done
+                echo $$ >> pids
+                while IFS= read -r line; do
+                  case "$line" in
+                    *'"subtype":"interrupt"'*) [ $first = yes ] && echo interrupt >> rungs ;;
+                  esac
+                done
+                [ $first = no ] && exit 0
+                echo eof >> rungs
+                %s
+                """.formatted(onEof));
+        assertThat(exe.toFile().setExecutable(true)).isTrue();
+        final ClaudeAdapter a = adapterAt(exe.toString(), runDir);
+        a.start(resumed("work"));
+        awaitStarts(1);
+        Awaitility.await("the first process runs").atMost(WAIT).until(() -> lines("pids").size() == 1);
+        return a;
+    }
+
+    /// Writes what a stand-in may start while it ends: `late.sh` writes its pid to `late.pid` and ignores SIGTERM;
+    /// `child.sh` starts it after half a second and ends by itself soon after.
+    private void writeLateChild() throws IOException {
+        final Path late = tmp.resolve("late.sh");
+        Files.writeString(late, """
+                #!/bin/sh
+                trap '' TERM HUP
+                echo $$ > late.tmp && mv late.tmp late.pid
+                exec sleep 61 > /dev/null 2>&1
+                """);
+        final Path child = tmp.resolve("child.sh");
+        Files.writeString(child, """
+                #!/bin/sh
+                exec > /dev/null 2>&1
+                sleep 0.5
+                ./late.sh &
+                sleep 0.5
+                """);
+        assertThat(late.toFile().setExecutable(true) && child.toFile().setExecutable(true)).isTrue();
+    }
+
+    /// The pid of `late.sh`, once it has written it.
+    private long lateChild() throws IOException {
+        final Path pidFile = tmp.resolve("late.pid");
+        Awaitility.await("the late child runs").atMost(WAIT).until(() -> Files.exists(pidFile));
+        return Long.parseLong(Files.readString(pidFile).strip());
+    }
+
+    /// The process that [#startRival(String)]'s stand-in named `at` lines into `pids`.
+    private ProcessHandle rival(final int at) {
+        return ProcessHandle.of(Long.parseLong(lines("pids").get(at))).orElseThrow();
+    }
+
+    /// The whole lines of `file` in [#tmp]; none while it does not exist.
+    private List<String> lines(final String file) {
+        final Path path = tmp.resolve(file);
+        try {
+            final String text = Files.exists(path) ? Files.readString(path) : "";
+            return text.substring(0, text.lastIndexOf('\n') + 1).lines().toList();
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /// Session `name` resuming one conversation, the same for every name.
+    private SessionSpec resumed(final String name) {
+        return new SessionSpec(name, tmp.toString(), "", "", 0.0, "conversation-1", StartMode.RESUME, "", "", "", "",
+                0L);
+    }
+
+    /// Waits until the sessions have started `count` times in all.
+    private void awaitStarts(final int count) {
+        sink.await(Intent.SessionStarted.class, _ -> sink.of(Intent.SessionStarted.class).size() >= count, WAIT);
     }
 
     private List<Block.Note> errorNotes(final String session) {

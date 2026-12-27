@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 import org.jetbrains.annotations.TestOnly;
 
@@ -38,6 +39,8 @@ final class ClaudeProcess {
 
     private final Process process;
     private final ChildStdin stdin;
+    /** Whether a signal reaches a process ({@link ChildTree#ANY}). */
+    private final Predicate<ProcessHandle> reaches;
     /** Where stderr goes while the process runs; read and deleted at the exit. */
     private final Path stderrFile;
     /** Set when the exit stopped waiting for stdout: a line read later is not handed over. */
@@ -48,19 +51,21 @@ final class ClaudeProcess {
      * while the caller's {@code onLine} runs.
      */
     private final AtomicInteger handing = new AtomicInteger();
-    /** Guards {@link #tree}: the stopping thread records it, the timer's thread signals it. */
+    /** Guards {@link #tree}: the stopping thread and the one that waits record it, the timer's thread signals it. */
     private final Object treeLock = new Object();
     /** The last lines of stderr ({@link ChildStderr}). Written at the exit by its waiter; read by the callers. */
     private volatile String stderrTail = "";
     /**
-     * The descendants recorded while Claude Code lived ({@link #recordTree}, {@link #terminate}), kept for
-     * {@link #terminate} and {@link #kill}: once Claude Code exits they are no longer its descendants, and one that
-     * ignored the SIGTERM would outlive comando. Guarded by {@link #treeLock}.
+     * What Claude Code and its children started, as recorded by {@link #recordTree}, kept for {@link #terminate} and
+     * {@link #kill}: once Claude Code exits they are no longer its descendants, and one that ignored the SIGTERM would
+     * outlive comando. Guarded by {@link #treeLock}.
      */
     private List<ProcessHandle> tree = List.of();
 
-    private ClaudeProcess(final Process process, final Path stderrFile, final String name) {
+    private ClaudeProcess(final Process process, final Path stderrFile, final String name,
+            final Predicate<ProcessHandle> reaches) {
         this.process = process;
+        this.reaches = reaches;
         this.stderrFile = stderrFile;
         this.stdin = new ChildStdin("claude-stdin-" + name, process.getOutputStream());
     }
@@ -69,27 +74,31 @@ final class ClaudeProcess {
      * Starts the process; its stdin writer and its exit waiter run as {@code helpers}' errands. Throws when the process
      * cannot start, or when {@code helpers} has closed, the process then ended at once.
      */
+    @TestOnly
     static ClaudeProcess start(final String name, final List<String> argv, final Path workDir, final RootLaunch launch,
                                final Errands helpers, final Consumer<String> onLine, final IntConsumer onExit)
                                throws IOException {
-        return start(name, argv, workDir, launch, helpers, onLine, onExit, Duration.ofMillis(DRAIN_MILLIS));
+        return start(name, argv, workDir, launch, helpers, onLine, onExit, Duration.ofMillis(DRAIN_MILLIS),
+                ChildTree.ANY);
     }
 
     /**
      * As {@link #start(String, List, Path, RootLaunch, Errands, Consumer, IntConsumer)}, with {@code drain} in place of
-     * {@link #DRAIN_MILLIS}: how long after the exit a child of the process may hold its stdout open.
+     * {@link #DRAIN_MILLIS}: how long after the exit a child of the process may hold its stdout open. The process
+     * and what it starts are signalled where {@code reaches} says so.
      */
     static ClaudeProcess start(final String name, final List<String> argv, final Path workDir, final RootLaunch launch,
                                final Errands helpers, final Consumer<String> onLine, final IntConsumer onExit,
-                               final Duration drain) throws IOException {
+                               final Duration drain, final Predicate<ProcessHandle> reaches)
+                               throws IOException {
         return start(name, argv, workDir, launch, helpers, helpers, OwnerOnly.tempFile("comando-claude-", ".stderr"),
-                onLine, onExit, drain);
+                onLine, onExit, drain, reaches);
     }
 
     /**
-     * As {@link #start(String, List, Path, RootLaunch, Errands, Consumer, IntConsumer, Duration)}, the stdin writer
-     * run on {@code writers}, the exit waiter on {@code waiters}, stderr going to {@code stderrFile}, which the start
-     * takes over: it is deleted at the exit, or when the start fails.
+     * As {@link #start(String, List, Path, RootLaunch, Errands, Consumer, IntConsumer, Duration, Predicate)}, the stdin
+     * writer run on {@code writers}, the exit waiter on {@code waiters}, stderr going to {@code stderrFile}, which the
+     * start takes over: it is deleted at the exit, or when the start fails.
      */
     static ClaudeProcess start(final String name,
                                final List<String> argv,
@@ -100,7 +109,8 @@ final class ClaudeProcess {
                                final Path stderrFile,
                                final Consumer<String> onLine,
                                final IntConsumer onExit,
-                               final Duration drain) throws IOException {
+                               final Duration drain,
+                               final Predicate<ProcessHandle> reaches) throws IOException {
         Process process;
         try {
             final ProcessBuilder pb = new ProcessBuilder(argv).directory(workDir.toFile())
@@ -111,7 +121,7 @@ final class ClaudeProcess {
             Files.deleteIfExists(stderrFile);
             throw e;
         }
-        final ClaudeProcess p = new ClaudeProcess(process, stderrFile, name);
+        final ClaudeProcess p = new ClaudeProcess(process, stderrFile, name, reaches);
         if (writers.start("claude-in-" + name, p.stdin::writeAll) == null) {
             p.kill();
             p.stdin.abandon();
@@ -166,6 +176,20 @@ final class ClaudeProcess {
         return process.isAlive();
     }
 
+    /** Whether Claude Code and every process recorded as started by it have ended. */
+    boolean ended() {
+        synchronized (treeLock) {
+            return !process.isAlive() && tree.stream().noneMatch(ProcessHandle::isAlive);
+        }
+    }
+
+    /** What Claude Code started, as recorded, and still runs. */
+    List<ProcessHandle> living() {
+        synchronized (treeLock) {
+            return tree.stream().filter(ProcessHandle::isAlive).toList();
+        }
+    }
+
     long pid() {
         return process.pid();
     }
@@ -180,25 +204,28 @@ final class ClaudeProcess {
      */
     void terminate() {
         for (final ProcessHandle h : recordTree()) {
-            if (h.isAlive()) {
+            if (h.isAlive() && reaches.test(h)) {
                 h.destroy();
             }
         }
-        process.destroy();
+        if (reaches.test(process.toHandle())) {
+            process.destroy();
+        }
     }
 
     /**
-     * Adds every process Claude Code has started by now to the recorded tree and returns the tree; called before
-     * Claude Code is asked to exit, as afterwards its children are no longer its descendants. Reads nothing once Claude
-     * Code has ended: the JDK finds descendants by pid, and an ended process's pid may already be another's.
+     * Adds every process Claude Code and the processes recorded before have started by now to the recorded tree and
+     * returns the tree; called before Claude Code is asked to exit, as afterwards its children are no longer its
+     * descendants, and again while it ends ({@link #awaitTree}). Reads the descendants of living processes only: the
+     * JDK finds them by pid, and an ended process's pid may already be another's.
      */
     List<ProcessHandle> recordTree() {
         synchronized (treeLock) {
-            if (process.isAlive()) {
-                final List<ProcessHandle> now = new ArrayList<>(tree);
-                Processes.descendants(process.toHandle()).stream().filter(h -> !now.contains(h)).forEach(now::add);
-                tree = List.copyOf(now);
-            }
+            final List<ProcessHandle> now = new ArrayList<>(tree.size() + 1);
+            now.add(process.toHandle());
+            now.addAll(tree);
+            ChildTree.addStarted(now);
+            tree = List.copyOf(now.subList(1, now.size()));
             return tree;
         }
     }
@@ -210,13 +237,16 @@ final class ClaudeProcess {
      */
     void kill() {
         for (final ProcessHandle h : recordTree()) {
-            if (h.isAlive()) {
+            if (h.isAlive() && reaches.test(h)) {
                 h.destroyForcibly();
             }
         }
         if (process.isAlive()) {
-            Processes.descendants(process.toHandle()).forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            Processes.descendants(process.toHandle()).stream().filter(reaches)
+                    .forEach(ProcessHandle::destroyForcibly);
+            if (reaches.test(process.toHandle())) {
+                process.destroyForcibly();
+            }
         }
     }
 
@@ -227,6 +257,22 @@ final class ClaudeProcess {
         } catch (final InterruptedException _) {
             Thread.currentThread().interrupt();
             return !process.isAlive();
+        }
+    }
+
+    /**
+     * Waits until {@code deadlineNanos} ({@link System#nanoTime}) for the process and the recorded tree to end, and
+     * records meanwhile what they start; an interrupt ends the wait and stays set.
+     */
+    void awaitTree(final long deadlineNanos) {
+        try {
+            ChildTree.awaitEnd(() -> {
+                final List<ProcessHandle> all = new ArrayList<>(recordTree());
+                all.add(process.toHandle());
+                return all;
+            }, deadlineNanos);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
         }
     }
 

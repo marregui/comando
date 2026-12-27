@@ -1,21 +1,11 @@
 package dev.marregui.comando.ui.widgets.approval;
 
-import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.event.ActionEvent;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
-import java.awt.event.KeyEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,58 +20,30 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.ToLongFunction;
-import javax.swing.AbstractAction;
-import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.ButtonGroup;
-import javax.swing.InputMap;
-import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JRadioButton;
-import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
-import javax.swing.KeyStroke;
 import javax.swing.Scrollable;
-import javax.swing.SwingUtilities;
-import javax.swing.Timer;
-import javax.swing.border.Border;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import javax.swing.text.JTextComponent;
 
-import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.model.Approval;
 import dev.marregui.comando.core.model.ApprovalDecision;
-import dev.marregui.comando.core.model.ApprovalKind;
 import dev.marregui.comando.core.model.PermissionRules;
 import dev.marregui.comando.core.view.Clip;
 import dev.marregui.comando.ui.contract.Widget;
 import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.async.Edt;
 import dev.marregui.comando.ui.kit.async.ShownTimer;
-import dev.marregui.comando.ui.kit.async.UiErrands;
-import dev.marregui.comando.ui.kit.desktop.Platform;
 import dev.marregui.comando.ui.kit.format.Json;
 import dev.marregui.comando.ui.kit.format.Labels;
-import dev.marregui.comando.ui.kit.icon.Icons;
 import dev.marregui.comando.ui.kit.overlay.Overlay;
-import dev.marregui.comando.ui.kit.text.DiffPane;
-import dev.marregui.comando.ui.kit.text.Diffs;
 import dev.marregui.comando.ui.kit.text.Editors;
-import dev.marregui.comando.ui.kit.text.HtmlPane;
-import dev.marregui.comando.ui.kit.text.MarkdownHtml;
-import dev.marregui.comando.ui.kit.text.MarkdownPage;
 import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.SidebarLook;
@@ -113,26 +75,25 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
 
     /** How long a first L waits for the second. Chosen, not measured: time to read the rule the card then shows. */
     static final long CONFIRM_MILLIS = 3_000;
-    /** The Other answer's size: a paragraph of five lines, 120 characters wide. */
-    static final int OTHER_ROWS = 5;
-    static final int OTHER_COLUMNS = 120;
     /** How often the ages are read again. Chosen, not measured: they are shown in minutes, so half of one is off. */
     private static final int AGE_TICK_MILLIS = 30_000;
     /** The length of a command's description in a card's head, as long as the summary that stands in for it. */
     private static final int TITLE_CHARS = 160;
-    private static final int MENU = Platform.menuShortcutMask();
     private static final String EMPTY = "No approvals waiting. Permission requests from every session arrive here.";
 
     private final WidgetContext context;
+    /** The time the ages are read at, in milliseconds since the epoch. */
     private final LongSupplier clock;
+    /** The monotonic time, in nanoseconds, the wait for a second L is measured on. */
+    private final LongSupplier nanos;
     private final Focus focus;
     private final BiFunction<String, Function<String, String>, PermissionRules.Rules> ruleSource;
     private final JPanel list = new ListPanel();
     private final JScrollPane scroll = new JScrollPane(list);
     private final Overlay overlay = new Overlay(scroll);
-    private final Map<Long, Card> cards = new LinkedHashMap<>();
+    private final Map<Long, ApprovalCard> cards = new LinkedHashMap<>();
     /** The cards in view order: this session's, the other sessions', each group oldest first. */
-    private final List<Card> order = new ArrayList<>();
+    private final List<ApprovalCard> order = new ArrayList<>();
     /** The session names over the groups, by group and name, kept while their group is shown. */
     private final Map<String, JLabel> names = new LinkedHashMap<>();
     private final JLabel thisSession = section("This session");
@@ -142,7 +103,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     private final ShownTimer ages = new ShownTimer(overlay, AGE_TICK_MILLIS, this::tick);
 
     public ApprovalInbox(final WidgetContext context) {
-        this(context, System::currentTimeMillis, Focus.WINDOW);
+        this(context, System::currentTimeMillis, System::nanoTime, Focus.WINDOW, PermissionRules::rules);
     }
 
     ApprovalInbox(final WidgetContext context, final LongSupplier clock, final Focus focus) {
@@ -151,8 +112,15 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
 
     ApprovalInbox(final WidgetContext context, final LongSupplier clock, final Focus focus,
                   final BiFunction<String, Function<String, String>, PermissionRules.Rules> ruleSource) {
+        this(context, clock, System::nanoTime, focus, ruleSource);
+    }
+
+    ApprovalInbox(final WidgetContext context, final LongSupplier clock, final LongSupplier nanos,
+                  final Focus focus,
+                  final BiFunction<String, Function<String, String>, PermissionRules.Rules> ruleSource) {
         this.context = context;
         this.clock = clock;
+        this.nanos = nanos;
         this.focus = focus;
         this.ruleSource = ruleSource;
         list.setName("inbox");
@@ -172,15 +140,15 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
 
     @Override
     public void render(final Queue queue) {
-        final List<Card> before = new ArrayList<>(order);
+        final List<ApprovalCard> before = new ArrayList<>(order);
         final Set<Long> answeredHere = new HashSet<>(answered);
-        final Card holding = cardOf(focus.owner());
+        final ApprovalCard holding = cardOf(focus.owner());
         final Set<Long> ids = new HashSet<>();
         for (final Approval a : queue.approvals()) {
             ids.add(a.id());
-            cards.computeIfAbsent(a.id(), _ -> new Card(a));
+            cards.computeIfAbsent(a.id(), _ -> new ApprovalCard(a, this, ruleSource));
         }
-        cards.values().removeIf(c -> !ids.contains(c.approval.id()));
+        cards.values().removeIf(c -> !ids.contains(c.approval().id()));
         answered.retainAll(ids);
         lay(queue);
         if (cards.isEmpty()) {
@@ -192,8 +160,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         list.revalidate();
         list.repaint();
         if (holding != null && !cards.containsValue(holding)) {
-            if (answeredHere.contains(holding.approval.id())) {
-                final Card next = successor(before, holding);
+            if (answeredHere.contains(holding.approval().id())) {
+                final ApprovalCard next = successor(before, holding);
                 if (next != null) {
                     focus.request(next);
                 }
@@ -249,8 +217,8 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     /** Refreshes each card's age. */
     void tick() {
         final long nowMillis = clock.getAsLong();
-        for (final Card c : cards.values()) {
-            c.age.setText(age(c.approval.createdMillis(), nowMillis));
+        for (final ApprovalCard c : cards.values()) {
+            c.tick(nowMillis);
         }
     }
 
@@ -263,6 +231,33 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     @TestOnly
     boolean ageWanted() {
         return ages.wanted();
+    }
+
+    void neighbour(final ApprovalCard from, final int step) {
+        final int i = order.indexOf(from) + step;
+        if (i >= 0 && i < order.size()) {
+            focus.request(order.get(i));
+        }
+    }
+
+    void answer(final Approval a, final ApprovalDecision d) {
+        answered.add(a.id());
+        context.intents().dispatch(new Intent.ApprovalAnswered(a.id(), d));
+    }
+
+    /** The time by the inbox's clock, in milliseconds since the epoch. */
+    long nowMillis() {
+        return clock.getAsLong();
+    }
+
+    /** The monotonic time, in nanoseconds: only the difference of two readings means anything. */
+    long nowNanos() {
+        return nanos.getAsLong();
+    }
+
+    /** Moves the keyboard to {@code card}. */
+    void focusOn(final ApprovalCard card) {
+        focus.request(card);
     }
 
     /**
@@ -321,51 +316,6 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         return l;
     }
 
-    private static void collect(final Component c, final List<Component> out) {
-        out.add(c);
-        if (c instanceof Container k) {
-            for (final Component child : k.getComponents()) {
-                collect(child, out);
-            }
-        }
-    }
-
-    private static AbstractAction keyAction(final Runnable r) {
-        return new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                r.run();
-            }
-        };
-    }
-
-    private static Border border(final Color line) {
-        return BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(line, 1, true),
-                BorderFactory.createEmptyBorder(Theme.PAD, Theme.PAD, Theme.PAD, Theme.PAD));
-    }
-
-    /** Wrapped, read-only text in the theme's text colour, for the Always confirmation. */
-    private static JTextArea wrapped() {
-        final JTextArea t = muted("");
-        t.setForeground(null); // the look and feel's, which follows a theme change
-        return t;
-    }
-
-    /** Muted, wrapped, read-only text; a text area never renders HTML, so text from Claude stays text. */
-    private static JTextArea muted(final String text) {
-        final JTextArea t = new JTextArea(text);
-        t.setEditable(false);
-        t.setFocusable(false);
-        t.setOpaque(false);
-        t.setLineWrap(true);
-        t.setWrapStyleWord(true);
-        t.setForeground(Theme.MUTED);
-        t.setFont(new JLabel().getFont());
-        t.setBorder(BorderFactory.createEmptyBorder());
-        t.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return t;
-    }
-
     /** What the tool call {@code a} wants, each thing said once: a file by its path, a command by itself. */
     private static String toolTitle(final Approval a, final JsonNode in) {
         final String tool = a.toolName();
@@ -393,92 +343,6 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
             return summary;
         }
         return space < 0 ? "" : summary.substring(space + 1);
-    }
-
-    /** What {@code rules} allow in plain words, joined as {@link PermissionRules.Rules#text} joins them. */
-    private static String inWords(final PermissionRules.Rules rules) {
-        return String.join(", ", rules.rules().stream().map(ApprovalInbox::inWords).toList());
-    }
-
-    /** What {@code rule} allows in plain words; a shape with no words prints as the rule. */
-    private static String inWords(final PermissionRules.Rule rule) {
-        final String content = rule.ruleContent();
-        return switch (rule.toolName()) {
-            case "Edit" -> filesInWords("any edit", rule);
-            case "Read" -> filesInWords("any read", rule);
-            case "Bash" -> {
-                if (content.isEmpty()) {
-                    yield "any command";
-                }
-                yield content.endsWith(":*")
-                        ? "commands starting \"" + content.substring(0, content.length() - 2) + "\""
-                        : "the command \"" + content + "\"";
-            }
-            case "WebFetch" -> {
-                if (content.isEmpty()) {
-                    yield "any fetch";
-                }
-                yield content.startsWith("domain:")
-                        ? "any fetch from " + content.substring(content.indexOf(':') + 1)
-                        : rule.text();
-            }
-            default -> rule.text();
-        };
-    }
-
-    /** {@code any}, narrowed to the folder a rule of {@code //abs/dir/**} or {@code ./dir/**} names. */
-    private static String filesInWords(final String any, final PermissionRules.Rule rule) {
-        final String content = rule.ruleContent();
-        if (content.isEmpty()) {
-            return any;
-        }
-        if (!content.endsWith("/**")) {
-            return rule.text();
-        }
-        final String folder = content.substring(0, content.length() - 2);
-        if (folder.startsWith("//")) {
-            return any + " under " + Labels.shortPath(folder.substring(1));
-        }
-        return folder.startsWith("./") ? any + " under " + folder : rule.text();
-    }
-
-    private static boolean isWrite(final Approval a) {
-        return a.kind() == ApprovalKind.TOOL && a.toolName().equals("Write");
-    }
-
-    /** What follows the last dot of {@code path}'s file name, or the whole name: what {@link #code} colours by. */
-    private static String extension(final String path) {
-        final String name = path.substring(path.lastIndexOf('/') + 1);
-        return name.substring(name.lastIndexOf('.') + 1);
-    }
-
-    private static JButton button(final String text, final String icon, final Runnable action, final boolean primary) {
-        final JButton b = new JButton(text, icon == null ? null : Icons.get(icon));
-        b.setFocusable(false);
-        if (primary) {
-            b.putClientProperty("JButton.buttonType", "default");
-        }
-        b.addActionListener(_ -> action.run());
-        return b;
-    }
-
-    private static JComponent code(final String text, final String syntax, final int maxLines) {
-        final RSyntaxTextArea area = Editors.viewer(syntax);
-        area.setText(text);
-        area.setCaretPosition(0);
-        area.setLineWrap(true);
-        final int lines = Math.min(maxLines, Math.max(1, area.getLineCount()));
-        final JScrollPane sp = new JScrollPane(area);
-        sp.setPreferredSize(new Dimension(400, lines * area.getLineHeight() + 12));
-        return sp;
-    }
-
-    private static JComponent diff(final String path, final String before, final String after) {
-        final DiffPane d = new DiffPane();
-        d.show(path, before, after);
-        final JComponent c = d.component();
-        c.setPreferredSize(new Dimension(400, Math.min(320, d.area().getLineCount() * d.area().getLineHeight() + 12)));
-        return c;
     }
 
     /**
@@ -539,10 +403,10 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         }
     }
 
-    private void place(final Card c, final List<Component> want) {
+    private void place(final ApprovalCard c, final List<Component> want) {
         order.add(c);
         want.add(c);
-        want.add(c.gap);
+        want.add(c.gap());
     }
 
     /** The session's name over a group, the same label while the group stays. */
@@ -564,7 +428,7 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     }
 
     /** The card that took the place of {@code gone} in view order: the next remaining one, else the previous one. */
-    private Card successor(final List<Card> before, final Card gone) {
+    private ApprovalCard successor(final List<ApprovalCard> before, final ApprovalCard gone) {
         final int at = before.indexOf(gone);
         for (int i = at + 1; i < before.size(); i++) {
             if (cards.containsValue(before.get(i))) {
@@ -579,25 +443,13 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         return null;
     }
 
-    private Card cardOf(final Component c) {
+    private ApprovalCard cardOf(final Component c) {
         for (Component x = c; x != null; x = x.getParent()) {
-            if (x instanceof Card card && cards.containsValue(card)) {
+            if (x instanceof ApprovalCard card && cards.containsValue(card)) {
                 return card;
             }
         }
         return null;
-    }
-
-    private void neighbour(final Card from, final int step) {
-        final int i = order.indexOf(from) + step;
-        if (i >= 0 && i < order.size()) {
-            focus.request(order.get(i));
-        }
-    }
-
-    private void answer(final Approval a, final ApprovalDecision d) {
-        answered.add(a.id());
-        context.intents().dispatch(new Intent.ApprovalAnswered(a.id(), d));
     }
 
     /**
@@ -630,516 +482,6 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
         Component owner();
 
         void request(Component c);
-    }
-
-    /** One approval. */
-    private final class Card extends JPanel {
-        private final Approval approval;
-        private final JTextField note = new JTextField(28);
-        private final JLabel age = Plain.only(new JLabel());
-        /** The space under the card. */
-        private final Component gap = Box.createVerticalStrut(Theme.GAP);
-        /** Each question's option buttons: radio buttons in a group, or check boxes when it allows several. */
-        private final Map<String, List<AbstractButton>> questions = new LinkedHashMap<>();
-        private final Map<String, JTextComponent> other = new LinkedHashMap<>();
-        /** The rules "For session" and "Always" add; null for anything but a tool call. */
-        private final PermissionRules.Rules rules;
-        /** {@link #rules} in plain words, as the card says them; empty for anything but a tool call. */
-        private final String scope;
-        /**
-         * The Always confirmation: its text wrapped on lines of its own, its buttons on a row below. One flowing row
-         * reports the height of one line while its buttons wrap below it, out of the card.
-         */
-        private final JPanel confirm = new JPanel();
-        private final JTextArea confirmText = wrapped();
-        private final JLabel choose = Plain.only(new JLabel("Choose an answer"));
-
-        private JButton primaryButton;
-        /** When a first L asked for the second, or -1; a click on Always arms without a deadline. */
-        private long armedAtMillis = -1;
-        private boolean armedByClick;
-        private Timer disarm;
-
-        Card(final Approval a) {
-            this.approval = a;
-            setName("approval-" + a.id());
-            final JsonNode in = Json.parse(a.inputJson());
-            this.rules = a.kind() == ApprovalKind.TOOL
-                    ? ruleSource.apply(a.toolName(), k -> in.path(k).asString("")) : null;
-            this.scope = rules == null ? "" : inWords(rules);
-            setLayout(new BorderLayout(0, Theme.GAP));
-            setBorder(border(Theme.CARD_BORDER));
-            setBackground(Theme.CARD);
-            setFocusable(true);
-            setAlignmentX(Component.LEFT_ALIGNMENT);
-            add(header(a, in), BorderLayout.NORTH);
-            add(body(a, in), BorderLayout.CENTER);
-            add(footer(a), BorderLayout.SOUTH);
-            keys();
-            wire(this);
-            updateReady();
-        }
-
-        @Override
-        public Dimension getMaximumSize() {
-            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-        }
-
-        private static String describe(final JsonNode in) {
-            final String d = in.path("description").asString("");
-            return d.isEmpty() ? "" : "\n# " + d;
-        }
-
-        private JComponent header(final Approval a, final JsonNode in) {
-            final JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-            p.setOpaque(false);
-            final JLabel head = new JLabel(
-                    "<html><b>" + MarkdownHtml.escape(a.session()) + "</b>&nbsp;&nbsp;" + MarkdownHtml.escape(title(a))
-                            + "&nbsp;&nbsp;</html>");
-            head.setIcon(Icons.get(switch (a.kind()) {
-                case QUESTION -> "question";
-                case PLAN -> "plan";
-                case SQL_WRITE, CONNECTION -> "database";
-                case TERMINAL -> "terminal";
-                case TOOL -> "warning";
-            }));
-            age.setName("age");
-            age.setForeground(Theme.MUTED);
-            age.setText(ApprovalInbox.age(a.createdMillis(), clock.getAsLong()));
-            p.add(head);
-            if (isWrite(a)) {
-                final JLabel lines = Plain.only(new JLabel(Diffs.writtenLines(in)));
-                lines.setName("lines");
-                lines.setForeground(Theme.MUTED);
-                lines.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, Theme.GAP));
-                p.add(lines);
-            }
-            p.add(age);
-            return p;
-        }
-
-        private JComponent body(final Approval a, final JsonNode in) {
-            return switch (a.kind()) {
-                case QUESTION -> questionsPanel(in);
-                case PLAN -> {
-                    final HtmlPane plan = new HtmlPane();
-                    final String text = in.path("plan").asString("");
-                    // the text as written until its page is rendered: a card that can be approved says what it asks
-                    plan.setHtml("<pre>" + MarkdownHtml.escape(text) + "</pre>");
-                    plan.setCaretPosition(0);
-                    UiErrands.start("plan-render", () -> {
-                        final MarkdownPage page =
-                                MarkdownPage.render(text, null, MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
-                        Edt.later(() -> {
-                            plan.showPage(page);
-                            plan.setCaretPosition(0);
-                        });
-                    });
-                    final JScrollPane sp = new JScrollPane(plan);
-                    sp.setPreferredSize(new Dimension(400, 260));
-                    yield sp;
-                }
-                case SQL_WRITE -> code(in.path("sql").asString(""), "sql", 8);
-                // what the agent would weaken, then the connection as it would be saved
-                case CONNECTION -> code(Json.pretty(in), "json", 10);
-                // what would be typed, as the shell would read it
-                case TERMINAL -> code(in.path("text").asString(""), "sh", 8);
-                case TOOL -> {
-                    if (isWrite(a)) {
-                        // sixteen lines stand as tall as the tallest diff, so a Write's card keeps its height
-                        yield code(Diffs.writtenText(in), extension(in.path("file_path").asString("")), 16);
-                    }
-                    final Diffs.Edit edit = Diffs.edit(a.toolName(), in);
-                    if (edit != null) {
-                        yield diff(edit.path(), edit.before(), edit.after());
-                    }
-                    yield a.toolName().equals("Bash") ? code(in.path("command").asString("") + describe(in), "sh", 10)
-                            : code(Json.pretty(in), "json", 12);
-                }
-            };
-        }
-
-        private JComponent questionsPanel(final JsonNode in) {
-            final JPanel p = new JPanel();
-            p.setOpaque(false);
-            p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-            for (final JsonNode q : in.path("questions")) {
-                final String question = q.path("question").asString("");
-                final JLabel label = new JLabel("<html><b>" + MarkdownHtml.escape(question) + "</b></html>");
-                label.setAlignmentX(Component.LEFT_ALIGNMENT);
-                p.add(label);
-                final boolean multi = q.path("multiSelect").asBoolean(false);
-                final ButtonGroup group = new ButtonGroup();
-                final List<AbstractButton> buttons = new ArrayList<>();
-                for (final JsonNode o : q.path("options")) {
-                    final String option = o.path("label").asString("");
-                    // option labels and descriptions come from Claude: shown as text, never as HTML
-                    final AbstractButton b = Plain.only(multi ? new JCheckBox() : new JRadioButton());
-                    b.setText(option); // after the guard: Swing decides on HTML when the text is set
-                    b.setActionCommand(option);
-                    b.setOpaque(false);
-                    b.setAlignmentX(Component.LEFT_ALIGNMENT);
-                    b.addItemListener(_ -> updateReady());
-                    if (!multi) {
-                        group.add(b);
-                    }
-                    buttons.add(b);
-                    p.add(b);
-                    final String description = o.path("description").asString("");
-                    if (!description.isBlank()) {
-                        final JTextArea d = muted(description);
-                        d.setName("description");
-                        // indented under the option's text, past the radio or check mark
-                        d.setBorder(BorderFactory.createEmptyBorder(0, 24, 2, 0));
-                        p.add(d);
-                    }
-                }
-                final JLabel otherLabel = Plain.only(new JLabel(ApprovalKind.ASK_USER.equals(approval.toolName())
-                        ? "Answer or additional feedback" : "Other answer"));
-                otherLabel.setForeground(Theme.MUTED);
-                otherLabel.setBorder(BorderFactory.createEmptyBorder(Theme.GAP, 0, 2, 0));
-                otherLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-                p.add(otherLabel);
-                final JTextArea free = Editors.plain(OTHER_ROWS, OTHER_COLUMNS);
-                free.setName("other");
-                free.getDocument().addDocumentListener(new DocumentListener() {
-                    @Override
-                    public void insertUpdate(final DocumentEvent e) {
-                        updateReady();
-                    }
-
-                    @Override
-                    public void removeUpdate(final DocumentEvent e) {
-                        updateReady();
-                    }
-
-                    @Override
-                    public void changedUpdate(final DocumentEvent e) {
-                        updateReady();
-                    }
-                });
-                final JScrollPane editor = new JScrollPane(free);
-                editor.setAlignmentX(Component.LEFT_ALIGNMENT);
-                // its columns wide and its rows tall, scrolling past them; narrower only when the card is
-                editor.setMaximumSize(editor.getPreferredSize());
-                p.add(editor);
-                questions.put(question, buttons);
-                other.put(question, free);
-            }
-            return p;
-        }
-
-        private JComponent footer(final Approval a) {
-            final JPanel p = new JPanel();
-            p.setOpaque(false);
-            p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-            final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, Theme.GAP, 0));
-            buttons.setOpaque(false);
-            buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
-            switch (a.kind()) {
-                case QUESTION -> {
-                    primaryButton = button("Answer  ⏎", "check", this::answerQuestions, true);
-                    buttons.add(primaryButton);
-                    buttons.add(button("Skip", "deny", this::deny, false));
-                }
-                case PLAN -> {
-                    buttons.add(
-                            button("Approve plan  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    final JButton edits = button("Approve, auto-accept edits", "check",
-                            () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
-                    edits.setToolTipText(
-                            "Approve the plan and accept file edits for the rest of this session; a session in bypass "
-                                    + "stays in bypass");
-                    buttons.add(edits);
-                    buttons.add(button("Keep planning", "deny", this::deny, false));
-                }
-                case SQL_WRITE -> {
-                    buttons.add(button("Run  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    buttons.add(button("Deny  D", "deny", this::deny, false));
-                }
-                case CONNECTION, TERMINAL -> {
-                    buttons.add(button("Allow  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    buttons.add(button("Deny  D", "deny", this::deny, false));
-                }
-                case TOOL -> {
-                    buttons.add(button("Allow once  ⏎", "check", () -> answer(a, ApprovalDecision.allowOnce()), true));
-                    final JButton session = button("For session  S", null,
-                            () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)), false);
-                    session.setName("session");
-                    session.setToolTipText(Plain.text("Adds " + rules.text() + " for the rest of this session"));
-                    buttons.add(session);
-                    if (rules.persistable()) {
-                        final JButton always = button("Always  L", null, this::alwaysClicked, false);
-                        always.setName("always");
-                        always.setToolTipText(
-                                Plain.text("Adds " + rules.text() + " to this project's .claude/settings.local.json"));
-                        buttons.add(always);
-                    }
-                    buttons.add(button("Deny  D", "deny", this::deny, false));
-                }
-            }
-            note.setName("note");
-            note.putClientProperty("JTextField.placeholderText", "Note for Claude: ⏎ denies with it");
-            buttons.add(note);
-            p.add(buttons);
-            confirm.setVisible(false); // shown by a first L or a click on Always; Escape reads it
-            if (a.kind() == ApprovalKind.TOOL) {
-                final JTextArea line = muted((rules.persistable() ? "Always: " : "For session: ") + scope);
-                line.setName("rule");
-                p.add(line);
-            }
-            if (a.kind() == ApprovalKind.TOOL && rules.persistable()) {
-                confirmText.setName("confirm");
-                confirm.setOpaque(false);
-                confirm.setLayout(new BoxLayout(confirm, BoxLayout.Y_AXIS));
-                confirm.setAlignmentX(Component.LEFT_ALIGNMENT);
-                confirm.setBorder(BorderFactory.createEmptyBorder(Theme.GAP, 0, 0, 0));
-                confirm.add(confirmText);
-                final JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, Theme.GAP, 0));
-                row.setOpaque(false);
-                row.setAlignmentX(Component.LEFT_ALIGNMENT);
-                final JButton yes = button("Always allow", "check",
-                        () -> answer(a, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS)), false);
-                yes.setName("confirm-always");
-                row.add(yes);
-                final JButton cancel = button("Cancel", null, this::disarm, false);
-                cancel.setName("confirm-cancel");
-                row.add(cancel);
-                confirm.add(row);
-                p.add(confirm);
-            }
-            if (a.kind() == ApprovalKind.QUESTION) {
-                choose.setName("choose");
-                choose.setForeground(Theme.ATTENTION);
-                p.add(choose);
-            }
-            return p;
-        }
-
-        private String noteOr(final String fallback) {
-            final String n = note.getText().strip();
-            return n.isEmpty() ? fallback : n;
-        }
-
-        /** Whether every question has a chosen option or an answer of its own. */
-        private boolean ready() {
-            for (final var e : questions.entrySet()) {
-                boolean chosen = !other.get(e.getKey()).getText().isBlank();
-                for (final AbstractButton b : e.getValue()) {
-                    chosen |= b.isSelected();
-                }
-                if (!chosen) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private void updateReady() {
-            if (approval.kind() != ApprovalKind.QUESTION) {
-                return;
-            }
-            final boolean ready = ready();
-            choose.setVisible(!ready);
-            if (primaryButton != null) {
-                primaryButton.setEnabled(ready);
-            }
-        }
-
-        private void answerQuestions() {
-            if (!ready()) {
-                return;
-            }
-            final Map<String, String> answers = new LinkedHashMap<>();
-            final Map<String, String> feedback = new LinkedHashMap<>();
-            final boolean acceptsFeedback = ApprovalKind.ASK_USER.equals(approval.toolName());
-            for (final var e : questions.entrySet()) {
-                final String free = other.get(e.getKey()).getText().strip();
-                // Several chosen options of a multi-select question go back as one comma-separated answer.
-                final String chosen = String.join(", ", e.getValue().stream().filter(AbstractButton::isSelected)
-                        .map(AbstractButton::getActionCommand).toList());
-                if (free.isEmpty() || acceptsFeedback && !chosen.isEmpty()) {
-                    answers.put(e.getKey(), chosen);
-                } else {
-                    answers.put(e.getKey(), free);
-                }
-                if (acceptsFeedback && !free.isEmpty() && !chosen.isEmpty()) {
-                    feedback.put(e.getKey(), free);
-                }
-            }
-            answer(approval, new ApprovalDecision.Answer(answers, feedback));
-        }
-
-        /** A first L asks for a second within {@link #CONFIRM_MILLIS}; a local settings rule outlives the session. */
-        private void alwaysKey() {
-            final long nowMillis = clock.getAsLong();
-            if (armedByClick || (armedAtMillis >= 0 && nowMillis - armedAtMillis <= CONFIRM_MILLIS)) {
-                answer(approval, new ApprovalDecision.Allow(ApprovalDecision.Scope.ALWAYS));
-                return;
-            }
-            armedAtMillis = nowMillis;
-            showConfirm("Press L again to always allow " + scope);
-            if (disarm != null) {
-                disarm.stop();
-            }
-            disarm = new Timer((int) CONFIRM_MILLIS, _ -> {
-                if (!armedByClick) {
-                    disarm();
-                }
-            });
-            disarm.setRepeats(false);
-            disarm.start();
-        }
-
-        private void alwaysClicked() {
-            armedByClick = true;
-            showConfirm("Always allow " + scope + " in this project?");
-        }
-
-        private void showConfirm(final String text) {
-            confirmText.setText(text);
-            confirm.setVisible(true);
-            revalidate();
-            repaint();
-        }
-
-        private void disarm() {
-            armedAtMillis = -1;
-            armedByClick = false;
-            confirm.setVisible(false);
-            revalidate();
-            repaint();
-        }
-
-        private void keys() {
-            bind(KeyEvent.VK_ENTER, () -> primary().run());
-            bind(KeyEvent.VK_A, () -> primary().run());
-            bind(KeyEvent.VK_ESCAPE, () -> {
-                if (confirm.isVisible()) {
-                    disarm();
-                } else {
-                    deny();
-                }
-            });
-            bind(KeyEvent.VK_D, this::deny);
-            if (approval.kind() == ApprovalKind.TOOL) {
-                bind(KeyEvent.VK_S, () -> answer(approval, new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION)));
-                // a rule that may not be saved has no Always: L does nothing, and reaches nothing else
-                bind(KeyEvent.VK_L, rules.persistable() ? this::alwaysKey : () -> { });
-            }
-            bind(KeyEvent.VK_DOWN, () -> neighbour(this, 1));
-            bind(KeyEvent.VK_UP, () -> neighbour(this, -1));
-        }
-
-        private Runnable primary() {
-            return switch (approval.kind()) {
-                case QUESTION -> this::answerQuestions;
-                default -> () -> answer(approval, ApprovalDecision.allowOnce());
-            };
-        }
-
-        private void deny() {
-            final String fallback = switch (approval.kind()) {
-                case QUESTION -> "The user skipped the questions.";
-                case PLAN -> "Keep planning.";
-                default -> "";
-            };
-            answer(approval, new ApprovalDecision.Deny(noteOr(fallback)));
-        }
-
-        /** A key of the card, wherever in the card the focus is. */
-        private void bind(final int key, final Runnable r) {
-            final String id = "approval-" + key;
-            getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, 0), id);
-            getActionMap().put(id, keyAction(r));
-        }
-
-        /**
-         * Gives each part of the card its share of the keys and the mouse: a text field types its letters and
-         * answers on Enter; a read-only viewer passes Enter and Escape to the card; a press on anything that is not
-         * a control focuses the card; the border shows the focus anywhere inside.
-         */
-        private void wire(final Container root) {
-            final FocusAdapter border = new FocusAdapter() {
-                @Override
-                public void focusGained(final FocusEvent e) {
-                    setBorder(border(Theme.tint().body));
-                    if (e.getComponent() == Card.this) {
-                        scrollRectToVisible(new Rectangle(0, 0, getWidth(), getHeight()));
-                    }
-                }
-
-                @Override
-                public void focusLost(final FocusEvent e) {
-                    final Component to = e.getOppositeComponent();
-                    if (to == null || !SwingUtilities.isDescendingFrom(to, Card.this)) {
-                        setBorder(border(Theme.CARD_BORDER));
-                    }
-                }
-            };
-            final MouseAdapter press = new MouseAdapter() {
-                @Override
-                public void mousePressed(final MouseEvent e) {
-                    focus.request(Card.this);
-                }
-            };
-            final List<Component> all = new ArrayList<>();
-            collect(root, all);
-            for (final Component c : all) {
-                if (c.isFocusable() && (c == this || c instanceof JTextComponent || c instanceof AbstractButton)) {
-                    c.addFocusListener(border);
-                }
-                if (c instanceof JTextComponent t && other.containsValue(t)) {
-                    answerKeys(t);
-                } else if (c instanceof JTextComponent t && t.isEditable() && t.isFocusable()) {
-                    fieldKeys(t);
-                } else if (c instanceof JTextComponent t && t.isFocusable()) {
-                    final InputMap m = t.getInputMap(JComponent.WHEN_FOCUSED);
-                    m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
-                    m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "none");
-                } else if (!(c instanceof AbstractButton) && !(c instanceof JScrollBar)) {
-                    c.addMouseListener(press);
-                }
-            }
-        }
-
-        private void fieldKeys(final JTextComponent field) {
-            final InputMap m = typesLetters(field);
-            m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "approval-enter");
-            field.getActionMap().put("approval-enter", keyAction(() -> {
-                if (field == note && !note.getText().isBlank()) {
-                    deny(); // a typed note is an objection: it never goes with a call that runs
-                } else {
-                    primary().run();
-                }
-            }));
-            m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, MENU), "approval-deny");
-            field.getActionMap().put("approval-deny", keyAction(this::deny));
-            m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "approval-card");
-            field.getActionMap().put("approval-card", keyAction(() -> focus.request(this)));
-        }
-
-        /**
-         * The Other answer keeps its own keys, Enter's new line and the edit keys included; no key in it answers, so
-         * a paragraph is never sent half written. Escape returns to the card.
-         */
-        private void answerKeys(final JTextComponent area) {
-            final InputMap m = typesLetters(area);
-            // the card's menu key with Enter (deny with the note) does not reach past the box either
-            m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, MENU), "approval-type");
-            m.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "approval-card");
-            area.getActionMap().put("approval-card", keyAction(() -> focus.request(this)));
-        }
-
-        /** The card's letters type in {@code field}: their press stops there; the typed character still reaches it. */
-        private InputMap typesLetters(final JTextComponent field) {
-            final InputMap m = field.getInputMap(JComponent.WHEN_FOCUSED);
-            field.getActionMap().put("approval-type", keyAction(() -> { }));
-            for (final int letter : new int[] {KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_L, KeyEvent.VK_D}) {
-                m.put(KeyStroke.getKeyStroke(letter, 0), "approval-type");
-            }
-            return m;
-        }
     }
 
     private static final class ListPanel extends JPanel implements Scrollable {

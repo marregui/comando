@@ -28,7 +28,7 @@ Seven parts are Claude Code's. The eighth, the manifest, is comando's.
 | `skills/` | Named procedures, one `SKILL.md` each | A session runs one when the task fits or you type `/name` | Claude Code, comando |
 | `agents/` | Helper types, one file each | Names a role, a model and the tools a sub-agent gets | Claude Code |
 | `commands/` | Saved prompts, one file each | You run one by typing `/name` | Claude Code |
-| `tools/` | The kit's own programs | Sessions and hooks call them by their path | the session's shell |
+| `tools/` | The kit's own programs | Sessions and hooks call them by path, or by name when a start hook puts them on the `PATH` | the session's shell |
 | `comando-kit.json` | The manifest | Names the kit, its brain, its folders and its jobs | comando |
 
 A kit belongs in git. A commit is then a version of how your sessions behave, and a tag is a release of it.

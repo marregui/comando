@@ -8,9 +8,11 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -156,17 +158,31 @@ final class DiffWindow {
     }
 
     /**
-     * Drops the window's edits of {@code paths} in {@code root}, changed elsewhere, and closes it when it shows one of
-     * them. Completes, on any thread, once their writes under way have answered: a file removed or rolled back before
-     * then can be written again by one of them.
+     * Drops the window's edits of {@code files}, changed elsewhere, and closes it when it shows one of them; a folder
+     * stands for every file inside it. Completes, on any thread, once their writes under way have answered: a file
+     * removed or rolled back before then can be written again by one of them.
      */
-    CompletableFuture<Void> drop(final String root, final Collection<String> paths) {
-        final CompletableFuture<Void> answered = editor.forget(root, paths);
-        if (editor.change() != null && Objects.equals(editor.root(), root) && paths.contains(editor.change().path())) {
+    CompletableFuture<Void> drop(final Collection<Path> files) {
+        final CompletableFuture<Void> answered = editor.forget(files);
+        final Path shown = editor.file();
+        if (shown != null && files.stream().anyMatch(shown::startsWith)) {
             editor.discard();
             close();
         }
         return answered;
+    }
+
+    /**
+     * {@link #drop}, then {@code then} on the event thread once the writes under way have ended, as
+     * {@link ChangeEditor#afterWrites} says; {@code notDone} starts the notice of an ask not carried out.
+     */
+    void dropThen(final Collection<Path> files, final String notDone, final Runnable then) {
+        editor.afterWrites(Set.copyOf(files), notDone, () -> drop(files), then);
+    }
+
+    /** As {@link #dropThen(Collection, String, Runnable)} for {@code paths} of the repository at {@code root}. */
+    void dropThen(final String root, final Collection<String> paths, final String notDone, final Runnable then) {
+        dropThen(paths.stream().map(Path.of(root)::resolve).toList(), notDone, then);
     }
 
     /**

@@ -9,7 +9,7 @@ prompts to a session also runs SQL, so a panel can hold a question for an agent 
 answer, side by side. comando talks to PostgreSQL, QuestDB and its own time-series database,
 [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md), and shows what comes back as a grid, a plot or an
 `EXPLAIN` tree. Agents reach the same connections through comando's tools: a read runs, anything that writes waits
-for your approval, and a production database refuses an agent's writes. This page is for you when a panel has a
+for approval, and a production database refuses an agent's writes. This page is for you when a panel has a
 connection: how a query runs, where its result lands, how to cancel it, and the one cdb every comando on the machine
 shares. How a block becomes SQL or a prompt is in [Workbench §2](workbench.md#2-running-text).
 
@@ -47,19 +47,32 @@ default one.
 Each connection has a lane: one database connection and one thread. Opens, closes, statements and health checks run
 on it in order. Your runs and an agent's `db_run_sql` queue on the same lane. When you edit a connection's server,
 database, user or TLS mode, its lane closes the old database connection and logs in again before the next
-statement; a statement already running ends where it began.
+statement; a statement already running ends where it began. A connection edited or closed with a transaction open
+loses it: the server rolls it back, and a warning says so.
+
+An agent's statement or a schema load can arrive while your transaction is open. It does not cost you your changes:
+
+- **PostgreSQL**: it runs, and when it fails your changes stay and you go on. An agent cannot begin or end a transaction
+  there, or change its savepoints: such a text is refused.
+- **QuestDB**: an agent is refused, with the reason, until you commit or roll back. A schema load waits for that too.
+- **cdb**: it runs.
+
+A `COMMIT` after one of your own statements failed shows as failed on PostgreSQL, which kept none of the changes, and on
+QuestDB, which kept only what you wrote after the failure. cdb keeps all of it and shows it completed. When the connection
+is lost with a transaction open, comando says so, and your next `COMMIT` or `ROLLBACK` shows as failed.
 
 | Property | Value |
 |---|---|
 | URL | `jdbc:postgresql://<host>:<port>/<database>` |
 | Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
 | TLS mode | `prefer` by default; or `disable`, `allow`, `require`, `verify-ca`, `verify-full` |
-| Autocommit | on, but for the `SELECT` that streams |
-| Fetch | a run of one `SELECT` outside a transaction streams, 5,000 rows per round trip, in a transaction of its own; the driver reads any other result whole before its first row. At most 5,000,000 rows or about 1 GB are kept, then the run is marked truncated |
+| Autocommit | on, but for the query that streams |
+| Fetch | a run of one query (`SELECT`, `WITH`, `VALUES` or `TABLE`) streams, 5,000 rows per round trip, in your open transaction or else in one of its own; the driver reads any other result whole before its first row. At most 5,000,000 rows or about 1 GB are kept, then the run is marked truncated |
 | Health check | `isValid(5)` every 60 s, skipped while a statement runs; a failure closes the connection and reports it lost |
 
-**Cancel.** ⌘. cancels the panel's run, queued or running. A statement still running 2 s after its cancel has its
-connection aborted; the lane reconnects on the next run. How lanes are built is in
+**Cancel.** ⌘. cancels the panel's run, queued or running. One that has not started, queued or waiting for a login, is
+cancelled at once. A statement still running 2 s after its cancel has its connection aborted; the lane reconnects on the
+next run. How lanes are built is in
 [Architecture](architecture.md).
 
 > **Learn: a serial queue.** Picture one cashier and a line of customers. Nobody is served twice, nobody is served
@@ -132,10 +145,14 @@ access secrets, backup and restore are in [cdb](https://github.com/marregui/cdb/
 An agent has every action you have ([why](adr/0121-an-agent-has-every-action-the-user-has.md)), the database's
 included. Through comando's MCP tools a session can save, test, open and close a connection, open its schema
 explorer, and run SQL with `db_run_sql`, or in a panel with `panel_run` and `panel_refresh`, on the connection's
-lane. A read-only statement runs; one that writes raises
-an SQL write card in the Approvals tab and runs only on your **Run**; on a production connection it is refused.
-Clearing a connection's production mark, or lowering its TLS mode, raises a card too. What counts as read-only, and
-the rest of the safety rules, are in [Claude Code §4.2](claude-code.md#42-sql-from-claude).
+lane. A read-only statement runs. One that writes raises an SQL write card in the Approvals tab, and runs only once the
+card is allowed: by you with **Run**, or by a session unrelated to the one that asked
+([the tools' rules](claude-code.md#32-the-tools)). On a production connection it is refused. Clearing a connection's
+production mark, or lowering its TLS mode, raises a card that only you answer. What counts as read-only, and the
+rest of the safety rules, are in [Claude Code §4.2](claude-code.md#42-sql-from-claude).
+
+An agent never replaces a statement someone else has running in a panel. A run stays with the session that started it,
+through a refresh and a rename of the session; once the session is removed, only you replace it.
 
 ## Where next
 

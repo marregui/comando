@@ -674,7 +674,9 @@ file opens as it is and a notice says why.
 Hovering a repository's top folder says its branch and what it holds uncommitted, by kind.
 
 **The Trash.** In a deletable folder, a file's or subfolder's menu moves the selection to the desktop's Trash, after
-one question. Nothing is deleted for good. With a listing file set, the entry's own lines leave that file too.
+one question. Nothing is deleted for good. With a listing file set, the entry's own lines leave that file too. The
+comparison window drops its edits of what goes, and the move waits for its save, as in
+[the comparison window](#61-changes).
 
 **The folders window**, titled Sidebar folders, opens from each tab's menu and from the palette. Entries are on the
 left (+ adds, − removes, ↑ ↓ move); the selected one's fields are on the right. Each field is checked as you type, and
@@ -710,7 +712,10 @@ version in one floating window, reused for every file.
 While it shows, the file is read again every 3 s, so a session's edits appear. A binary file, a version over 4 MB, a
 line over 10,000 characters, a Git LFS file or a submodule is not compared; the window says why. In the view, the
 selection's menu rolls back or removes several files after one question
-([why](adr/0072-the-comparison-window-edits-rolls-back-and-removes.md)).
+([why](adr/0072-the-comparison-window-edits-rolls-back-and-removes.md)). Going back through git and moving to the Trash,
+from the window, from the view or from a folder tab, wait up to 5 s for the window's own save of the file, or of any file
+in a folder that goes. Past that nothing is done, and a notice says why. Until that save ends, asking again is refused
+with a notice; then another notice says whether the file was saved.
 
 > **Learn: a diff.** Give a friend two versions of an essay and ask what changed. A good answer is the shortest
 > list of edits: these lines went, these lines came. That list is a diff. Finding the shortest one is a puzzle of

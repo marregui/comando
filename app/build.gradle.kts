@@ -93,11 +93,27 @@ tasks.named<JavaExec>("run") {
     }
 }
 
+// The program behind ./gradlew :app:snapshot, in src/snapshot/java: it drives the app as a test would and is no test, so
+// neither the application nor the tests carry it.
+val snapshot = sourceSets.create("snapshot") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations["snapshotImplementation"].extendsFrom(configurations.implementation.get())
+configurations["snapshotRuntimeOnly"].extendsFrom(configurations.runtimeOnly.get())
+dependencies {
+    "snapshotImplementation"(project(":testkit"))
+    "snapshotImplementation"(libs.rsyntaxtextarea)
+    "snapshotImplementation"(libs.jediterm.core)
+    "snapshotImplementation"(libs.jediterm.ui)
+    "snapshotImplementation"(libs.awaitility)
+}
+
 // Paints the window to PNG files while driving the app with intents: ./gradlew :app:snapshot -Pout=<dir> [-Plive=true] [-Phistory=<conversation id>] [-Ptools=true]
 tasks.register<JavaExec>("snapshot") {
     group = "verification"
     description = "Drives comando with intents and paints its window to PNG files"
-    classpath = sourceSets["test"].runtimeClasspath
+    classpath = snapshot.runtimeClasspath
     mainClass = "dev.marregui.comando.app.Snapshot"
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dcomando.prefsNode=dev/marregui/comando-snapshot",

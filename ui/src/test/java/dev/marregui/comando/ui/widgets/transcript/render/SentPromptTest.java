@@ -33,8 +33,8 @@ class SentPromptTest {
     /// `[from session foreman]` names a session: the label is `from foreman` and the body is what follows the line.
     @Test
     void aSessionHeaderNamesTheSendingSession() {
-        final Items.PromptItem.Sender s = Items.PromptItem.sender(SESSION, "foreman", true);
-        assertThat(s).isEqualTo(new Items.PromptItem.Sender("foreman", false, "", "write **slugify**"));
+        final PromptItem.Sender s = PromptItem.sender(SESSION, "foreman", true);
+        assertThat(s).isEqualTo(new PromptItem.Sender("foreman", false, "", "write **slugify**"));
         assertThat(s.label()).isEqualTo("from foreman");
     }
 
@@ -43,9 +43,9 @@ class SentPromptTest {
     @Test
     void anInstanceHeaderNamesTheInstanceAndItsSession() {
         final String text = "[from instance alice · session Comando G]\nwhat is X?";
-        assertThat(Items.PromptItem.sender(text, "peer:alice", false).label())
+        assertThat(PromptItem.sender(text, "peer:alice", false).label())
                 .isEqualTo("from alice · Comando G");
-        final Items.PromptItem.Sender bare = stored("[from instance comando]\nwhat is X?\nmore");
+        final PromptItem.Sender bare = stored("[from instance comando]\nwhat is X?\nmore");
         assertThat(bare.label()).isEqualTo("from comando");
         assertThat(bare.body()).isEqualTo("what is X?\nmore");
     }
@@ -54,8 +54,8 @@ class SentPromptTest {
     @Test
     void anOverseerPartReadsInBracketsAfterTheInstance() {
         assertThat(stored(OVERSEER).label()).isEqualTo("from comando (overseer) · Comando UI");
-        final Items.PromptItem.Sender bare = stored("[from instance comando · overseer]\nx");
-        assertThat(bare).isEqualTo(new Items.PromptItem.Sender("comando", true, "", "x"));
+        final PromptItem.Sender bare = stored("[from instance comando · overseer]\nx");
+        assertThat(bare).isEqualTo(new PromptItem.Sender("comando", true, "", "x"));
         assertThat(bare.label()).isEqualTo("from comando (overseer)");
     }
 
@@ -63,8 +63,8 @@ class SentPromptTest {
     /// of the line, and the rest is the name.
     @Test
     void aSurrogatesNameKeepsItsOwnSeparator() {
-        final Items.PromptItem.Sender s = stored("[from instance comando · b · session work]\nx");
-        assertThat(s).isEqualTo(new Items.PromptItem.Sender("comando · b", false, "work", "x"));
+        final PromptItem.Sender s = stored("[from instance comando · b · session work]\nx");
+        assertThat(s).isEqualTo(new PromptItem.Sender("comando · b", false, "work", "x"));
         assertThat(s.label()).isEqualTo("from comando · b · work");
         assertThat(stored("[from instance comando · b · overseer · session foreman]\nx").label())
                 .isEqualTo("from comando · b (overseer) · foreman");
@@ -76,16 +76,16 @@ class SentPromptTest {
     /// ` · session `, and the name keeps the rest.
     @Test
     void theSessionIsTheLastSessionPart() {
-        final Items.PromptItem.Sender s =
+        final PromptItem.Sender s =
                 stored("[from instance comando · session lab · session work]\nx");
-        assertThat(s).isEqualTo(new Items.PromptItem.Sender("comando · session lab", false, "work", "x"));
+        assertThat(s).isEqualTo(new PromptItem.Sender("comando · session lab", false, "work", "x"));
         assertThat(s.label()).isEqualTo("from comando · session lab · work");
     }
 
     /// A prompt a peer instance sent without a header line is that peer's, its whole text the body.
     @Test
     void aPeersPromptWithoutAHeaderIsThePeers() {
-        final Items.PromptItem.Sender s = Items.PromptItem.sender("what is X?", "peer:main", false);
+        final PromptItem.Sender s = PromptItem.sender("what is X?", "peer:main", false);
         assertThat(s.label()).isEqualTo("from main");
         assertThat(s.body()).isEqualTo("what is X?");
     }
@@ -101,7 +101,7 @@ class SentPromptTest {
         }
         canvas.append(0, new Block.UserPrompt("[from session foreman\n# write it", "", ""));
         paint(800);
-        final Items.PromptItem item = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem item = (PromptItem) canvas.itemAt(0);
         assertThat(item.sent()).isFalse();
         assertThat(item.label()).isEqualTo("you");
         assertThat(boxes(item)).extracting(TextBox::text).containsExactly("[from session foreman\n# write it");
@@ -115,11 +115,11 @@ class SentPromptTest {
         canvas.append(0, new Block.UserPrompt(SESSION, "Main", "", Block.UNKNOWN_TIME, true));
         canvas.append(1, new Block.UserPrompt(SESSION, "Main", ""));
         paint(800);
-        final Items.PromptItem delivered = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem delivered = (PromptItem) canvas.itemAt(0);
         assertThat(delivered.sent()).isTrue();
         assertThat(delivered.label()).isEqualTo("from foreman");
         assertThat(boxes(delivered)).extracting(TextBox::text).containsExactly("write slugify");
-        final Items.PromptItem pasted = (Items.PromptItem) canvas.itemAt(1);
+        final PromptItem pasted = (PromptItem) canvas.itemAt(1);
         assertThat(pasted.sent()).isFalse();
         assertThat(pasted.label()).isEqualTo("you · Main");
         assertThat(boxes(pasted)).extracting(TextBox::text).containsExactly(SESSION);
@@ -133,10 +133,10 @@ class SentPromptTest {
         canvas.append(0, new Block.UserPrompt(SESSION, "", "", Block.UNKNOWN_TIME, true));
         canvas.append(1, new Block.UserPrompt(SESSION, "", ""));
         paint(800);
-        final Items.PromptItem delivered = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem delivered = (PromptItem) canvas.itemAt(0);
         assertThat(delivered.sent()).isTrue();
         assertThat(delivered.label()).isEqualTo("from foreman");
-        final Items.PromptItem typed = (Items.PromptItem) canvas.itemAt(1);
+        final PromptItem typed = (PromptItem) canvas.itemAt(1);
         assertThat(typed.sent()).isFalse();
         assertThat(typed.label()).isEqualTo("you");
         assertThat(boxes(typed)).extracting(TextBox::text).containsExactly(SESSION);
@@ -149,7 +149,7 @@ class SentPromptTest {
         final long atMillis = System.currentTimeMillis();
         canvas.append(0, new Block.UserPrompt(OVERSEER, "peer:main", "", atMillis));
         paint(800);
-        final Items.PromptItem item = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem item = (PromptItem) canvas.itemAt(0);
         assertThat(item.sent()).isTrue();
         assertThat(item.parsed()).isTrue();
         assertThat(item.label()).isEqualTo("from comando (overseer) · Comando UI · " + Items.clock(atMillis));
@@ -164,7 +164,7 @@ class SentPromptTest {
                 "Then report back with what failed, what passed and what could not run, one line for each of them.");
         canvas.append(0, new Block.UserPrompt(text, "", "", Block.UNKNOWN_TIME, true));
         paint(800);
-        final Items.PromptItem item = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem item = (PromptItem) canvas.itemAt(0);
         final List<TextBox> before = boxes(item);
         final int wide = item.height;
         paint(200);
@@ -181,12 +181,12 @@ class SentPromptTest {
     void theUsersOwnPromptAndASubagentsTaskStayAsTyped() {
         canvas.append(0, new Block.UserPrompt("# not a heading\n- nor a list", "", ""));
         paint(800);
-        final Items.PromptItem own = (Items.PromptItem) canvas.itemAt(0);
+        final PromptItem own = (PromptItem) canvas.itemAt(0);
         assertThat(own.sent()).isFalse();
         assertThat(own.label()).isEqualTo("you");
         assertThat(boxes(own)).extracting(TextBox::text).containsExactly("# not a heading\n- nor a list");
-        final Items.PromptItem task =
-                new Items.PromptItem(new Block.UserPrompt("## List the classes.", "subagent", "a1"));
+        final PromptItem task =
+                new PromptItem(new Block.UserPrompt("## List the classes.", "subagent", "a1"));
         task.layout(800, Style.of(0));
         assertThat(task.sent()).isFalse();
         assertThat(task.label()).isEqualTo("task for the subagent");
@@ -196,8 +196,8 @@ class SentPromptTest {
     /// Find reads a sent prompt's body box for box as it is shown, laid out or not, and finds no header text.
     @Test
     void findReadsTheBodyAsShown() {
-        final Items.PromptItem unlaid =
-                new Items.PromptItem(new Block.UserPrompt(OVERSEER, "", "", Block.UNKNOWN_TIME, true));
+        final PromptItem unlaid =
+                new PromptItem(new Block.UserPrompt(OVERSEER, "", "", Block.UNKNOWN_TIME, true));
         final List<String> read = new ArrayList<>();
         unlaid.findTexts(read);
         assertThat(unlaid.parsed()).as("find parses without keeping the paragraphs").isFalse();
@@ -226,8 +226,8 @@ class SentPromptTest {
     }
 
     /// The sender of a stored prompt comando delivered: no origin, its first line naming who sent it.
-    private static Items.PromptItem.Sender stored(final String text) {
-        return Items.PromptItem.sender(text, "", true);
+    private static PromptItem.Sender stored(final String text) {
+        return PromptItem.sender(text, "", true);
     }
 
     private static List<TextBox> boxes(final Item item) {

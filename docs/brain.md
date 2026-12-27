@@ -74,13 +74,14 @@ Every memory file has one of four types:
 | `user` | who you are | "Knows databases well, is new to mobile apps." |
 | `reference` | pointers to systems outside the brain | "The weather service allows 60 calls a minute." |
 
-A memory file opens with front matter: `name`, `description` (one line) and `type`.
+A memory file opens with front matter: `name`, `description` (one line) and, under `metadata`, its `type`.
 
 ```markdown
 ---
 name: Weather API
 description: Limits and keys of the weather service the tide app calls
-type: reference
+metadata:
+  type: reference
 ---
 
 - The service allows 60 calls a minute. Past that it answers HTTP 429.
@@ -182,7 +183,7 @@ session's context reaches a threshold. What comando sends, and what follows, is 
 | 1. Measure | the index and the files the session touched | nothing: a snapshot for the report |
 | 2. Memory | the conversation | entries rewritten, cues sharpened, the state of the work brought up to date |
 | 3. KB | what the session proved | each statement through the gate, then into its set |
-| 4. Scratchpad | the task index | done tasks folded into memory and cleared; open tasks rewritten to State and Next |
+| 4. Scratchpad | the task index | what a done task proved goes through the gate, then the task is cleared; open tasks rewritten to State and Next |
 | 5. Indexes | every file written | each file's line in its index |
 | 6. Report | the snapshot | what changed and any budget warning, four lines at most |
 
@@ -191,7 +192,7 @@ session's context reaches a threshold. What comando sends, and what follows, is 
 | Run | Does |
 |---|---|
 | full: you start it | every step, and it asks you its decisions |
-| automatic: `--auto` | steps 1 and 2 and the open tasks' state; it asks nothing and writes inside the brain only |
+| automatic: `--auto` | steps 1 and 2, the first two checks of the gate for what the session proved, and the open tasks' state; it asks nothing and writes inside the brain only |
 
 An automatic run still meets decisions: a memory change to confirm, a statement for the gate. It writes each one as
 a `**Needs you:**` line in its task. The scratchpad's `INDEX.md` gathers those lines under **Needs you**.
@@ -217,12 +218,13 @@ every part has a cap. comando sets none of them: these are starting values for y
 | Part | Starting cap |
 |---|---|
 | the index, `MEMORY.md` | 160 lines and 24,000 bytes: a margin under what Claude Code loads |
-| a memory file | 32 KB; past it the file takes no addition until an entry is merged or archived |
+| a memory file | 32 KB; past it the file takes no addition until an entry is merged, promoted or expired |
 | a log's head | 16 KB |
 | a file that became a log | 40 dated entries, then it splits into a head and monthly files |
 
-Nothing is dropped to fit a cap. An entry is merged with its neighbour, shortened to its cue, or moved to an archive
-that is not loaded. A no-loss check then confirms that every date, number, quote and link of the original survives.
+No live fact is dropped to fit a cap. An entry is merged with its neighbour, shortened to its cue, or promoted to the
+knowledge base through the gate. One whose matter is closed expires: it is removed, and git keeps it. A check then
+lists every date, number, quote and link the result no longer holds, and the session puts back each one still needed.
 
 > **Learn: why small beats complete.** Every token in the window costs time and money, and takes room from the work
 > itself. A long context also makes each fact harder for the model to pick out. So the goal is not to store the
@@ -240,11 +242,11 @@ one starts from the result.
 |---|---|
 | 1. Use | the session loads the index, opens memory on cue, reads knowledge-base documents by title |
 | 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls ([Claude Code §3](claude-code.md#3-mcp-tools)) |
-| 3. Measure | the kit's scheduled jobs, when it has them, score recall, corrections and knowledge-base drift |
+| 3. Measure | the kit's tools and scheduled jobs, when it has them, score recall, corrections and knowledge-base drift |
 | 4. Report | findings wait as tasks in the scratchpad; decisions wait on you |
 | 5. Reflect | `/reflect` turns findings and the session into memory, knowledge and confirmed kit changes |
 
-| A measuring job your kit may have | Asks |
+| A measuring tool or job your kit may have | Asks |
 |---|---|
 | recall replay | did the index lead each prompt to the files it needed? |
 | correction curator | what caused each correction you made: a missed cue, an ignored rule, or no rule? |

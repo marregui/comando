@@ -125,7 +125,7 @@
   <text x="810" y="507" text-anchor="middle" class="d">its own programs</text>
   <g fill="#6CC69A"><circle cx="926" cy="464" r="4"/><circle cx="926" cy="490" r="4"/><circle cx="926" cy="516" r="4"/></g>
   <g class="l">
-    <text x="940" y="469">called by their path</text>
+    <text x="940" y="469">called by name or path</text>
     <text x="940" y="495">checks, counters, reports</text>
     <text x="940" y="521">a test beside each</text>
   </g>

@@ -4,7 +4,7 @@
 |---|---|---|
 | 2026-10-28 | accepted; amended (see Amendments); changed in part by [record 149](0149-questdb-is-the-only-metrics-store.md) | Miguel and Claude |
 
-Status history: accepted on 2026-10-29; amended 2026-11-01 and 2026-11-09 (see Amendments); amended by [record 149](0149-questdb-is-the-only-metrics-store.md).
+Status history: accepted on 2026-10-29; amended between 2026-11-01 and 2026-11-13 (see Amendments); amended by [record 149](0149-questdb-is-the-only-metrics-store.md).
 
 ## 1. Context
 
@@ -73,8 +73,12 @@ fall to 0 after it; an event left with no queue is not sent. The state is one re
 2026-11-12: a closed approval card is a `wait` event, a `comando_wait` row: the session, the card's `kind` and `tool`,
 its `outcome` (`allowed`, `denied`, `answered`, `no_answer`, `session_ended`, `cancelled`, `shutdown`, `failed`), its
 id as `card`, when it was shown as `opened`, and `wait_ms`, measured on a monotonic clock from its showing to its close.
-It answers how long work sits waiting on the user, by kind of card. `McpTools.ask` writes it through `core`'s `WaitLog`
-port, which `MetricsLog` implements; a card never shown (its session already gone) is not written. `denied` also holds
+It answers how long work sits waiting on the user, by kind of card. `ApprovalCards.ask` writes it through `core`'s
+`WaitLog` port, which `MetricsLog` implements; a card never shown (its session already gone) is not written. `denied` also holds
 the cards comando withdraws at a turn's end, which reach the wait as a denial. A card still open at quit is not
 written: the metrics log closes before the MCP server denies what still waits, which is not time spent on the user.
 Tested in `McpServerTest`, `MetricsLinesTest` and `MetricsTest`.
+
+2026-11-13: a write the server refuses for some of its lines is sent again in halves, so only a line refused alone is
+lost. The log names it, at most once a minute; it is no outage and raises no notice. A write that fails any other way
+is lost whole and told once an outage, as on 2026-11-10.
