@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>The code rules in three layers and what holds them: the Java Coding Standard v2.0.3 with its G rules, comando's Apply section saying which of them apply and which departures it keeps, and comando's own rules 1 to 16; five checks hold them, from the earliest to the latest: the compiler with warnings as errors, Checkstyle with no report allowed, the rule tests, a review, and watchdogs while comando runs</title>
+  <title>The code rules in three layers and what holds them: the Java Coding Standard with its G rules, comando's Apply section saying which of them apply and which departures it keeps, and comando's own rules 1 to 16; five checks hold them, from the earliest to the latest: the compiler with warnings as errors, Checkstyle with no report allowed, the rule tests, a review, and watchdogs while comando runs</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -25,7 +25,7 @@
   </g>
 
   <g font-size="15" fill="#E8E8E8">
-    <text x="56" y="162">Java Coding Standard v2.0.3</text>
+    <text x="56" y="162">Java Coding Standard</text>
     <text x="56" y="266">comando's Apply section</text>
     <text x="56" y="370">comando's own rules, 1 to 16</text>
   </g>
@@ -73,6 +73,6 @@
     <text x="268" y="486">comando's</text>
     <rect x="350" y="474" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
     <text x="372" y="486">the core of the design</text>
-    <text x="960" y="486" text-anchor="end">comando · docs/development.md</text>
+    <text x="960" y="486" text-anchor="end">comando · docs/development</text>
   </g>
 </svg>

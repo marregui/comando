@@ -2,7 +2,9 @@
 
 ![One adapter behind the tool port, four jobs, each reaching one thing outside comando](../images/mod-tools-map.svg)
 
-**In one paragraph.** `tools` is the adapter for a developer's everyday chores. It runs Gradle builds and shows their
+## In one paragraph
+
+`tools` is the adapter for a developer's everyday chores. It runs Gradle builds and shows their
 output, reads the folder trees of the folder tabs, asks git what changed, and moves files to the Trash. Each chore
 means waiting for something slow outside comando: another program, or the disk. `tools` does that waiting on its own
 threads and answers with an intent. Read this page to see how a desktop app runs other programs without ever
@@ -47,11 +49,9 @@ by side, as the picture shows: the errand, the child process and the fork. The s
 `ToolSettings.now()` is read at each run and says which command starts it. The command line and the limits of the
 console are in [Workbench §5.2](../workbench.md#52-gradle-runs).
 
-> **Learn: processes and pipes.** A *process* is a running program with its own private memory. Your computer runs
-> hundreds at once. One process can start another, called its *child*, but cannot reach into the child's memory.
-> They talk through *pipes*: one end writes bytes, the other end reads them, like a tube between two rooms. That is
-> why a build can crash without taking the app down with it. comando starts Gradle as a child and reads the pipe
-> from its output, as it fills, into a console.
+Gradle is a child process with its own memory, so a build can crash without taking the app down with it. comando reads
+the pipe from its output, as it fills, into a console. The architecture explains
+[processes](../architecture.md#1-what-runs-on-your-machine) and [pipes](../architecture.md#7-sessions).
 
 **Cancel** uses signals. `cancelRun` sends SIGTERM to the child and all its descendants. An errand,
 `tool-kill-<run>`, waits 2 s and sends SIGKILL to any that remain. A cancel that arrives before the child exists is

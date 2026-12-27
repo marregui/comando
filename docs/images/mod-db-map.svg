@@ -92,5 +92,5 @@
 <rect x="930" y="630" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#9AA0A6" stroke-width="1.2"/>
 <text x="952" y="642">outside comando</text>
 </g>
-<text x="48" y="672" font-size="13" fill="#9AA0A6" letter-spacing="1">comando · docs/modules/db.md</text>
+<text x="1152" y="672" font-size="13" fill="#9AA0A6" letter-spacing="1" text-anchor="end">comando · docs/modules/db</text>
 </svg>

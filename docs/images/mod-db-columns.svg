@@ -79,5 +79,5 @@
 <rect x="250" y="494" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1"/>
 <text x="272" y="506">not yet published: only the writer touches it</text>
 </g>
-<text x="48" y="540" font-size="13" fill="#9AA0A6" letter-spacing="1">comando · docs/modules/db.md</text>
+<text x="1152" y="540" font-size="13" fill="#9AA0A6" letter-spacing="1" text-anchor="end">comando · docs/modules/db</text>
 </svg>

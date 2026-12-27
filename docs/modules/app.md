@@ -2,7 +2,9 @@
 
 ![The app module: Main reads AppConfig and builds App, which plugs one class of each module into the six ports of core](../images/mod-app-overview.svg)
 
-**In one paragraph.** `app` is where comando becomes one program. Every other module is a part with no knowledge of
+## In one paragraph
+
+`app` is where comando becomes one program. Every other module is a part with no knowledge of
 its neighbours. `app` holds `main`, builds each part, plugs them together and closes them in the right order. It also
 owns what belongs to no single part: the files comando keeps, the keychain, the intent log, the machine's database
 server. Read this page to learn how comando starts, stops, remembers and ships.
@@ -191,14 +193,14 @@ The reasons:
 Start comando with `-Dcomando.recordIntents=true`. `IntentLog` then writes `logs/intents-<millis>.jsonl`:
 
 ```
-{"at":…,"type":"@state","state":{…}}
+{"at":…,"type":"@state","version":1,"checkpointThreshold":…,"state":{…}}
 {"at":…,"type":"SaveSession","intent":{…}}
 {"at":…,"type":"Notify","intent":{…}}
 ```
 
-The first line is the starting state. Each later line is one intent, in the order the reducer took it. A
-`@threshold` line records a change of the checkpoint threshold. Every `password` field is blanked. `IntentLog`
-observes the `StateLoop` on the reducer thread, so the order is exact.
+The first line is the starting state, with the log's version and the checkpoint threshold. Each later line
+is one intent, in the order the reducer took it. A `@threshold` line records a change of the checkpoint threshold.
+Every `password` field is blanked. `IntentLog` observes the `StateLoop` on the reducer thread, so the order is exact.
 
 `IntentLog.read(file)` gives a `Replay`: the first state and the list of intents. `Replay.loop(clock, effects)` builds
 a real `StateLoop` from it. The window test `UiReplayTest` plays a recording this way: see [tests](#8-tests).

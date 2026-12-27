@@ -58,14 +58,15 @@ session on Codex ([Claude Code §1.8](claude-code.md#18-codex-sessions)). The Mo
 models of the engine the session runs.
 
 The dialog shows one resource: stored, new, or an unsaved copy. For connections a list sits left of the form: a picked
-row fills the form, after asking about unsaved changes, and **Add**, **Clone** and **Remove** sit under it. A hint
-sits under each field, and every field has an ⓘ that explains it. Rare fields sit under "▸ Advanced" ("▸ More" for a
-session). An empty choice shows the default it stands for.
+row fills the form, after asking about unsaved changes, and **Add**, **Clone** and **Remove** sit under it. In
+a session's form a hint sits under each field, an ⓘ explains it, and the rare fields sit under "▸ More". A connection's
+fields carry a hint where one helps. An empty choice shows the default it stands for.
 
 - **A session's form** asks its name, then which conversation it continues and how Claude runs. A line above the form
   names the kit, brain and instance, and the permission mode the kit's `settings.json` sets. The form asks no
   permission mode: the kit holds it for every session ([why](adr/0007-default-permission-mode.md)).
-- **Save** or ⏎ saves and closes. A form comando refuses stays open with the reason.
+- **Save** or ⏎ saves. A session's form then closes; the connection dialog stays open on what it saved. A form comando
+  refuses stays open with the reason.
 - **⌘⏎** saves, then binds a connection to the focused panel, or brings a session's own panel forward.
 - **Connect**, **Start** and the Assign or Open button save a changed form first. **Test** tries the form as typed,
   without saving.
@@ -299,12 +300,7 @@ a new conversation, Model, Effort. Each item skips the sessions it does not appl
 file. A double click opens one. Its menu: Open (or Bring forward), Rename…, New session ‹title›…, Remove….
 
 **Connections** have no tab ([why](adr/0201-connections-are-managed-in-a-dialog.md)): Help ▸ **Manage connections…**
-(⌘⇧O) opens the connection dialog. Its list shows each connection as a state icon and the name: blue connected, grey
-disconnected, faint in between, red failed. The name is in the accent colour while the focused panel uses it, and a
-red "prod" marks a production database. A picked row fills the form; **Add**, **Clone** and **Remove** sit under the
-list. The form's **Connect** or **Disconnect** opens or closes it, as the toggle in the focused panel's header does;
-the name beside that toggle binds another connection. A save that changes the host, port, database or user drops the
-stored password unless you type it again.
+(⌘⇧O) opens their dialog ([Databases §1](databases.md#1-how-comando-reaches-a-database)).
 
 ### 1.5 The lower panel and views
 
@@ -705,7 +701,7 @@ version in one floating window, reused for every file.
 | Colours | Lost lines are red, gained lines green, changed words marked. A band joins each difference across. |
 | F7, ⇧F7 | In the window: the next and the previous difference. In the view: the next and the previous file. |
 | Scrolling | One side scrolls the other to the matching line. |
-| The working tree's side | An editor. ⌘Z and ⌘⇧Z walk its edits. It saves every second, on ⌘S and on leaving the file. "● edited", "✓ saved" or "✗ not saved" shows beside the title. |
+| The working tree's side | An editor. ⌘Z and ⌘⇧Z walk its edits. It saves every second, on ⌘S, on leaving the file, on closing the window and on quitting ([§7.3](#73-after-a-restart)). "● edited", "✓ saved" or "✗ not saved" shows beside the title. |
 | ⌘⇧M | Renders both sides of a `.md` file, lying level, with changed blocks shaded. |
 | Roll back to HEAD | Gives the file `HEAD`'s text as one edit that undo takes back. Other kinds of change go back through git, after a question, the current version to the Trash first. |
 | Move to the Trash… | Moves the file to the Trash, after a question. |
@@ -791,6 +787,11 @@ A new data root starts with one connection, **local cdb**, and one panel, **scra
 > file this way.
 
 ### 7.3 After a restart
+
+**Quitting** (⌘Q) asks first when it would stop work: a running query, a session's turn or background work, a shell's
+job, a Gradle run. The window stays, titled "closing…", until everything has closed. When the comparison window's edits
+([§6.1](#61-changes)) cannot be saved, or not within 2 s, a dialog, **Edits not saved**, says why; its one button is
+**Quit**.
 
 | Comes back | As |
 |---|---|

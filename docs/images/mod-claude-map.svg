@@ -103,9 +103,9 @@
 <text x="842" y="560" font-size="13" fill="#E8E8E8">start a session on a kit root</text>
 <text x="842" y="580" font-size="13" fill="#E8E8E8">of its own</text>
 
-<rect x="620" y="624" width="14" height="14" rx="3" fill="#E7C55A"/><text x="640" y="636" font-size="13" fill="#9AA0A6">centre</text>
-<rect x="710" y="624" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="730" y="636" font-size="13" fill="#9AA0A6">comando's classes</text>
-<rect x="880" y="624" width="14" height="14" rx="3" fill="#D98E5F"/><text x="900" y="636" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
-<text x="40" y="636" font-size="13" fill="#9AA0A6">comando · docs/modules/claude</text>
+<rect x="40" y="624" width="14" height="14" rx="3" fill="#E7C55A"/><text x="60" y="636" font-size="13" fill="#9AA0A6">centre</text>
+<rect x="130" y="624" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="150" y="636" font-size="13" fill="#9AA0A6">comando's classes</text>
+<rect x="300" y="624" width="14" height="14" rx="3" fill="#D98E5F"/><text x="320" y="636" font-size="13" fill="#9AA0A6">Claude Code or Codex</text>
+<text x="1060" y="636" font-size="13" fill="#9AA0A6" text-anchor="end">comando · docs/modules/claude</text>
 </g>
 </svg>

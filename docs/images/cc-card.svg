@@ -89,6 +89,6 @@
     <text x="248" y="592">decided by comando</text>
     <rect x="388" y="580" width="14" height="14" rx="3" fill="#1E1E1E" stroke="#E7C55A" stroke-width="1.5"/>
     <text x="410" y="592">decided by you</text>
-    <text x="960" y="592" text-anchor="end">comando · docs/claude-code.md</text>
+    <text x="960" y="592" text-anchor="end">comando · docs/claude-code</text>
   </g>
 </svg>

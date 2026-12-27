@@ -67,5 +67,5 @@
 <path d="M1026,450 L1026,512 L153,512 L153,342"/>
 </g>
 <text x="590" y="540" font-size="14" fill="#E8E8E8" text-anchor="middle">Adapters do the slow work on their own threads, then answer with a new intent.</text>
-<text x="48" y="580" font-size="13" fill="#9AA0A6" letter-spacing="1">comando · docs/modules/core.md</text>
+<text x="1152" y="580" font-size="13" fill="#9AA0A6" letter-spacing="1" text-anchor="end">comando · docs/modules/core</text>
 </svg>
