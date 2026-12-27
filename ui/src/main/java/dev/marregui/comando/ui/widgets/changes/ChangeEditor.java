@@ -205,8 +205,8 @@ public final class ChangeEditor implements Unmountable {
      */
     private int readerMoved;
     /**
-     * Where a thumb the reader placed put the sides since they were last rendered, the reader's movement counted from
-     * there; -1 when none did.
+     * Where a thumb the reader placed put the sides since they were last rendered, or the top the reader scrolled to
+     * from the end of a page too short for the place, the reader's movement counted from there; -1 when none did.
      */
     private int readerPlaced = -1;
     /** Where each side's bar was last seen, so a move is measured from there. */
@@ -1281,8 +1281,23 @@ public final class ChangeEditor implements Unmountable {
                 readerMoved = 0;
             } else {
                 readerMoved += now - seen;
+                if (now == 0 && scrolledFromAnEnd()) {
+                    readerPlaced = 0;
+                    readerMoved = 0;
+                }
             }
         }
+    }
+
+    /**
+     * Whether the reader's movement so far started at the end of a side, where a page too short for the place shows it
+     * until the sides are level. A view the caret's scroll took from there is not: the reader's movement is then not
+     * that long.
+     */
+    private boolean scrolledFromAnEnd() {
+        return headPlace >= 0 && readerPlaced < 0
+                && (-readerMoved == span(headRendered.scroll().getVerticalScrollBar().getModel())
+                || -readerMoved == span(treeRendered.scroll().getVerticalScrollBar().getModel()));
     }
 
     /**

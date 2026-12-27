@@ -708,18 +708,19 @@ class ChangeEditorTest {
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
     void sidesReadAgainAtTheirEndStayAtTheirEnd(final int drawn) throws Exception {
-        final WheelOnce w = readAgainAtTheEnd(drawn, 0);
+        final WheelOnce w = readAgainAtTheEnd(drawn, 0, true);
         assertThat(w.by).as("no scroll").isZero();
         assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place);
         assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place);
     }
 
-    /// The same, the wheel turned up on a page still too short for the place: both sides end at the place less the
-    /// scroll.
+    /// The same, the wheel turned up on side `turned` while HEAD's page is still too short for the place, before the
+    /// views are put back there or after: both sides end at the place less the scroll.
     @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aScrollUpWhileSidesReadAgainAtTheirEndLevelStartsFromTheEnd(final int drawn) throws Exception {
-        final WheelOnce w = readAgainAtTheEnd(drawn, -5);
+    @CsvSource({"0,0,true", "1,0,true", "0,0,false", "1,0,false", "0,1,false", "1,1,false"})
+    void aScrollUpWhileSidesReadAgainAtTheirEndLevelStartsFromTheEnd(final int drawn, final int turned,
+                                                                      final boolean placed) throws Exception {
+        final WheelOnce w = readAgainAtTheEnd(drawn, turned, placed, -5);
         assertThat(w.by).as("the wheel scrolled up the page").isLessThan(-100);
         assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place + w.by);
         assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place + w.by);
@@ -728,12 +729,26 @@ class ChangeEditorTest {
     /// The same, the wheel turned up as far as it goes: the reader went to the top and stays there, though the top was
     /// nearer than it is from the place.
     @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aScrollToTheTopWhileSidesReadAgainAtTheirEndLevelStaysAtTheTop(final int drawn) throws Exception {
-        final WheelOnce w = readAgainAtTheEnd(drawn, -1_000);
+    @CsvSource({"0,0,true", "1,0,true", "0,0,false", "1,0,false", "0,1,false", "1,1,false"})
+    void aScrollToTheTopWhileSidesReadAgainAtTheirEndLevelStaysAtTheTop(final int drawn, final int turned,
+                                                                         final boolean placed) throws Exception {
+        final WheelOnce w = readAgainAtTheEnd(drawn, turned, placed, -1_000);
         assertThat(-w.by).as("the way to the top, shorter than the place").isBetween(100, w.place - 100);
         assertThat(place(w.editor, 0)).as("HEAD's side").isZero();
         assertThat(place(w.editor, 1)).as("the working tree's side").isZero();
+    }
+
+    /// The same, the wheel turned down again from the top: both sides end as far from the top as it took them.
+    @ParameterizedTest
+    @CsvSource({"0,0,true", "1,0,true", "0,0,false", "1,0,false", "0,1,false", "1,1,false"})
+    void aScrollToTheTopAndDownWhileSidesReadAgainAtTheirEndLevelStartsFromTheTop(final int drawn, final int turned,
+                                                                                    final boolean placed)
+            throws Exception {
+        final WheelOnce w = readAgainAtTheEnd(drawn, turned, placed, -1_000, 5);
+        assertThat(w.from).as("where the short page showed the place").isBetween(1_000, w.place - 100);
+        assertThat(w.from + w.by).as("the way down from the top").isBetween(100, w.from - 100);
+        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.from + w.by);
+        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.from + w.by);
     }
 
     /// The new pages of a file read again arrive while HEAD's page, drawn again at a new width, is at its caret and
@@ -1601,10 +1616,12 @@ class ChangeEditorTest {
     }
 
     /// Reads a file again whose sides are at their end, its working tree with a long block HEAD lacks, and draws side
-    /// `drawn` again at a new width right after the event that shows the new pages; the wheel is then turned `turns` on
-    /// HEAD's side, unless it is 0, once the place is shown again on HEAD's page, still too short for it. The queue,
-    /// `place` where both sides were, once they are level.
-    private WheelOnce readAgainAtTheEnd(final int drawn, final int turns) throws Exception {
+    /// `drawn` again at a new width right after the event that shows the new pages. The wheel is then turned by each of
+    /// `turns` on side `turned`, with the place shown at the end of HEAD's page, too short for it: `placed`, once the
+    /// caret's scroll has left the view near the top and it is put back; else in the event of the redraw, ahead of the
+    /// caret's scroll. The queue, `place` where both sides were, once they are level.
+    private WheelOnce readAgainAtTheEnd(final int drawn, final int turned, final boolean placed, final int... turns)
+            throws Exception {
         final String tail = paragraphs(80) + "![p](p.png)\n\n";
         final String before = "One.\n\n" + tail;
         final String after = "One.\n\n" + "Added.\n\n".repeat(30) + tail;
@@ -1616,16 +1633,21 @@ class ChangeEditorTest {
         final int end = place(e, 0);
         assertThat(place(e, 1)).as("the other side, level").isEqualTo(end);
         final AtomicBoolean redrawn = new AtomicBoolean();
-        final WheelOnce queue = new WheelOnce(e, 0, turns, x -> {
+        final AtomicBoolean atCaret = new AtomicBoolean();
+        final WheelOnce queue = new WheelOnce(e, turned, turns, x -> {
             if (x.pagesAwaited() || !x.diff().right().getText().equals(after + "Tail.\n")) {
                 return false;
             }
             if (!redrawn.get()) {
                 redrawn.set(drawnAtANewWidth(x.component(), x.sides().get(drawn).pane()));
-                return false;
+                layOut(x.component());
+                return !placed;
             }
-            // the caret's scroll left the view near the top, and the place cut to the short page is far below it
-            return valueOf(x, 0) > 1_000 && valueOf(x, 0) < end - 100;
+            if (valueOf(x, 0) < 100) {
+                atCaret.set(true);
+            }
+            // the place cut to the short page is far below the caret
+            return atCaret.get() && valueOf(x, 0) > 1_000 && valueOf(x, 0) < end - 100;
         });
         queue.place = end;
         Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
@@ -1776,23 +1798,24 @@ class ChangeEditorTest {
         }
     }
 
-    /// An event queue that, once armed, turns the wheel by `turns`, down when positive, on one side right after the
-    /// first event that leaves `when` true, and records how far the view moved. `place` is where the test had the view
-    /// before. Its fields are read as those of [WheelOnceShown].
+    /// An event queue that, once armed, turns the wheel by each of `turns`, down when positive, on one side right after
+    /// the first event that leaves `when` true, and records where the view was and how far it moved. `place` is where
+    /// the test had the view before. Its fields are read as those of [WheelOnceShown].
     private static final class WheelOnce extends EventQueue {
         private final ChangeEditor editor;
         private final int side;
-        private final int turns;
+        private final int[] turns;
         private final Predicate<ChangeEditor> when;
         private boolean armed;
+        private int from;
         private int by;
         private int place;
 
         WheelOnce(final ChangeEditor editor, final int side, final Predicate<ChangeEditor> when) {
-            this(editor, side, 5, when);
+            this(editor, side, new int[] {5}, when);
         }
 
-        WheelOnce(final ChangeEditor editor, final int side, final int turns, final Predicate<ChangeEditor> when) {
+        WheelOnce(final ChangeEditor editor, final int side, final int[] turns, final Predicate<ChangeEditor> when) {
             this.editor = editor;
             this.side = side;
             this.turns = turns;
@@ -1804,8 +1827,11 @@ class ChangeEditorTest {
             super.dispatchEvent(event);
             if (armed && when.test(editor)) {
                 armed = false;
-                final int from = valueOf(editor, side);
-                by = turns == 0 ? 0 : wheeled(editor.sides().get(side).scroll(), turns) - from;
+                from = valueOf(editor, side);
+                for (final int turn : turns) {
+                    wheeled(editor.sides().get(side).scroll(), turn);
+                }
+                by = valueOf(editor, side) - from;
             }
         }
 

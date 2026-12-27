@@ -10,13 +10,14 @@ import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
+import dev.marregui.comando.core.loop.Threads;
 
 /** A statement sent to a cdb through its {@code /exec}: the one client of that call. Any thread. */
 public final class CdbExec {
@@ -41,8 +42,11 @@ public final class CdbExec {
         final String query = URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20");
         final HttpRequest request = authorized(HttpRequest.newBuilder(base.resolve("/exec?query=" + query)), secret)
                 .GET().build();
-        final CompletableFuture<HttpResponse<String>> asked =
-                http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        // not sendAsync: the client completes its future on the common pool, so callers that hold every worker of that
+        // pool would never see an answer that came
+        final FutureTask<HttpResponse<String>> asked = new FutureTask<>(
+                () -> http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
+        Threads.fork("cdb-exec", asked);
         final HttpResponse<String> answer;
         try {
             answer = asked.get(within.toNanos(), TimeUnit.NANOSECONDS);
@@ -55,7 +59,7 @@ public final class CdbExec {
             }
             throw new IOException("cannot ask cdb", e.getCause());
         } finally {
-            asked.cancel(true); // no effect on an answer that came
+            asked.cancel(true); // ends the request and its thread; no effect on an answer that came
         }
         if (answer.statusCode() != 200) {
             throw new IOException("cdb refused a query [status=" + answer.statusCode() + ", answer="
