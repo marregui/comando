@@ -19,7 +19,7 @@ import dev.marregui.comando.core.files.Mapped;
  * replaced target keeps its permissions, and a target that is a link stays one: the file it leads to is replaced.
  * <p>
  * The bytes are forced to the disk before the move, so a power cut after it cannot leave an empty file under the
- * target's name.
+ * target's name; {@link #writeStringUnforced} alone leaves that out.
  */
 public final class AtomicFiles {
 
@@ -36,22 +36,18 @@ public final class AtomicFiles {
         write(target, text.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * As {@link #writeString}, the bytes not forced to the disk: for a file that means nothing once the machine has
+     * gone down, which a power cut may leave empty. A force holds a virtual thread's carrier, and the scheduler may
+     * start another in its place, so threads that write at once must not each force a file nobody needs by then.
+     */
+    public static void writeStringUnforced(final Path target, final String text) throws IOException {
+        write(target, text.getBytes(StandardCharsets.UTF_8), Files::move, false);
+    }
+
     /** As {@link #write(Path, byte[])}, the temporary file moved into place by {@code mover}. */
     public static void write(final Path target, final byte[] bytes, final Mover mover) throws IOException {
-        final Path file = linked(target);
-        final Path dir = file.toAbsolutePath().getParent();
-        final Path tmp = Files.createTempFile(dir, "." + file.getFileName() + ".", ".tmp");
-        try {
-            // before the bytes, so a target its owner made read-only refuses the write
-            keepMode(file, tmp);
-            Files.write(tmp, bytes);
-            forceAndMove(tmp, file, mover);
-        } catch (final IOException | RuntimeException e) {
-            // only a failure leaves the temporary file (a moved one is gone, and deleting it would throw and catch
-            // inside the JDK); a failed delete must not hide why the write failed
-            deleteAfter(e, tmp);
-            throw e;
-        }
+        write(target, bytes, mover, true);
     }
 
     /** Deletes {@code tmp} after {@code failure}, a failure of the delete kept as suppressed by it. */
@@ -71,7 +67,29 @@ public final class AtomicFiles {
     public static void move(final Path source, final Path target) throws IOException {
         final Path file = linked(target);
         keepMode(file, source);
-        forceAndMove(source, file, Files::move);
+        Mapped.force(source);
+        moveOver(source, file, Files::move);
+    }
+
+    private static void write(final Path target, final byte[] bytes, final Mover mover, final boolean forced)
+            throws IOException {
+        final Path file = linked(target);
+        final Path dir = file.toAbsolutePath().getParent();
+        final Path tmp = Files.createTempFile(dir, "." + file.getFileName() + ".", ".tmp");
+        try {
+            // before the bytes, so a target its owner made read-only refuses the write
+            keepMode(file, tmp);
+            Files.write(tmp, bytes);
+            if (forced) {
+                Mapped.force(tmp);
+            }
+            moveOver(tmp, file, mover);
+        } catch (final IOException | RuntimeException e) {
+            // only a failure leaves the temporary file (a moved one is gone, and deleting it would throw and catch
+            // inside the JDK); a failed delete must not hide why the write failed
+            deleteAfter(e, tmp);
+            throw e;
+        }
     }
 
     /** The file {@code target} leads to; {@code target} itself when it is no link, or one that leads nowhere. */
@@ -90,8 +108,7 @@ public final class AtomicFiles {
         }
     }
 
-    private static void forceAndMove(final Path source, final Path target, final Mover mover) throws IOException {
-        Mapped.force(source);
+    private static void moveOver(final Path source, final Path target, final Mover mover) throws IOException {
         try {
             mover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (final AtomicMoveNotSupportedException _) {

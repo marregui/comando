@@ -198,11 +198,14 @@ class LaneSpecChangeTest {
         fresh.awaitLogin();
         lane.beginClose();
         fresh.releaseLogins();
-        lane.finishClose(System.nanoTime() + WAIT.toNanos());
+        final long deadlineNanos = System.nanoTime() + WAIT.toNanos();
+        lane.finishClose(deadlineNanos);
+        assertThat(deadlineNanos - System.nanoTime()).as("nanoseconds left when the lane ended").isPositive();
 
         assertMovedOnce();
         Await.until("the new connection closed", WAIT, () -> fresh.ended() == 1);
-        assertThat(Threads.alive("db-c")).isEmpty();
+        // the close returns when the executor has terminated, which its thread announces just before it ends
+        Await.until("the lane's thread ended", WAIT, () -> Threads.alive("db-c").isEmpty());
     }
 
     /// A read that cannot reach the new server leaves the old connection closed and tells it, so the connection is not
@@ -343,18 +346,24 @@ class LaneSpecChangeTest {
         private final List<Socket> accepted = new CopyOnWriteArrayList<>();
         private final CountDownLatch loginGo = new CountDownLatch(1);
         private final CountDownLatch statementGo = new CountDownLatch(1);
+        private final Thread acceptor;
         /** Written by the test before the lane connects; read by the connections' threads. */
         private volatile boolean loginsHeld;
         /** Written by the test before the lane connects; read by the connections' threads. */
         private volatile boolean statementsHeld;
 
         Server() throws IOException {
-            Threads.fork("lane-change-server", this::accept);
+            acceptor = Threads.fork("lane-change-server", this::accept);
         }
 
+        /**
+         * Closes the server and its connections. The thread in accept may take one more login after the socket's close
+         * returned, until it wakes; once it has ended, a login is refused.
+         */
         @Override
         public void close() throws IOException {
             socket.close();
+            Await.until("the server's accepting thread ended", WAIT, () -> !acceptor.isAlive());
             for (final Socket s : accepted) {
                 s.close();
             }

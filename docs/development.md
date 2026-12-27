@@ -259,7 +259,9 @@ a desktop application meets and the standard leaves open.
     which a locale changes (G-5.7).
 13. A file comando owns is written whole through `AtomicFiles`: a temporary file beside it, its bytes forced to
     the disk, then a move over it (what an [atomic write](workbench.md#72-store-files) is). The file keeps its
-    permissions, and a link stays a link: the file it points to is written.
+    permissions, and a link stays a link: the file it points to is written. One file is written whole but not
+    forced, a session process's record under `run/`: a power cut ends the process it names, and an unreadable
+    record is dropped at the next start.
 14. The MCP server binds `127.0.0.1` only, answers only a request that carries a session's bearer token, refuses a
     browser `Origin` that is not loopback and bounds a request body.
 15. A password lives in the keychain (`Secrets`); a token comando issues lives in memory and in files created
@@ -328,9 +330,10 @@ still applying at 1 s with the loop's stack.
 
 | Rule | Departure | Until |
 |---|---|---|
-| G-14.6, G-14.11 | No JFR code outside testkit ([§6](#6-quality)). | — |
+| G-14.6, G-14.11 | No JFR code outside the tests ([§6](#6-quality)). | — |
 | G-16.4, files | `FolderSearch` reads files on its forks, virtual threads, capped at half the cores, and `ClaudeAdapter` reads transcripts on virtual threads (the sub-agent tail's timed strand, a session's strand loading its history). Both read regular files only: `Mapped.open` refuses a FIFO, a device or a folder before opening it, so no read waits on a writer; what remains is a disk read's time. | comando has a bounded platform kind ([record 139](adr/0139-one-window-finds-in-files-and-conversations.md)) |
 | G-16.4, the grid's sort | The result grid sorts on a virtual thread too (`grid-sort`, one per header click), CPU-bound work kept off the event thread. A newer click or new rows drop an older sort's result, and the older thread stops at its next check (every 65,536 keys read, each merge pass), so two sorts can overlap briefly, each with its own keys. | the same |
+| G-16.4, forced writes | Every `AtomicFiles` write made on a strand or an errand, virtual threads both, forces its file to the disk, `writeStringUnforced` excepted: the stores, the tutorial, the opened files, the trash, the kit's repair, the machine's cdb, the diagrams and the pictures. A force holds its carrier, so the scheduler may start another, which stays 30 s once idle; `ThreadBudgetTest` bounds the carriers at the core count with the sessions idle. | the writes move to a platform thread |
 | G-4.7 | `Mapped`'s confined arenas carry no tag or byte count: each lives for one read on one thread and is closed by try-with-resources. | a leak report needs one |
 | G-7.11, G-7.10 for HTML pages and videos ([record 190](adr/0190-html-pages-render-in-a-panel-through-javafx-webview.md), [record 196](adr/0196-mp4-videos-play-in-the-side-pane-through-javafx-media.md)) | The first page or video view starts JavaFX on the EDT, once per process, and JavaFX's threads are the toolkit's, not the thread kit's, alive until the process exits. | a page renders off the EDT's start |
 
@@ -391,8 +394,8 @@ not only to its changed lines. Every rule applies to every new or changed line. 
 | layers | `UiArchitectureTest`, `CdbFacadeRulesTest` | `ui` calls no adapter and no widget imports another (rule 4); the `ui.panels` subpackages form no cycle and never use `ui.panels` itself; cdb, a library of its own, is reached through its facade package `dev.marregui.cdb` only, by the `Cdb*` classes of `db` only |
 | tools and gestures | `ActionParityTest` | every intent the window sends has an action an agent can call ([Claude Code](claude-code.md)) |
 
-**Profiling.** The application has no JFR code; only a test helper, [testkit](modules/testkit.md)'s
-`ThrownExceptions`, records with it. You profile comando from outside like any JVM, with the JDK's own events, and its
+**Profiling.** The application has no JFR code; only tests record with it: [testkit](modules/testkit.md)'s
+`ThrownExceptions`, and `SessionProcessesTest` for the forces of a file. You profile comando from outside like any JVM, with the JDK's own events, and its
 EDT stalls are in its log. The packaged runtime keeps `jdk.jfr`, `jdk.management.jfr` and `jdk.management.agent`, so
 the installed application can be recorded and watched over JMX ([record 54](adr/0054-comando-knows-nothing-of-jfr.md)).
 
