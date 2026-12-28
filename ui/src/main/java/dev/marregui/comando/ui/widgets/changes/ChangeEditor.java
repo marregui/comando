@@ -220,6 +220,12 @@ public final class ChangeEditor implements Unmountable {
      */
     private boolean readerMovedFromAnEnd;
     /**
+     * Where each side's view was last put at an end since they were last rendered, by no scroll of the reader's: the
+     * page may have grown below it before they scroll from there. -1 for none.
+     */
+    private int headEndShown = -1;
+    private int treeEndShown = -1;
+    /**
      * Where a thumb the reader placed, a link to a heading, or a key for the text's beginning or end put the sides
      * since they were last rendered, or the top the reader scrolled to from the end of a page too short for the place,
      * the reader's movement counted from there; -1 when none did.
@@ -970,6 +976,8 @@ public final class ChangeEditor implements Unmountable {
         readerMovedUncounted = false;
         readerMoved = 0;
         readerMovedFromAnEnd = false;
+        headEndShown = -1;
+        treeEndShown = -1;
         readerPlaced = -1;
         placings++;
         // levelling starts behind the events the render queued, the new page's first layout and paint among them: a
@@ -1257,7 +1265,9 @@ public final class ChangeEditor implements Unmountable {
             final int now = a.getValue();
             final int seen = headSeen;
             headSeen = now;
-            countReaderMove(seen, now);
+            if (countReaderMove(seen, now, headEndShown)) {
+                headEndShown = now;
+            }
             if (now != seen || !staysAsItsLengthChanges(headRendered)) {
                 follow(a, b);
             }
@@ -1266,7 +1276,9 @@ public final class ChangeEditor implements Unmountable {
             final int now = b.getValue();
             final int seen = treeSeen;
             treeSeen = now;
-            countReaderMove(seen, now);
+            if (countReaderMove(seen, now, treeEndShown)) {
+                treeEndShown = now;
+            }
             if (now != seen || !staysAsItsLengthChanges(treeRendered)) {
                 follow(b, a);
             }
@@ -1339,8 +1351,11 @@ public final class ChangeEditor implements Unmountable {
         }
     }
 
-    /** Counts a side's move from {@code seen} to {@code now} when the reader made it, and on that side. */
-    private void countReaderMove(final int seen, final int now) {
+    /**
+     * Counts a side's move from {@code seen} to {@code now} when the reader made it, on that side; its view was last
+     * put at an end at {@code endShown}. True when the reader did not make the move and it puts the view at an end.
+     */
+    private boolean countReaderMove(final int seen, final int now, final int endShown) {
         // a press that only sets the bar adjusting moves nothing
         if (!following && now != seen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
             // a click or a key that is no scroll moves the view by following a link to a heading
@@ -1349,16 +1364,22 @@ public final class ChangeEditor implements Unmountable {
                 readerPlaced = now;
                 readerMoved = 0;
             } else {
-                readerMovedFromAnEnd |= readerMoved == 0
-                        && (seen == span(headRendered.scroll().getVerticalScrollBar().getModel())
-                        || seen == span(treeRendered.scroll().getVerticalScrollBar().getModel()));
+                readerMovedFromAnEnd |= readerMoved == 0 && (seen == endShown || atAnEnd(seen));
                 readerMoved += now - seen;
                 if (now == 0 && readerMovedFromAnEnd && readerPlaced < 0) {
                     readerPlaced = 0;
                     readerMoved = 0;
                 }
             }
+            return false;
         }
+        return now != seen && now > 0 && atAnEnd(now);
+    }
+
+    /** Whether {@code place} is as far down as one of the sides goes. */
+    private boolean atAnEnd(final int place) {
+        return place == span(headRendered.scroll().getVerticalScrollBar().getModel())
+                || place == span(treeRendered.scroll().getVerticalScrollBar().getModel());
     }
 
     /**

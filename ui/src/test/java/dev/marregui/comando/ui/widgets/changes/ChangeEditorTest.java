@@ -807,17 +807,31 @@ class ChangeEditorTest {
     /// The way up to the top taken in two turns of the wheel, `events` apart, while HEAD's page is too short for the
     /// place and grows between them: the reader who went on to the top is at the top, and both sides end as far down as
     /// the wheel then turns. The first turn is made as soon as the end is shown, or once the caret's scroll has left it
-    /// and it is shown again.
+    /// and it is shown again, or once the page has grown below it.
     @ParameterizedTest
     @CsvSource({"0,THE_END", "1,THE_END", "2,THE_END", "3,THE_END", "4,THE_END", "5,THE_END", "6,THE_END", "8,THE_END",
         "10,THE_END", "11,THE_END", "12,THE_END", "16,THE_END", "0,THE_END_AGAIN", "1,THE_END_AGAIN",
         "2,THE_END_AGAIN", "3,THE_END_AGAIN", "4,THE_END_AGAIN", "5,THE_END_AGAIN", "6,THE_END_AGAIN",
-        "8,THE_END_AGAIN", "10,THE_END_AGAIN", "11,THE_END_AGAIN", "12,THE_END_AGAIN", "16,THE_END_AGAIN"})
+        "8,THE_END_AGAIN", "10,THE_END_AGAIN", "11,THE_END_AGAIN", "12,THE_END_AGAIN", "16,THE_END_AGAIN",
+        "0,THE_END_GROWN", "1,THE_END_GROWN", "2,THE_END_GROWN", "4,THE_END_GROWN"})
     void aScrollToTheTopInTwoTurnsWhileTheSidesLevelStartsFromTheTop(final int events, final TurnedFrom start)
             throws Exception {
-        final WheelTwice w = turnedAsTheEndIsReadAgain(start, -10, events, -1_000, 5);
+        final WheelTwice w = turnedAsTheEndIsReadAgain(0, start, -10, events, -1_000, 5);
         assertThat(w.first).as("part of the way to the top").isBetween(100, w.from - 100);
         assertThat(w.last).as("the way down from the top").isBetween(100, w.from - 100);
+        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.last);
+        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.last);
+    }
+
+    /// The same with `lost` blocks that only HEAD has: the two pages, each without its gaps, end at different places,
+    /// and the first turn begins at the end of HEAD's.
+    @ParameterizedTest
+    @CsvSource({"10,0,THE_END", "10,0,THE_END_GROWN", "10,1,THE_END_GROWN", "10,4,THE_END_GROWN", "20,0,THE_END",
+        "20,0,THE_END_GROWN", "20,2,THE_END_GROWN"})
+    void aScrollToTheTopFromTheEndOfTheSideWithBlocksOfItsOwnStartsFromTheTop(final int lost, final int events,
+                                                                              final TurnedFrom start)
+            throws Exception {
+        final WheelTwice w = turnedAsTheEndIsReadAgain(lost, start, -10, events, -1_000, 5);
         assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.last);
         assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.last);
     }
@@ -826,7 +840,7 @@ class ChangeEditorTest {
     /// the top: it reaches the top, but the reader scrolled those few pixels from the end, and both sides end there.
     @Test
     void aTurnUpToTheTopFromWhereTheCaretTookTheViewIsCountedFromThePlace() throws Exception {
-        final WheelTwice w = turnedAsTheEndIsReadAgain(TurnedFrom.THE_CARET, -1, 0);
+        final WheelTwice w = turnedAsTheEndIsReadAgain(0, TurnedFrom.THE_CARET, -1, 0);
         assertThat(w.from).as("where the caret's scroll took the view").isBetween(1, 99);
         assertThat(w.first).as("the turn reached the top").isZero();
         assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place - w.from);
@@ -1847,15 +1861,17 @@ class ChangeEditorTest {
         });
     }
 
-    /// Reads a file again whose sides are at their end, its working tree with a long block HEAD lacks, and turns the
+    /// Reads a file again whose sides are at their end, HEAD with `lost` blocks its working tree lacks and the tree
+    /// with a long block HEAD lacks, and turns the
     /// wheel on HEAD's side by `first` from `start`, and by each of `then` `events` events later; the queue, once the
     /// sides are level.
-    private WheelTwice turnedAsTheEndIsReadAgain(final TurnedFrom start, final int first, final int events,
-                                                 final int... then) throws Exception {
+    private WheelTwice turnedAsTheEndIsReadAgain(final int lost, final TurnedFrom start, final int first,
+                                                 final int events, final int... then) throws Exception {
         final String top = "One.\n\n" + paragraphs(40);
         final String rest = paragraphs(40) + "![p](p.png)\n\n";
         final String after = top + "Added.\n\n".repeat(30) + rest;
-        final ChangeEditor e = rendered(top + rest, after);
+        final String head = "One.\n\n" + "Gone.\n\n".repeat(lost) + paragraphs(40) + rest;
+        final ChangeEditor e = rendered(head, after);
         assertLevel(e, "Paragraph 0.");
         levelled(e);
         run(e, x -> layOut(x.component()));
@@ -1863,7 +1879,7 @@ class ChangeEditorTest {
         final WheelTwice queue = new WheelTwice(e, after + "Tail.\n", place(e, 0), start, first, events, then);
         Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
         try {
-            run(e, x -> x.show(texts("README.md", RepoStatus.Kind.MODIFIED, top + rest, after + "Tail.\n"), true));
+            run(e, x -> x.show(texts("README.md", RepoStatus.Kind.MODIFIED, head, after + "Tail.\n"), true));
             Await.until("the wheel turned", () -> is(e, _ -> queue.done));
             levelled(e);
             levelled(e);
@@ -2048,8 +2064,9 @@ class ChangeEditorTest {
     }
 
     /// Where [WheelTwice] first turns the wheel: at the end of HEAD's page too short for the place, as soon as it is
-    /// shown or once shown again after the caret's scroll, or where that scroll took the view.
-    private enum TurnedFrom { THE_END, THE_END_AGAIN, THE_CARET }
+    /// shown or once shown again after the caret's scroll, or with the page grown below it since, or where that scroll
+    /// took the view.
+    private enum TurnedFrom { THE_END, THE_END_AGAIN, THE_END_GROWN, THE_CARET }
 
     /// An event queue that lays the editor out after each event once `after` is shown, as a window does, and turns the
     /// wheel on HEAD's side by `turn` right after the first one that leaves the view at `start`, then by each of
@@ -2115,9 +2132,11 @@ class ChangeEditorTest {
             atCaret |= value < 100;
             // the place cut to the short page is far below the caret
             final boolean atEnd = value > 1_000 && value < place - 100;
+            final JScrollBar bar = editor.sides().get(0).scroll().getVerticalScrollBar();
             return switch (start) {
                 case THE_END -> atEnd;
                 case THE_END_AGAIN -> atEnd && atCaret;
+                case THE_END_GROWN -> atEnd && value < bar.getMaximum() - bar.getVisibleAmount();
                 case THE_CARET -> atCaret;
             };
         }
