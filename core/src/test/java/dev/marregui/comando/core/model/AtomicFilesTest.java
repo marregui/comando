@@ -130,20 +130,21 @@ class AtomicFilesTest {
                 .satisfies(e -> assertThat(e.getString("path")).contains(".settings.json."));
     }
 
-    /// Three files written by one event while the disk answers nobody wait together, not each: less than the 200 ms an
-    /// event may take, where three bounds of 100 ms would be more. Each file is in place once the disk answers.
+    /// Ten files written by one event while the disk answers nobody wait together, not each: less than the second
+    /// that ten bounds of 100 ms take at least. Each file is in place once the disk answers.
     @Test
     void theWritesOfOneEventDoNotAddTheirWaitsUp() throws Exception {
+        final List<String> files = List.of("a", "b", "c", "d", "e", "f", "g", "h", "i", "j");
         final List<Long> tookMillis = new ArrayList<>();
         asTheEventThreadOnAHeldDisk(() -> {
             final long startNanos = System.nanoTime();
-            for (final String name : List.of("a", "b", "c")) {
+            for (final String name : files) {
                 AtomicFiles.writeString(dir.resolve(name), "text");
             }
             tookMillis.add(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
         });
-        assertThat(tookMillis).singleElement(InstanceOfAssertFactories.LONG).isLessThan(200L);
-        assertThat(names()).containsExactly("a", "b", "c");
+        assertThat(tookMillis).singleElement(InstanceOfAssertFactories.LONG).isLessThan(1_000L);
+        assertThat(names()).containsExactlyElementsOf(files);
     }
 
     /// An [Error] while the file is moved, as a machine out of memory throws, reaches the caller and leaves the target
