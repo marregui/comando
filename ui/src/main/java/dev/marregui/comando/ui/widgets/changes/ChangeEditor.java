@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.BoundedRangeModel;
@@ -118,6 +119,13 @@ public final class ChangeEditor implements Unmountable {
     private static final System.Logger LOG = System.getLogger(ChangeEditor.class.getName());
     /** How far apart, in pixels, the same block may sit on the two sides: a gap of a pixel is no block's height. */
     private static final int LEVEL_SLACK = 1;
+    /**
+     * The actions of a text pane whose keys are taken for a scroll: a page up or down, and the caret moved up, down, to
+     * the text's beginning or to its end, each also as it extends the selection. The caret's other moves, by a
+     * character, a word or within the line, select all and the steps from link to link are not among them.
+     */
+    private static final Pattern SCROLL_ACTION =
+            Pattern.compile("(selection-)?page-(up|down)|(caret|selection)-(up|down|begin|end)");
     private static final String NOT_ROLLED_BACK = "Not rolled back";
     private static final String NOT_REMOVED = "Not removed";
     private static final String SAVE_TIP = "Saved every second, and when this window or comando closes";
@@ -685,15 +693,6 @@ public final class ChangeEditor implements Unmountable {
     private static String reason(final Throwable failure) {
         return (failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure)
                 .toString();
-    }
-
-    /** Whether {@code key} is one that moves a page up or down; any other moves it only by following a link. */
-    private static boolean scrollsThePage(final KeyEvent key) {
-        return switch (key.getKeyCode()) {
-            case KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME,
-                 KeyEvent.VK_END -> true;
-            default -> false;
-        };
     }
 
     private static int span(final BoundedRangeModel m) {
@@ -1265,7 +1264,7 @@ public final class ChangeEditor implements Unmountable {
             }
         });
         // the reader's own scrolls, told from the moves levelling makes: a scroll by wheel or trackpad, on the bar, or
-        // by the keys that move the page up or down, which holds the keyboard; a copy or any other key moves nothing
+        // by the keys taken for one, on the page, which holds the keyboard; any other key is no scroll
         final MouseAdapter onBar = new MouseAdapter() {
             @Override
             public void mousePressed(final MouseEvent e) {
@@ -1278,8 +1277,7 @@ public final class ChangeEditor implements Unmountable {
             public void keyPressed(final KeyEvent e) {
                 if (scrollsThePage(e)) {
                     readerScrolled = true;
-                    readerMovedUncounted |= e.getKeyCode() != KeyEvent.VK_PAGE_UP
-                            && e.getKeyCode() != KeyEvent.VK_PAGE_DOWN;
+                    readerMovedUncounted |= !scrollsByAPage(e);
                 }
             }
         };
@@ -1317,6 +1315,32 @@ public final class ChangeEditor implements Unmountable {
                 }
             }
         }
+    }
+
+    /**
+     * Whether {@code key} is taken for a scroll of a rendered side: Page Up, Page Down, Up, Down, Home or End, with
+     * any modifiers, or a key the look and feel binds to a {@link #SCROLL_ACTION}, as it does the keypad's Up and Down,
+     * and on macOS Ctrl+V, Ctrl+N and Ctrl+P.
+     */
+    private boolean scrollsThePage(final KeyEvent key) {
+        return switch (key.getKeyCode()) {
+            case KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME,
+                 KeyEvent.VK_END -> true;
+            default -> SCROLL_ACTION.matcher(actionOf(key)).matches();
+        };
+    }
+
+    /** Whether {@code key} scrolls by a page, in its own event; the caret's keys scroll in a later one. */
+    private boolean scrollsByAPage(final KeyEvent key) {
+        final String action = actionOf(key);
+        return key.getKeyCode() == KeyEvent.VK_PAGE_UP || key.getKeyCode() == KeyEvent.VK_PAGE_DOWN
+                || action.endsWith("page-up") || action.endsWith("page-down");
+    }
+
+    /** The name of the action a rendered side binds {@code key} to, the same on both sides; empty when none. */
+    private String actionOf(final KeyEvent key) {
+        return headRendered.pane().getInputMap().get(KeyStroke.getKeyStrokeForEvent(key)) instanceof String name
+                ? name : "";
     }
 
     /**
