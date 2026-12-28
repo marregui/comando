@@ -84,7 +84,7 @@ You type a block and press a key. Here is what happens.
 
 A *block* is the run of lines around the caret, up to a blank line. Three keys send it.
 
-| Key (Ctrl for ⌘ on Linux and Windows) | Sends the block |
+| Key (Ctrl for ⌘ on Linux) | Sends the block |
 |---|---|
 | ⌘⏎ | where `Classifier` says: SQL to the database, a prompt or a command to Claude |
 | ⌘⇧⏎ | to the panel's Claude session |

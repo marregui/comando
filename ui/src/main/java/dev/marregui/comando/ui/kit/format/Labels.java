@@ -3,7 +3,7 @@ package dev.marregui.comando.ui.kit.format;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
@@ -12,10 +12,11 @@ import dev.marregui.comando.core.model.HomeDir;
 /** Short human labels for status lines: elapsed time, start times, token counts. */
 public final class Labels {
 
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
-    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm", Locale.ROOT);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm 'UTC'", Locale.ROOT);
+    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("MMM d HH:mm 'UTC'", Locale.ROOT);
     private static final DateTimeFormatter FULL =
-            DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm:ss z", Locale.ENGLISH);
+            DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm:ss 'UTC'", Locale.ENGLISH)
+                    .withZone(ZoneOffset.UTC);
 
     private Labels() {
     }
@@ -68,16 +69,19 @@ public final class Labels {
         return String.format(Locale.ROOT, "%d d %d h", m / (24 * 60), (m % (24 * 60)) / 60);
     }
 
-    /** The wall-clock time of {@code millis}: "09:12" today, "Oct 15 09:12" on an earlier day. */
-    public static String startedAt(final long millis, final long nowMillis, final ZoneId zone) {
-        final LocalDateTime at = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone);
-        final LocalDate today = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), zone).toLocalDate();
+    /**
+     * The time of {@code millis} in UTC, as the status bar's clock: "09:12 UTC" today, "Oct 15 09:12 UTC" on another
+     * day; the days are UTC's.
+     */
+    public static String startedAt(final long millis, final long nowMillis) {
+        final LocalDateTime at = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneOffset.UTC);
+        final LocalDate today = LocalDate.ofInstant(Instant.ofEpochMilli(nowMillis), ZoneOffset.UTC);
         return at.format(at.toLocalDate().equals(today) ? TIME : DAY_TIME);
     }
 
-    /** The whole time of {@code millis}, for a tooltip: "Friday 13 November 2026, 19:52:07 CET". */
-    public static String fullAt(final long millis, final ZoneId zone) {
-        return FULL.format(Instant.ofEpochMilli(millis).atZone(zone));
+    /** The whole time of {@code millis}, for a tooltip: "Friday 13 November 2026, 19:52:07 UTC". */
+    public static String fullAt(final long millis) {
+        return FULL.format(Instant.ofEpochMilli(millis));
     }
 
     /** A token count: "950", "12.3k", "1.25M". */

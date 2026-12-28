@@ -10,7 +10,6 @@ import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -1144,19 +1143,19 @@ class SessionsSidebarTest {
                         .resumable("e41164bc-160c-4e3e-b43b-3218489da4e1"))
                 .withStatus(Status.OPEN, "").withStarted(startedMillis).withBranch("main")
                 .withUsage(0.0, 84_000L, 200_000L, startedMillis);
-        final String details = SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, ZoneOffset.UTC, "");
+        final String details = SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, "");
         assertThat(details).isEqualTo("""
                 Session: eden
                 Path: /w/eden
                 Branch: main
                 Session id: e41164bc-160c-4e3e-b43b-3218489da4e1
                 Status: running
-                Uptime: 3 h 05 min, since 08:53
+                Uptime: 3 h 05 min, since 08:53 UTC
                 Context: 42% (84.0k of 200.0k tokens)
                 Model: opus, effort default
                 """);
         assertThat(SessionRow.details(SessionState.closed(SessionSpec.fresh("new", "/w/new")), startedMillis,
-                ZoneOffset.UTC, ""))
+                ""))
                 .contains("Session id: none yet\n", "Status: closed\n", "Context: unknown until a turn ends\n")
                 .doesNotContain("Uptime");
     }
@@ -1323,10 +1322,10 @@ class SessionsSidebarTest {
         assertThat(SessionRow.title(older, true, false, 0, newest).marks())
                 .as("started before the update: an amber arrow after the name")
                 .containsExactly(new IconRow.Mark("↑", Theme.ATTENTION));
-        assertThat(SessionRow.details(older, startedMillis, ZoneOffset.UTC, newest))
+        assertThat(SessionRow.details(older, startedMillis, newest))
                 .contains("Claude Code: 2.1.302, older than the 2.1.303 another session runs; start this one again to "
                         + "use it\n");
-        assertThat(SessionRow.details(newer, startedMillis, ZoneOffset.UTC, newest)).contains("Claude Code: 2.1.303\n");
+        assertThat(SessionRow.details(newer, startedMillis, newest)).contains("Claude Code: 2.1.303\n");
         assertThat(SessionRow.title(older.withStatus(Status.CLOSED, ""), true, false, 0, newest).marks())
                 .as("a stopped session runs no Claude Code").isEmpty();
 
@@ -1358,7 +1357,7 @@ class SessionsSidebarTest {
         assertThat(SessionRow.cliText(codexNew)).isEqualTo("codex 0.178.0");
         assertThat(SessionRow.newestCli(all, codexOld)).as("a session's own engine").isEqualTo("0.178.0");
         assertThat(SessionRow.newestCli(all, claude)).isEqualTo("2.1.348");
-        assertThat(SessionRow.details(codexOld, startedMillis, ZoneOffset.UTC, newestCodex))
+        assertThat(SessionRow.details(codexOld, startedMillis, newestCodex))
                 .contains("Codex: 0.177.0, older than the 0.178.0 another session runs");
     }
 

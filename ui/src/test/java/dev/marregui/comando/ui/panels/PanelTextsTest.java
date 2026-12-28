@@ -11,13 +11,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a notice in the history carries its time and is cut at 160 characters; its tooltip is whole and wraps when long
 class PanelTextsTest {
 
-    /// A history line prefixes the notice's time when it has one, cuts a 400-character text to 160, and the full line
-    /// keeps all 400.
+    /// A history line prefixes the notice's time, in UTC, when it has one, cuts a 400-character text to 160, and the
+    /// full line keeps all 400.
     @Test
     void aNoticeInTheHistoryCarriesItsTime() {
         assertThat(StatusBar.historyLine(new Notice(Notice.Level.INFO, "Saved one", 0L))).isEqualTo("Saved one");
         assertThat(StatusBar.historyLine(new Notice(Notice.Level.INFO, "Saved one", 1_000L)))
-                .matches("\\d\\d:\\d\\d:\\d\\d  Saved one");
+                .isEqualTo("00:00:01 UTC  Saved one");
+        assertThat(StatusBar.fullLine(new Notice(Notice.Level.INFO, "Saved one", 1_000L)))
+                .isEqualTo("00:00:01 UTC  Saved one");
         final String long400 = "x".repeat(400);
         assertThat(StatusBar.historyLine(new Notice(Notice.Level.ERROR, long400, 0L))).hasSize(160);
         assertThat(StatusBar.fullLine(new Notice(Notice.Level.ERROR, long400, 0L))).as("the tooltip has the whole text")

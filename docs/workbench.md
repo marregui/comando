@@ -421,7 +421,7 @@ checkpoint does, and its threshold, are in [Claude Code §2](claude-code.md#2-th
 | Notice | the latest notice | goes to what it is about; a right click lists recent notices |
 | Plan usage | each plan's session and week windows, with reset times in UTC | none; the tooltip gives the dates |
 | Work running | "2 sessions working", "1 to read", and in gold "1 waiting for approval" | lists who needs you, who works, what waits; a line goes to its panel |
-| Clock | the time in UTC, as sessions report it | none; the tooltip gives local time |
+| Clock | the time in UTC; the other times comando shows are UTC too, and say so, but for a job's start time, which is local and says so | none; the tooltip gives local time |
 
 ### 1.8 The command palette and the menus
 

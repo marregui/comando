@@ -1,6 +1,6 @@
 # comando
 
-One editor for SQL and Claude Code.
+A desktop harness for working with AI agents.
 
 | | |
 |---|---|

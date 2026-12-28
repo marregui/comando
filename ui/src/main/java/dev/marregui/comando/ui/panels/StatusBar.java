@@ -81,11 +81,10 @@ public final class StatusBar {
     static final int USAGE_WARN = 75;
     /** At or above this much, as a danger. */
     static final int USAGE_DANGER = 90;
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss")
-            .withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC);
     /** The work list's width: a session's name and what it waits on, as a recent notice's line. */
     private static final int WORK_WIDTH = 640;
+    /** The clock's tooltip, the one place that says the local time. */
     private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
             .withZone(ZoneId.systemDefault());
     /** The window that resets within hours; a read may not have it. */
@@ -211,6 +210,11 @@ public final class StatusBar {
         SidebarLook.whileShown(root, this::followStyle);
     }
 
+    /** "11:24:05 UTC": the clock the status bar shows, and how a notice's time reads. */
+    public static String utcText(final long millis) {
+        return UTC_TIME.format(Instant.ofEpochMilli(millis)) + " UTC";
+    }
+
     public JComponent component() {
         return root;
     }
@@ -302,11 +306,6 @@ public final class StatusBar {
         if (state != null) {
             showWork(state);
         }
-    }
-
-    /** "11:24:05 UTC": the clock the status bar shows. */
-    static String utcText(final long millis) {
-        return UTC_TIME.format(Instant.ofEpochMilli(millis)) + " UTC";
     }
 
     /** The UTC clock's label; for tests. */
@@ -580,11 +579,11 @@ public final class StatusBar {
 
     /** The notice with its time and its whole text, for the tooltip. */
     static String fullLine(final Notice n) {
-        return (n.atMillis() > 0 ? TIME.format(Instant.ofEpochMilli(n.atMillis())) + "  " : "") + KeyText.of(n.text());
+        return (n.atMillis() > 0 ? utcText(n.atMillis()) + "  " : "") + KeyText.of(n.text());
     }
 
     static String historyLine(final Notice n) {
-        return (n.atMillis() > 0 ? TIME.format(Instant.ofEpochMilli(n.atMillis())) + "  " : "")
+        return (n.atMillis() > 0 ? utcText(n.atMillis()) + "  " : "")
                 + Clip.keepStart(KeyText.of(n.text()), 160);
     }
 

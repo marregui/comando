@@ -8,7 +8,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -22,20 +26,27 @@ import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
 /**
  * The panels' Terminals as agents reach them (record 148). Terminals are created, started, typed into and looked at on
- * the EDT, each hop bounded by {@link #EDT_BOUND}; a page and the job checks are read on the calling thread. A shell an
- * agent starts is not brought to the front. Until the window is built, every terminal is listed as not started and
- * every action is refused.
+ * the EDT, each hop bounded by {@link #EDT_BOUND}, an action the EDT began by {@link #BEGUN_BOUND} more; a page and the
+ * job checks are read on the calling thread. A shell an agent starts is not brought to the front. Until the window is
+ * built, every terminal is listed as not started and every action is refused.
  */
 public final class TerminalAccess implements TerminalPort {
 
     /** How long a call waits for the EDT: the port answers within a few seconds, whatever the EDT does. */
     private static final Duration EDT_BOUND = Duration.ofSeconds(2);
+    /**
+     * How much longer an action the EDT began may take to end. Chosen, not measured: with {@link #EDT_BOUND} 5 s in
+     * all, still a few seconds.
+     */
+    private static final Duration BEGUN_BOUND = Duration.ofSeconds(3);
     /** How long an interrupt waits for the job to end before it answers that the job still runs (record 148). */
     private static final long INTERRUPT_WAIT_MILLIS = 2_000;
     /** How often an interrupt checks whether the job ended, as the tools' waits poll: one {@code ps} each time. */
     private static final long INTERRUPT_POLL_MILLIS = 100;
     private static final String NOT_READY = "refused: terminals are not ready";
     private static final String NO_ANSWER = "refused: the window did not answer within " + EDT_BOUND.toSeconds() + " s";
+    private static final String UNDER_WAY = "under way: the window began this but did not end it within "
+            + EDT_BOUND.plus(BEGUN_BOUND).toSeconds() + " s; it may still take effect, look before you repeat it";
 
     private final Supplier<TerminalTabs> tabs;
     private final Supplier<AppState> state;
@@ -187,14 +198,11 @@ public final class TerminalAccess implements TerminalPort {
         if (job.isEmpty()) {
             return "refused: no job runs in the Terminal of " + title;
         }
-        final Optional<Boolean> typed = onEdt(_ -> widget.type("\u0003"));
-        if (typed.isEmpty()) {
-            return NO_ANSWER;
-        }
-        if (!typed.get()) {
-            return notRunning(title);
-        }
         final String sent = "sent Ctrl-C to " + TerminalTabs.jobLine(job.get(), title);
+        final String typed = answer(_ -> widget.type("\u0003") ? sent : notRunning(title));
+        if (!typed.equals(sent)) {
+            return typed;
+        }
         final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(INTERRUPT_WAIT_MILLIS);
         Optional<String> still = job;
         try {
@@ -228,14 +236,41 @@ public final class TerminalAccess implements TerminalPort {
                 : new Running(p.get().title(), w, shell.get());
     }
 
-    /** {@code task}'s answer over the built window's terminals, on the EDT. */
+    /**
+     * The answer of {@code task}, an action, over the built window's terminals, on the EDT. Refused for a busy window
+     * only when the EDT never began it, and then it never runs; one it began and did not end within both bounds is
+     * answered as under way.
+     */
     private String answer(final Function<TerminalTabs, String> task) {
-        return onEdt(t -> t == null ? NOT_READY : task.apply(t)).orElse(NO_ANSWER);
+        final FutureTask<String> action = new FutureTask<>(() -> {
+            final TerminalTabs t = tabs.get();
+            return t == null ? NOT_READY : task.apply(t);
+        });
+        // set once: by the EDT as it begins the action, or by this thread as it calls the action off
+        final AtomicBoolean taken = new AtomicBoolean();
+        final boolean ended = Edt.runAndWait(() -> {
+            if (taken.compareAndSet(false, true)) {
+                action.run();
+            }
+        }, EDT_BOUND);
+        if (!ended && taken.compareAndSet(false, true)) {
+            return NO_ANSWER;
+        }
+        try {
+            return action.get(BEGUN_BOUND.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return UNDER_WAY;
+        } catch (final TimeoutException _) {
+            return UNDER_WAY;
+        } catch (final ExecutionException e) {
+            throw new IllegalStateException("EDT task failed", e.getCause());
+        }
     }
 
     /**
-     * {@code task} run on the EDT over the terminals (null before the window is built); empty when the EDT did not run
-     * it within {@link #EDT_BOUND}. The task never answers null.
+     * {@code task}, which only reads, run on the EDT over the terminals (null before the window is built); empty when
+     * the EDT did not run it within {@link #EDT_BOUND}. The task never answers null.
      */
     private <T> Optional<T> onEdt(final Function<TerminalTabs, T> task) {
         final AtomicReference<T> out = new AtomicReference<>();

@@ -106,3 +106,7 @@ follow the kit and the brain at every start, not only the first: `kit-folders` (
 [record 133](0133-every-stored-file-has-a-schema-and-a-version.md)) records where comando put each kit folder last, a
 folder still there moves with them, and one the user pointed elsewhere stays. Tested in `KitRootTest`, `KitJsonTest`,
 `RootLaunchTest` and `StoreTest`.
+
+2026-12-28: comando has no Windows package. A release holds the macOS disk image (Apple silicon) and the Linux
+`tar.gz` (x64), so the Windows `zip` of the table in §2 is not made. The release workflow builds the two files,
+installs and starts each, and publishes `docs/releases/<tag>.md` as the release's notes, no longer the commits.

@@ -6,7 +6,6 @@ import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -261,14 +260,15 @@ public final class ApprovalInbox implements Widget<ApprovalInbox.Queue> {
     }
 
     /**
-     * When the request was asked and how long ago: "asked 13:25 · now", "asked 13:25 · 2 min ago"; empty when unknown.
+     * When the request was asked and how long ago: "asked 13:25 UTC · now", "asked 13:25 UTC · 2 min ago"; empty when
+     * unknown.
      */
     static String age(final long createdMillis, final long nowMillis) {
         final String ago = Labels.ago(createdMillis, nowMillis);
         if (ago.isEmpty()) {
             return ago;
         }
-        return "asked " + Labels.startedAt(createdMillis, nowMillis, ZoneId.systemDefault()) + " · "
+        return "asked " + Labels.startedAt(createdMillis, nowMillis) + " · "
                 + (ago.equals("now") ? ago : ago + " ago");
     }
 

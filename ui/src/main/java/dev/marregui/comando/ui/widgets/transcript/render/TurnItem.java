@@ -29,7 +29,7 @@ final class TurnItem extends Item {
     }
 
     /**
-     * {@code 12.4 s · 13:27}: how long the turn took, after the error text when it failed or was interrupted, then
+     * {@code 12.4 s · 13:27 UTC}: how long the turn took, after the error text when it failed or was interrupted, then
      * when it ended ({@link Items#clock}). A turn of a stored conversation records no duration, so it shows only when
      * it ended; nothing when that is unknown too. No spend: a subscription's limits are the plan usage the status bar
      * shows, not money per turn.

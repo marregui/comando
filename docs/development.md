@@ -1,6 +1,6 @@
 # Development
 
-![From a clone to a release in six stages: your clone with JDK 25 and the Gradle wrapper; ./gradlew build, where warnings and Checkstyle reports fail the build and the unit, adapter and rule tests (threads, file reads, layers) run; :app:uiTest, the tests on the real window; the gates for frame times; CI on macOS and Ubuntu for a push to main and a pull request; a tag that builds the dmg, tar.gz and zip packages](images/dev-pipeline.svg)
+![From a clone to a release in six stages: your clone with JDK 25 and the Gradle wrapper; ./gradlew build, where warnings and Checkstyle reports fail the build and the unit, adapter and rule tests (threads, file reads, layers) run; :app:uiTest, the tests on the real window; the gates for frame times; CI on macOS and Ubuntu for a push to main and a pull request; a tag that builds the dmg and tar.gz packages](images/dev-pipeline.svg)
 
 ## In one paragraph
 
@@ -18,7 +18,7 @@ caught at the cheapest place. Installing a release is in [INSTALL.md](../INSTALL
 | Claude Code CLI | sessions | Looked for at `~/.local/bin/claude`, `~/.claude/local/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, else `claude` on the `PATH`. `COMANDO_CLAUDE` overrides. Tested from 2.1.316 up to, not including, 2.2.0; another version is named in a warning at start. |
 | Codex CLI | Codex sessions, history and plan usage | Optional. Looked for at `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, else `codex` on the `PATH`. `COMANDO_CODEX` overrides. |
 | Docker | the PostgreSQL adapter test (Testcontainers) | Optional. Without it that test is skipped. |
-| macOS | the login keychain, the disk image `:app:package` makes there | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has a package, built by the release workflow, and no test run: it is untested. |
+| macOS | the login keychain, the disk image `:app:package` makes there | Everything else runs on Linux too, with Ctrl for ⌘ ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)). CI builds and tests on macOS and Linux. Windows has no package. |
 | IntelliJ IDEA's `idea` launcher | "Open in IntelliJ" | Optional. Without it a file opens in the system's default application. |
 | `mmdc` (Mermaid CLI) | diagrams in Markdown previews | Optional. Looked for on the `PATH`, under `~/.nvm`, in `/opt/homebrew/bin` and `/usr/local/bin`. Without it a Mermaid block is not drawn. |
 | folders of documents | the sidebar's Kit and Brain tabs | Optional. At first the kit's folders when there is a kit, else Claude Code's folder, until you choose your own ([The kit](kit.md)). A configured folder that is missing says so in its row. |
@@ -31,7 +31,7 @@ caught at the cheapest place. Installing a release is in [INSTALL.md](../INSTALL
 | `./gradlew build` | Compiles every module with javac's lint warnings as errors (`-Xlint:all` less `serial`, `-Werror`). Checks main and test code with the Java Coding Standard's Checkstyle configuration (`config/checkstyle/checkstyle.xml`; any report fails it). Runs the unit and adapter tests; the opt-in tests are skipped. |
 | `./gradlew :app:run` | Starts comando on the default data root, from a copy of the build output made at launch. A build while it runs leaves it alone (below). |
 | `./gradlew :app:installDist` | A runnable distribution in `app/build/install/comando`; start it with `bin/comando`. |
-| `./gradlew :app:package` | This system's release file, with its own Java runtime, unsigned, in `app/build/package`: `comando-<version>-macos-<arch>.dmg`, `comando-<version>-linux-<arch>.tar.gz` or `comando-<version>-windows-<arch>.zip`. `<arch>` is `arm64` or `x64`; each archive holds one folder, `comando/`. `-PreleaseVersion=<version>` names the file and sets the version comando shows, as the release workflow does from the tag. |
+| `./gradlew :app:package` | This system's release file, with its own Java runtime, unsigned, in `app/build/package`: `comando-<version>-macos-<arch>.dmg` or `comando-<version>-linux-<arch>.tar.gz`. `<arch>` is `arm64` or `x64`; each archive holds one folder, `comando/`. `-PreleaseVersion=<version>` names the file and sets the version comando shows, as the release workflow does from the tag. |
 | `./gradlew :app:dmg` | An unsigned macOS disk image with its own runtime, in `app/build/dmg`. |
 | `./gradlew :app:appImage` | The application as a folder with its own runtime, in `app/build/app-image`: `comando.app` on macOS, `comando/` elsewhere. |
 | `./gradlew test -PkeychainTest=true` | The tests, plus the one that writes and deletes one item in the login keychain. |
@@ -163,7 +163,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 
 ## 3. Continuous integration
 
-![The three workflows: build starts on a push to main, a pull request, Mondays and by hand, and runs three jobs side by side: build on Ubuntu and macOS, window with :app:uiTest in shards, and disk-image with :app:dmg in the weekly run only; release starts on a tag and runs package on macOS, Ubuntu and Windows, then the tag's GitHub release of the three files; assign gives each new pull request from a branch of this repository to the owner](images/dev-ci.svg)
+![The three workflows: build starts on a push to main, a pull request, Mondays and by hand, and runs three jobs side by side: build on Ubuntu and macOS, window with :app:uiTest in shards, and disk-image with :app:dmg in the weekly run only; release starts on a tag and runs package on macOS and Ubuntu, then the tag's GitHub release of the two files; assign gives each new pull request from a branch of this repository to the owner](images/dev-ci.svg)
 
 > **Learn: continuous integration.** "It works on my machine" proves little: your machine has your files, your
 > tools and your luck. Continuous integration (CI) runs the whole build on a clean machine for every change, before
@@ -173,11 +173,13 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | Workflow | Starts on | Does |
 |---|---|---|
 | `build` | every push to `main` and every pull request; Mondays; by hand | Three jobs side by side. `build`: `./gradlew build` on Ubuntu and macOS. `window`: `:app:uiTest` in shards, three runners on macOS and two on Ubuntu (under `xvfb-run`). `disk-image`: `:app:dmg` on macOS, in the weekly run only, as a tag builds the packages in `release`. |
-| `release` | a tag `v*`; by hand | `:app:package` with `-PreleaseVersion=<tag without v>` on macOS, Ubuntu and Windows, without the tests. Then the tag's GitHub release of the three files, its notes the commits since the previous tag. |
+| `release` | a tag `v*`; by hand | `:app:package` with `-PreleaseVersion=<tag without v>` on macOS and Ubuntu, without the tests, then a start check of each package: `ci/StartCheck.java` installs it into a home folder of its own, starts it, and requires that comando gets ready and the machine's cdb answers. Then the tag's GitHub release of the two files, its notes `docs/releases/<tag>.md`. A failed check or a missing notes file ends the run with nothing published. |
 | `assign` | every pull request opened, reopened or ready for review from a branch of this repository; forks and Dependabot are skipped | Assigns it to the owner; checks out nothing. |
 
 **Tag a green commit.** Put a tag only on a commit whose CI is green: `release` packages the tag and does not run the
-tests again.
+tests again. The commit holds the tag's notes, `docs/releases/<tag>.md`.
+
+**The version starts at 1.** macOS packaging refuses a version that starts with 0, so `v1.0.0` is the lowest tag.
 
 | Detail | How |
 |---|---|
@@ -419,7 +421,7 @@ links to its neighbours, and teaches the idea behind what it describes.
 | One canonical place | Each concept is described on one page; [§7.2](#72-where-each-concept-lives) says which. The others link to it in at most a line. The tutorial alone repeats: it teaches by walking the window, and Help ▸ Tutorial shows its links as plain text, so it must stand on its own. |
 | True to the code | The code is the source of truth. A claim about behaviour is checked against the code when it is written, and a change to the code changes the page in the same commit. What cannot be verified is left out. |
 | Links resolve | Every relative link, image and anchor in `README.md`, `INSTALL.md` and `docs/` lands on a file and a heading that exist. A link never points at `#` alone. |
-| Where files sit | Every page but the root `README.md` and `INSTALL.md` sits in `docs/`, with one entry point, [docs/README.md](README.md). The folders are `modules/` (a page per module), `images/` and `adr/`. |
+| Where files sit | Every page but the root `README.md` and `INSTALL.md` sits in `docs/`, with one entry point, [docs/README.md](README.md). The folders are `modules/` (a page per module), `releases/` (the notes of each release, one file per tag), `images/` and `adr/`. |
 | Decisions | One record per decision in `adr/`, dated, with who decided. [adr/README.md](adr/README.md) is the index, checked by `AdrIndexTest`. |
 | The tutorial ships | `docs/tutorial.md` is copied into the `ui` jar for Help ▸ Tutorial (`ui/build.gradle.kts`), so the app and the docs show one text. It is the one documentation change CI builds. |
 | A kit and a brain, in general | The pages describe what any kit and any brain are. They quote no person's own kit or memory. |

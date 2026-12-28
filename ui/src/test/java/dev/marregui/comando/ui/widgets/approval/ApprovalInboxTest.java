@@ -8,7 +8,6 @@ import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +37,6 @@ import dev.marregui.comando.core.model.PermissionRules;
 import dev.marregui.comando.ui.contract.WidgetContext;
 import dev.marregui.comando.ui.kit.action.ActionRegistry;
 import dev.marregui.comando.ui.kit.desktop.Platform;
-import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
@@ -56,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a plan can be approved with edits accepted; the age ticks while cards wait; a statement card names its connection
 class ApprovalInboxTest {
 
+    /// 1970-01-12 13:46:40 UTC.
     private static final long T0 = 1_000_000_000L;
 
     private final List<Intent> sent = new ArrayList<>();
@@ -540,20 +539,45 @@ class ApprovalInboxTest {
         assertThat(decision()).isEqualTo(new ApprovalDecision.Allow(ApprovalDecision.Scope.SESSION));
     }
 
-    /// A card says when it was asked and its age: "now", then "2 min ago" after 130 s; ticks are wanted only while
-    /// cards wait, and the timer itself waits until the inbox shows.
+    /// With a font too large for one line, a card's age goes on below its title, whole, and the body starts under it.
+    @Test
+    void aCardTooNarrowForItsFirstLineShowsTheAgeWholeOnTheNext() {
+        render(inbox, List.of(bash(1, "ls")));
+        final Component age = named(cards().getFirst(), "age");
+        final Container header = age.getParent();
+        int widest = 0;
+        int line = 0;
+        for (final Component c : header.getComponents()) {
+            c.setFont(c.getFont().deriveFont(28f));
+            widest = Math.max(widest, c.getPreferredSize().width);
+            line += c.getPreferredSize().width;
+        }
+        // room for the wider of the two beside the paddings, not for both
+        final int width = widest + 80;
+        assertThat(line).isGreaterThan(width);
+        inbox.component().setSize(width, 800);
+        relayout(inbox.component());
+        relayout(inbox.component());
+
+        assertThat(age.getY()).as("below the title").isPositive();
+        assertThat(age.getHeight()).isEqualTo(age.getPreferredSize().height);
+        assertThat(new Rectangle(header.getSize()).contains(age.getBounds()))
+                .as("the age %s inside the header %s", age.getBounds(), header.getSize()).isTrue();
+    }
+
+    /// A card says when it was asked, in UTC, and its age: "now", then "2 min ago" after 130 s; ticks are wanted only
+    /// while cards wait, and the timer itself waits until the inbox shows.
     @Test
     void theAgeTicksWhileCardsWait() {
         render(inbox, List.of(bash(1, "ls")));
         final JLabel age = (JLabel) named(cards().getFirst(), "age");
-        final String asked = "asked " + Labels.startedAt(T0, now.get(), ZoneId.systemDefault()) + " · ";
-        assertThat(age.getText()).isEqualTo(asked + "now");
+        assertThat(age.getText()).isEqualTo("asked 13:46 UTC · now");
         assertThat(inbox.ageWanted()).as("waiting cards want their ages ticked").isTrue();
         assertThat(inbox.ticking()).as("never shown: the timer waits for the window").isFalse();
 
         now.addAndGet(130_000);
         inbox.tick();
-        assertThat(age.getText()).isEqualTo(asked + "2 min ago");
+        assertThat(age.getText()).isEqualTo("asked 13:46 UTC · 2 min ago");
 
         render(inbox, List.of());
         assertThat(inbox.ageWanted()).isFalse();

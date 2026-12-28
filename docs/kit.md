@@ -262,8 +262,7 @@ manifest lists the jobs. The operating system's scheduler starts them.
 
 ![Scheduled jobs: comando asks the kit's installer, the installer writes the operating system's scheduler, the scheduler runs the job](images/kit-jobs.svg)
 
-comando never writes the scheduler's files. It calls the kit's own installer, `install/kit.py`, with `python3`
-(`python` on Windows):
+comando never writes the scheduler's files. It calls the kit's own installer, `install/kit.py`, with `python3`:
 
 | Call | Purpose |
 |---|---|

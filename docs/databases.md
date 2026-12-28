@@ -123,8 +123,8 @@ from the editor or from an agent reloads it. The schema feeds two things:
 [cdb](https://github.com/marregui/cdb/blob/main/docs/cdb.md) is comando's own time-series database, and this machine
 runs one server of it ([why](adr/0180-cdb-is-the-machine-server.md)). Every comando instance and every kit share it:
 it is where the measures of agent work are kept. The database button in the corner starts and stops it; so do
-**Start the machine's cdb** and **Stop the machine's cdb** in the palette. It starts on macOS and Linux only: comando
-starts it with a `bash` script, so on Windows there is no machine's cdb and no metrics are kept.
+**Start the machine's cdb** and **Stop the machine's cdb** in the palette. comando starts it
+with a `bash` script.
 
 | Fact | Value |
 |---|---|

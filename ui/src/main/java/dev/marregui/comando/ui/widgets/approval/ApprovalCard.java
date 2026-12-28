@@ -237,8 +237,7 @@ final class ApprovalCard extends JPanel {
     }
 
     private JComponent header(final Approval a, final JsonNode in) {
-        final JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        p.setOpaque(false);
+        final JPanel p = new Header();
         final JLabel head = new JLabel(
                 "<html><b>" + MarkdownHtml.escape(a.session()) + "</b>&nbsp;&nbsp;"
                         + MarkdownHtml.escape(ApprovalInbox.title(a)) + "&nbsp;&nbsp;</html>");
@@ -550,5 +549,49 @@ final class ApprovalCard extends JPanel {
             m.put(KeyStroke.getKeyStroke(letter, 0), "approval-type");
         }
         return m;
+    }
+
+    /**
+     * The card's first line, which goes on below when the card is too narrow for it, as with a large font. A flowing
+     * row reports the height of one line whatever its width; this one reports the lines it takes at the width it has.
+     */
+    private static final class Header extends JPanel {
+
+        Header() {
+            super(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            setOpaque(false);
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            final Dimension line = super.getPreferredSize();
+            if (getWidth() <= 0 || line.width <= getWidth()) {
+                return line;
+            }
+            int above = 0;
+            int x = 0;
+            int height = 0;
+            for (final Component c : getComponents()) {
+                final Dimension d = c.getPreferredSize();
+                if (x > 0 && x + d.width > getWidth()) {
+                    above += height;
+                    x = 0;
+                    height = 0;
+                }
+                x += d.width;
+                height = Math.max(height, d.height);
+            }
+            return new Dimension(line.width, above + height);
+        }
+
+        @Override
+        public void setBounds(final int x, final int y, final int width, final int height) {
+            final boolean resized = width != getWidth();
+            super.setBounds(x, y, width, height);
+            if (resized) {
+                // the height follows the width: the card is laid out again with it
+                revalidate();
+            }
+        }
     }
 }

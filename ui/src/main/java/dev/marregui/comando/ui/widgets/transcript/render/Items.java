@@ -3,7 +3,6 @@ package dev.marregui.comando.ui.widgets.transcript.render;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
-import java.time.ZoneId;
 import java.util.List;
 
 import dev.marregui.comando.core.transcript.Block;
@@ -53,17 +52,17 @@ final class Items {
     }
 
     /**
-     * When something in the transcript happened, by this machine's clock and zone: "13:25" today, "Nov 12 13:25" on an
-     * earlier day ({@link Labels#startedAt}); empty when it is not known ({@link Block#UNKNOWN_TIME}).
+     * When something in the transcript happened, in UTC: "13:25 UTC" today, "Nov 12 13:25 UTC" on an earlier day
+     * ({@link Labels#startedAt}); empty when it is not known ({@link Block#UNKNOWN_TIME}).
      */
     static String clock(final long atMillis) {
         return atMillis == Block.UNKNOWN_TIME ? ""
-                : Labels.startedAt(atMillis, System.currentTimeMillis(), ZoneId.systemDefault());
+                : Labels.startedAt(atMillis, System.currentTimeMillis());
     }
 
-    /** The whole of {@link #clock}'s time, date, seconds and zone, for its tooltip; null when it is not known. */
+    /** The whole of {@link #clock}'s time, date and seconds, in UTC, for its tooltip; null when it is not known. */
     static String fullClock(final long atMillis) {
-        return atMillis == Block.UNKNOWN_TIME ? null : Labels.fullAt(atMillis, ZoneId.systemDefault());
+        return atMillis == Block.UNKNOWN_TIME ? null : Labels.fullAt(atMillis);
     }
 
     /** {@code body} in a fenced code block whose fence is longer than any backtick run inside it. */

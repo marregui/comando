@@ -699,7 +699,7 @@ public final class SessionBar {
 
     /** "16:02 UTC", including the date when the time falls on a different UTC day. */
     private static String utcMinute(final long millis, final long nowMillis) {
-        return Labels.startedAt(millis, nowMillis, ZoneOffset.UTC) + " UTC";
+        return Labels.startedAt(millis, nowMillis);
     }
 
     /** Whole minutes in {@code millis}, rounded up. */

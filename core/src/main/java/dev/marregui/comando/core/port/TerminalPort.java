@@ -9,7 +9,8 @@ import dev.marregui.comando.core.model.PanelId;
 /**
  * The Terminals of the session panels, as agents reach them (record 148). Every method may be called from any thread
  * but the event dispatch thread, and returns within a few seconds. Answers that refuse begin with {@code refused}, as
- * {@link ServerSwitch#want} does.
+ * {@link ServerSwitch#want} does; an action that a busy window began and has not ended yet is answered as under way,
+ * since it may still take effect.
  *
  * <p>A terminal's output is numbered in logical lines (a wrapped line counts once). The numbers only grow, across
  * history trimming, clears and restarts of the same panel's shell, so a {@code since} an agent kept stays valid: lines
