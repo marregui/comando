@@ -45,12 +45,23 @@ final class Requests {
     }
 
     /**
+     * Says the lane is about to log in for the request: until the {@link #start}, a cancel also runs {@code endLogin},
+     * on the caller's thread. False when it was cancelled before this, and needs no login.
+     */
+    synchronized boolean login(final long id, final Runnable endLogin) {
+        final Request request = live.computeIfAbsent(id, _ -> new Request());
+        request.stop = endLogin;
+        return !request.cancelled;
+    }
+
+    /**
      * Says the request is about to run its statement: from now on a cancel runs {@code stop}, on the caller's thread.
      * False when it was cancelled before this, and it must not run.
      */
     synchronized boolean start(final long id, final Runnable stop) {
         final Request request = live.computeIfAbsent(id, _ -> new Request());
         request.stop = stop;
+        request.whenCancelled = null;
         return !request.cancelled;
     }
 
@@ -61,6 +72,7 @@ final class Requests {
 
     /** Cancels a live request; one that ended, or never was, is left alone. */
     void cancel(final long id) {
+        final Runnable tell;
         final Runnable stop;
         synchronized (this) {
             final Request request = live.get(id);
@@ -68,8 +80,11 @@ final class Requests {
                 return;
             }
             request.cancelled = true;
-            stop = request.stop == null && request.whenCancelled != null && request.claimTell()
-                    ? request.whenCancelled : request.stop;
+            tell = request.whenCancelled != null && request.claimTell() ? request.whenCancelled : null;
+            stop = request.stop;
+        }
+        if (tell != null) {
+            tell.run();
         }
         if (stop != null) {
             stop.run(); // outside the lock: it reaches the driver's or the database's own locks
@@ -103,9 +118,9 @@ final class Requests {
         private boolean cancelled;
         private boolean released;
         private boolean told;
-        /** Tells the cancel of a request that has not started; null when that waits for its turn. */
+        /** Tells the cancel of a request that has not started; null when that waits for its turn, or it started. */
         private Runnable whenCancelled;
-        /** Stops the statement the request runs; null before it runs one. */
+        /** Ends the login made for the request, or stops the statement it runs; null before both. */
         private Runnable stop;
 
         /** True once: for the caller that is to tell the end. Called under the lock of the requests. */

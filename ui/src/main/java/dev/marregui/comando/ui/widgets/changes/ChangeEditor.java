@@ -14,6 +14,7 @@ import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Rectangle2D;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -47,6 +48,7 @@ import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.BadLocationException;
 
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.jetbrains.annotations.TestOnly;
@@ -201,9 +203,9 @@ public final class ChangeEditor implements Unmountable {
     /** Whether the reader scrolled a rendered side, by wheel, bar or keys, since the sides were last rendered. */
     private boolean readerScrolled;
     /**
-     * Whether one of those scrolls was on a bar, or by a key that moves the caret. The steps a held bar repeats and the
-     * scroll to the caret come in events that are not the reader's input, so {@link #readerMoved} lacks them: the view
-     * stays where they took it.
+     * Whether one of those scrolls was on a bar, or by a key that moved the caret before the place was shown. The steps
+     * a held bar repeats and the scroll to the caret come in events that are not the reader's input, so
+     * {@link #readerMoved} lacks them: the view stays where they took it.
      */
     private boolean readerMovedUncounted;
     /**
@@ -213,9 +215,14 @@ public final class ChangeEditor implements Unmountable {
      */
     private int readerMoved;
     /**
-     * Where a thumb the reader placed, or a link to a heading, put the sides since they were last rendered, or the
-     * top the reader scrolled to from the end of a page too short for the place, the reader's movement counted from
-     * there; -1 when none did.
+     * Whether that movement began at the end of a side, where a page too short for the place shows it on both until the
+     * sides are level. From where the caret's scroll took the view it begins elsewhere.
+     */
+    private boolean readerMovedFromAnEnd;
+    /**
+     * Where a thumb the reader placed, a link to a heading, or a key for the text's beginning or end put the sides
+     * since they were last rendered, or the top the reader scrolled to from the end of a page too short for the place,
+     * the reader's movement counted from there; -1 when none did.
      */
     private int readerPlaced = -1;
     /** Where each side's bar was last seen, so a move is measured from there. */
@@ -962,6 +969,7 @@ public final class ChangeEditor implements Unmountable {
         readerScrolled = false;
         readerMovedUncounted = false;
         readerMoved = 0;
+        readerMovedFromAnEnd = false;
         readerPlaced = -1;
         placings++;
         // levelling starts behind the events the render queued, the new page's first layout and paint among them: a
@@ -1277,7 +1285,6 @@ public final class ChangeEditor implements Unmountable {
             public void keyPressed(final KeyEvent e) {
                 if (scrollsThePage(e)) {
                     readerScrolled = true;
-                    readerMovedUncounted |= !scrollsByAPage(e);
                 }
             }
         };
@@ -1285,6 +1292,7 @@ public final class ChangeEditor implements Unmountable {
             side.scroll().addMouseWheelListener(_ -> readerScrolled = true);
             side.scroll().getVerticalScrollBar().addMouseListener(onBar);
             side.pane().addKeyListener(onKeys);
+            side.pane().addCaretListener(_ -> followCaret(side));
         }
         // first shown, at another width, or grown by the pictures that arrived: the blocks have moved
         final ComponentAdapter resized = new ComponentAdapter() {
@@ -1298,18 +1306,54 @@ public final class ChangeEditor implements Unmountable {
         return sides;
     }
 
+    /**
+     * Has the view follow the caret a key has just moved on {@code side} while the place waits to be shown: the caret's
+     * own scroll comes in a later event, which does not count as the reader's. A key that leaves the caret where it is,
+     * or in view, scrolls nothing. A view not yet back at the place is not where the reader sees the caret from: the
+     * caret's own scroll is left to come once it is.
+     */
+    private void followCaret(final RenderedMarkdown side) {
+        final HtmlPane pane = side.pane();
+        if (headPlace < 0 || !(EventQueue.getCurrentEvent() instanceof KeyEvent key) || !scrollsThePage(key)
+                || scrollsByAPage(key)) {
+            return;
+        }
+        final BoundedRangeModel bar = side.scroll().getVerticalScrollBar().getModel();
+        if (placings > 0 || bar.getValue() != Math.min(pane.keptPlace(), span(bar))) {
+            readerMovedUncounted = true;
+            return;
+        }
+        final int caret = pane.getCaretPosition();
+        // a step up or down that finds no line puts the caret at -1
+        if (caret < 0) {
+            return;
+        }
+        try {
+            final Rectangle2D at = pane.modelToView2D(caret);
+            if (at != null) {
+                pane.scrollRectToVisible(at.getBounds());
+            }
+        } catch (final BadLocationException e) {
+            throw new IllegalStateException("cannot find the caret [caret=" + caret + ", length="
+                    + pane.getDocument().getLength() + ']', e);
+        }
+    }
+
     /** Counts a side's move from {@code seen} to {@code now} when the reader made it, and on that side. */
     private void countReaderMove(final int seen, final int now) {
         // a press that only sets the bar adjusting moves nothing
         if (!following && now != seen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
             // a click or a key that is no scroll moves the view by following a link to a heading
             if (HtmlPane.placesTheThumb(input) || input.getID() == MouseEvent.MOUSE_CLICKED
-                    || input instanceof KeyEvent key && !scrollsThePage(key)) {
+                    || input instanceof KeyEvent key && !scrollsByAStep(key)) {
                 readerPlaced = now;
                 readerMoved = 0;
             } else {
+                readerMovedFromAnEnd |= readerMoved == 0
+                        && (seen == span(headRendered.scroll().getVerticalScrollBar().getModel())
+                        || seen == span(treeRendered.scroll().getVerticalScrollBar().getModel()));
                 readerMoved += now - seen;
-                if (now == 0 && scrolledFromAnEnd()) {
+                if (now == 0 && readerMovedFromAnEnd && readerPlaced < 0) {
                     readerPlaced = 0;
                     readerMoved = 0;
                 }
@@ -1337,21 +1381,16 @@ public final class ChangeEditor implements Unmountable {
                 || action.endsWith("page-up") || action.endsWith("page-down");
     }
 
+    /** Whether {@code key} scrolls from where the view is, not to the text's beginning or end. */
+    private boolean scrollsByAStep(final KeyEvent key) {
+        final String action = actionOf(key);
+        return scrollsThePage(key) && !action.endsWith("-begin") && !action.endsWith("-end");
+    }
+
     /** The name of the action a rendered side binds {@code key} to, the same on both sides; empty when none. */
     private String actionOf(final KeyEvent key) {
         return headRendered.pane().getInputMap().get(KeyStroke.getKeyStrokeForEvent(key)) instanceof String name
                 ? name : "";
-    }
-
-    /**
-     * Whether the reader's movement so far started at the end of a side, where a page too short for the place shows it
-     * until the sides are level. A view the caret's scroll took from there is not: the reader's movement is then not
-     * that long.
-     */
-    private boolean scrolledFromAnEnd() {
-        return headPlace >= 0 && readerPlaced < 0
-                && (-readerMoved == span(headRendered.scroll().getVerticalScrollBar().getModel())
-                || -readerMoved == span(treeRendered.scroll().getVerticalScrollBar().getModel()));
     }
 
     /**

@@ -257,6 +257,7 @@ A cdb file force or a CPU-bound query holds an operating-system thread.
 | `ui`'s `Settings` | K4 | `settings`: writes `settings.json` |
 | `ClaudeAdapter` | K4 | `claude-strand-<session>`: owns a session's process and writes its transcript |
 | `db`'s `Lane` | K4 | one per connection; it ends when it has no connection and no work |
+| `db`'s `LoginThread` | K6 | `db-login`, one per login: the PostgreSQL driver starts it and waits for it at most 20 s; a cancel of the run it is for, the disconnect of a connection still opening, or the lane's close ends it |
 | `CodexAdapter` | K4 | `codex-strand-<session>`: owns a Codex session's server and writes its transcript |
 | `Errands` of `App`, `MachineCdb`, `MetricsSink`, `ClaudeAdapter`, `CodexAdapter`, `CodexRpc`, `TurnEffortEndpoint`, `DbAdapter`, `ToolsAdapter`, `UiErrands` | K5 | one virtual thread per call; `CodexRpc`'s include `codex-out-<session>`, the reader of a Codex server's output |
 

@@ -49,7 +49,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
     /** Where a connection's database lives when its host names no folder. */
     public static final Path DEFAULT_ROOT = Path.of(System.getProperty("user.home"), ".comando", "cdb");
     /** The host of a cdb connection, alone or before {@code :<folder>}. */
-    public static final String HOST = "cdb";
+    public static final String HOST = ConnectionSpec.CDB_HOST;
     /** Rows a describe keeps: {@link Lane}'s describe bound. */
     static final int MAX_DESCRIBE_ROWS = 10_000;
     private static final System.Logger LOG = System.getLogger(CdbAdapter.class.getName());
@@ -99,8 +99,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
 
     /** Whether {@code spec} is a cdb connection: its host is {@code cdb} or {@code cdb:<folder>}. */
     public static boolean handles(final ConnectionSpec spec) {
-        final String host = spec.host().strip();
-        return host.equals(HOST) || host.startsWith(HOST + ':');
+        return spec.insideComando();
     }
 
     @Override

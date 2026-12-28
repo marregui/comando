@@ -109,7 +109,7 @@ each side looks and writes in one step, under the lock.
 
 | Side | Under the lock | Then |
 |---|---|---|
-| The caller of cancel | Marks request 7 cancelled, and takes the way to stop it if it has started | Stops the statement, if there is one |
+| The caller of cancel | Marks request 7 cancelled, and takes the way to stop it if it logs in or has started | Ends the login or stops the statement, if there is one |
 | The lane | Asks whether request 7 is cancelled, and if not leaves the way to stop it | Runs the statement, or ends as `SqlCancelled` |
 
 One of the two is second, and it sees what the first one wrote. So one of them acts, in every order. The same lock
@@ -120,6 +120,15 @@ the lane sends the cancel again every 100 ms until the run ends or its connectio
 
 A run cancelled while it waits behind another, or while the lane logs in for it, is told cancelled at once. Closing the
 lane cancels what runs, an agent's query or description included.
+
+A cancel also ends the login made for its run, so the next run does not wait out the 20 s a login may take. It
+interrupts the lane's wait for the driver, which then gives the login up and interrupts the thread that logs in.
+`LoginThread` makes that a virtual thread, `db-login`, because an interrupt closes the socket a virtual thread waits
+on; the driver's own thread would wait on. A lock keeps the interrupt inside the login. If the login is done just
+before, its connection stays, for the next run. A first run opens its connection before it is queued: there core
+closes a connection still logging in whose last waiting run is cancelled (a cdb inside comando has no login). The user's Disconnect ends the login of their Connect the same way,
+and closing the lane ends any login. An address the system is still looking up is let go at once too, but the
+`db-login` thread ends only when the look-up does.
 
 A cancel that arrives late would stop the wrong statement, the next one. While a query streams, the cancel goes to
 the server through the connection, so the lane first shuts that way, and waits for a cancel under way, and only then
@@ -208,9 +217,9 @@ core's `ResultView`. Why comando has a database of its own is told in
 | Depends on `db` | [app](app.md), which builds it and plugs it into the ports |
 | Never | `ui`, `claude`, `mcp`, `tools`. They reach a database only through core's ports |
 
-`db` holds one package, `dev.marregui.comando.db`, with eight classes. Five are public: `DbRouter`, `DbAdapter`,
-`CdbAdapter`, `ColumnarResult` and the `DbSettings` record. `Lane`, `Requests` and `CdbResultView` stay
-package-private.
+`db` holds one package, `dev.marregui.comando.db`, with nine classes. Six are public: `DbRouter`, `DbAdapter`,
+`CdbAdapter`, `ColumnarResult`, the `DbSettings` record, and `LoginThread`, which the driver makes by its name. `Lane`,
+`Requests` and `CdbResultView` stay package-private.
 
 Passwords never rest in `db`. The app hands `DbAdapter` a function that fills a password in for one connect; see
 [ADR 0020](../adr/0020-passwords-in-the-macos-keychain-through-security.md). What SQL Claude may run is decided
@@ -227,7 +236,7 @@ stops answering or a driver that fails, because a real database does neither on 
 | `DbAdapterPostgresTest` | PostgreSQL in a container; skipped without Docker | One query, whatever its shape, streams and leaves your transaction alone; a question inside it keeps its writes, one of comando's right after `BEGIN` leaves it as just begun, and an agent cannot end it; a commit the server rolls back, and the end of a transaction lost with its connection, are told as failed; an edit that ends a transaction says so; cancel ends a running statement, one sent ahead of it included, and never the next one; a withdrawn query never runs |
 | `DbAdapterQuestDbTest` | QuestDB in a container; skipped without Docker | Inside your transaction an agent is refused and a schema load waits, so your rows stay; a commit after a failed statement is told as failed, with what is kept; an agent's own transaction takes its statements |
 | `LaneTest` | A server that stops answering | Claude's queries and schema loads are bounded in time |
-| `LaneSpecChangeTest` | Stub servers on the Postgres wire | A connection edited while it connects, sits idle or runs a statement: the next statement runs on the new server only, and the old connection is closed; nothing runs once close has begun; a reopening that fails is told as closed, and a connection the server ended as lost |
+| `LaneSpecChangeTest` | Stub servers on the Postgres wire | A connection edited while it connects, sits idle or runs a statement: the next statement runs on the new server only, and the old connection is closed; nothing runs once close has begun; a reopening that fails is told as closed, and a connection the server ended as lost; a cancel, a Disconnect and a close end a login the server does not answer, and leave no thread and no socket |
 | `LaneFailuresTest` | A driver that fails on purpose | Every call is answered, whatever the credentials or the driver throw; a cancel before a run starts is told at once, one the driver was not ready for is sent again, and one that comes late does not cost your transaction; a close or an edit that ends a transaction is told; a close stops what runs and leaves no late login open |
 | `ColumnarResultTest` | Reader threads beside a writer | Rows below the count read correctly while the result grows |
 | `CdbAdapterTest`, `CdbAdapterIntegrationTest` | cdb in a temporary folder | Types, failures, sharing a folder, no strand left behind |

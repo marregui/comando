@@ -83,7 +83,8 @@ class DbAdapterTest {
     }
 
     /// When the connection is closed and its schema forgotten while a schema load waits on the lane, the lane ends
-    /// without opening the connection again, no view, notice or table is left, and only the user's Connect opened it.
+    /// without opening the connection again, no view, notice or table is left, and only the user's Connect opened it,
+    /// if the close did not end its login first.
     @Test
     void aSchemaLoadOvertakenByACloseNeitherReopensTheConnectionNorKeepsItsTables() throws Exception {
         final SchemaRegistry schemas = new SchemaRegistry();
@@ -105,7 +106,7 @@ class DbAdapterTest {
 
         assertThat(lane.join(WAIT))
                 .as("what the load left on the lane does not open the connection again: the lane ends").isTrue();
-        assertThat(sink.of(Intent.ConnectionOpened.class)).as("the user's Connect only").hasSize(1);
+        assertThat(sink.of(Intent.ConnectionOpened.class)).as("the user's Connect at most").hasSizeLessThanOrEqualTo(1);
         assertThat(sink.of(Intent.ShowView.class)).as("the overtaken load shows nothing").isEmpty();
         assertThat(sink.of(Intent.Notify.class)).as("nor reports an error the user caused").isEmpty();
         assertThat(schemas.of("local").tables()).as("nor keeps the tables").isEmpty();

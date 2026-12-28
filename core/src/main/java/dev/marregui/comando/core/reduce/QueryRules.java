@@ -109,11 +109,28 @@ final class QueryRules {
         return staleRefusal(s, i).or(() -> s.panel(i.panel()).flatMap(p -> connectionRefusal(s, p)));
     }
 
+    /**
+     * Cancels the panel's active statement, else interrupts its session. A connection still logging in, for which that
+     * statement alone waited, is closed too: a run opens its connection first, and the next one would wait for that
+     * login while the server does not answer. A cdb inside comando has no login to end.
+     */
     static Transition cancelRun(final Clock clock, final AppState s, final PanelId id) {
         final Optional<SqlRun> run = s.runOf(id);
         if (run.isPresent() && run.get().status().isActive()) {
             final AppState next = s.withRun(run.get().withStatus(RunStatus.CANCELLED));
-            return new Transition(next, List.of(new Effect.CancelSql(run.get().requestId())));
+            final String connection = run.get().connection();
+            final List<Effect> effects = new ArrayList<>();
+            effects.add(new Effect.CancelSql(run.get().requestId()));
+            final boolean opening = run.get().status() == RunStatus.QUEUED
+                    && next.connection(connection).filter(c -> c.status() == Status.OPENING
+                            && !c.spec().insideComando()).isPresent();
+            if (!opening || next.runs().stream()
+                    .anyMatch(r -> r.connection().equals(connection) && r.status().isActive())) {
+                return new Transition(next, effects);
+            }
+            final Transition closed = closeConnection(next, connection);
+            effects.addAll(closed.effects());
+            return new Transition(closed.state(), effects);
         }
         return s.panel(id)
                 .flatMap(p -> s.session(p.session()))

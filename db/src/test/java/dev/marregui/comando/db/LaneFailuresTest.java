@@ -619,25 +619,45 @@ class LaneFailuresTest {
         assertToldCancelledBefore(go, 2L);
     }
 
-    /// A run cancelled during a login that then fails is told cancelled, and not failed as well.
+    /// A run cancelled during a login that then fails is told cancelled, and neither it nor the connection as failed.
     @Test
     void aCancelDuringALoginThatFailsIsTheOnlyEndTold() throws Exception {
         final CountDownLatch connecting = new CountDownLatch(1);
         final CountDownLatch go = new CountDownLatch(1);
         driver.connect = () -> {
             connecting.countDown();
-            await(go);
+            awaitThroughInterrupts(go);
             throw new SQLException("refused", "28P01");
         };
         db.execute(1L, spec, "SELECT 1");
         assertThat(connecting.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
         db.cancel(1L);
         go.countDown();
-        sink.await(Intent.ConnectionFailed.class, WAIT);
         db.close(); // the lane's thread has ended
 
         assertThat(sink.of(Intent.SqlCancelled.class)).hasSize(1);
         assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+    }
+
+    /// A login that succeeds in spite of its cancel's interrupt keeps its connection, and the interrupt stays in the
+    /// login: what the lane does with the connection next is not interrupted.
+    @Test
+    void theInterruptOfALoginDoesNotOutlastIt() throws Exception {
+        final CountDownLatch connecting = new CountDownLatch(1);
+        final CountDownLatch go = new CountDownLatch(1);
+        final CompletableFuture<Boolean> interrupted = new CompletableFuture<>();
+        driver.connect = () -> {
+            connecting.countDown();
+            return awaitThroughInterrupts(go); // returns with the thread interrupted
+        };
+        driver.autoCommit = () -> interrupted.complete(Thread.currentThread().isInterrupted());
+        db.execute(1L, spec, "SELECT 1");
+        assertThat(connecting.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        db.cancel(1L);
+        go.countDown();
+
+        assertThat(interrupted.get(WAIT.toSeconds(), TimeUnit.SECONDS)).isFalse();
     }
 
     /// A cancel that comes late stops the release of an agent's savepoint in the user's transaction: the transaction
