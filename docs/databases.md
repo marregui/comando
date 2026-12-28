@@ -64,16 +64,17 @@ is lost with a transaction open, comando says so, and your next `COMMIT` or `ROL
 | Property | Value |
 |---|---|
 | URL | `jdbc:postgresql://<host>:<port>/<database>` |
-| Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
+| Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `connectExecutor` (a class of comando's, so that a login can be ended), `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
 | TLS mode | `prefer` by default; or `disable`, `allow`, `require`, `verify-ca`, `verify-full` |
 | Autocommit | on, but for the query that streams |
 | Fetch | a run of one query (`SELECT`, `WITH`, `VALUES` or `TABLE`) streams, 5,000 rows per round trip, in your open transaction or else in one of its own; the driver reads any other result whole before its first row. At most 5,000,000 rows or about 1 GB are kept, then the run is marked truncated |
 | Health check | `isValid(5)` every 60 s, skipped while a statement runs; a failure closes the connection and reports it lost |
 
 **Cancel.** ⌘. cancels the panel's run, queued or running. One that has not started, queued or waiting for a login, is
-cancelled at once. A statement still running 2 s after its cancel has its connection aborted; the lane reconnects on the
-next run. How lanes are built is in
-[Architecture](architecture.md).
+cancelled at once. A login under way for it ends too, so the next run does not wait for a server that does not answer;
+a connection that was still logging in is then closed, unless another panel's run waits for it.
+A statement still running 2 s after its cancel has its connection aborted; the lane reconnects on the next run. How
+lanes are built is in [Architecture](architecture.md).
 
 > **Learn: a serial queue.** Picture one cashier and a line of customers. Nobody is served twice, nobody is served
 > at the same time, and the order is the order of arrival. A serial queue gives a program that same calm: tasks

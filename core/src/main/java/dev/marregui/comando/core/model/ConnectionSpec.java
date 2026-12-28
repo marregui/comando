@@ -18,6 +18,8 @@ import java.util.Objects;
 public record ConnectionSpec(String name, String host, int port, String database, String user, String password,
         boolean prod, String sslMode) {
 
+    /** The host of a connection to a cdb inside comando, alone or before {@code :<folder>}. */
+    public static final String CDB_HOST = "cdb";
     public static final int DEFAULT_PORT = 8812;
     /**
      * TLS modes: {@code prefer} tries TLS and falls back; {@code require} encrypts; {@code verify-full} also checks the
@@ -76,6 +78,12 @@ public record ConnectionSpec(String name, String host, int port, String database
 
     public String label() {
         return user + '@' + host + ':' + port + '/' + database;
+    }
+
+    /** Whether the database is a cdb inside comando, opened with no login: its host is {@link #CDB_HOST}. */
+    public boolean insideComando() {
+        final String place = host.strip();
+        return place.equals(CDB_HOST) || place.startsWith(CDB_HOST + ':');
     }
 
     public ConnectionSpec withName(final String newName) {

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -161,12 +162,15 @@ class ClaudeProcessTest {
     /// platform threads before the test releases the process.
     @Test
     void aSessionsOnlyPlatformThreadIsItsStdoutReader(@TempDir final Path dir) throws Exception {
+        // an earlier test's reader may still be ending
+        final Set<Thread> before = Thread.getAllStackTraces().keySet();
         final CountDownLatch exited = new CountDownLatch(1);
         final ClaudeProcess p = ClaudeProcess.start("budget", List.of("sh", "-c", "read x; exit 0"), dir,
                 RootLaunch.INHERIT, HELPERS, _ -> { }, _ -> exited.countDown());
         try {
-            final List<String> platform = Thread.getAllStackTraces().keySet().stream().filter(t -> !t.isVirtual())
-                    .map(Thread::getName).filter(n -> n.startsWith("claude-")).toList();
+            final List<String> platform = Thread.getAllStackTraces().keySet().stream()
+                    .filter(t -> !t.isVirtual() && !before.contains(t)).map(Thread::getName)
+                    .filter(n -> n.startsWith("claude-")).toList();
             assertThat(platform).containsExactly("claude-out-budget");
         } finally {
             p.send("bye");

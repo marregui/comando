@@ -42,6 +42,13 @@ of look renders a Markdown page again off the event thread; the page keeps its o
 taken to a heading stay level at it when the window's width changes. One event per levelling pass keeps the EDT within
 its budget for ordinary pages, not for sides of about 1 MB: laying such a page out alone takes over 400 ms.
 
+2026-12-28: measured by size, the 200 ms are passed from about 200 KB of tables, lists and code and 500 KB of plain
+text; at 1 MB one event takes 0.35 s to 1 s. Swing parses and lays a page out whole, and no change of a view alone
+brings that under the budget. It takes pages built and laid out off screen in slices and then put in place, which
+the keeping of the reader's place would have to wait for: left for later. A scroll or a key made while the sides are
+read again now counts from where the reader was: a way to the top made in several turns ends at the top, and a key
+that moves the caret within the view leaves the place.
+
 ## 4. Alternatives
 
 The comparison's dialog made at startup, so the look would reach it: rejected, as the dialogs' tests run headless, where

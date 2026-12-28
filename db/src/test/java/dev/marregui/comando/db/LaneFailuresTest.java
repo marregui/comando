@@ -368,7 +368,8 @@ class LaneFailuresTest {
         };
         assertFails(db.query(spec, "SELECT 1", 10));
         assertFails(db.describe(spec, "t"));
-        assertThat(driver.closed).hasSize(2);
+        // each caller is answered before its connection is closed
+        Await.until("both connections closed", WAIT, () -> driver.closed.size() == 2);
 
         final AtomicInteger calls = new AtomicInteger();
         driver.networkTimeout = () -> {
@@ -466,12 +467,16 @@ class LaneFailuresTest {
     @Test
     void aQuitJustBeforeAStatementStartsKeepsItFromTheServer() throws Exception {
         for (final boolean describe : List.of(false, true)) {
+            // asked first: a close that comes before the caller has queued the question is told in other words
+            final CountDownLatch asked = new CountDownLatch(1);
             withLane(lane -> {
                 driver.createStatement = () -> {
+                    await(asked);
                     lane.beginClose();
                     return true;
                 };
                 final CompletableFuture<QueryPort.Rows> out = describe ? describe(lane) : query(lane, spec);
+                asked.countDown();
 
                 assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS))
                         .hasMessageContaining("the statement did not run");
@@ -619,25 +624,45 @@ class LaneFailuresTest {
         assertToldCancelledBefore(go, 2L);
     }
 
-    /// A run cancelled during a login that then fails is told cancelled, and not failed as well.
+    /// A run cancelled during a login that then fails is told cancelled, and neither it nor the connection as failed.
     @Test
     void aCancelDuringALoginThatFailsIsTheOnlyEndTold() throws Exception {
         final CountDownLatch connecting = new CountDownLatch(1);
         final CountDownLatch go = new CountDownLatch(1);
         driver.connect = () -> {
             connecting.countDown();
-            await(go);
+            awaitThroughInterrupts(go);
             throw new SQLException("refused", "28P01");
         };
         db.execute(1L, spec, "SELECT 1");
         assertThat(connecting.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
         db.cancel(1L);
         go.countDown();
-        sink.await(Intent.ConnectionFailed.class, WAIT);
         db.close(); // the lane's thread has ended
 
         assertThat(sink.of(Intent.SqlCancelled.class)).hasSize(1);
         assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+    }
+
+    /// A login that succeeds in spite of its cancel's interrupt keeps its connection, and the interrupt stays in the
+    /// login: what the lane does with the connection next is not interrupted.
+    @Test
+    void theInterruptOfALoginDoesNotOutlastIt() throws Exception {
+        final CountDownLatch connecting = new CountDownLatch(1);
+        final CountDownLatch go = new CountDownLatch(1);
+        final CompletableFuture<Boolean> interrupted = new CompletableFuture<>();
+        driver.connect = () -> {
+            connecting.countDown();
+            return awaitThroughInterrupts(go); // returns with the thread interrupted
+        };
+        driver.autoCommit = () -> interrupted.complete(Thread.currentThread().isInterrupted());
+        db.execute(1L, spec, "SELECT 1");
+        assertThat(connecting.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        db.cancel(1L);
+        go.countDown();
+
+        assertThat(interrupted.get(WAIT.toSeconds(), TimeUnit.SECONDS)).isFalse();
     }
 
     /// A cancel that comes late stops the release of an agent's savepoint in the user's transaction: the transaction
@@ -718,7 +743,6 @@ class LaneFailuresTest {
             db.execute(++id, spec, "SELECT 1; SELECT 2");
             final long run = id;
             sink.await(Intent.SqlCompleted.class, c -> c.requestId() == run, WAIT);
-            driver.more = () -> false;
             db.query(spec, "SELECT 3", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS); // behind the run
         }
 
@@ -730,11 +754,14 @@ class LaneFailuresTest {
     /// A result whose close fails after its run was told completed tells no second end.
     @Test
     void aResultWhoseCloseFailsTellsNoSecondEnd() throws Exception {
+        final CountDownLatch closing = new CountDownLatch(1);
         driver.resultClose = () -> {
+            closing.countDown();
             throw new SQLException("close", "22000");
         };
         db.execute(1L, spec, "SELECT 1");
         sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+        await(closing); // the run is told completed before its result is closed
         driver.resultClose = () -> true;
         db.query(spec, "SELECT 2", 10).get(WAIT.toSeconds(), TimeUnit.SECONDS); // behind the run
 

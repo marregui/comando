@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
@@ -50,10 +51,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - the old connection is closed, and one login at a time is made to the new server
 /// - a change that leaves the login where it was keeps the connection
 /// - a cancel, a close and a failure during the reconnect end as they do during a first connect
+/// - a cancel, a close of the lane and a disconnect end the login they meet: the next statement does not wait for it
 class LaneSpecChangeTest {
 
     /// The bound on each wait, which a passing test ends early; a choice, generous for a loaded CI runner.
     private static final Duration WAIT = Duration.ofSeconds(20);
+    /// The bound on what the stub server holds, past any wait of a test, which it must not end by giving up.
+    private static final Duration HOLD = WAIT.multipliedBy(3);
+    /// Makes the driver's own bounds on a login ten minutes, far past every wait here: what the tests see end was
+    /// ended. A setting in the URL wins over the lane's.
+    private static final String PATIENT = "?loginTimeout=600&connectTimeout=600&sslResponseTimeout=600000";
+    /// How many logins are cancelled as they end; a choice, a few seconds in all.
+    private static final int RACES = 200;
 
     private final RecordingSink sink = new RecordingSink();
     private final Requests requests = new Requests(new ResultRegistry());
@@ -172,21 +181,138 @@ class LaneSpecChangeTest {
         Await.until("both replaced connections closed", WAIT, () -> old.ended() == 2);
     }
 
-    /// A cancel while the lane logs in to the new server: the statement is told as cancelled and never sent, and the
-    /// lane takes the next one on the same connection.
+    /// A cancel while the lane logs in to the new server: the statement is told as cancelled and never sent, its login
+    /// ends, and the lane takes the next one on a new connection.
     @Test
     void aStatementCancelledDuringTheReconnectIsNeverSent() throws Exception {
         read(old.spec(), "SELECT 1").get(WAIT.toSeconds(), TimeUnit.SECONDS);
         fresh.holdLogins();
         execute(1L, fresh.spec(), "DELETE FROM t");
         fresh.awaitLogin();
+        final CompletableFuture<QueryPort.Rows> next = read(fresh.spec(), "SELECT 2");
         requests.cancel(1L);
+        sink.await(Intent.SqlCancelled.class, c -> c.requestId() == 1L, WAIT);
         fresh.releaseLogins();
 
-        sink.await(Intent.SqlCancelled.class, c -> c.requestId() == 1L, WAIT);
-        read(fresh.spec(), "SELECT 2").get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        next.get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(fresh.sql()).containsExactly("SELECT 2");
-        assertMovedOnce();
+        assertThat(fresh.logins()).isEqualTo(2);
+        Await.until("the cancelled login's connection closed", WAIT, () -> fresh.ended() == 1);
+        Await.until("the old connection closed", WAIT, () -> old.ended() == 1);
+    }
+
+    /// The server takes the connection and never answers the login: a cancel ends the login, a second one does nothing
+    /// more, and the statement queued behind runs without waiting for the login's own end.
+    @Test
+    void aCancelEndsALoginTheServerNeverAnswers() {
+        fresh.holdLogins();
+        assertCancelFreesTheLane(fresh.patient("disable"), fresh::awaitLogin);
+
+        fresh.releaseLogins(); // the stub reads again, and finds the connection closed
+        Await.until("the connection closed", WAIT, () -> fresh.ended() == 1);
+        assertThat(fresh.sql()).isEmpty();
+    }
+
+    /// The same when the server never answers whether it speaks TLS.
+    @Test
+    void aCancelEndsALoginWhoseTlsRequestIsNeverAnswered() {
+        fresh.holdTls("");
+        assertCancelFreesTheLane(fresh.patient("require"), fresh::awaitLogin);
+        Await.until("the connection closed", WAIT, () -> fresh.ended() == 1);
+    }
+
+    /// The same when it says it does and never answers the handshake.
+    @Test
+    void aCancelEndsALoginWhoseTlsHandshakeIsNeverAnswered() {
+        fresh.holdTls("S");
+        assertCancelFreesTheLane(fresh.patient("require"), fresh::awaitLogin);
+        Await.until("the connection closed", WAIT, () -> fresh.ended() == 1);
+    }
+
+    /// The same when the TLS mode has a second attempt without TLS: the cancel ends both.
+    @Test
+    void aCancelLeavesNoSecondAttemptWithoutTls() {
+        fresh.holdTls("S");
+        assertCancelFreesTheLane(fresh.patient("prefer"), fresh::awaitLogin);
+        Await.until("the connection closed", WAIT, () -> fresh.ended() == 1);
+        assertThat(fresh.logins()).isEqualTo(1);
+    }
+
+    /// A cancel that comes as the login ends, a little later each round: the statement has one end, the next one runs,
+    /// and no connection is left beside the lane's own.
+    @Test
+    void aCancelAsTheLoginEndsLosesNoStatementAndNoConnection() {
+        for (int round = 0; round < RACES; round++) {
+            final long first = 2L * round;
+            final long next = first + 1;
+            final ConnectionSpec spec = round % 2 == 0 ? fresh.spec() : old.spec(); // each round logs in anew
+            execute(first, spec, "UPDATE a SET x = 1");
+            execute(next, spec, "UPDATE b SET x = 1");
+            LockSupport.parkNanos(round * 50_000L); // up to 10 ms, past a login here
+            requests.cancel(first);
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == next, WAIT);
+            assertThat(ends(first)).as("ends told of the cancelled statement, round " + round).isEqualTo(1);
+        }
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+        assertNoLoginLeft();
+        lane.close();
+        Await.until("every connection closed", WAIT,
+                () -> old.ended() == old.logins() && fresh.ended() == fresh.logins());
+    }
+
+    /// A login the server refuses is told as before, with the server's reason: the connection and the statement failed.
+    @Test
+    void aRefusedPasswordIsToldAsAFailure() {
+        fresh.refuseLogins();
+        execute(1L, fresh.spec(), "UPDATE a SET x = 1");
+
+        assertThat(sink.await(Intent.SqlFailed.class, WAIT).message()).contains("password authentication failed");
+        assertThat(sink.of(Intent.ConnectionFailed.class)).hasSize(1);
+        assertNoLoginLeft();
+    }
+
+    /// The user's Disconnect ends the login their Connect waits for, and is told closed, not failed.
+    @Test
+    void aDisconnectEndsTheLoginOfAnOpen() {
+        fresh.holdLogins();
+        assertThat(lane.open(fresh.patient("disable"))).isTrue();
+        fresh.awaitLogin();
+        assertThat(lane.disconnect()).isTrue();
+
+        sink.await(Intent.ConnectionClosed.class, WAIT);
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+        assertNoLoginLeft();
+        fresh.releaseLogins();
+        Await.until("the connection closed", WAIT, () -> fresh.ended() == 1);
+    }
+
+    /// A Disconnect during the login of a statement leaves that login, and the statement runs: only its cancel ends it.
+    @Test
+    void aDisconnectLeavesTheLoginOfAStatement() {
+        fresh.holdLogins();
+        execute(1L, fresh.spec(), "UPDATE a SET x = 1");
+        fresh.awaitLogin();
+        assertThat(lane.disconnect()).isTrue();
+        fresh.releaseLogins();
+
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+        sink.await(Intent.ConnectionClosed.class, WAIT);
+        assertThat(fresh.logins()).isEqualTo(1);
+    }
+
+    /// A close of the lane ends the login it meets, so the user's quit does not wait for it.
+    @Test
+    void aCloseEndsTheLoginItMeets() {
+        fresh.holdLogins();
+        execute(1L, fresh.patient("disable"), "UPDATE a SET x = 1");
+        fresh.awaitLogin();
+        lane.beginClose();
+        assertNoLoginLeft(); // before finishClose, whose bound ends what is left
+        lane.finishClose(System.nanoTime() + WAIT.toNanos());
+
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.SqlCancelled.class)).hasSize(1);
     }
 
     /// A close while the lane logs in to the new server closes that connection too, and the lane's thread ends.
@@ -278,8 +404,42 @@ class LaneSpecChangeTest {
                 .hasMessageContaining("the statement did not run");
     }
 
-    /// Closes the lane while `statement` waits for the login to the new server, which then succeeds: no statement
-    /// reaches that server.
+    private static void assertNoLoginLeft() {
+        Await.until("the logins' threads ended", WAIT, () -> loginThreads() == 0);
+    }
+
+    /// The threads that log in, comando's and the driver's own.
+    private static long loginThreads() {
+        return Threads.alive("db-login").size() + Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().startsWith("PostgreSQL JDBC driver connection")).count();
+    }
+
+    /// Runs a statement whose login to `spec` is not answered and one behind it, cancels the first twice once `begun`
+    /// returned, and checks that the second did not wait for the login's own end and that nothing of it is left.
+    private void assertCancelFreesTheLane(final ConnectionSpec spec, final Runnable begun) {
+        execute(1L, spec, "DELETE FROM t");
+        begun.run();
+        execute(2L, old.spec(), "UPDATE b SET x = 1");
+        requests.cancel(1L);
+        requests.cancel(1L);
+
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT); // not the login's own end
+        assertThat(sink.of(Intent.ConnectionFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+        assertThat(sink.of(Intent.SqlCancelled.class)).extracting(Intent.SqlCancelled::requestId).containsExactly(1L);
+        assertThat(old.sql()).containsExactly("UPDATE b SET x = 1");
+        assertNoLoginLeft();
+    }
+
+    /// How many ends the statement was told.
+    private long ends(final long requestId) {
+        return sink.of(Intent.SqlCancelled.class).stream().filter(c -> c.requestId() == requestId).count()
+                + sink.of(Intent.SqlCompleted.class).stream().filter(c -> c.requestId() == requestId).count()
+                + sink.of(Intent.SqlFailed.class).stream().filter(c -> c.requestId() == requestId).count();
+    }
+
+    /// Closes the lane while `statement` waits for the login to the new server, which the server then answers: no
+    /// statement reaches that server.
     private void closeDuringLogin(final Runnable statement) {
         fresh.holdLogins();
         statement.run();
@@ -350,6 +510,13 @@ class LaneSpecChangeTest {
         private volatile boolean loginsHeld;
         /** Written by the test before the lane connects; read by the connections' threads. */
         private volatile boolean statementsHeld;
+        /** Written by the test before the lane connects; read by the connections' threads. */
+        private volatile boolean loginsRefused;
+        /**
+         * What a request for TLS gets before the server falls silent; null for a no, and the login goes on. Written by
+         * the test before the lane connects; read by the connections' threads.
+         */
+        private volatile String tlsAnswer;
 
         Server() throws IOException {
             acceptor = Threads.fork("lane-change-server", this::accept);
@@ -370,6 +537,19 @@ class LaneSpecChangeTest {
 
         ConnectionSpec spec() {
             return new ConnectionSpec("c", "127.0.0.1", port, "db", "u", "", false, "disable");
+        }
+
+        /** The server for a login that only its caller ends. */
+        ConnectionSpec patient(final String sslMode) {
+            return new ConnectionSpec("c", "127.0.0.1", port, "db" + PATIENT, "u", "", false, sslMode);
+        }
+
+        void refuseLogins() {
+            loginsRefused = true;
+        }
+
+        void holdTls(final String answer) {
+            tlsAnswer = answer;
         }
 
         void holdLogins() {
@@ -421,8 +601,8 @@ class LaneSpecChangeTest {
         }
 
         private static void await(final CountDownLatch go) throws IOException, InterruptedException {
-            if (!go.await(WAIT.toSeconds(), TimeUnit.SECONDS)) {
-                throw new IOException("the test did not release the server [waitSeconds=" + WAIT.toSeconds() + ']');
+            if (!go.await(HOLD.toSeconds(), TimeUnit.SECONDS)) {
+                throw new IOException("the test did not release the server [waitSeconds=" + HOLD.toSeconds() + ']');
             }
         }
 
@@ -446,6 +626,10 @@ class LaneSpecChangeTest {
                 int code = in.readInt();
                 while (code == SSL_REQUEST || code == GSS_REQUEST) {
                     in.readNBytes(len - 8);
+                    if (code == SSL_REQUEST && tlsAnswer != null) {
+                        fallSilent(in, out);
+                        return;
+                    }
                     out.writeByte('N');
                     out.flush();
                     len = in.readInt();
@@ -469,9 +653,26 @@ class LaneSpecChangeTest {
             }
         }
 
+        /** Answers the request for TLS, or not, and nothing after it, until the client ends the connection. */
+        private void fallSilent(final DataInputStream in, final DataOutputStream out) throws IOException {
+            logins.incrementAndGet();
+            try {
+                out.writeBytes(tlsAnswer);
+                out.flush();
+                in.readAllBytes();
+            } finally {
+                ended.incrementAndGet();
+            }
+        }
+
         private void login(final DataOutputStream out) throws IOException, InterruptedException {
             if (loginsHeld) {
                 await(loginGo);
+            }
+            if (loginsRefused) {
+                message(out, 'E', text("SFATAL\000C28P01\000Mpassword authentication failed\000\000"));
+                out.flush();
+                return;
             }
             message(out, 'R', new byte[4]);
             for (final String parameter : List.of("server_version\00016.0\000", "client_encoding\000UTF8\000",

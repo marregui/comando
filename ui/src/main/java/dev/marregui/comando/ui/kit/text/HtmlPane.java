@@ -717,7 +717,8 @@ public final class HtmlPane extends JEditorPane {
         view.keeping(() -> {
             final int caret = getCaretPosition();
             put(again);
-            setCaretPosition(Math.min(caret, getDocument().getLength()));
+            // a step up or down that found no line has left the caret at -1
+            setCaretPosition(Math.clamp(caret, 0, getDocument().getLength()));
         });
     }
 

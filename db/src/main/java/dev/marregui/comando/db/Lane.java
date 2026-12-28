@@ -41,7 +41,8 @@ import dev.marregui.comando.core.state.Notice;
  *
  * <p>Cancel crosses threads: {@link Requests} orders it against the start of the statement, so either the run is
  * refused or the caller cancels the running statement. A statement still running {@code abortAfterMillis} after its
- * cancel has its connection aborted, which unblocks a socket read the server ignores.</p>
+ * cancel has its connection aborted, which unblocks a socket read the server ignores. A cancel during the login made
+ * for a run ends that login, see {@link Login}, and the next task logs in anew.</p>
  *
  * <p>Every call is answered whatever goes wrong: an unchecked exception (the credentials, the driver) fails the call
  * and leaves the connection in use; an {@link Error} fails it, closes the connection, whose protocol it may have left
@@ -94,7 +95,8 @@ final class Lane implements AutoCloseable {
     /**
      * How long a close waits for the lane thread to end its task and close the connection. A choice, not measured:
      * longer than {@code abortAfterMillis} (2 s by default), so that a statement which ignores its cancel is aborted
-     * within it, and short, as the user's quit waits for it. A login may outlast it, and is then closed as it ends.
+     * within it, and short, as the user's quit waits for it. A login the close ended may outlast it, in the name
+     * service say, and is then closed as it ends.
      */
     static final long CLOSE_WAIT_NANOS = TimeUnit.SECONDS.toNanos(3);
 
@@ -188,6 +190,11 @@ final class Lane implements AutoCloseable {
      */
     private volatile Running running;
     /**
+     * The login under way, or the last one. Written by the lane thread; read by the thread that closes the lane and by
+     * the one that asks for a disconnect.
+     */
+    private volatile Login login;
+    /**
      * Written by the thread that closes the lane; read by the lane thread (before each task, after a login, between a
      * description's two steps and as a task ends), by the threads that queue a query, and by the thread of a close, in
      * a second one and in the tasks it runs once it gave up on the lane thread.
@@ -265,7 +272,9 @@ final class Lane implements AutoCloseable {
     boolean open(final ConnectionSpec spec) {
         return work(() -> {
             try {
-                ensureOpen(spec);
+                ensureOpen(spec, new Login(true));
+            } catch (final LoginEnded _) {
+                // the disconnect that ended it tells the connection closed, and after a close nobody is told
             } catch (final SQLException | RuntimeException | Error e) {
                 sink.dispatch(new Intent.ConnectionFailed(name, message(e)));
                 rethrowError(e);
@@ -380,14 +389,20 @@ final class Lane implements AutoCloseable {
         return '"' + identifier.replace("\"", "\"\"") + '"';
     }
 
+    /** Queues the connection's close, and ends the login of an open under way: nobody waits for that one now. */
     boolean disconnect() {
-        return work(() -> {
+        final Login l = login;
+        final boolean queued = work(() -> {
             final Throwable untold = cleanUp(null, this::tellOpenTransaction);
             final Throwable failure = cleanUp(untold, this::closeConnection);
             lost = null; // the user closed what a commit could be meant for
             sink.dispatch(new Intent.ConnectionClosed(name));
             rethrowError(failure);
         }, () -> sink.dispatch(new Intent.ConnectionClosed(name))); // the lane's last task closes it
+        if (l != null && l.open) {
+            l.end(); // after the close is queued: the lane stops once it has no work
+        }
+        return queued;
     }
 
     void checkHealth() {
@@ -422,6 +437,7 @@ final class Lane implements AutoCloseable {
         props.setProperty("password", spec.password());
         props.setProperty("ApplicationName", "comando");
         props.setProperty("loginTimeout", Integer.toString(LOGIN_SECONDS));
+        props.setProperty("connectExecutor", LoginThread.class.getName());
         props.setProperty("tcpKeepAlive", "true");
         props.setProperty("sslmode", spec.sslMode());
         props.setProperty("cancelSignalTimeout", Integer.toString(CANCEL_SIGNAL_SECONDS));
@@ -434,15 +450,19 @@ final class Lane implements AutoCloseable {
     }
 
     /**
-     * The first half of {@link #close}, which returns at once: cancels the running statement, arming its abort, and
-     * queues the connection's close behind the queued tasks. Idempotent. Closing many lanes, each begins first, so that
-     * their statements are cancelled together and the waits of {@link #finishClose} overlap.
+     * The first half of {@link #close}, which returns at once: ends the login under way, cancels the running statement,
+     * arming its abort, and queues the connection's close behind the queued tasks. Idempotent. Closing many lanes, each
+     * begins first, so that their statements are cancelled together and the waits of {@link #finishClose} overlap.
      */
     void beginClose() {
         if (closed) {
             return;
         }
         closed = true;
+        final Login l = login; // read after closed is written, as the lane writes login before it reads closed
+        if (l != null) {
+            l.end();
+        }
         final Running r = running;
         if (r != null) {
             if (r.requestId() == NO_REQUEST) {
@@ -611,7 +631,7 @@ final class Lane implements AutoCloseable {
                      final Question question) {
         boolean bounded = false;
         try {
-            ensureOpen(spec);
+            ensureOpen(spec, new Login(false));
             bounded = networkTimeout((seconds + QUERY_MARGIN_SECONDS) * 1000);
             try (final Statement st = connection.createStatement()) {
                 running = new Running(NO_REQUEST, st, connection);
@@ -1012,8 +1032,10 @@ final class Lane implements AutoCloseable {
      * Opens the connection {@code spec} asks for, unless it is open: one opened for another server, user or TLS mode is
      * closed first. The state tells a change only to a connection it holds as open, and a query or an open still under
      * way may have been given the spec of before.
+     *
+     * @throws LoginEnded when {@code attempt} was ended before the login was done
      */
-    private void ensureOpen(final ConnectionSpec spec) throws SQLException {
+    private void ensureOpen(final ConnectionSpec spec, final Login attempt) throws SQLException {
         final boolean held = connection != null; // one the state may show as open, live or broken
         try {
             final boolean live = held && !connection.isClosed();
@@ -1030,7 +1052,7 @@ final class Lane implements AutoCloseable {
                 noteLost();
             }
             LOG.log(System.Logger.Level.INFO, "connecting [connection=" + name + ", url=" + spec.jdbcUrl() + ']');
-            connection = DriverManager.getConnection(spec.jdbcUrl(), driverProperties(credentials.apply(spec)));
+            connection = logIn(spec, attempt);
             opened = spec.withPassword("");
             timeoutRefused = false;
             forgetTransaction();
@@ -1039,8 +1061,12 @@ final class Lane implements AutoCloseable {
             questDb = reported.containsKey("questdb_version");
             connection.setAutoCommit(true);
         } catch (final SQLException | RuntimeException | Error e) {
-            LOG.log(System.Logger.Level.WARNING, "cannot connect [connection=" + name + ", sqlState="
-                    + (e instanceof final SQLException refused ? refused.getSQLState() : null) + ']', e);
+            if (e instanceof LoginEnded) {
+                LOG.log(System.Logger.Level.INFO, "login ended before it was done [connection=" + name + ']');
+            } else {
+                LOG.log(System.Logger.Level.WARNING, "cannot connect [connection=" + name + ", sqlState="
+                        + (e instanceof final SQLException refused ? refused.getSQLState() : null) + ']', e);
+            }
             final Throwable failure = cleanUp(e, this::closeConnection);
             if (held) { // a query tells no failed connect, and none is open
                 sink.dispatch(new Intent.ConnectionClosed(name));
@@ -1050,6 +1076,26 @@ final class Lane implements AutoCloseable {
         }
         sink.dispatch(new Intent.ConnectionOpened(name));
         LOG.log(System.Logger.Level.INFO, "connected [connection=" + name + ']');
+    }
+
+    /** Logs in, unless {@code attempt} is ended first; a login that is done just before keeps its connection. */
+    private Connection logIn(final ConnectionSpec spec, final Login attempt) throws SQLException {
+        login = attempt;
+        final Properties properties = driverProperties(credentials.apply(spec));
+        // closed is read after login is written: a close from here on finds the login, one before it is seen here
+        if (closed || !attempt.begin()) {
+            throw new LoginEnded(name);
+        }
+        try {
+            return DriverManager.getConnection(spec.jdbcUrl(), properties);
+        } catch (final SQLException | RuntimeException e) {
+            if (attempt.done()) {
+                throw new LoginEnded(name);
+            }
+            throw e;
+        } finally {
+            attempt.done();
+        }
     }
 
     /**
@@ -1132,12 +1178,16 @@ final class Lane implements AutoCloseable {
     private void run(final long requestId, final ConnectionSpec spec, final String sql) {
         final long startNanos = System.nanoTime();
         try {
-            if (requests.isCancelled(requestId)) {
+            final Login attempt = new Login(false);
+            if (!requests.login(requestId, attempt::end)) {
                 tellCancelled(requestId);
                 return;
             }
             try {
-                ensureOpen(spec);
+                ensureOpen(spec, attempt);
+            } catch (final LoginEnded _) {
+                tellCancelled(requestId);
+                return;
             } catch (final SQLException | RuntimeException | Error e) {
                 sink.dispatch(new Intent.ConnectionFailed(name, message(e)));
                 if (requests.tell(requestId)) { // a cancel may have, during the login
@@ -1429,6 +1479,55 @@ final class Lane implements AutoCloseable {
             st.close();
         } catch (final SQLException e) {
             LOG.log(System.Logger.Level.DEBUG, "statement close failed [connection=" + name + ']', e);
+        }
+    }
+
+    /** A login ended by the cancel, the disconnect or the close that no longer wants it. */
+    private static final class LoginEnded extends IllegalStateException {
+        LoginEnded(final String connection) {
+            super("connection " + connection + " is closing; the statement did not run");
+        }
+    }
+
+    /**
+     * One login, which another thread may end. The driver logs in on a thread of its own while the lane thread waits:
+     * an interrupt of that wait makes it give up on the login and interrupt its thread, see {@link LoginThread}. The
+     * lock keeps the interrupt inside the wait, so that it never meets what the lane thread does next.
+     */
+    private static final class Login {
+
+        /** Whether it is for the user's open, and not for a statement. */
+        private final boolean open;
+        private Thread waiting; // guarded by this: the lane thread while it logs in, else null
+        private boolean ended; // guarded by this
+
+        Login(final boolean open) {
+            this.open = open;
+        }
+
+        /** Ends the login under way, or the one about to begin; one that is done is left as it is. */
+        synchronized void end() {
+            ended = true;
+            if (waiting != null) {
+                waiting.interrupt();
+            }
+        }
+
+        /** The lane thread is about to log in; false when the login was ended already. */
+        private synchronized boolean begin() {
+            if (!ended) {
+                waiting = Thread.currentThread();
+            }
+            return !ended;
+        }
+
+        /** The lane thread is done with the login; true when that was ended before. Idempotent. */
+        private synchronized boolean done() {
+            if (waiting != null && ended) {
+                Thread.interrupted(); // the interrupt was for the login only
+            }
+            waiting = null;
+            return ended;
         }
     }
 

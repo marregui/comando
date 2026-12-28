@@ -98,6 +98,41 @@ class ReducerTest {
         assertThat(state.notice().text()).startsWith("Stopped the statement");
     }
 
+    /// Cancelling the one run that waits for its connection to open closes the connection, so the next run logs in anew
+    /// and does not wait for that login; while another panel's run waits for it too, or once it is open, it stays.
+    @Test
+    void cancellingTheOnlyRunThatWaitsForAConnectionClosesIt() {
+        apply(new Intent.RunText(P1, "SELECT 1", Target.AUTO));
+        apply(new Intent.RunText(P2, "SELECT 2", Target.AUTO));
+        apply(new Intent.CancelRun(P1));
+        assertThat(effects).as("P2's run waits for it").containsExactly(new Effect.CancelSql(1L));
+        assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.OPENING);
+
+        apply(new Intent.CancelRun(P2));
+        assertThat(effects).containsExactly(new Effect.CancelSql(2L), new Effect.CloseDb("local"));
+        assertThat(run(P2).status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.CLOSING);
+
+        apply(new Intent.ConnectionClosed("local"));
+        apply(new Intent.RunText(P1, "SELECT 3", Target.AUTO));
+        assertThat(effects).as("logs in anew").contains(new Effect.OpenDb(States.LOCAL));
+        apply(new Intent.ConnectionOpened("local"));
+        apply(new Intent.CancelRun(P1));
+        assertThat(effects).as("an open one stays").hasSize(1);
+        assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.OPEN);
+    }
+
+    /// A cdb inside comando has no login to end: cancelling the run that waits for it leaves it opening.
+    @Test
+    void cancellingARunLeavesACdbInsideComandoOpening() {
+        state = state.withConnections(List.of(ConnectionState.closed(new ConnectionSpec("local", "cdb:/data", 8812,
+                "qdb", "admin", "", false))));
+        apply(new Intent.RunText(P1, "SELECT 1", Target.AUTO));
+        apply(new Intent.CancelRun(P1));
+        assertThat(effects).containsExactly(new Effect.CancelSql(1L));
+        assertThat(state.connection("local").orElseThrow().status()).isEqualTo(Status.OPENING);
+    }
+
     /// Reading and watching folders by name emits them in configured order, dropping unknown names, each watched one
     /// with its open subfolders; none open watches none; a loaded tree is shown unless it was read with since-edited
     /// settings or its folder was removed; the state is unchanged.
