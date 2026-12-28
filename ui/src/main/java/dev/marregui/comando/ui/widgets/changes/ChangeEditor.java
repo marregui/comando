@@ -687,6 +687,15 @@ public final class ChangeEditor implements Unmountable {
                 .toString();
     }
 
+    /** Whether {@code key} is one that moves a page up or down; any other moves it only by following a link. */
+    private static boolean scrollsThePage(final KeyEvent key) {
+        return switch (key.getKeyCode()) {
+            case KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME,
+                 KeyEvent.VK_END -> true;
+            default -> false;
+        };
+    }
+
     private static int span(final BoundedRangeModel m) {
         return m.getMaximum() - m.getExtent() - m.getMinimum();
     }
@@ -1267,15 +1276,10 @@ public final class ChangeEditor implements Unmountable {
         final KeyAdapter onKeys = new KeyAdapter() {
             @Override
             public void keyPressed(final KeyEvent e) {
-                switch (e.getKeyCode()) {
-                    case KeyEvent.VK_PAGE_UP, KeyEvent.VK_PAGE_DOWN -> readerScrolled = true;
-                    case KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_HOME, KeyEvent.VK_END -> {
-                        readerScrolled = true;
-                        readerMovedUncounted = true;
-                    }
-                    default -> {
-                        // moves nothing
-                    }
+                if (scrollsThePage(e)) {
+                    readerScrolled = true;
+                    readerMovedUncounted |= e.getKeyCode() != KeyEvent.VK_PAGE_UP
+                            && e.getKeyCode() != KeyEvent.VK_PAGE_DOWN;
                 }
             }
         };
@@ -1302,7 +1306,7 @@ public final class ChangeEditor implements Unmountable {
         if (!following && now != seen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
             // a click or a key that is no scroll moves the view by following a link to a heading
             if (HtmlPane.placesTheThumb(input) || input.getID() == MouseEvent.MOUSE_CLICKED
-                    || input instanceof KeyEvent && !readerScrolled) {
+                    || input instanceof KeyEvent key && !scrollsThePage(key)) {
                 readerPlaced = now;
                 readerMoved = 0;
             } else {

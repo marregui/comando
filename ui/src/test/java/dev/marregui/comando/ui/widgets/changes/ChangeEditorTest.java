@@ -4,6 +4,8 @@ import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.EventQueue;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.ComponentEvent;
@@ -886,11 +888,15 @@ class ChangeEditorTest {
     /// follows, from the one that shows the new pages to well past the last levelling: both sides end with the heading
     /// at the top, whether gaps are to be opened for a block one side added (5 lines) or the pages are level as they
     /// come, and whether or not the levelling a change of size asks for comes `resized` events after the link, as it
-    /// does on a slow machine (-1: only once all is level).
+    /// does on a slow machine (-1: only once all is level). The link is clicked or followed by key, `by`, also right
+    /// after a key that scrolls.
     @ParameterizedTest
-    @CsvSource({"0,5,-1", "1,5,-1", "0,0,-1", "1,0,-1", "0,5,0", "0,5,5", "0,0,3", "1,0,3"})
+    @CsvSource({"0,5,-1,CLICK", "1,5,-1,CLICK", "0,0,-1,CLICK", "1,0,-1,CLICK", "0,5,0,CLICK", "0,5,5,CLICK",
+            "0,0,3,CLICK", "1,0,3,CLICK", "0,5,0,KEY", "0,5,5,KEY", "0,0,3,KEY", "0,5,0,KEY_AFTER_PAGE_DOWN",
+            "0,5,5,KEY_AFTER_PAGE_DOWN", "1,0,3,KEY_AFTER_PAGE_DOWN", "0,5,0,KEY_AFTER_DOWN", "0,5,5,KEY_AFTER_DOWN"})
     void aHeadingsLinkFollowedWhileTheSidesReadAgainLevelEndsAtTheHeading(final int linked, final int added,
-                                                                          final int resized) throws Exception {
+                                                                          final int resized, final FollowedBy by)
+            throws Exception {
         final String tail = paragraphs(40) + "# Target\n\n" + paragraphs(40);
         final String before = "One.\n\n" + tail;
         final String after = "Uno.\n\n" + "Added.\n\n".repeat(added) + tail;
@@ -902,7 +908,7 @@ class ChangeEditorTest {
             assertLevel(e, "Paragraph 0.");
             levelled(e);
             scroll(e, 0, 200);
-            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized,
+            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized, by,
                     x -> !x.pagesAwaited() && x.diff().right().getText().equals(again));
             Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
             try {
@@ -1372,13 +1378,15 @@ class ChangeEditorTest {
 
     /// Renders the sides again, does {@code input} on the head side in the event after and moves its view to 300
     /// there, inside a dispatched input event as the reader's scroll is, so the page tells it from its own moves
-    /// whatever the levelling has queued by then; the head side's place once levelled.
+    /// whatever the levelling has queued by then; the head side's place once levelled. That event comes ahead of the
+    /// one that first shows the place: on a slow machine a levelling a change of size asked for, queued ahead of the
+    /// render's own, is over right after that one, and an input later still would find nothing left to put back.
     private static int movedWhileLevelling(final ChangeEditor e, final Consumer<RenderedMarkdown> input)
             throws Exception {
         run(e, x -> {
             x.toggleRendered();
             x.toggleRendered();
-            oncePagesShow(x, 0, () -> asInput(() -> {
+            oncePagesShow(x, -1, () -> asInput(() -> {
                 final RenderedMarkdown head = x.sides().get(0);
                 input.accept(head);
                 head.scroll().getVerticalScrollBar().setValue(300);
@@ -1403,13 +1411,40 @@ class ChangeEditorTest {
                 false, MouseEvent.BUTTON1));
     }
 
+    /// Runs {@code move} while a key press is dispatched, as [#asInput] does for a click: with no window there is no
+    /// focus owner, so the press is taken before one is looked for.
+    private static void asKey(final int key, final Runnable move) {
+        final JLabel hand = new JLabel();
+        final KeyEventDispatcher taken = _ -> {
+            move.run();
+            return true;
+        };
+        final KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        focus.addKeyEventDispatcher(taken);
+        try {
+            hand.dispatchEvent(new KeyEvent(hand, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), 0, key,
+                    KeyEvent.CHAR_UNDEFINED));
+        } finally {
+            focus.removeKeyEventDispatcher(taken);
+        }
+    }
+
+    /// Scrolls {@code side} down by 100 px with {@code key}, as the reader's press of it does.
+    private static void scrolledByKey(final RenderedMarkdown side, final int key) {
+        asKey(key, () -> {
+            pressed(key, 0).accept(side);
+            final JScrollBar bar = side.scroll().getVerticalScrollBar();
+            bar.setValue(bar.getValue() + 100);
+        });
+    }
+
     /// Waits until the pages asked for show: they are rendered off the event thread.
     private static void pagesShown(final ChangeEditor e) {
         Await.until("the rendered pages", () -> !is(e, ChangeEditor::pagesAwaited));
     }
 
     /// Runs `input` as [#later] does, counted from the event queued right after the next pages show, as a reader's
-    /// input behind the render is.
+    /// input behind the render is; -1 for that event itself, which comes ahead of the one that shows the place.
     private static void oncePagesShow(final ChangeEditor x, final int events, final Runnable input) {
         final Document tree = x.sides().get(1).pane().getDocument();
         tree.addDocumentListener(new DocumentListener() {
@@ -1874,6 +1909,9 @@ class ChangeEditorTest {
         }
     }
 
+    /// How the reader follows a link: by a click, by key, or by key right after a key that scrolls the page.
+    private enum FollowedBy { CLICK, KEY, KEY_AFTER_PAGE_DOWN, KEY_AFTER_DOWN }
+
     /// An event queue that, once armed, takes one side to the heading Target, as the reader's link does, `events` after
     /// the first one that leaves `when` true, and `resized` events later, unless negative, levels the sides as the
     /// timer of a change of size does. Its fields are written on the event thread and read there, but for `found`,
@@ -1883,6 +1921,7 @@ class ChangeEditorTest {
         private final int side;
         private final int events;
         private final int resized;
+        private final FollowedBy by;
         private final Predicate<ChangeEditor> when;
         private boolean armed;
         /// How many events ran since `when` was true; -1 until then.
@@ -1891,11 +1930,12 @@ class ChangeEditorTest {
         private boolean found;
 
         LinkedAfter(final ChangeEditor editor, final int side, final int events, final int resized,
-                    final Predicate<ChangeEditor> when) {
+                    final FollowedBy by, final Predicate<ChangeEditor> when) {
             this.editor = editor;
             this.side = side;
             this.events = events;
             this.resized = resized;
+            this.by = by;
             this.when = when;
         }
 
@@ -1908,7 +1948,7 @@ class ChangeEditorTest {
             seen++;
             if (seen == events) {
                 armed = false;
-                asInput(() -> found = editor.sides().get(side).pane().scrollToHeading("target"));
+                follow(editor.sides().get(side));
             }
             if (resized >= 0 && seen == events + resized) {
                 editor.sizeHeld();
@@ -1918,6 +1958,22 @@ class ChangeEditorTest {
         /// Gives the queue's events back to the queue it was pushed on.
         void done() {
             pop();
+        }
+
+        private void follow(final RenderedMarkdown from) {
+            final Runnable link = () -> found = from.pane().scrollToHeading("target");
+            switch (by) {
+                case CLICK -> asInput(link);
+                case KEY -> asKey(KeyEvent.VK_ENTER, link);
+                case KEY_AFTER_PAGE_DOWN -> {
+                    scrolledByKey(from, KeyEvent.VK_PAGE_DOWN);
+                    asKey(KeyEvent.VK_ENTER, link);
+                }
+                case KEY_AFTER_DOWN -> {
+                    scrolledByKey(from, KeyEvent.VK_DOWN);
+                    asKey(KeyEvent.VK_ENTER, link);
+                }
+            }
         }
     }
 
