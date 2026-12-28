@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -90,7 +91,7 @@ public final class StartCheck {
         }
         try {
             delete(home);
-        } catch (final IOException e) {
+        } catch (final IOException | UncheckedIOException e) {
             // a process killed a moment ago may still write there; the package has passed
             System.out.println("cannot delete the check's folder [home=" + home + ", cause=" + e + ']');
         }
