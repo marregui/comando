@@ -1,16 +1,17 @@
 name: release
 
-# A version tag (v2.1.0) builds comando's package on macOS, Linux and Windows and publishes the three files as the
-# tag's GitHub release, its notes the commits since the previous tag. Run by hand, it builds the packages and keeps them
-# as the run's artifacts, without a release; run by hand on a tag with dry run off, it makes that tag's release (when
-# the tag's own run failed). Nothing is signed: the install clears macOS's quarantine flag (INSTALL.md).
+# A version tag (v1.0.0) builds comando's package on macOS and Linux, installs and starts each one, and publishes the
+# two files as the tag's GitHub release, its notes docs/releases/<tag>.md. Run by hand, it builds and starts the
+# packages and keeps them as the run's artifacts, without a release; run by hand on a tag with dry run off, it makes
+# that tag's release (when the tag's own run failed). Nothing is signed: the install clears macOS's quarantine flag
+# (INSTALL.md).
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Build and keep the packages as the run's artifacts, without a release
+        description: Build, start and keep the packages as the run's artifacts, without a release
         type: boolean
         default: true
 
@@ -28,24 +29,29 @@ jobs:
       fail-fast: false
       matrix:
         # The packages are built without the tests, which the build workflow runs.
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Release notes are there
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test -s "docs/releases/$TAG.md" || { echo "::error::docs/releases/$TAG.md is missing or empty"; exit 1; }
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       # On a tag the package and the version comando shows are the tag's, without its v; otherwise the project's.
-      # Windows runs the batch wrapper, the one written for it.
       - name: Package
-        shell: bash
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-          GRADLEW: ${{ runner.os == 'Windows' && './gradlew.bat' || './gradlew' }}
-        run: $GRADLEW :app:package ${VERSION:+-PreleaseVersion=${VERSION#v}}
+        run: ./gradlew :app:package ${VERSION:+-PreleaseVersion=${VERSION#v}}
+      # the release needs this job: a package that does not start is never published
+      - name: Install and start the package
+        run: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum ' || '' }}java ci/StartCheck.java app/build/package/comando-*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: comando-${{ runner.os }}
@@ -61,11 +67,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # the whole history and its tags, for the commits since the previous tag
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -75,19 +77,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
-          {
-            if [ -n "$previous" ]; then
-              echo "Changes since $previous:"
-              echo
-              git log --no-merges --format='- %s' "$previous..$TAG"
-            else
-              echo "Changes:"
-              echo
-              git log --no-merges --format='- %s' "$TAG"
-            fi
-            echo
-            echo "Install: ask Claude Code to install comando from this release; it follows INSTALL.md."
-          } > notes.md
           ls -l dist
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag
+          gh release create "$TAG" dist/* --title "$TAG" --notes-file "docs/releases/$TAG.md" --verify-tag

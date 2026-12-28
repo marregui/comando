@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -68,16 +67,16 @@ class TranscriptSearchTest {
         });
     }
 
-    /// A hit's heading says who wrote its message and when, to the minute on the reader's clock; a line with no time,
+    /// A hit's heading says who wrote its message and when, to the minute in UTC; a line with no time,
     /// or one that does not read, names the writer alone.
     @Test
     void aHitsHeadingSaysWhoWroteItAndWhen() throws Exception {
         assertThat(TranscriptSearch.heading(Json.readTree(
-                "{\"type\":\"assistant\",\"timestamp\":\"2026-11-07T22:15:30.123Z\"}"), ZoneOffset.UTC))
-                .isEqualTo("Claude · 7 Nov 2026 22:15");
-        assertThat(TranscriptSearch.heading(Json.readTree("{\"type\":\"user\"}"), ZoneOffset.UTC)).isEqualTo("You");
-        assertThat(TranscriptSearch.heading(Json.readTree("{\"type\":\"user\",\"timestamp\":\"soon\"}"),
-                ZoneOffset.UTC)).isEqualTo("You");
+                "{\"type\":\"assistant\",\"timestamp\":\"2026-11-07T22:15:30.123Z\"}")))
+                .isEqualTo("Claude · 7 Nov 2026 22:15 UTC");
+        assertThat(TranscriptSearch.heading(Json.readTree("{\"type\":\"user\"}"))).isEqualTo("You");
+        assertThat(TranscriptSearch.heading(Json.readTree("{\"type\":\"user\",\"timestamp\":\"soon\"}")))
+                .isEqualTo("You");
         store(ID, line("user", "zebra"));
         search("zebra");
         assertThat(hits).singleElement().satisfies(h -> {

@@ -62,14 +62,13 @@ Ask Claude Code:
 Install comando from https://github.com/marregui/comando/releases/latest
 ```
 
-No release is published yet: until the first one, [build from source](#build-from-source). Claude Code follows
-[INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens the [tutorial](docs/tutorial.md).
+Claude Code follows [INSTALL.md](INSTALL.md). Then **Help ▸ Tutorial** opens the [tutorial](docs/tutorial.md).
+comando runs on macOS (Apple silicon) and Linux (x64) and has no Windows package.
 
 | System | Release file |
 |---|---|
-| macOS, Apple silicon | `comando-<version>-macos-arm64.dmg` |
+| macOS 11 or later, Apple silicon | `comando-<version>-macos-arm64.dmg` |
 | Linux, x64 | `comando-<version>-linux-x64.tar.gz` |
-| Windows, x64 (built, not tested) | `comando-<version>-windows-x64.zip` |
 
 Each file carries its own Java runtime. You also need the [Claude Code](https://github.com/anthropics/claude-code)
 CLI, in a version [Development](docs/development.md#1-prerequisites) names; the Codex CLI is optional. To install
@@ -108,13 +107,16 @@ comando's own code, and so is the database, cdb, a library of its own
 
 ## Licence
 
-comando is under the [Apache License 2.0](LICENSE). Third-party components keep their own licences:
+comando is under the [Apache License 2.0](LICENSE). Third-party components keep their own licences.
+[Third-party components](licenses/THIRD-PARTY.md) names each with its version, holder, source and full licence text:
 
 | Licence | Components |
 |---|---|
-| GPL-2.0 with the Classpath Exception | JavaFX |
-| LGPL-3.0 | JediTerm |
+| GPL-2.0 with the Classpath Exception | the Java runtime (Eclipse Temurin), JavaFX |
+| LGPL-3.0 or Apache 2.0 | JediTerm |
+| LGPL-2.1 or Apache 2.0 | JNA |
 | EPL-1.0 | pty4j |
-| Apache 2.0 | FlatLaf |
+| Apache 2.0 | FlatLaf, cdb, Kotlin's standard library, JetBrains annotations |
 | BSD | RSyntaxTextArea, commonmark-java, the PostgreSQL JDBC driver |
 | MIT | jsvg, SLF4J |
+| several, listed on that page | the native libraries JavaFX carries, the libraries cdb carries |

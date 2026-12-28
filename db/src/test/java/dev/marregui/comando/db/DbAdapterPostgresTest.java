@@ -708,6 +708,23 @@ class DbAdapterPostgresTest {
         assertThat(elsewhere("SELECT count(*) FROM undone")).isEqualTo("1");
     }
 
+    /// An agent's text goes on after the commit of a failed transaction: the server rolls that back and keeps what the
+    /// next statement wrote, so the agent is told how many statements ran after the commit. A comment is none.
+    @Test
+    void anAgentIsToldWhatRanAfterACommitTheServerRolledBack() throws Exception {
+        elsewhere("CREATE TABLE undone_then (id int)");
+        db.execute(290L, spec, "BEGIN");
+        db.execute(291L, spec, "INSERT INTO undone_then VALUES (1)");
+        db.execute(292L, spec, "SELECT * FROM never_made");
+        final CompletableFuture<QueryPort.Rows> commit = db.query(spec,
+                "COMMIT; INSERT INTO undone_then VALUES (2); -- done", 1);
+
+        assertThatThrownBy(() -> commit.get(WAIT.toSeconds(), TimeUnit.SECONDS))
+                .hasMessageContaining("rolled back")
+                .hasMessageEndingWith("Statements of the text that ran after the commit: 1");
+        assertThat(elsewhere("SELECT string_agg(id::text, ',') FROM undone_then")).isEqualTo("2");
+    }
+
     /// A cancel sent to the server before the statement it is for, which the server drops, is sent again: the statement
     /// ends as cancelled with its connection kept, whether its rows stream or not.
     @Test

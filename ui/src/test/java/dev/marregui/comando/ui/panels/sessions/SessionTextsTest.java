@@ -1,8 +1,6 @@
 package dev.marregui.comando.ui.panels.sessions;
 
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -21,21 +19,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a busy or waiting session says what it works or waits on and since when
 class SessionTextsTest {
 
-    /// A running session's details give its uptime in minutes, hours or days with the start time (and date past a day),
-    /// "under a minute" below one minute, and no uptime once it is stopped.
+    /// A running session's details give its uptime in minutes, hours or days with the start time in UTC (and date
+    /// past a day), "under a minute" below one minute, and no uptime once it is stopped.
     @Test
     void aRunningSessionRowSaysForHowLongAndItsDetailsWhenItStarted() {
-        final ZoneId utc = ZoneOffset.UTC;
         final long startedMillis = Instant.parse("2026-10-16T09:12:30Z").toEpochMilli();
         final SessionState running = SessionState.closed(States.WORK).withStatus(Status.OPEN, "")
                 .withStarted(startedMillis);
-        assertThat(SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, utc, ""))
-                .contains("Uptime: 3 h 05 min, since 09:12\n");
-        assertThat(SessionRow.details(running, startedMillis + 26 * 3_600_000L, utc, ""))
-                .contains("Uptime: 1 d 2 h, since Oct 16 09:12\n");
-        assertThat(SessionRow.details(running, startedMillis + 30_000, utc, ""))
-                .contains("Uptime: under a minute, since 09:12\n");
-        assertThat(SessionRow.details(running.withStatus(Status.CLOSED, ""), startedMillis + 60_000, utc, ""))
+        assertThat(SessionRow.details(running, startedMillis + (3 * 60 + 5) * 60_000L, ""))
+                .contains("Uptime: 3 h 05 min, since 09:12 UTC\n");
+        assertThat(SessionRow.details(running, startedMillis + 26 * 3_600_000L, ""))
+                .contains("Uptime: 1 d 2 h, since Oct 16 09:12 UTC\n");
+        assertThat(SessionRow.details(running, startedMillis + 30_000, ""))
+                .contains("Uptime: under a minute, since 09:12 UTC\n");
+        assertThat(SessionRow.details(running.withStatus(Status.CLOSED, ""), startedMillis + 60_000, ""))
                 .as("stopped")
                 .doesNotContain("Uptime");
     }

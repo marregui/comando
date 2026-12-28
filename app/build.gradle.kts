@@ -6,10 +6,6 @@ plugins {
     `jacoco-report-aggregation`
 }
 
-// A release builds with -PreleaseVersion=<the tag without its v>: the packages are named after it, and the jar's manifest
-// carries it as the version comando shows. Without it, the version set for every module.
-providers.gradleProperty("releaseVersion").orNull?.let { version = it }
-
 // Wiring, configuration, persistence and main.
 dependencies {
     implementation(project(":core"))
@@ -68,6 +64,16 @@ application {
         "-XX:+HeapDumpOnOutOfMemoryError", "-XX:+ExitOnOutOfMemoryError",
         // AppKit reads the appearance when it starts, before any Java code of ours: comando's palette is dark only
         "-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua")
+}
+
+// The licences go where the jars go, lib/, which is all jpackage takes: every package then has them beside the jars.
+distributions.main {
+    contents {
+        into("lib") {
+            from(rootDir.resolve("LICENSE"))
+            from(rootDir.resolve("licenses")) { into("licenses") }
+        }
+    }
 }
 
 // ./gradlew :app:run starts comando from a copy of this checkout's build output made at launch. A build while comando
@@ -290,6 +296,8 @@ fun jpackage(name: String, type: String, folder: String, summary: String) = task
                 "java.net.http,jdk.jsobject,jdk.unsupported.desktop,jdk.xml.dom," +
                 // the user id that names Claude Code's temporary folder, whose pages run their scripts (record 190)
                 "jdk.security.auth",
+        // jpackage's own options but --strip-native-commands: the machine's cdb runs on this runtime's bin/java
+        "--jlink-options", "--strip-debug --no-man-pages --no-header-files",
         "--java-options", "--enable-native-access=ALL-UNNAMED",
         "--java-options", "-Xms64m",
         "--java-options", "-Xmx4g",
@@ -341,6 +349,8 @@ when (platform) {
         group = "distribution"
         description = "Builds this system's release file: the application folder as a gzipped tar archive"
         from(appImage)
+        // the launcher, the runtime's java and jspawnhelper keep their execute bits, which Gradle drops by default
+        useFileSystemPermissions()
         compression = Compression.GZIP
         destinationDirectory = layout.buildDirectory.dir("package")
         archiveFileName = "$packageName.tar.gz"

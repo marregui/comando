@@ -308,7 +308,9 @@ final class Lane implements AutoCloseable {
                 }
                 final boolean hasRows = st.execute(sql);
                 if (undone != null) {
-                    throw new IllegalStateException(undone);
+                    final int after = Statements.split(sql).size() - 1; // they ran: a retry would run them again
+                    throw new IllegalStateException(after == 0 ? undone
+                            : undone + ". Statements of the text that ran after the commit: " + after);
                 }
                 if (!hasRows) {
                     answer.complete(new QueryPort.Rows(List.of(), List.of(), st.getLargeUpdateCount(), false));
@@ -449,7 +451,7 @@ final class Lane implements AutoCloseable {
                 requests.cancel(r.requestId());
             }
         }
-        submit(() -> {
+        work(() -> {
             // the last task of a closed lane closes the connection as it ends: this one, when none is left
         });
         thread.shutdown();
@@ -928,16 +930,23 @@ final class Lane implements AutoCloseable {
 
     /**
      * Queues work that runs only while the lane is open: a task still queued when the lane closes runs {@code
-     * whenClosed} instead, so a statement queued before the user quit is not run during the exit.
+     * whenClosed} instead, so a statement queued before the user quit is not run during the exit. One that comes after
+     * the close runs {@code whenClosed} on its caller's thread, and counts as accepted.
      */
     private boolean work(final Runnable task, final Runnable whenClosed) {
-        return submit(() -> {
-            if (closed) {
-                whenClosed.run();
-            } else {
-                task.run();
-            }
-        });
+        try {
+            return submit(() -> {
+                if (closed) {
+                    whenClosed.run();
+                } else {
+                    task.run();
+                }
+            });
+        } catch (final RejectedExecutionException _) {
+            LOG.log(System.Logger.Level.DEBUG, "lane closed, task dropped [connection=" + name + ']');
+            whenClosed.run();
+            return true;
+        }
     }
 
     private IllegalStateException closing() {
@@ -945,8 +954,9 @@ final class Lane implements AutoCloseable {
     }
 
     /**
-     * Queues {@code task}; false when the lane has stopped and the caller must use a new lane. A task offered after
-     * {@link #close()} is dropped and counts as accepted.
+     * Queues {@code task}; false when the lane has stopped and the caller must use a new lane.
+     *
+     * @throws RejectedExecutionException when the lane has closed: the task is not queued
      */
     private synchronized boolean submit(final Runnable task) {
         if (retired) {
@@ -965,9 +975,9 @@ final class Lane implements AutoCloseable {
                     }
                 }
             });
-        } catch (final RejectedExecutionException _) {
+        } catch (final RejectedExecutionException e) {
             pending--;
-            LOG.log(System.Logger.Level.DEBUG, "lane closed, task dropped [connection=" + name + ']');
+            throw e;
         }
         return true;
     }

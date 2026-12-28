@@ -1169,7 +1169,11 @@ public final class Snapshot {
                 }
             }
         });
-        loop.dispatch(new Intent.RunText(loop.state().focused(),
+        // the pictures before this one leave a document's panel focused, which has no session to answer a prompt
+        final PanelId panel = loop.state().homePanel("comando").orElseThrow().id();
+        loop.dispatch(new Intent.FocusPanel(panel));
+        expect(loop, "the session's panel in front", st -> st.focused().equals(panel), 10_000);
+        loop.dispatch(new Intent.RunText(panel,
                 "Call the mcp__comando__ui_show_table tool once to show a table titled 'squares' with columns n and "
                         + "square for n = 1..5. "
                         + "Then reply with the single word DONE.", Target.CLAUDE));

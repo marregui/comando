@@ -3,7 +3,6 @@ package dev.marregui.comando.ui.panels.sessions;
 import java.awt.Color;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -133,7 +132,7 @@ public final class SessionRow extends IconRow {
      * What the menu's Copy details and ⌘C put on the clipboard: what a decision on the session (go on, compact, stop)
      * needs, one fact a line; {@code newestCli} as in {@link #show}.
      */
-    static String details(final SessionState s, final long nowMillis, final ZoneId zone, final String newestCli) {
+    static String details(final SessionState s, final long nowMillis, final String newestCli) {
         final StringBuilder sb = new StringBuilder();
         sb.append("Session: ").append(s.name()).append('\n');
         sb.append("Path: ").append(s.spec().workDir()).append('\n');
@@ -157,7 +156,7 @@ public final class SessionRow extends IconRow {
                 .append('\n');
         if (s.status().isUsable() && s.startedMillis() > 0L) {
             sb.append("Uptime: ").append(Labels.uptime(nowMillis - s.startedMillis())).append(", since ")
-                    .append(Labels.startedAt(s.startedMillis(), nowMillis, zone)).append('\n');
+                    .append(Labels.startedAt(s.startedMillis(), nowMillis)).append('\n');
         }
         final String context = contextText(s);
         sb.append("Context: ").append(context.isEmpty() ? "unknown until a turn ends"

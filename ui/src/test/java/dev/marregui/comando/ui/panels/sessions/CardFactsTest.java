@@ -1,6 +1,5 @@
 package dev.marregui.comando.ui.panels.sessions;
 
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -57,7 +56,7 @@ class CardFactsTest {
     @Test
     void copyDetailsNamesTheSubject() {
         final SessionSubject subject = new SessionSubject("/src/app", "eng-1", "ENG-1", List.of("/src/one"));
-        final String details = SessionRow.details(SESSION.withSubject(subject), 0L, ZoneOffset.UTC, "");
+        final String details = SessionRow.details(SESSION.withSubject(subject), 0L, "");
         assertThat(details).contains("Repository: /src/app · eng-1\n", "Ticket: ENG-1\n", "Also: /src/one\n");
     }
 

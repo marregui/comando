@@ -9,7 +9,6 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -699,7 +698,7 @@ public final class SessionsSidebar {
 
     /** What a session's copy puts on the clipboard. */
     private String details(final SessionState s) {
-        return SessionRow.details(s, System.currentTimeMillis(), ZoneId.systemDefault(),
+        return SessionRow.details(s, System.currentTimeMillis(),
                 state == null ? "" : SessionRow.newestCli(state.sessions(), s));
     }
 

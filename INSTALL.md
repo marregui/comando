@@ -20,27 +20,25 @@ improve over time. Run each step, report what it printed when it fails, and stop
 | Need | Check | When it is missing |
 |---|---|---|
 | Claude Code CLI | `claude --version` | the session running this recipe is Claude Code. The versions comando is tested with, and where it looks for `claude`, are in [Development, Prerequisites](docs/development.md#1-prerequisites); an older version: ask the user to update it (`claude update`) before going on |
-| `curl` | `curl --version` (`curl.exe --version` on Windows) | ships with macOS, Windows 10 and 11, and most Linux desktops; on Debian and Ubuntu `sudo apt-get install -y curl` |
-| a desktop session | macOS; Linux with X11 or Wayland (XWayland); Windows 10 or 11, built but not tested | comando is a window application |
+| `curl` | `curl --version` | ships with macOS and most Linux desktops; on Debian and Ubuntu `sudo apt-get update && sudo apt-get install -y curl` |
+| a desktop session | macOS 11 or later; Linux with X11 or Wayland (XWayland) | comando is a window application |
+
+comando runs on macOS (Apple silicon) and Linux (x64) and has no Windows package.
 
 No Java, GitHub CLI or Python is needed: each package carries its own runtime, and the release files are public
-downloads. Python is needed only for the optional kit ([§5](#5-the-kit)). Trouble with a Claude Code later than the
-tested range is reported as an issue on `marregui/comando`.
+downloads. Python and `git` are needed only for the optional kit ([§5](#5-the-kit)). Trouble with a Claude Code
+later than the tested range is reported as an issue on `marregui/comando`.
 
 **Without an agent.** A person can do the same by hand: download this system's file from
-<https://github.com/marregui/comando/releases/latest> in a browser, once a release is published
+<https://github.com/marregui/comando/releases/latest> in a browser
 ([§2](#2-choose-the-release-and-the-file)), or build it from a clone with JDK 25 as in
 [Development](docs/development.md). Move the file into a new, empty folder, `comando-download` in your home
-folder for example. In the terminal you use for the next steps, set `DL` to that folder (`DL=~/comando-download`; in
-PowerShell `$DL = "$HOME\comando-download"`). Then follow [§3](#3-install).
+folder for example. In the terminal you use for the next steps, set `DL` to that folder (`DL=~/comando-download`).
+Then follow [§3](#3-install).
 
 ## 2. Choose the release and the file
 
-**No release is published yet**, so the release links below lead to an empty list and there is no file to download.
-Until the first one, comando runs from a clone with JDK 25
-([Build from source](README.md#build-from-source)).
-
-The tag is the last part of a release link (`https://github.com/marregui/comando/releases/tag/v2.1.0` is `v2.1.0`).
+The tag is the last part of a release link (`https://github.com/marregui/comando/releases/tag/v1.0.0` is `v1.0.0`).
 For a link ending in `/releases/latest`, or no link, take the newest release, where GitHub's `latest` link leads:
 
 ```sh
@@ -56,11 +54,10 @@ version in a file name is the tag without its `v` (`VERSION=${TAG#v}`).
 
 Each release has one file per system:
 
-| System | Architecture (`uname -m`; on Windows `$env:PROCESSOR_ARCHITECTURE`) | File |
+| System | Architecture (`uname -m`) | File |
 |---|---|---|
 | macOS | `arm64` (Apple silicon) | `comando-<version>-macos-arm64.dmg` |
 | Linux | `x86_64` | `comando-<version>-linux-x64.tar.gz` |
-| Windows | `AMD64` | `comando-<version>-windows-x64.zip` |
 
 Another architecture has no package: tell the user so, and that comando builds from a clone with JDK 25 into the
 same kind of file, which [§3](#3-install) then installs ([Development](docs/development.md)):
@@ -72,9 +69,6 @@ DL=$(mktemp -d)
 cp app/build/package/comando-* "$DL"/
 ```
 
-On Windows run `.\gradlew.bat`, with the version written out; then copy the file into a new, empty folder and set `$DL`
-to that folder.
-
 Else download the file into a new, empty folder (`TAG` is the tag chosen above):
 
 ```sh
@@ -82,13 +76,6 @@ DL=$(mktemp -d)
 BASE=https://github.com/marregui/comando/releases/download/$TAG
 curl -fL -o "$DL/comando-${TAG#v}-macos-arm64.dmg" "$BASE/comando-${TAG#v}-macos-arm64.dmg"      # macOS
 curl -fL -o "$DL/comando-${TAG#v}-linux-x64.tar.gz" "$BASE/comando-${TAG#v}-linux-x64.tar.gz"    # Linux
-```
-
-```powershell
-$TAG = (curl.exe -fsSL -o NUL -w '%{url_effective}' https://github.com/marregui/comando/releases/latest).Split('/')[-1]   # or a tag of your own, as 'v2.1.0'
-$DL = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "comando-$(Get-Random)")
-$V = $TAG.TrimStart('v')
-curl.exe -fL -o "$DL\comando-$V-windows-x64.zip" "https://github.com/marregui/comando/releases/download/$TAG/comando-$V-windows-x64.zip"
 ```
 
 ## 3. Install
@@ -123,34 +110,39 @@ chmod +x ~/.local/bin/comando
 When `~/.local/bin` is not on the user's `PATH` (`command -v comando` prints nothing in a new shell), tell the user to
 add it to their shell profile.
 
-**Windows** (PowerShell): the application goes to `%LOCALAPPDATA%\comando`, with a Start-menu shortcut.
-
-```powershell
-Expand-Archive -Path (Get-ChildItem $DL -Filter 'comando-*.zip').FullName -DestinationPath $env:LOCALAPPDATA
-Get-ChildItem -Recurse "$env:LOCALAPPDATA\comando" | Unblock-File
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\comando.lnk")
-$link.TargetPath = "$env:LOCALAPPDATA\comando\comando.exe"
-$link.Save()
-```
-
 Delete the download folder (`$DL`) afterwards, only when it was made for this install and holds nothing else.
 
 ## 4. Check that it starts
 
-Start comando, wait ten seconds, check that its process runs, and ask the user whether the window opened:
+Start comando, wait ten seconds, check that its process runs and that its log says it is ready, and ask the user
+whether the window opened:
 
 | System | Start | Running |
 |---|---|---|
 | macOS | `open /Applications/comando.app` | `pgrep -x comando` prints a process id |
 | Linux | `nohup ~/.local/bin/comando >/dev/null 2>&1 &` | `pgrep -x comando` prints a process id |
-| Windows | `Start-Process "$env:LOCALAPPDATA\comando\comando.exe"` | `Get-Process comando` lists it |
 
-comando keeps its data and logs in `~/.comando` (`%USERPROFILE%\.comando` on Windows). On macOS and Linux
-[the machine's cdb](docs/databases.md#5-the-machines-cdb), the server that holds the metrics, keeps its own in
-`~/.comando-cdb`. When comando does not start, the newest file in `~/.comando/logs/` says why. On Linux, an error
-naming a missing `libX…` or `libfreetype` library is fixed by the desktop libraries:
-`sudo apt-get install -y libxext6 libxrender1 libxtst6 libxi6 libfreetype6 fontconfig` on Debian and Ubuntu. A second
-start while comando runs only says that it is already running.
+```sh
+grep 'comando ready' "$(ls -t ~/.comando/logs/comando-*.log | head -1)"
+```
+
+The line starts with the time of this start, in UTC. A process without that line has not started: treat it as a
+failure.
+
+comando keeps its data and logs in `~/.comando`.
+[The machine's cdb](docs/databases.md#5-the-machines-cdb), the server that holds the metrics, keeps its own in
+`~/.comando-cdb`. When comando does not start, the newest file in `~/.comando/logs/` says why. A second start while
+comando runs only says that it is already running.
+
+**Linux libraries.** A desktop usually has them; a small installation may not. On Debian and Ubuntu run
+`sudo apt-get update` first, then `sudo apt-get install -y` with the packages of the row (names as in Ubuntu 24.04;
+other releases and distributions name some of them otherwise):
+
+| For | Packages |
+|---|---|
+| the window: an error names a `libX…` or `libfreetype` library, or `Fontconfig head is null` | `libxext6 libxrender1 libxtst6 libxi6 libfreetype6 fontconfig` |
+| HTML pages in a panel | `libgtk-3-0t64 libgl1 libxxf86vm1` |
+| MP4 videos | those of the HTML pages, and `libasound2t64 libavcodec60 libavformat60` |
 
 ## 5. The kit
 
@@ -166,9 +158,11 @@ curl -fsSL "https://raw.githubusercontent.com/marregui/comando/$TAG/docs/kit.md"
 curl -fsSL "https://raw.githubusercontent.com/marregui/comando/$TAG/docs/brain.md"
 ```
 
-A kit needs Python 3.9 or later (`python3 --version`; `python` on Windows): comando calls the kit's `install/kit.py`
-with it ([The kit](docs/kit.md#7-scheduled-jobs)), and a kit's hooks and tools may need it. When it is missing, ask the
-user to install it before creating the kit; comando itself runs without it.
+A kit needs Python 3.9 or later (`python3 --version`): comando calls the kit's `install/kit.py` with it
+([The kit](docs/kit.md#7-scheduled-jobs)), and a kit's hooks and tools may need it. It also needs `git`
+(`git --version`), as the kit and the brain are git repositories. When one is missing, ask the user to install it
+before creating the kit (on Debian and Ubuntu `sudo apt-get update && sudo apt-get install -y python3 git`); comando
+itself runs without them.
 
 Ask the user: "comando is installed. Create a kit and a brain for it now? They go in `~/comando-kit` and
 `~/comando-brain` and leave your own `~/.claude` alone." When the user already has a kit (a folder with a
@@ -192,23 +186,21 @@ the window:
 
 | System | Start |
 |---|---|
-| macOS | `comando` in Launchpad or Spotlight, or `open -a comando` |
+| macOS | `comando` in Spotlight or the Applications folder, or `open -a comando` |
 | Linux | `comando` in a terminal |
-| Windows | `comando` in the Start menu |
 
 ## 7. Upgrade
 
 1. Choose the release and download its file as in [§2](#2-choose-the-release-and-the-file), or by hand as in
    [§1](#1-prerequisites).
-2. On macOS and Linux, stop the machine's cdb first. It runs on after comando quits, on the installed application's own
+2. Stop the machine's cdb first. It runs on after comando quits, on the installed application's own
    Java, and any other running comando starts it again. The database button's tooltip names what started it. Ask the
    user to quit every other comando, then to run **Stop the machine's cdb** from the command palette in the one that
    started it. When that one is not running, start it again on its own data root first. A server a kit started is
-   stopped by that kit. Windows has no such server. Then quit comando: macOS `osascript -e 'quit app "comando"'`; on
-   Linux and Windows ask the user to close its window.
+   stopped by that kit. Then quit comando: macOS `osascript -e 'quit app "comando"'`; on Linux ask the user to close
+   its window.
 3. Remove the installed application, then install the new one as in [§3](#3-install):
-   macOS `rm -rf /Applications/comando.app`; Linux `rm -rf ~/.local/share/comando` (the launcher stays);
-   Windows `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\comando"` (the shortcut stays).
+   macOS `rm -rf /Applications/comando.app`; Linux `rm -rf ~/.local/share/comando` (the launcher stays).
 4. Check that it starts, as in [§4](#4-check-that-it-starts).
 
 The data in `~/.comando` and `~/.comando-cdb` is kept and read by the new version, which starts the machine's cdb again
@@ -226,7 +218,6 @@ kept on a remote with tags also gets **Upgrade the kit…** on the KIT row when 
    |---|---|
    | macOS | `rm -rf /Applications/comando.app` |
    | Linux | `rm -rf ~/.local/share/comando ~/.local/bin/comando` |
-   | Windows | `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\comando"`, then the shortcut `"$env:APPDATA\Microsoft\Windows\Start Menu\Programs\comando.lnk"` |
 
 3. Ask the user before removing their data: `~/.comando` holds their panels, connections, sessions and logs;
    `~/.comando-cdb` holds the metrics and measurements of every comando and kit on the machine; on macOS the connection
@@ -234,6 +225,6 @@ kept on a remote with tags also gets **Upgrade the kit…** on the KIT row when 
    per saved password).
 4. The kit and the brain stay. To remove them: back the brain up first (**Back up the brain**, or a copy of
    `~/comando-brain`); when the kit has a jobs tool, remove its scheduled jobs with
-   `echo '[]' | python3 ~/comando-kit/install/kit.py jobs set --root ~/comando-kit` (`python` on Windows; exit 0 done,
+   `echo '[]' | python3 ~/comando-kit/install/kit.py jobs set --root ~/comando-kit` (exit 0 done,
    1 done in part, 2 refused, 3 an error); then ask the user to move `~/comando-kit`, and `~/comando-brain` if they want
    it gone too, to the Trash. Never delete them yourself.

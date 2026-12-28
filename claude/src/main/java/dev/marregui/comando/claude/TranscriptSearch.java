@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -66,8 +66,9 @@ public final class TranscriptSearch implements SearchPort.Source {
     private static final int ID_CHARS = 8;
     private static final byte NEWLINE = '\n';
     private static final String SUFFIX = ".jsonl";
-    /** How a hit's heading names when its message was written: the reader's own clock, to the minute. */
-    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", Locale.ROOT);
+    /** How a hit's heading names when its message was written: in UTC, as the window's clock, to the minute. */
+    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm 'UTC'", Locale.ROOT)
+            .withZone(ZoneOffset.UTC);
     /** The quotes cannot lie in a JSON string unescaped, so these bytes are found only where a line says its type. */
     private static final byte[] CUSTOM_TITLE = ByteScan.needle("\"type\":\"custom-title\"");
     private static final byte[] AGENT_NAME = ByteScan.needle("\"type\":\"agent-name\"");
@@ -115,9 +116,9 @@ public final class TranscriptSearch implements SearchPort.Source {
      * Who wrote the messages of {@code line} and when, as a hit's heading says it: "You" or "Claude", then the time
      * when the line has one that reads.
      */
-    static String heading(final JsonNode line, final ZoneId zone) {
+    static String heading(final JsonNode line) {
         final String who = "assistant".equals(line.path("type").asString("")) ? "Claude" : "You";
-        return heading(line, zone, who);
+        return heading(line, who);
     }
 
     /** {@code text} with its ASCII letters in lower case; every other char stays, as in a scan of the bytes. */
@@ -148,13 +149,13 @@ public final class TranscriptSearch implements SearchPort.Source {
         return -1;
     }
 
-    private static String heading(final JsonNode line, final ZoneId zone, final String who) {
+    private static String heading(final JsonNode line, final String who) {
         final String stamp = line.path("timestamp").asString("");
         if (stamp.isEmpty()) {
             return who;
         }
         try {
-            return who + " · " + WHEN.format(Instant.parse(stamp).atZone(zone));
+            return who + " · " + WHEN.format(Instant.parse(stamp));
         } catch (final DateTimeException _) {
             return who;
         }
@@ -482,14 +483,14 @@ public final class TranscriptSearch implements SearchPort.Source {
                     final List<String> texts;
                     if (queued.isPresent()) {
                         final DeliveredPrompts.QueuedPrompt prompt = queued.get();
-                        heading = heading(record, ZoneId.systemDefault(), switch (prompt.author()) {
+                        heading = heading(record, switch (prompt.author()) {
                             case HUMAN -> "You";
                             case RELAY -> "Relayed";
                             case UNKNOWN -> "Queued prompt";
                         });
                         texts = List.of(prompt.text());
                     } else {
-                        heading = heading(record, ZoneId.systemDefault());
+                        heading = heading(record);
                         texts = messages(record);
                     }
                     for (final String message : texts) {

@@ -83,6 +83,7 @@ class LaneFailuresTest {
 
     private final RecordingSink sink = new RecordingSink();
     private final ResultRegistry results = new ResultRegistry();
+    private final Requests requests = new Requests(results);
     private final FakeDriver driver = new FakeDriver();
     private final Log log = new Log();
     private final Logger logger = Logger.getLogger(Lane.class.getName());
@@ -501,6 +502,43 @@ class LaneFailuresTest {
 
                 assertThat(cancelled.await(WAIT.toSeconds() / 2, TimeUnit.SECONDS)).as("cancel sent").isTrue();
                 assertFails(out);
+            });
+        }
+    }
+
+    /// A run that meets the lane's close is told cancelled once and its request ends, whichever comes first: a closed
+    /// lane sends nothing to the server, and a statement that runs is cancelled.
+    @Test
+    void aRunThatMeetsTheCloseIsToldCancelledWhicheverComesFirst() throws Exception {
+        final CountDownLatch running = new CountDownLatch(1);
+        final CountDownLatch cancelled = new CountDownLatch(1);
+        driver.execute = () -> {
+            running.countDown();
+            await(cancelled);
+            throw new SQLException("cancelled", "57014");
+        };
+        driver.cancel = () -> {
+            cancelled.countDown();
+            return true;
+        };
+        for (final boolean closeFirst : List.of(true, false)) {
+            sink.clear();
+            withLane(lane -> {
+                if (closeFirst) {
+                    lane.beginClose();
+                }
+                requests.queue(1L);
+                assertThat(lane.execute(1L, spec, "SELECT 1")).isTrue();
+                if (!closeFirst) {
+                    assertThat(running.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+                }
+                lane.close(); // the lane's thread has ended
+
+                assertThat(sink.of(Intent.SqlCancelled.class)).as("told, close first: " + closeFirst).hasSize(1);
+                assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+                requests.cancel(1L);
+                assertThat(requests.isCancelled(1L)).as("still live, close first: " + closeFirst).isFalse();
+                assertThat(driver.statements).hasSize(closeFirst ? 0 : 1);
             });
         }
     }
@@ -985,7 +1023,7 @@ class LaneFailuresTest {
     private void withLane(final LaneBody body) throws Exception {
         final ScheduledExecutorService timer = Threads.timedStrand("lane-failures-timer");
         final ExecutorService cancellers = Threads.strand("lane-failures-cancel");
-        final Lane lane = new Lane("local", sink, new Requests(results), new DbSettings(0, MAX_ROWS, 500, 60, 60_000L),
+        final Lane lane = new Lane("local", sink, requests, new DbSettings(0, MAX_ROWS, 500, 60, 60_000L),
                 timer, cancellers, _ -> {
                 }, UnaryOperator.identity());
         try {

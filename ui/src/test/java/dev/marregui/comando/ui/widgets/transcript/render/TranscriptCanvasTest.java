@@ -9,10 +9,13 @@ import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.lang.management.ManagementFactory;
-import java.time.ZoneId;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import javax.swing.ToolTipManager;
 
@@ -23,7 +26,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import dev.marregui.comando.core.transcript.Block;
 import dev.marregui.comando.testkit.SyntheticSession;
 import dev.marregui.comando.ui.kit.async.OnEdt;
-import dev.marregui.comando.ui.kit.format.Labels;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.Tint;
 
@@ -145,8 +147,8 @@ class TranscriptCanvasTest {
     }
 
     /// A prompt shows when it was sent after who sent it, and a turn's end when it ended after how long it took: the
-    /// time of day for today, with the day before it for an earlier one; a stored turn, which records no duration,
-    /// shows only its end's time.
+    /// time of day in UTC for today, with the day before it for an earlier one; a stored turn, which records no
+    /// duration, shows only its end's time.
     @Test
     void aPromptAndATurnEndShowWhenTheyHappened() {
         final long nowMillis = System.currentTimeMillis();
@@ -157,17 +159,17 @@ class TranscriptCanvasTest {
         canvas.append(3, Block.TurnEnd.stored().at(yesterdayMillis));
         paint(800, 300);
 
-        final String today = Labels.startedAt(nowMillis, nowMillis, ZoneId.systemDefault());
-        assertThat(today).as("today reads as its time of day").matches("\\d\\d:\\d\\d");
-        assertThat(Items.clock(nowMillis)).isEqualTo(today);
+        final String today = Items.clock(nowMillis);
+        assertThat(today).as("today reads as its time of day")
+                .isEqualTo(utc("HH:mm", nowMillis)).matches("\\d\\d:\\d\\d UTC");
         assertThat(((TurnItem) canvas.itemAt(2)).summary()).isEqualTo("12.4 s · " + today);
         assertThat(((TurnItem) canvas.itemAt(3)).summary()).as("an earlier day reads with its day first")
-                .isEqualTo(Labels.startedAt(yesterdayMillis, nowMillis, ZoneId.systemDefault()))
-                .matches("[A-Z][a-z]{2} \\d{1,2} \\d\\d:\\d\\d");
+                .isEqualTo(utc("MMM d HH:mm", yesterdayMillis))
+                .matches("[A-Z][a-z]{2} \\d{1,2} \\d\\d:\\d\\d UTC");
         assertThat(((PromptItem) canvas.itemAt(0)).label()).isEqualTo("you · panel one · " + today);
     }
 
-    /// Hovering a prompt's or a turn end's time shows the whole time, date, seconds and zone; nowhere else has a
+    /// Hovering a prompt's or a turn end's time shows the whole time, date and seconds, in UTC; nowhere else has a
     /// tooltip, and a prompt whose time is not known has none.
     @Test
     void hoveringATimeShowsTheWholeTime() {
@@ -179,20 +181,19 @@ class TranscriptCanvasTest {
         canvas.append(3, new Block.UserPrompt("untimed", "", ""));
         paint(800, 400);
         canvas.setSize(800, canvas.contentHeight());
+        final String now = utc("EEEE d MMMM yyyy, HH:mm:ss", nowMillis);
         final Set<String> tips = new LinkedHashSet<>();
         int tipY = -1;
         for (int y = 0; y < canvas.contentHeight(); y += 2) {
             for (int x = 0; x < 800; x += 3) {
                 final String tip = canvas.getToolTipText(
                         new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, x, y, 0, false, MouseEvent.NOBUTTON));
-                if (tip != null && tips.add(tip) && tip.equals(Labels.fullAt(nowMillis, ZoneId.systemDefault()))) {
+                if (tip != null && tips.add(tip) && tip.equals(now)) {
                     tipY = y;
                 }
             }
         }
-        final String now = Labels.fullAt(nowMillis, ZoneId.systemDefault());
-        assertThat(now).matches("[A-Z][a-z]+day \\d{1,2} [A-Z][a-z]+ \\d{4}, \\d\\d:\\d\\d:\\d\\d \\S+");
-        assertThat(tips).containsExactly(now, Labels.fullAt(yesterdayMillis, ZoneId.systemDefault()));
+        assertThat(tips).containsExactly(now, utc("EEEE d MMMM yyyy, HH:mm:ss", yesterdayMillis));
         assertThat(canvas.getToolTipText(new MouseEvent(canvas, MouseEvent.MOUSE_MOVED, 0L, 0, 795, tipY, 0, false,
                 MouseEvent.NOBUTTON))).as("the margin right of a prompt's time line has no tooltip").isNull();
         assertThat(canvas.getMouseListeners()).as("registered, so Swing asks for the tooltip")
@@ -573,6 +574,12 @@ class TranscriptCanvasTest {
             }
         }
         return n;
+    }
+
+    /** {@code millis} in UTC by {@code pattern}, saying so. */
+    private static String utc(final String pattern, final long millis) {
+        return DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH).withZone(ZoneOffset.UTC)
+                .format(Instant.ofEpochMilli(millis)) + " UTC";
     }
 
     private static Block.Thinking thought(final int index, final String parent) {

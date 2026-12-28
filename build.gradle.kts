@@ -18,7 +18,9 @@ subprojects {
     apply(plugin = "jacoco")
 
     group = "dev.marregui.comando"
-    version = "2.0.0-SNAPSHOT"
+    // A release builds with -PreleaseVersion=<the tag without its v>: the packages and their jars are named after it, and
+    // app's manifest carries it as the version comando shows.
+    version = providers.gradleProperty("releaseVersion").getOrElse("1.0.0-SNAPSHOT")
 
     repositories {
         mavenCentral()

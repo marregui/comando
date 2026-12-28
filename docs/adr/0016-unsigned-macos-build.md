@@ -27,3 +27,6 @@ the quarantine flag.
 until comando is announced or its packages are meant to be downloaded by hand. Every supported install goes through
 `INSTALL.md`, whose agent clears the quarantine flag on macOS, so an unsigned disk image installs without a manual
 step. Miguel decided.
+
+2026-12-28: comando has no Windows package. The unsigned packages are the ones for macOS (Apple silicon) and Linux
+(x64).

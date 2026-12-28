@@ -8,10 +8,6 @@ import java.awt.event.InputEvent;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.LocalTime;
-import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -86,6 +82,7 @@ import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.theme.ThemeFiles;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
+import dev.marregui.comando.ui.panels.StatusBar;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
 import dev.marregui.comando.ui.panels.lower.TerminalAccess;
 import dev.marregui.comando.ui.panels.sessions.ConnectionRow;
@@ -760,8 +757,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                     help.showLog();
                     deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO,
                             "The logs comando keeps no longer hold the entry of "
-                            + LocalTime.ofInstant(Instant.ofEpochMilli(atMillis), ZoneId.systemDefault())
-                                    .truncatedTo(ChronoUnit.SECONDS), false));
+                            + StatusBar.utcText(atMillis), false));
                 }
             });
         });

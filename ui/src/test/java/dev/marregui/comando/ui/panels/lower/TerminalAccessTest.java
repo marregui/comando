@@ -4,6 +4,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
@@ -27,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - the list names every editor panel, with whether its shell started and runs
 /// - a send to a shell that is not running is refused and starts nothing; a stop ends the shell
 /// - an unknown panel, and every action before the window is built, are refused
+/// - an action is refused for a busy window only when it never began, and then it never takes effect
 class TerminalAccessTest {
 
     private static final PanelId P1 = new PanelId("p1");
@@ -141,6 +145,82 @@ class TerminalAccessTest {
         assertThat(access.read(P1, -1, 10, 1_000)).isEmpty();
         assertThat(access.lastOutputNanos(P1)).isEmpty();
         assertThat(access.list()).extracting(TerminalPort.Terminal::started).containsExactly(false, false);
+    }
+
+    /// A start the window began and is slow to finish is not refused: the answer says it is under way, and the shell
+    /// runs once the window is free.
+    @Test
+    void aStartTheWindowBeganIsNeverAnsweredAsRefused() throws Exception {
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final AppState s = state(eden);
+        access(s, List.of("/bin/sh", "-c", "sleep 30"));
+        final CountDownLatch begun = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final TerminalAccess access = new TerminalAccess(() -> tabs, () -> {
+            begun.countDown();
+            hold(release, 20_000);
+            return s;
+        });
+
+        final String answer;
+        try {
+            answer = CompletableFuture.supplyAsync(() -> access.start(P2, Optional.empty())).get(15, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+        }
+        assertThat(begun.getCount()).as("the window began the start").isZero();
+        assertThat(running(P2)).as("the shell runs").isTrue();
+        assertThat(answer).doesNotStartWith("refused").contains("under way", "may still take effect");
+    }
+
+    /// A stop the window began and ends after the first wait is answered with what it did.
+    @Test
+    void anActionThatEndsAfterTheFirstWaitIsAnsweredWithWhatItDid() throws Exception {
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final AppState s = state(eden);
+        access(s, List.of("/bin/sh", "-c", "sleep 30")).start(P2, Optional.empty());
+        final TerminalAccess access = new TerminalAccess(() -> tabs, () -> {
+            // never opened: the hold itself is the case, longer than the first wait of 2 s, shorter than both, 5 s
+            hold(new CountDownLatch(1), 2_500);
+            return s;
+        });
+
+        assertThat(access.stop(P2)).isEqualTo("stopped the shell of two");
+        assertThat(running(P2)).isFalse();
+    }
+
+    /// A start the window never got to is refused, and does not start a shell when the window is free again.
+    @Test
+    void aStartTheWindowNeverBeganIsRefusedAndNeverTakesEffect() throws Exception {
+        final Path eden = Files.createDirectory(root.resolve("eden"));
+        final TerminalAccess access = access(state(eden), List.of("/bin/sh", "-c", "sleep 30"));
+        final CountDownLatch held = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        SwingUtilities.invokeLater(() -> {
+            held.countDown();
+            hold(release, 20_000);
+        });
+        assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+
+        final String answer;
+        try {
+            answer = CompletableFuture.supplyAsync(() -> access.start(P2, Optional.empty())).get(15, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+        }
+        assertThat(answer).startsWith("refused: the window did not answer");
+        // runs after the start's own event, queued before it
+        assertThat(running(P2)).isFalse();
+        assertThat(tabs.terminal(P2)).as("no terminal made").isNull();
+    }
+
+    /// Keeps the calling thread, the EDT, until `release` opens, at most `boundMillis`.
+    private static void hold(final CountDownLatch release, final long boundMillis) {
+        try {
+            release.await(boundMillis, TimeUnit.MILLISECONDS);
+        } catch (final InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /// Two panels, the first focused; the second bound to a session working in `eden`.

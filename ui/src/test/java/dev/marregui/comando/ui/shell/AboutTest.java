@@ -30,7 +30,7 @@ class AboutTest {
                 "2.1.302");
         final About.Content c = About.load(facts);
         assertThat(c.name()).isEqualTo("comando");
-        assertThat(c.tagline()).isEqualTo("One editor for SQL and Claude Code.");
+        assertThat(c.tagline()).isEqualTo("A desktop harness for working with AI agents.");
         assertThat(c.rows()).extracting(About.Row::label)
                 .containsExactly("Version", "Java", "Claude Code", "System", "Data");
         assertThat(c.rows()).contains(new About.Row("Version", "2.0.0"), new About.Row("Claude Code", "2.1.302"),
