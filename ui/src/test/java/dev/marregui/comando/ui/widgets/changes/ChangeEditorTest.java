@@ -885,11 +885,12 @@ class ChangeEditorTest {
     /// A file is read again while the reader is at 200, and a link takes one side to a heading after any event of what
     /// follows, from the one that shows the new pages to well past the last levelling: both sides end with the heading
     /// at the top, whether gaps are to be opened for a block one side added (5 lines) or the pages are level as they
-    /// come.
+    /// come, and whether or not the levelling a change of size asks for comes `resized` events after the link, as it
+    /// does on a slow machine (-1: only once all is level).
     @ParameterizedTest
-    @CsvSource({"0,5", "1,5", "0,0", "1,0"})
-    void aHeadingsLinkFollowedWhileTheSidesReadAgainLevelEndsAtTheHeading(final int linked, final int added)
-            throws Exception {
+    @CsvSource({"0,5,-1", "1,5,-1", "0,0,-1", "1,0,-1", "0,5,0", "0,5,5", "0,0,3", "1,0,3"})
+    void aHeadingsLinkFollowedWhileTheSidesReadAgainLevelEndsAtTheHeading(final int linked, final int added,
+                                                                          final int resized) throws Exception {
         final String tail = paragraphs(40) + "# Target\n\n" + paragraphs(40);
         final String before = "One.\n\n" + tail;
         final String after = "Uno.\n\n" + "Added.\n\n".repeat(added) + tail;
@@ -901,7 +902,7 @@ class ChangeEditorTest {
             assertLevel(e, "Paragraph 0.");
             levelled(e);
             scroll(e, 0, 200);
-            final LinkedAfter queue = new LinkedAfter(e, linked, at,
+            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized,
                     x -> !x.pagesAwaited() && x.diff().right().getText().equals(again));
             Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
             try {
@@ -1874,12 +1875,14 @@ class ChangeEditorTest {
     }
 
     /// An event queue that, once armed, takes one side to the heading Target, as the reader's link does, `events` after
-    /// the first one that leaves `when` true. Its fields are written on the event thread and read there, but for
-    /// `found`, read on the test thread after a round trip through the event thread.
+    /// the first one that leaves `when` true, and `resized` events later, unless negative, levels the sides as the
+    /// timer of a change of size does. Its fields are written on the event thread and read there, but for `found`,
+    /// read on the test thread after a round trip through the event thread.
     private static final class LinkedAfter extends EventQueue {
         private final ChangeEditor editor;
         private final int side;
         private final int events;
+        private final int resized;
         private final Predicate<ChangeEditor> when;
         private boolean armed;
         /// How many events ran since `when` was true; -1 until then.
@@ -1887,19 +1890,28 @@ class ChangeEditorTest {
         /// Whether the side had the heading to go to.
         private boolean found;
 
-        LinkedAfter(final ChangeEditor editor, final int side, final int events, final Predicate<ChangeEditor> when) {
+        LinkedAfter(final ChangeEditor editor, final int side, final int events, final int resized,
+                    final Predicate<ChangeEditor> when) {
             this.editor = editor;
             this.side = side;
             this.events = events;
+            this.resized = resized;
             this.when = when;
         }
 
         @Override
         protected void dispatchEvent(final AWTEvent event) {
             super.dispatchEvent(event);
-            if (armed && (seen >= 0 || when.test(editor)) && ++seen == events) {
+            if (seen < 0 && !(armed && when.test(editor))) {
+                return;
+            }
+            seen++;
+            if (seen == events) {
                 armed = false;
                 asInput(() -> found = editor.sides().get(side).pane().scrollToHeading("target"));
+            }
+            if (resized >= 0 && seen == events + resized) {
+                editor.sizeHeld();
             }
         }
 

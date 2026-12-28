@@ -205,8 +205,9 @@ public final class ChangeEditor implements Unmountable {
      */
     private int readerMoved;
     /**
-     * Where a thumb the reader placed put the sides since they were last rendered, or the top the reader scrolled to
-     * from the end of a page too short for the place, the reader's movement counted from there; -1 when none did.
+     * Where a thumb the reader placed, or a link to a heading, put the sides since they were last rendered, or the
+     * top the reader scrolled to from the end of a page too short for the place, the reader's movement counted from
+     * there; -1 when none did.
      */
     private int readerPlaced = -1;
     /** Where each side's bar was last seen, so a move is measured from there. */
@@ -963,7 +964,9 @@ public final class ChangeEditor implements Unmountable {
             // a side the reader scrolled before the place is shown again, before or after the caret's scroll moved it:
             // the place, or where the reader placed the thumb, plus how far the reader moved it
             placings--;
-            keep(headBar, movedFrom(headPlace), treeBar, movedFrom(treePlace));
+            if (!backAtHeading()) {
+                keep(headBar, movedFrom(headPlace), treeBar, movedFrom(treePlace));
+            }
             Edt.later(this::level);
         });
     }
@@ -987,8 +990,7 @@ public final class ChangeEditor implements Unmountable {
      * taken to a heading since the render stays at the heading.
      */
     private void showPlace() {
-        if (headPlace >= 0 && !readerMovedUncounted && !headRendered.pane().isAtHeading()
-                && !treeRendered.pane().isAtHeading()) {
+        if (headPlace >= 0 && !readerMovedUncounted && !backAtHeading()) {
             final JScrollBar headBar = headRendered.scroll().getVerticalScrollBar();
             final JScrollBar treeBar = treeRendered.scroll().getVerticalScrollBar();
             // a page too short for the place showed it nearer the top: a reader who scrolled to the top from there is
@@ -1009,6 +1011,28 @@ public final class ChangeEditor implements Unmountable {
             headPlace = -1;
             treePlace = -1;
         }
+    }
+
+    /**
+     * Whether the reader was taken to a heading since the sides were last rendered and scrolled no further. A view
+     * the caret's scroll took from there goes back first, and a waiting put-back keeps the heading from now on.
+     */
+    private boolean backAtHeading() {
+        if (!atHeading() && readerPlaced >= 0 && readerMoved == 0) {
+            keep(headRendered.scroll().getVerticalScrollBar(), readerPlaced,
+                    treeRendered.scroll().getVerticalScrollBar(), readerPlaced);
+        }
+        if (!atHeading()) {
+            return false;
+        }
+        headRendered.pane().viewPlaced();
+        treeRendered.pane().viewPlaced();
+        return true;
+    }
+
+    /** Whether the reader was taken to a heading of either side and its view is there. */
+    private boolean atHeading() {
+        return headRendered.pane().isAtHeading() || treeRendered.pane().isAtHeading();
     }
 
     /** Puts each side's view at its place, neither following the other: until the sides level, no block lies level. */
@@ -1276,7 +1300,9 @@ public final class ChangeEditor implements Unmountable {
     private void countReaderMove(final int seen, final int now) {
         // a press that only sets the bar adjusting moves nothing
         if (!following && now != seen && EventQueue.getCurrentEvent() instanceof InputEvent input) {
-            if (HtmlPane.placesTheThumb(input)) {
+            // a click or a key that is no scroll moves the view by following a link to a heading
+            if (HtmlPane.placesTheThumb(input) || input.getID() == MouseEvent.MOUSE_CLICKED
+                    || input instanceof KeyEvent && !readerScrolled) {
                 readerPlaced = now;
                 readerMoved = 0;
             } else {
