@@ -4,8 +4,11 @@ import java.awt.AWTEvent;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.EventQueue;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.InvocationEvent;
@@ -39,14 +42,17 @@ import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.DefaultEditorKit;
 import javax.swing.text.DefaultHighlighter;
 import javax.swing.text.Document;
 import javax.swing.text.Highlighter;
@@ -751,6 +757,23 @@ class ChangeEditorTest {
         assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.from + w.by);
     }
 
+    /// The same, with a key pressed that is no scroll, by what the page binds it to: the caret moved by a character or
+    /// within its line, all selected, or a step to the next link on a page with none. It moves no view, and both sides
+    /// are at the end again once level.
+    @ParameterizedTest
+    @CsvSource({"LEFT,caret-backward", "meta LEFT,caret-begin-line", "meta A,select-all", "meta T,next-link-action"})
+    void aKeyThatIsNoScrollLeavesSidesReadAgainAtTheirEnd(final String stroke, final String action) throws Exception {
+        final KeyStroke key = KeyStroke.getKeyStroke(stroke);
+        final WheelOnce w = readAgainAtTheEnd(0, 0, true, scroll -> {
+            bind(scroll, key.getKeyCode(), key.getModifiers(), action);
+            acted(scroll, key.getKeyCode(), key.getModifiers(), action);
+        });
+        assertThat(w.from).as("where the short page showed the place").isBetween(1_000, w.place - 100);
+        assertThat(w.by).as("no scroll").isZero();
+        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place);
+        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place);
+    }
+
     /// The new pages of a file read again arrive while HEAD's page, drawn again at a new width, is at its caret and
     /// not yet back: the sides keep the reader's place, not the caret's.
     @Test
@@ -886,11 +909,15 @@ class ChangeEditorTest {
     /// follows, from the one that shows the new pages to well past the last levelling: both sides end with the heading
     /// at the top, whether gaps are to be opened for a block one side added (5 lines) or the pages are level as they
     /// come, and whether or not the levelling a change of size asks for comes `resized` events after the link, as it
-    /// does on a slow machine (-1: only once all is level).
+    /// does on a slow machine (-1: only once all is level). The link is clicked or followed by key, `by`, also right
+    /// after a key that scrolls.
     @ParameterizedTest
-    @CsvSource({"0,5,-1", "1,5,-1", "0,0,-1", "1,0,-1", "0,5,0", "0,5,5", "0,0,3", "1,0,3"})
+    @CsvSource({"0,5,-1,CLICK", "1,5,-1,CLICK", "0,0,-1,CLICK", "1,0,-1,CLICK", "0,5,0,CLICK", "0,5,5,CLICK",
+            "0,0,3,CLICK", "1,0,3,CLICK", "0,5,0,KEY", "0,5,5,KEY", "0,0,3,KEY", "0,5,0,KEY_AFTER_PAGE_DOWN",
+            "0,5,5,KEY_AFTER_PAGE_DOWN", "1,0,3,KEY_AFTER_PAGE_DOWN", "0,5,0,KEY_AFTER_DOWN", "0,5,5,KEY_AFTER_DOWN"})
     void aHeadingsLinkFollowedWhileTheSidesReadAgainLevelEndsAtTheHeading(final int linked, final int added,
-                                                                          final int resized) throws Exception {
+                                                                          final int resized, final FollowedBy by)
+            throws Exception {
         final String tail = paragraphs(40) + "# Target\n\n" + paragraphs(40);
         final String before = "One.\n\n" + tail;
         final String after = "Uno.\n\n" + "Added.\n\n".repeat(added) + tail;
@@ -902,7 +929,7 @@ class ChangeEditorTest {
             assertLevel(e, "Paragraph 0.");
             levelled(e);
             scroll(e, 0, 200);
-            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized,
+            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized, by,
                     x -> !x.pagesAwaited() && x.diff().right().getText().equals(again));
             Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
             try {
@@ -1039,8 +1066,27 @@ class ChangeEditorTest {
         assertThat(w.head).as("the place").isEqualTo(200);
     }
 
-    /// A key that moves the page up or down, pressed while the sides rendered again still level, is the reader's
-    /// scroll and keeps the place the view is at; a copy or a space moves nothing, and the view goes back to the top.
+    /// A page down by a key other than Page Down, one the page binds to it as macOS does Ctrl+V, is counted with the
+    /// scroll by wheel or key before it: the view ends at the place plus both.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aPageDownByABoundKeyIsCountedWithTheScrollBeforeIt(final boolean afterAKey) throws Exception {
+        final WheelOnceShown w = wheeledOnceShown(true, scroll -> {
+            final int first = afterAKey
+                    ? acted(scroll, KeyEvent.VK_PAGE_DOWN, 0, DefaultEditorKit.pageDownAction) : wheeled(scroll);
+            bind(scroll, KeyEvent.VK_V, InputEvent.CTRL_DOWN_MASK, DefaultEditorKit.pageDownAction);
+            final int second = acted(scroll, KeyEvent.VK_V, InputEvent.CTRL_DOWN_MASK,
+                    DefaultEditorKit.pageDownAction);
+            assertThat(second - first).as("the bound key scrolled down the page").isGreaterThan(100);
+            return second;
+        });
+        assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
+        assertThat(w.head).as("the place plus both scrolls").isEqualTo(200 + w.to - w.from);
+    }
+
+    /// A key that scrolls the page, by itself or by what the page binds it to, pressed while the sides rendered again
+    /// still level, is the reader's scroll and keeps the place the view is at; a copy or a space moves nothing, and the
+    /// view goes back to the top.
     @Test
     void onlyAKeyThatMovesThePageKeepsItsPlaceWhileTheSidesLevel() throws Exception {
         final String tail = paragraphs(30);
@@ -1052,6 +1098,10 @@ class ChangeEditorTest {
         assertThat(movedWhileLevelling(e, pressed(KeyEvent.VK_SPACE, 0))).as("a space: the view put back").isZero();
         assertThat(movedWhileLevelling(e, pressed(KeyEvent.VK_PAGE_DOWN, 0))).as("a page down: where the view was")
                 .isEqualTo(300);
+        assertThat(movedWhileLevelling(e, side -> {
+            bind(side.scroll(), KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK, DefaultEditorKit.downAction);
+            pressed(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK).accept(side);
+        })).as("a key bound to the caret's step down: where the view was").isEqualTo(300);
     }
 
     /// A press on the bar while the sides rendered again still level is the reader's scroll and keeps its place.
@@ -1360,25 +1410,45 @@ class ChangeEditorTest {
     /// The key pressed on a side's page, heard by its key listeners straight away: with no window there is no focus
     /// owner, and a key dispatched to the page reaches none of them.
     private static Consumer<RenderedMarkdown> pressed(final int key, final int modifiers) {
-        return side -> {
-            final HtmlPane page = side.pane();
-            final KeyEvent pressed = new KeyEvent(page, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers,
-                    key, KeyEvent.CHAR_UNDEFINED);
-            for (final KeyListener l : page.getKeyListeners()) {
-                l.keyPressed(pressed);
-            }
-        };
+        return side -> heard(side.pane(), key, modifiers);
+    }
+
+    /// Tells the key listeners of {@code page} that {@code key} was pressed.
+    private static void heard(final Component page, final int key, final int modifiers) {
+        final KeyEvent pressed = new KeyEvent(page, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, key,
+                KeyEvent.CHAR_UNDEFINED);
+        for (final KeyListener l : page.getKeyListeners()) {
+            l.keyPressed(pressed);
+        }
+    }
+
+    /// Binds {@code key} to {@code action} on the page in {@code scroll}, whatever the platform binds it to.
+    private static void bind(final JScrollPane scroll, final int key, final int modifiers, final String action) {
+        ((JComponent) scroll.getViewport().getView()).getInputMap().put(KeyStroke.getKeyStroke(key, modifiers), action);
+    }
+
+    /// Presses {@code key} on the page in {@code scroll} and does the page's {@code action} in that event; where its
+    /// view is then.
+    private static int acted(final JScrollPane scroll, final int key, final int modifiers, final String action) {
+        final JComponent page = (JComponent) scroll.getViewport().getView();
+        asKey(key, modifiers, () -> {
+            heard(page, key, modifiers);
+            page.getActionMap().get(action).actionPerformed(new ActionEvent(page, 0, ""));
+        });
+        return scroll.getVerticalScrollBar().getValue();
     }
 
     /// Renders the sides again, does {@code input} on the head side in the event after and moves its view to 300
     /// there, inside a dispatched input event as the reader's scroll is, so the page tells it from its own moves
-    /// whatever the levelling has queued by then; the head side's place once levelled.
+    /// whatever the levelling has queued by then; the head side's place once levelled. That event comes ahead of the
+    /// one that first shows the place: on a slow machine a levelling a change of size asked for, queued ahead of the
+    /// render's own, is over right after that one, and an input later still would find nothing left to put back.
     private static int movedWhileLevelling(final ChangeEditor e, final Consumer<RenderedMarkdown> input)
             throws Exception {
         run(e, x -> {
             x.toggleRendered();
             x.toggleRendered();
-            oncePagesShow(x, 0, () -> asInput(() -> {
+            oncePagesShow(x, -1, () -> asInput(() -> {
                 final RenderedMarkdown head = x.sides().get(0);
                 input.accept(head);
                 head.scroll().getVerticalScrollBar().setValue(300);
@@ -1403,13 +1473,41 @@ class ChangeEditorTest {
                 false, MouseEvent.BUTTON1));
     }
 
+    /// Runs {@code move} while a key press is dispatched, as [#asInput] does for a click: with no window there is no
+    /// focus owner, so the press is taken before one is looked for.
+    private static void asKey(final int key, final int modifiers, final Runnable move) {
+        final JLabel hand = new JLabel();
+        final KeyEventDispatcher taken = _ -> {
+            move.run();
+            return true;
+        };
+        final KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        focus.addKeyEventDispatcher(taken);
+        try {
+            hand.dispatchEvent(new KeyEvent(hand, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, key,
+                    KeyEvent.CHAR_UNDEFINED));
+        } finally {
+            focus.removeKeyEventDispatcher(taken);
+        }
+    }
+
+    /// Scrolls {@code side} down by 100 px in the event of a press of {@code key}, whichever it is. A real Page Down
+    /// scrolls there too; a real Down moves the caret there, and the view follows it in a later event.
+    private static void scrolledByKey(final RenderedMarkdown side, final int key) {
+        asKey(key, 0, () -> {
+            pressed(key, 0).accept(side);
+            final JScrollBar bar = side.scroll().getVerticalScrollBar();
+            bar.setValue(bar.getValue() + 100);
+        });
+    }
+
     /// Waits until the pages asked for show: they are rendered off the event thread.
     private static void pagesShown(final ChangeEditor e) {
         Await.until("the rendered pages", () -> !is(e, ChangeEditor::pagesAwaited));
     }
 
     /// Runs `input` as [#later] does, counted from the event queued right after the next pages show, as a reader's
-    /// input behind the render is.
+    /// input behind the render is; -1 for that event itself, which comes ahead of the one that shows the place.
     private static void oncePagesShow(final ChangeEditor x, final int events, final Runnable input) {
         final Document tree = x.sides().get(1).pane().getDocument();
         tree.addDocumentListener(new DocumentListener() {
@@ -1616,13 +1714,23 @@ class ChangeEditorTest {
         return queue;
     }
 
-    /// Reads a file again whose sides are at their end, its working tree with a long block HEAD lacks, and draws side
-    /// `drawn` again at a new width right after the event that shows the new pages. The wheel is then turned by each of
-    /// `turns` on side `turned`, with the place shown at the end of HEAD's page, too short for it: `placed`, once the
-    /// caret's scroll has left the view near the top and it is put back; else in the event of the redraw, ahead of the
-    /// caret's scroll. The queue, `place` where both sides were, once they are level.
+    /// As [#readAgainAtTheEnd(int, int, boolean, Consumer)], the wheel turned by each of `turns`.
     private WheelOnce readAgainAtTheEnd(final int drawn, final int turned, final boolean placed, final int... turns)
             throws Exception {
+        return readAgainAtTheEnd(drawn, turned, placed, scroll -> {
+            for (final int turn : turns) {
+                wheeled(scroll, turn);
+            }
+        });
+    }
+
+    /// Reads a file again whose sides are at their end, its working tree with a long block HEAD lacks, and draws side
+    /// `drawn` again at a new width right after the event that shows the new pages. The `reader` then acts on side
+    /// `turned`, with the place shown at the end of HEAD's page, too short for it: `placed`, once the caret's scroll
+    /// has left the view near the top and it is put back; else in the event of the redraw, ahead of the caret's scroll.
+    /// The queue, `place` where both sides were, once they are level.
+    private WheelOnce readAgainAtTheEnd(final int drawn, final int turned, final boolean placed,
+                                        final Consumer<JScrollPane> reader) throws Exception {
         final String tail = paragraphs(80) + "![p](p.png)\n\n";
         final String before = "One.\n\n" + tail;
         final String after = "One.\n\n" + "Added.\n\n".repeat(30) + tail;
@@ -1635,7 +1743,7 @@ class ChangeEditorTest {
         assertThat(place(e, 1)).as("the other side, level").isEqualTo(end);
         final AtomicBoolean redrawn = new AtomicBoolean();
         final AtomicBoolean atCaret = new AtomicBoolean();
-        final WheelOnce queue = new WheelOnce(e, turned, turns, x -> {
+        final WheelOnce queue = new WheelOnce(e, turned, reader, x -> {
             if (x.pagesAwaited() || !x.diff().right().getText().equals(after + "Tail.\n")) {
                 return false;
             }
@@ -1799,13 +1907,13 @@ class ChangeEditorTest {
         }
     }
 
-    /// An event queue that, once armed, turns the wheel by each of `turns`, down when positive, on one side right after
-    /// the first event that leaves `when` true, and records where the view was and how far it moved. `place` is where
-    /// the test had the view before. Its fields are read as those of [WheelOnceShown].
+    /// An event queue that, once armed, has its `reader` act on one side, by default a turn of the wheel down, right
+    /// after the first event that leaves `when` true, and records where the view was and how far it moved. `place` is
+    /// where the test had the view before. Its fields are read as those of [WheelOnceShown].
     private static final class WheelOnce extends EventQueue {
         private final ChangeEditor editor;
         private final int side;
-        private final int[] turns;
+        private final Consumer<JScrollPane> reader;
         private final Predicate<ChangeEditor> when;
         private boolean armed;
         private int from;
@@ -1813,13 +1921,14 @@ class ChangeEditorTest {
         private int place;
 
         WheelOnce(final ChangeEditor editor, final int side, final Predicate<ChangeEditor> when) {
-            this(editor, side, new int[] {5}, when);
+            this(editor, side, ChangeEditorTest::wheeled, when);
         }
 
-        WheelOnce(final ChangeEditor editor, final int side, final int[] turns, final Predicate<ChangeEditor> when) {
+        WheelOnce(final ChangeEditor editor, final int side, final Consumer<JScrollPane> reader,
+                  final Predicate<ChangeEditor> when) {
             this.editor = editor;
             this.side = side;
-            this.turns = turns;
+            this.reader = reader;
             this.when = when;
         }
 
@@ -1829,9 +1938,7 @@ class ChangeEditorTest {
             if (armed && when.test(editor)) {
                 armed = false;
                 from = valueOf(editor, side);
-                for (final int turn : turns) {
-                    wheeled(editor.sides().get(side).scroll(), turn);
-                }
+                reader.accept(editor.sides().get(side).scroll());
                 by = valueOf(editor, side) - from;
             }
         }
@@ -1874,6 +1981,9 @@ class ChangeEditorTest {
         }
     }
 
+    /// How the reader follows a link: by a click, by key, or by key right after a key that scrolls the page.
+    private enum FollowedBy { CLICK, KEY, KEY_AFTER_PAGE_DOWN, KEY_AFTER_DOWN }
+
     /// An event queue that, once armed, takes one side to the heading Target, as the reader's link does, `events` after
     /// the first one that leaves `when` true, and `resized` events later, unless negative, levels the sides as the
     /// timer of a change of size does. Its fields are written on the event thread and read there, but for `found`,
@@ -1883,6 +1993,7 @@ class ChangeEditorTest {
         private final int side;
         private final int events;
         private final int resized;
+        private final FollowedBy by;
         private final Predicate<ChangeEditor> when;
         private boolean armed;
         /// How many events ran since `when` was true; -1 until then.
@@ -1891,11 +2002,12 @@ class ChangeEditorTest {
         private boolean found;
 
         LinkedAfter(final ChangeEditor editor, final int side, final int events, final int resized,
-                    final Predicate<ChangeEditor> when) {
+                    final FollowedBy by, final Predicate<ChangeEditor> when) {
             this.editor = editor;
             this.side = side;
             this.events = events;
             this.resized = resized;
+            this.by = by;
             this.when = when;
         }
 
@@ -1908,7 +2020,7 @@ class ChangeEditorTest {
             seen++;
             if (seen == events) {
                 armed = false;
-                asInput(() -> found = editor.sides().get(side).pane().scrollToHeading("target"));
+                follow(editor.sides().get(side));
             }
             if (resized >= 0 && seen == events + resized) {
                 editor.sizeHeld();
@@ -1918,6 +2030,22 @@ class ChangeEditorTest {
         /// Gives the queue's events back to the queue it was pushed on.
         void done() {
             pop();
+        }
+
+        private void follow(final RenderedMarkdown from) {
+            final Runnable link = () -> found = from.pane().scrollToHeading("target");
+            switch (by) {
+                case CLICK -> asInput(link);
+                case KEY -> asKey(KeyEvent.VK_ENTER, 0, link);
+                case KEY_AFTER_PAGE_DOWN -> {
+                    scrolledByKey(from, KeyEvent.VK_PAGE_DOWN);
+                    asKey(KeyEvent.VK_ENTER, 0, link);
+                }
+                case KEY_AFTER_DOWN -> {
+                    scrolledByKey(from, KeyEvent.VK_DOWN);
+                    asKey(KeyEvent.VK_ENTER, 0, link);
+                }
+            }
         }
     }
 
