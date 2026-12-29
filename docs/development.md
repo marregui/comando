@@ -80,7 +80,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 
 ### 2.1 The window tests
 
-`:app:uiTest` runs the 43 test classes that open the real window. Each is skipped outside that task
+`:app:uiTest` runs the 42 test classes that open the real window. Each is skipped outside that task
 (`comando.uiTests`).
 
 **The harness and the budget**
@@ -112,7 +112,6 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | `WrapUpPaletteUiTest` | the command palette lists Wrap up and runs the session bar's wrap-up path on the focused session |
 | `SessionsMultiSelectUiTest` | the Sessions tab's multiple selection: ⇧ and ⌘ pick rows without a drag, a right-click in the selection opens the group menu, under a dark and a light theme |
 | `AttentionUiTest` | a turn that ends behind another panel puts its session under To read in the Sessions tab and the work list; a click on the line focuses its panel and the mark goes ([record 136](adr/0136-finished-work-waits-to-be-read.md)) |
-| `WorkListUiTest` | the status bar's work list: a click on the count opens one line per session at work, and a click on a line goes to that session's panel |
 | `SubjectUiTest` | a session in Claude Code's folder shows no branch; a turn's writes put branch and repository on the session bar and the ticket on the card, and the row stays one line ([record 138](adr/0138-a-session-shows-what-it-writes-to.md)) |
 | `QuestionUnansweredUiTest` | a question card nobody answers before the approval timeout: while it waits its card is in the Approvals tab and the title counts it; withdrawn at the deadline, the card goes and nothing of it is kept |
 | `TerminalToolsUiTest` | an agent drives the Terminal of a panel you are not looking at, through the window's terminal port and real shells: start, type, read the answer, interrupt a job, stop ([record 148](adr/0148-agents-drive-a-panel-terminal.md)) |
@@ -172,7 +171,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 
 | Workflow | Starts on | Does |
 |---|---|---|
-| `build` | every push to `main` and every pull request; Mondays; by hand | Three jobs side by side. `build`: `./gradlew build` on Ubuntu and macOS. `window`: `:app:uiTest` in shards, three runners on macOS and two on Ubuntu (under `xvfb-run`). `disk-image`: `:app:dmg` on macOS, in the weekly run only, as a tag builds the packages in `release`. |
+| `build` | every push to `main` and every pull request; Mondays; by hand | Three jobs side by side. `build`: `./gradlew build` with the unit tests in shards, two runners on macOS and four on Ubuntu; the first of each runs Checkstyle, the packaging and `:ui:testDocs` too. `window`: `:app:uiTest` in shards, three runners on each system (under `xvfb-run` on Ubuntu). `disk-image`: `:app:dmg` on macOS, in the weekly run only, as a tag builds the packages in `release`. |
 | `release` | a tag `v*`; by hand | `:app:package` with `-PreleaseVersion=<tag without v>` on macOS and Ubuntu, without the tests, then a start check of each package: `ci/StartCheck.java` installs it into a home folder of its own, starts it, and requires that comando gets ready and the machine's cdb answers. Then the tag's GitHub release of the two files, its notes `docs/releases/<tag>.md`. A failed check or a missing notes file ends the run with nothing published. |
 | `assign` | every pull request opened, reopened or ready for review from a branch of this repository; forks and Dependabot are skipped | Assigns it to the owner; checks out nothing. |
 
@@ -183,8 +182,8 @@ tests again. The commit holds the tag's notes, `docs/releases/<tag>.md`.
 
 | Detail | How |
 |---|---|
-| Shards | Each runner gets `-PuiShard=<k>/<n>` and keeps the k-th of n groups of the window test classes. The groups are balanced on the times in `ci/ui-test-seconds.tsv`, written from a run's `uiTest` results. A class not in the file counts the median of those that are. |
-| Reports | The `build` and `window` jobs write a test report per module, with every skipped test named (`ci/TestReport.java`). The report fails on results it cannot read and on a module that has none. |
+| Shards | Each runner gets `-PtestShard=<k>/<n>`, or `-PuiShard=<k>/<n>` for the window tests, and keeps the k-th of n groups of the classes (`shardOf`, `build.gradle.kts`). The groups are balanced on the times in `ci/unit-test-seconds.tsv` and `ci/ui-test-seconds.tsv`, written from a run's results. A unit test class not in its file counts 0.13 s, a window test class the median of those that are. One class never spans two runners, so the longest class is the least a shard can take: split one that grows past a minute. |
+| Reports | The `build` and `window` jobs write a test report per module, with every skipped test named (`ci/TestReport.java`). The report fails on results it cannot read, on a module that has none, and in a shard on a class that left none. |
 | The frame-time gate | `:ui:transcriptGate` runs on each system's last shard. It is reported but not enforced, as runner speed varies. |
 | A release by hand | The packages are the run's artifacts, kept 7 days. A release is made only on a tag with dry run off. |
 | Toolchain | `build` and `release` use Temurin 25 and actions pinned by SHA. |

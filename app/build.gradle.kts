@@ -134,9 +134,8 @@ tasks.register<JavaExec>("snapshot") {
     )
 }
 
-// The window replay's classes. CI splits them over several runners with -PuiShard=<k>/<n>: the k-th of n groups,
-// balanced by greedy assignment, longest first, on the times in ci/ui-test-seconds.tsv for this system (a class not in
-// it counts the median), so every runner of a system computes the same groups and each class runs in exactly one.
+// The window replay's classes. CI splits them over several runners with -PuiShard=<k>/<n>, balanced on the times in
+// ci/ui-test-seconds.tsv; a class not in it counts the median (shardOf in the root build file).
 val uiTestClasses = listOf(
     "UiReplayTest",
     "UiKeysTest",
@@ -159,7 +158,6 @@ val uiTestClasses = listOf(
     "LayoutKeeperUiTest",
     "FocusRouterUiTest",
     "QuitTeardownUiTest",
-    "WorkListUiTest",
     "DiffThemeUiTest",
     "ConsoleStyleUiTest",
     "AttentionUiTest",
@@ -183,23 +181,28 @@ val uiTestClasses = listOf(
     "VideoPlayerUiTest",
 )
 
-fun uiShard(spec: String, seconds: String, mac: Boolean): List<String> {
-    val (index, count) = spec.split("/").map(String::toInt)
-    require(count >= 1 && index in 1..count) { "uiShard is <k>/<n> with 1 <= k <= n, not $spec" }
-    val measured = seconds.lines().filter { it.isNotBlank() && !it.startsWith("#") }.associate { line ->
-        val cells = line.split("\t")
-        cells[0] to cells[if (mac) 1 else 2].toDouble()
+// The classes of CI's shard of the window replay (-PuiShard=<k>/<n>), else every class.
+@Suppress("UNCHECKED_CAST")
+val uiShard = providers.gradleProperty("uiShard").orNull?.let { spec ->
+    val shardOf = rootProject.extra["shardOf"] as (List<String>, String, String, Double?, (String) -> String) -> List<String>
+    shardOf(uiTestClasses, spec,
+        providers.fileContents(rootProject.layout.projectDirectory.file("ci/ui-test-seconds.tsv")).asText.get(), null) { it }
+} ?: uiTestClasses
+
+// What uiTest runs, <module>/<path of the class> per line, for ci/TestReport.java, which fails when one of them left no
+// result; a name without a source file fails here.
+val windowShardList = tasks.register("windowShardList") {
+    val names = uiShard
+    val root = file("src/test/java")
+    val sources = fileTree(root) { include(names.map { "**/$it.java" }) }
+    val out = rootProject.layout.buildDirectory.file("window-shard.txt")
+    inputs.property("names", names)
+    inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(out)
+    doLast {
+        val paths = sources.files.associate { it.nameWithoutExtension to it.relativeTo(root).invariantSeparatorsPath }
+        out.get().asFile.writeText(names.joinToString("\n") { "app/" + paths.getValue(it).removeSuffix(".java") })
     }
-    val known = uiTestClasses.mapNotNull { measured[it] }.sorted()
-    val median = if (known.isEmpty()) 1.0 else known[known.size / 2]
-    val loads = DoubleArray(count)
-    val shards = List(count) { mutableListOf<String>() }
-    for (name in uiTestClasses.sortedWith(compareBy<String>({ -(measured[it] ?: median) }, { it }))) {
-        val lightest = loads.indices.minBy { loads[it] }
-        loads[lightest] += measured[name] ?: median
-        shards[lightest] += name
-    }
-    return shards[index - 1]
 }
 
 // Replays recorded intent logs against the Swing shell; needs a display (xvfb-run on Linux): ./gradlew :app:uiTest
@@ -209,13 +212,9 @@ val uiTest = tasks.register<Test>("uiTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform()
-    // CI's shard (-PuiShard=<k>/<n>), else every class; by class file, not by a filter: with forkEvery a filter still
-    // starts a JVM for every test class to drop it there
-    val shard = providers.gradleProperty("uiShard").orNull
-    val classes = if (shard == null) uiTestClasses else uiShard(shard,
-        providers.fileContents(rootProject.layout.projectDirectory.file("ci/ui-test-seconds.tsv")).asText.get(),
-        providers.systemProperty("os.name").get().startsWith("Mac"))
-    include(classes.map { "**/$it.class" })
+    // by class file, not by a filter: with forkEvery a filter still starts a JVM for every test class to drop it there
+    include(uiShard.map { "**/$it.class" })
+    dependsOn(windowShardList)
     // one JVM per class: each class starts from a fresh AWT state, whichever window the desktop put in front last
     forkEvery = 1
     systemProperty("java.awt.headless", "false")

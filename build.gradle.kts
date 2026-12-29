@@ -10,6 +10,55 @@ val javafxPlatform by extra(run {
     }
 })
 
+// CI splits a test task over several runners with <k>/<n>: the k-th of n groups of `names`, balanced by greedy
+// assignment, longest first, on the times `seconds` holds for this system, so every runner of a system computes the same
+// groups and each class is in exactly one. `seconds` has a line per class: its name, `key(name)`, its seconds on macOS and
+// on Linux; `other` is what a class not in it counts, null for the median of those that are. Its lines `first shard` and
+// `last shard` are what that runner does beside its tests.
+val shardOf by extra { names: List<String>, spec: String, seconds: String, other: Double?, key: (String) -> String ->
+    val (index, count) = spec.split("/").map(String::toInt)
+    require(count >= 1 && index in 1..count) { "a shard is <k>/<n> with 1 <= k <= n, not $spec" }
+    val column = if (providers.systemProperty("os.name").get().startsWith("Mac")) 1 else 2
+    val measured = seconds.lines().filter { it.isNotBlank() && !it.startsWith("#") }.associate { line ->
+        val cells = line.split("\t")
+        cells[0] to cells[column].toDouble()
+    }
+    val known = names.mapNotNull { measured[key(it)] }.sorted()
+    val absent = other ?: if (known.isEmpty()) 1.0 else known[known.size / 2]
+    val loads = DoubleArray(count)
+    loads[0] += measured["first shard"] ?: 0.0
+    loads[count - 1] += measured["last shard"] ?: 0.0
+    val shards = List(count) { mutableListOf<String>() }
+    for (name in names.sortedWith(compareBy<String>({ -(measured[key(it)] ?: absent) }, { it }))) {
+        val lightest = loads.indices.minBy { loads[it] }
+        loads[lightest] += measured[key(name)] ?: absent
+        shards[lightest] += name
+    }
+    shards[index - 1].toList()
+}
+
+// The unit tests' classes, <module>/<path of the class>, of every module: TestDocsTest runs in :ui:testDocs instead.
+// CI's shard of them (-PtestShard=<k>/<n>) is null without the property, and they are not looked for: the configuration
+// cache would take the folders searched as an input of every build.
+val testShard = providers.gradleProperty("testShard").orNull
+val unitTests = if (testShard == null) listOf() else fileTree(rootDir) { include("*/src/test/java/**/*Test.java") }.files
+    .map { it.relativeTo(rootDir).invariantSeparatorsPath.replace("/src/test/java/", "/").removeSuffix(".java") }
+    .filter { !it.endsWith("/TestDocsTest") }.sorted()
+val unitShard = testShard?.let { spec ->
+    // a class the file leaves out took under a second, 0.13 s on average
+    shardOf(unitTests, spec, providers.fileContents(layout.projectDirectory.file("ci/unit-test-seconds.tsv")).asText.get(),
+        0.13) { it.substringBefore('/') + '/' + it.substringAfterLast('/') }
+}
+
+// What the shard runs, a class per line, for ci/TestReport.java, which fails when one of them left no result.
+val unitShardList = tasks.register("unitShardList") {
+    val lines = unitShard.orEmpty().joinToString("\n")
+    val out = layout.buildDirectory.file("unit-shard.txt")
+    inputs.property("lines", lines)
+    outputs.file(out)
+    doLast { out.get().asFile.writeText(lines) }
+}
+
 // Conventions shared by every module: JDK 25 toolchain, strict compilation, JUnit Platform,
 // and tests that never touch the user's data root.
 subprojects {
@@ -109,6 +158,14 @@ subprojects {
     // :app:uiTest keeps one JVM at a time, as its windows share one desktop
     tasks.named<Test>("test") {
         maxParallelForks = 3
+        if (unitShard != null) {
+            // the other shards' classes are left out by class file, so a test class of any other name runs everywhere
+            // rather than nowhere; a small module may have none left
+            val module = project.name + "/"
+            exclude((unitTests - unitShard.toSet()).filter { it.startsWith(module) }.map { it.removePrefix(module) + ".class" })
+            failOnNoDiscoveredTests = false
+            dependsOn(unitShardList)
+        }
     }
 
     dependencies {

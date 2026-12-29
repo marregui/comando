@@ -7,9 +7,11 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -17,10 +19,12 @@ import java.util.stream.Stream;
  * and the name of every test skipped. Printed, and appended to the job summary when {@code GITHUB_STEP_SUMMARY} names
  * one. Skips do not fail the step: the keychain test is opt-in, and the PostgreSQL test needs Docker, which macOS
  * runners lack; the list shows which ran where. A result file that cannot be read fails it, and so does a module with
- * tests that left no results, unless only {@code uiTest} ran, as in the window jobs: both are named.
+ * tests that left no results, unless only {@code uiTest} ran: both are named. Given a task and the list of its shard's
+ * classes, which {@code -PtestShard} and {@code -PuiShard} write, it asks for the results of each of those instead, and
+ * fails without the list, which a build that stopped early did not write.
  *
  * <pre>
- *   java ci/TestReport.java
+ *   java ci/TestReport.java [test build/unit-shard.txt | uiTest build/window-shard.txt]
  * </pre>
  */
 public final class TestReport {
@@ -78,8 +82,15 @@ public final class TestReport {
                 .append(" | ").append(total[3]).append(" |\n");
         list(md, "Skipped", skipped);
         list(md, "Unreadable results", unreadable);
-        final List<String> missing = missing(reports);
-        list(md, "No results from these modules, which have tests", missing);
+        final Path shard = args.length == 0 ? null : Path.of(args[1]);
+        final boolean unlisted = shard != null && !Files.exists(shard);
+        final List<String> missing = shard == null ? missing(reports)
+                : unlisted ? List.of() : missing(reports, args[0], shard);
+        list(md, shard == null ? "No results from these modules, which have tests"
+                : "No results from these classes of the shard", missing);
+        if (unlisted) {
+            md.append("\nThe list of the shard's classes, `").append(shard).append("`, was not written.\n");
+        }
         System.out.print(md);
         final String summary = System.getenv("GITHUB_STEP_SUMMARY");
         if (summary != null && !summary.isEmpty()) {
@@ -90,7 +101,7 @@ public final class TestReport {
             System.out.println("no test results found under */build/test-results/{test,uiTest}/");
             System.exit(1);
         }
-        if (!unreadable.isEmpty() || !missing.isEmpty()) {
+        if (!unreadable.isEmpty() || !missing.isEmpty() || unlisted) {
             System.exit(1);
         }
     }
@@ -121,6 +132,25 @@ public final class TestReport {
                 if (Files.isDirectory(Path.of(name, "src", "test", "java")) && !ran.contains(name)) {
                     missing.add(name);
                 }
+            }
+        }
+        return missing;
+    }
+
+    /** The classes in {@code shard}, a {@code module/path/of/Class} a line, without a {@code task} result. */
+    private static List<String> missing(
+            final List<Path> reports,
+            final String task,
+            final Path shard
+    ) throws IOException {
+        final Set<String> ran = reports.stream().filter(p -> p.getName(3).toString().equals(task))
+                .map(p -> p.getName(0) + "/" + p.getFileName()).collect(Collectors.toSet());
+        final List<String> missing = new ArrayList<>();
+        for (final String type : Files.readAllLines(shard, StandardCharsets.UTF_8)) {
+            final int module = type.indexOf('/');
+            if (!ran.contains(type.substring(0, module) + "/TEST-" + type.substring(module + 1).replace('/', '.')
+                    + ".xml")) {
+                missing.add(type);
             }
         }
         return missing;

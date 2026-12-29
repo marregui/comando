@@ -3,17 +3,23 @@ package dev.marregui.comando.tools;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The CI's test report, `ci/TestReport.java`, run as the workflow runs it on a build made here.
 /// - It fails when a module with tests left no results, or when a result cannot be read, and names which.
-/// - Skipped tests are named and do not fail it; the window job, which runs one task of one module, expects no other.
+/// - Given a shard's list, it fails when a class of the list left no result of the shard's task, or without the list.
+/// - Skipped tests are named and do not fail it; results of `uiTest` alone expect no other module.
 class CiTestReportTest {
 
     /// The most a run may take: it compiles one source file, about 1 s here, on a loaded CI runner.
@@ -65,13 +71,48 @@ class CiTestReportTest {
         assertThat(run.exit()).isEqualTo(1);
     }
 
-    /// The window job has results of `uiTest` alone, and passes without the other modules.
+    /// Results of `uiTest` alone pass without the other modules.
     @Test
-    void theWindowJobExpectsNoOtherModule() throws Exception {
+    void aWindowRunExpectsNoOtherModule() throws Exception {
         result("two", "uiTest", PASSED);
         final Run run = report();
         assertThat(run.out()).contains("| two (uiTest) | 1 |").doesNotContain("No results");
         assertThat(run.exit()).isZero();
+    }
+
+    /// A job passes when every class of its shard has a result, whichever modules ran none.
+    @ParameterizedTest
+    @ValueSource(strings = {"test", "uiTest"})
+    void aCompleteShardPasses(final String task) throws Exception {
+        result("one", task, PASSED);
+        Files.writeString(root.resolve("shard.txt"), "one/x/T");
+        final Run run = report(task, "shard.txt");
+        assertThat(run.out()).contains("| 1 | 0 | 0 | 0 |").doesNotContain("No results", "not written");
+        assertThat(run.exit()).isZero();
+    }
+
+    /// A class of the shard without a result of the shard's task fails the run and is named, also when the other task
+    /// left a result of that class.
+    @ParameterizedTest
+    @CsvSource({"test, uiTest", "uiTest, test"})
+    void aClassOfTheShardWithoutResultsFailsTheRun(final String task, final String other) throws Exception {
+        result("one", task, PASSED);
+        result("two", other, PASSED);
+        Files.writeString(root.resolve("shard.txt"), "one/x/T\none/x/y/Gone\ntwo/x/T");
+        final Run run = report(task, "shard.txt");
+        assertThat(run.out()).contains("No results from these classes", "- `one/x/y/Gone`", "- `two/x/T`")
+                .doesNotContain("- `one/x/T`");
+        assertThat(run.exit()).isEqualTo(1);
+    }
+
+    /// Without the shard's list, which a build that stopped early did not write, the run still reports, and fails.
+    @Test
+    void aShardWithoutItsListIsReportedAndFails() throws Exception {
+        result("one", "test", PASSED);
+        final Run run = report("test", "shard.txt");
+        assertThat(run.out()).contains("| one | 1 | 0 | 0 | 0 |", "`shard.txt`, was not written")
+                .doesNotContain("Exception");
+        assertThat(run.exit()).isEqualTo(1);
     }
 
     private static String suite(final String testcase, final int skipped) {
@@ -84,11 +125,13 @@ class CiTestReportTest {
         Files.writeString(dir.resolve("TEST-x.T.xml"), xml);
     }
 
-    private Run report() throws Exception {
+    private Run report(final String... args) throws Exception {
         final Path out = root.resolve("out.txt");
-        final ProcessBuilder java = new ProcessBuilder(
+        final List<String> command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                Path.of("..", "ci", "TestReport.java").toRealPath().toString())
+                Path.of("..", "ci", "TestReport.java").toRealPath().toString()));
+        command.addAll(List.of(args));
+        final ProcessBuilder java = new ProcessBuilder(command)
                 .directory(root.toFile()).redirectErrorStream(true).redirectOutput(out.toFile());
         // on CI the job's own summary must not get this build's table
         java.environment().remove("GITHUB_STEP_SUMMARY");
