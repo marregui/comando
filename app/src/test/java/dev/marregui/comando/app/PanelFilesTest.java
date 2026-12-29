@@ -6,9 +6,14 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -139,6 +144,31 @@ class PanelFilesTest {
                 .resolve(names().stream().filter(n -> n.startsWith("spec (outside")).findFirst().orElseThrow());
         assertThat(Files.readString(aside)).isEqualTo("edited in the IDE");
         assertThat(notices).singleElement().asString().startsWith("spec.md changed outside comando");
+    }
+
+    /// The time in the name of a version kept aside is UTC, whatever zone the machine is in: here one 14 hours ahead.
+    @Test
+    void theNameOfAVersionKeptAsideHoldsTheTimeInUtc() throws Exception {
+        final PanelId id = new PanelId("z");
+        final TimeZone zone = TimeZone.getDefault();
+        final LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+        TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"));
+        try (final Store store = new Store(home)) {
+            store.load();
+            store.savePanels(List.of(new PanelState(id, "spec", "", "")), List.of());
+            store.changed(id, "comando's text");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+            writeOutside(dir().resolve("spec.md"), "outside");
+            store.changed(id, "comando's next text");
+            assertThat(store.saveNow().get(5, TimeUnit.SECONDS)).isNull();
+        } finally {
+            TimeZone.setDefault(zone);
+        }
+        final String prefix = "spec (outside comando ";
+        final String aside = names().stream().filter(n -> n.startsWith(prefix)).findFirst().orElseThrow();
+        final LocalDateTime named = LocalDateTime.parse(aside.substring(prefix.length(), aside.indexOf(')')),
+                DateTimeFormatter.ofPattern("yyyy-MM-dd HHmmss"));
+        assertThat(named).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
     }
 
     /// A closed panel keeps its file with the text it had when it closed, blank or not, nothing is deleted on close,

@@ -4,7 +4,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -104,6 +109,28 @@ class SettingsTest {
         s.flush();
         s.close();
         assertThat(Settings.open(file, legacy).values()).containsOnlyKeys("tools.gradle");
+    }
+
+    /// The time in the name of a file kept aside is UTC, whatever zone the machine is in: here one 14 hours ahead.
+    @Test
+    void theNameOfAFileKeptAsideHoldsTheTimeInUtc(@TempDir final Path home) throws Exception {
+        final Path file = Files.writeString(home.resolve("settings.json"), "{ not json");
+        final TimeZone zone = TimeZone.getDefault();
+        final LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
+        TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"));
+        try {
+            Settings.open(file, legacy).close();
+        } finally {
+            TimeZone.setDefault(zone);
+        }
+        final String prefix = "settings.json.unreadable-";
+        try (final Stream<Path> kept = Files.list(home)) {
+            final String aside = kept.map(p -> p.getFileName().toString()).filter(n -> n.startsWith(prefix))
+                    .findFirst().orElseThrow();
+            final LocalDateTime named = LocalDateTime.parse(aside.substring(prefix.length()),
+                    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+            assertThat(named).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
+        }
     }
 
     /// A read the disk refuses (here a folder in the file's place) leaves what is there, says so, and writes nothing

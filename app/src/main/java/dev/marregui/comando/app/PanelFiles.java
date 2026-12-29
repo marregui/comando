@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.HashSet;
@@ -331,7 +332,8 @@ final class PanelFiles {
         }
         final String name = file.getFileName().toString();
         final Path aside = file.resolveSibling(
-                stem(name) + " (outside comando " + LocalDateTime.now().format(ASIDE) + ")" + extension(name));
+                stem(name) + " (outside comando " + LocalDateTime.now(ZoneOffset.UTC).format(ASIDE) + ")"
+                        + extension(name));
         Files.move(file, aside);
         LOG.log(System.Logger.Level.WARNING,
                 "panel file changed outside comando, kept aside [file=" + file + ", aside=" + aside + "]");

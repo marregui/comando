@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.TreeMap;
@@ -241,7 +242,7 @@ final class Settings implements AutoCloseable {
     /** Empty settings after a file that is no JSON, moved to a name of its own so no earlier copy is lost. */
     private static Settings aside(final Path file, final JsonException e, final Disk disk) {
         final Path copy = file.resolveSibling(file.getFileName() + ".unreadable-"
-                + ASIDE_TIME.format(LocalDateTime.now()));
+                + ASIDE_TIME.format(LocalDateTime.now(ZoneOffset.UTC)));
         LOG.log(System.Logger.Level.WARNING, "cannot parse the settings, kept aside [file=" + file + ", copy=" + copy
                 + ']', e);
         try {
