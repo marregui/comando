@@ -54,6 +54,7 @@ import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.LogLines;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
 import dev.marregui.comando.ui.kit.text.MarkdownPage;
+import dev.marregui.comando.ui.kit.text.ReadyPage;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
 import dev.marregui.comando.ui.kit.theme.Theme;
 import dev.marregui.comando.ui.kit.web.PageView;
@@ -741,16 +742,20 @@ public final class EditorPanel extends JPanel {
             }
             Edt.later(() -> {
                 if (mine == previewsAsked) {
-                    showPage(page);
+                    rendered.prepare(page, ready -> {
+                        if (mine == previewsAsked) {
+                            showPage(ready);
+                        }
+                    });
                 }
             });
         });
     }
 
-    private void showPage(final MarkdownPage page) {
+    private void showPage(final ReadyPage page) {
         final int at = previewFromTop ? 0 : rendered.getCaretPosition();
         previewFromTop = false;
-        preview.show(page);
+        rendered.show(page);
         rendered.setCaretPosition(Math.min(at, rendered.getDocument().getLength()));
         headings.pageShown();
     }

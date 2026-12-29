@@ -1,6 +1,5 @@
 package dev.marregui.comando.ui.kit.text;
 
-import java.nio.file.Path;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
@@ -35,25 +34,9 @@ public final class RenderedMarkdown {
         return pane;
     }
 
-    /** Renders {@code markdown} from its top, its relative images read from {@code folder} (null: none are). */
-    public void show(final String markdown, final Path folder) {
-        show(markdown, folder, MarkdownHtml.Marks.NONE);
-    }
-
-    /** As {@link #show(String, Path)}, what {@code marks} names shaded as changed. */
-    public void show(final String markdown, final Path folder, final MarkdownHtml.Marks marks) {
-        show(markdown, folder, marks, MarkdownHtml.Anchors.NONE);
-    }
-
-    /** As {@link #show(String, Path, MarkdownHtml.Marks)}, laid out for a comparison as {@code anchors} says. */
-    public void show(final String markdown, final Path folder, final MarkdownHtml.Marks marks,
-                     final MarkdownHtml.Anchors anchors) {
-        show(MarkdownPage.render(markdown, folder, marks, anchors));
-    }
-
-    /** Shows {@code page}, rendered on any thread, from its top. EDT only. */
-    public void show(final MarkdownPage page) {
-        pane.showPage(page);
+    /** Shows {@code page}, which the pane has made ready, from its top. EDT only. */
+    public void show(final ReadyPage page) {
+        pane.show(page);
         pane.setCaretPosition(0);
     }
 }

@@ -9,6 +9,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
 import java.io.IOException;
+import java.io.StringReader;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -20,21 +21,29 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.JEditorPane;
+import javax.swing.JScrollPane;
+import javax.swing.JViewport;
 import javax.swing.UIManager;
 import javax.swing.event.HyperlinkEvent;
+import javax.swing.plaf.UIResource;
 import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
 import javax.swing.text.Element;
 import javax.swing.text.ElementIterator;
+import javax.swing.text.View;
+import javax.swing.text.ViewFactory;
 import javax.swing.text.html.HTML;
 import javax.swing.text.html.HTMLDocument;
 import javax.swing.text.html.HTMLEditorKit;
 import javax.swing.text.html.StyleSheet;
 
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import dev.marregui.comando.ui.kit.async.Debouncer;
@@ -52,10 +61,22 @@ import dev.marregui.comando.ui.kit.theme.Tint;
  */
 public final class HtmlPane extends JEditorPane {
 
+    /**
+     * A page of more characters of Markdown than this is built beside the one shown, in slices: put at once it holds
+     * the EDT for about 0.1 ms per 100 characters (measured on an M2 Max, 2026-12-28), so half the 200 ms budget at
+     * twice this length.
+     */
+    static final int LONG_PAGE = 50_000;
+
     private static final System.Logger LOG = System.getLogger(HtmlPane.class.getName());
 
     /** A change of width smaller than this keeps the pictures as they are sized. */
     private static final int RESIZE_SLACK = 16;
+
+    /** The pixel beside the text that Swing keeps for the caret, out of the width it lays the text out at. */
+    private static final int CARET_WIDTH = 1;
+    /** How long one slice of a long page's layout may take: under a frame of 60 Hz. */
+    private static final long SLICE_NANOS = 10_000_000L;
 
     private static final Pattern HEADING = Pattern.compile("(<h[1-3][^>]*>)(.*?)(</h[1-3]>)", Pattern.DOTALL);
 
@@ -70,15 +91,10 @@ public final class HtmlPane extends JEditorPane {
      * Sizes the pictures again once a resize settles: a page rendered before it was laid out had no width to fit. The
      * 150 ms settle is unmeasured, chosen as a pause longer than the steps of a window drag.
      */
-    private final Debouncer resized = new Debouncer(150, () -> redraw(this.page));
+    private final Debouncer resized = new Debouncer(150, () -> redraw(latest()));
     /** Keeps the view where the reader left it while the page changes. */
     private final ViewKeeper view = new ViewKeeper(this);
 
-    /**
-     * The diagrams and pictures of the page shown that were not ready when it was rendered: the id of the element
-     * that stands in for each, and its HTML once it is ready, else null. Emptied at every render.
-     */
-    private final Map<String, Supplier<String>> waitingFor = new LinkedHashMap<>();
     /** Whether a fill is posted to the EDT: the arrivals of a burst are put in place by one fill. */
     private final AtomicBoolean fillPosted = new AtomicBoolean();
     /**
@@ -90,11 +106,18 @@ public final class HtmlPane extends JEditorPane {
             Edt.later(this::fill);
         }
     };
+    /** What waits for the page being built to be shown, or given up. */
+    private final List<Runnable> afterBuilding = new ArrayList<>();
     /**
      * The page of Markdown shown, kept so that a new width puts it in place again without rendering it; null when none
      * was shown or {@link #setHtml} replaced it. Package-visible for tests.
      */
     MarkdownPage page;
+    /**
+     * The diagrams and pictures of the page shown that were not ready when it was rendered: the id of the element
+     * that stands in for each, and its HTML once it is ready, else null. Emptied at every render.
+     */
+    private Map<String, Supplier<String>> waitingFor = new LinkedHashMap<>();
     private LinkHandler links = href -> Links.open(href, this.page == null ? null : this.page.folder());
     /** The width the page's pictures and diagrams were sized for; -1 when it has none. */
     private int sizedFor = -1;
@@ -109,6 +132,12 @@ public final class HtmlPane extends JEditorPane {
     private MarkdownPage recoloring;
 
     private int waitingIds;
+    /** The long page being built to take the place of the one shown; null when none is. */
+    private @Nullable Building building;
+    /** True while a slice of a page not shown yet is laid out: its blocks ask, for nothing, that it be painted. */
+    private boolean slicing;
+    /** The look and feel changed while a long page is shown: the next page put takes the new one. */
+    private boolean lookWaits;
 
     public HtmlPane() {
         setContentType("text/html");
@@ -128,6 +157,9 @@ public final class HtmlPane extends JEditorPane {
                 final String heading = view.heading();
                 if (heading != null) {
                     scrollToHeading(heading);
+                }
+                if (building != null) {
+                    building.sized();
                 }
                 if (sizedFor >= 0 && Math.abs(getWidth() - sizedFor) > RESIZE_SLACK) {
                     resized.request();
@@ -225,7 +257,7 @@ public final class HtmlPane extends JEditorPane {
         if (isStyledAsChosen()) {
             return;
         }
-        final MarkdownPage shown = page;
+        final MarkdownPage shown = latest();
         if (shown == null) {
             final String html = getText();
             restyle();
@@ -258,11 +290,51 @@ public final class HtmlPane extends JEditorPane {
     /**
      * Shows {@code page}, rendered on any thread: what its marks name shaded as changed, its image links to a picture
      * on this machine as the picture, its Mermaid diagrams as pictures once {@link MermaidDiagrams} has drawn them.
-     * Rendered again here when another theme was chosen since. EDT only.
+     * Rendered again when another theme was chosen since. A long page shows once it is built, the one before it until
+     * then; a caller with something to do at that moment uses {@link #prepare} and {@link #show}. EDT only.
      */
     public void showPage(final MarkdownPage page) {
+        prepare(page, this::show);
+    }
+
+    /**
+     * Makes {@code page} ready to {@link #show} and hands it to {@code ready}: before this returns for a short page;
+     * for a page longer than {@link #LONG_PAGE} in a later event, once it is built and laid out beside the page shown,
+     * which stays meanwhile. A pane with no width yet builds it once it has one. Only the newest page asked for is
+     * handed over. EDT only.
+     */
+    public void prepare(final MarkdownPage page, final Consumer<ReadyPage> ready) {
+        if (page.markdown().length() <= LONG_PAGE) {
+            building = null;
+            handOver(new ReadyPage(page, null), ready);
+            return;
+        }
+        final Building mine = new Building(page, ready);
+        building = mine;
+        mine.start();
+    }
+
+    /**
+     * Puts {@code ready}, which {@link #prepare} handed over, in place of the page shown, in the theme chosen by now. A
+     * page being built meanwhile, the one shown before drawn again, is given up. EDT only.
+     */
+    public void show(final ReadyPage ready) {
+        final boolean givenUp = building != null;
+        building = null;
         view.forgetHeading();
-        put(page.inTheThemeChosen());
+        put(ready);
+        if (givenUp) {
+            built();
+        }
+    }
+
+    /** Runs {@code then} once no page is being built: now, or after the one that is has been handed over. EDT only. */
+    public void whenBuilt(final Runnable then) {
+        if (building == null) {
+            then.run();
+        } else {
+            afterBuilding.add(then);
+        }
     }
 
     /**
@@ -306,8 +378,9 @@ public final class HtmlPane extends JEditorPane {
 
     /** Lays the page shown out as {@code anchors} says, the view where the reader left it. */
     public void anchors(final MarkdownHtml.Anchors anchors) {
-        if (page != null && !anchors.equals(page.anchors())) {
-            putAgain(MarkdownPage.render(page.markdown(), page.folder(), page.marks(), anchors));
+        final MarkdownPage last = latest();
+        if (last != null && !anchors.equals(last.anchors())) {
+            putAgain(MarkdownPage.render(last.markdown(), last.folder(), last.marks(), anchors));
         }
     }
 
@@ -350,10 +423,39 @@ public final class HtmlPane extends JEditorPane {
     }
 
     /**
+     * As the editor's, which makes and lays out every view of the page again in one event: for a long page the new look
+     * waits until the page is built again under it, and comes with it.
+     */
+    @Override
+    public void updateUI() {
+        // null in the editor's own constructor, which sets the first look
+        if (page == null || page.markdown().length() <= LONG_PAGE) {
+            super.updateUI();
+            if (building != null) {
+                putAgain(building.page); // what is built of it is in the look before
+            }
+            return;
+        }
+        lookWaits = true;
+        putAgain(latest());
+    }
+
+    /** As the editor's, but for what a page not shown yet asks as it is laid out. */
+    @Override
+    public void repaint(final long tm, final int x, final int y, final int width, final int height) {
+        if (!slicing) {
+            super.repaint(tm, x, y, width, height);
+        }
+    }
+
+    /**
      * Shows {@code bodyHtml} as the page's body, in place of any page of Markdown; text from outside must be escaped
      * by the caller.
      */
     public void setHtml(final String bodyHtml) {
+        building = null;
+        built();
+        takeLook();
         page = null;
         sizedFor = -1;
         waitingFor.clear();
@@ -370,7 +472,7 @@ public final class HtmlPane extends JEditorPane {
             return false;
         }
         resized.stop();
-        redraw(page);
+        redraw(latest());
         return true;
     }
 
@@ -616,7 +718,7 @@ public final class HtmlPane extends JEditorPane {
             recoloring = null;
         }
         // another page shown since is in its own colours
-        if (shown != page || again == null) {
+        if (shown != latest() || again == null) {
             return;
         }
         if (again.isInTheThemeChosen()) {
@@ -634,6 +736,75 @@ public final class HtmlPane extends JEditorPane {
         kit.setStyleSheet(styles());
         // setText fills the document it has, which keeps its first style sheet: a new document takes the new rules
         setDocument(kit.createDefaultDocument());
+    }
+
+    /** The page asked for last: the one being built, else the one shown. */
+    private @Nullable MarkdownPage latest() {
+        return building != null ? building.page : page;
+    }
+
+    /** Runs what waited for the page built, until something of it has another page built, which the rest waits for. */
+    private void built() {
+        if (building != null || afterBuilding.isEmpty()) {
+            return;
+        }
+        try {
+            afterBuilding.removeFirst().run();
+        } finally {
+            built(); // one that fails keeps none of the others waiting
+        }
+    }
+
+    /** Gives {@code made} to the one who asked for it; what waited for it runs also when that fails. */
+    private void handOver(final ReadyPage made, final Consumer<ReadyPage> ready) {
+        try {
+            ready.accept(made);
+        } finally {
+            built();
+        }
+    }
+
+    /** Takes the look and feel that waits for a long page to go, if one does: the page goes first. */
+    private void takeLook() {
+        if (lookWaits) {
+            lookWaits = false;
+            setDocument(getEditorKit().createDefaultDocument());
+            super.updateUI();
+        }
+    }
+
+    private void put(final ReadyPage ready) {
+        takeLook();
+        final ReadyPage.Built built = ready.built;
+        if (built == null) {
+            put(ready.asItIs ? ready.page : ready.page.inTheThemeChosen());
+            return;
+        }
+        view.hear();
+        page = ready.page;
+        sizedFor = built.sizedFor();
+        waitingFor = built.waitingFor();
+        styledGround = built.ground();
+        styledTint = built.tint();
+        final OwnStyles kit = (OwnStyles) getEditorKit();
+        kit.setStyleSheet(built.styles());
+        kit.laidOut = built.view();
+        final Insets in = getInsets();
+        final int width = built.width() + in.left + in.right + CARET_WIDTH;
+        if (getWidth() != width) {
+            // the bar the page brings narrows the pane once its height is known, which is asked at the pane's width
+            // then: at another than the page was laid out at, the whole of it would be laid out again, twice
+            setSize(width, getHeight());
+        }
+        try {
+            setDocument(built.document());
+        } finally {
+            kit.laidOut = null;
+        }
+        if (!waitingFor.isEmpty()) {
+            arrived.run(); // what arrived while the page was built had no page to be put in
+        }
+        followTheme(); // a theme chosen while it was built
     }
 
     private void put(final MarkdownPage page) {
@@ -707,19 +878,36 @@ public final class HtmlPane extends JEditorPane {
 
     /** {@code shown} again while it is the page shown, at a new width; {@link #followTheme} brings new colours. */
     private void redraw(final MarkdownPage shown) {
-        if (shown != null && shown == page) {
+        if (shown != null && shown == latest()) {
             putAgain(shown);
         }
     }
 
     /** Puts {@code again}, another state of the page shown, in its place, the view where the reader left it. */
     private void putAgain(final MarkdownPage again) {
-        view.keeping(() -> {
+        if (building != null) {
+            // another state of the page being built, which nobody has seen: it goes where that one was going
+            prepare(again, building.ready);
+            return;
+        }
+        prepare(again, ready -> view.keeping(() -> {
             final int caret = getCaretPosition();
-            put(again);
+            put(ready);
             // a step up or down that found no line has left the caret at -1
             setCaretPosition(Math.clamp(caret, 0, getDocument().getLength()));
-        });
+        }));
+    }
+
+    /** The width the pane's page is laid out at once a page longer than the view is shown; 0 or less for none yet. */
+    private int pageWidth() {
+        final Insets in = getInsets();
+        int width = getWidth() - in.left - in.right - CARET_WIDTH;
+        if (getParent() instanceof JViewport vp && vp.getParent() instanceof JScrollPane sp
+                && sp.getVerticalScrollBarPolicy() == JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
+                && !sp.getVerticalScrollBar().isVisible()) {
+            width -= sp.getVerticalScrollBar().getPreferredSize().width;
+        }
+        return width;
     }
 
     /**
@@ -740,6 +928,15 @@ public final class HtmlPane extends JEditorPane {
      */
     private static final class OwnStyles extends HTMLEditorKit {
         private StyleSheet styles;
+        /** The view of the document about to be set, laid out already; null when its views are to be made. */
+        private @Nullable View laidOut;
+
+        @Override
+        public ViewFactory getViewFactory() {
+            final View ready = laidOut;
+            final ViewFactory made = super.getViewFactory();
+            return ready == null ? made : e -> e == ready.getElement() ? ready : made.create(e);
+        }
 
         @Override
         public StyleSheet getStyleSheet() {
@@ -749,6 +946,203 @@ public final class HtmlPane extends JEditorPane {
         @Override
         public void setStyleSheet(final StyleSheet s) {
             styles = s;
+        }
+
+        /** As Swing's, but read in memory of the page's own size. */
+        @Override
+        public Document createDefaultDocument() {
+            final StyleSheet own = new StyleSheet();
+            own.addStyleSheet(styles);
+            final PageDocument empty = new PageDocument(own);
+            empty.setParser(getParser());
+            empty.setAsynchronousLoadPriority(4); // these two as Swing's kit sets them
+            empty.setTokenThreshold(100);
+            return empty;
+        }
+    }
+
+    /**
+     * A long page on its way to the pane: its document read off the EDT, then laid out in slices, an event each, so the
+     * window's own events run between them. Given up when it is no longer the pane's {@link #building}. EDT only, but
+     * for the reading.
+     */
+    private final class Building {
+        private final MarkdownPage page;
+        private final Consumer<ReadyPage> ready;
+        private final Ground ground = Theme.groundChosen();
+        private final Tint tint = Theme.tint();
+        private final StyleSheet sheet = styles();
+        private Map<String, Supplier<String>> waiting = Map.of();
+        private int pictures = -1;
+        /** The page's document once it is read. */
+        private @Nullable HTMLDocument document;
+        private @Nullable PageStage stage;
+        /** Whether its document is read, or being read; not while it waits for the pane to have a width. */
+        private boolean reading;
+        /** The pane lost its width while the page was laid out, which goes on once it has one. */
+        private boolean widthless;
+
+        Building(final MarkdownPage page, final Consumer<ReadyPage> ready) {
+            this.page = page;
+            this.ready = ready;
+        }
+
+        void start() {
+            if (!page.isInTheThemeChosen()) {
+                UiErrands.start("page-theme", () -> {
+                    MarkdownPage again = null;
+                    try {
+                        again = page.inTheThemeChosen();
+                    } finally {
+                        final MarkdownPage rendered = again;
+                        Edt.later(() -> {
+                            if (building != this) {
+                                return;
+                            }
+                            if (rendered == null) {
+                                handOver(ReadyPage.asItIs(page)); // the errand logs why
+                            } else {
+                                prepare(rendered, ready);
+                            }
+                        });
+                    }
+                });
+                return;
+            }
+            if (pageWidth() > 0) {
+                read();
+            }
+        }
+
+        /** The pane has another size: a page that waited for a width is built, or built on. */
+        void sized() {
+            if (pageWidth() <= 0) {
+                return;
+            }
+            if (!reading) {
+                start();
+            } else if (widthless) {
+                widthless = false;
+                slice();
+            }
+        }
+
+        private void read() {
+            reading = true;
+            final String html = "<html><body>" + fallBackInHeadings(htmlHere(), Theme.serif()) + "</body></html>";
+            final OwnStyles kit = new OwnStyles();
+            kit.setStyleSheet(sheet);
+            final HTMLDocument read = styledAsHere(kit);
+            UiErrands.start("page-read", () -> {
+                boolean whole = false;
+                try {
+                    kit.read(new StringReader(html), read, 0);
+                    whole = true;
+                } catch (final BadLocationException | IOException e) {
+                    throw new IllegalStateException("cannot read a page's HTML [length=" + html.length() + ']', e);
+                } finally {
+                    final boolean usable = whole;
+                    Edt.later(() -> {
+                        if (building != this) {
+                            return;
+                        }
+                        if (usable) {
+                            document = read;
+                            slice();
+                        } else {
+                            handOver(new ReadyPage(page, null)); // put as a short one is
+                        }
+                    });
+                }
+            });
+        }
+
+        /**
+         * An empty document that has the pane's font and colour in its rules already. Swing adds them as a pane takes a
+         * document and says that every style changed, in an event of its own, which lays the whole page out again; not
+         * when the document has them.
+         */
+        private HTMLDocument styledAsHere(final OwnStyles kit) {
+            final HTMLDocument empty = (HTMLDocument) kit.createDefaultDocument();
+            final JEditorPane lender = new JEditorPane();
+            lender.setEditorKit(kit);
+            lender.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
+            if (!(HtmlPane.this.getFont() instanceof UIResource)) {
+                lender.setFont(HtmlPane.this.getFont()); // else the look's, which the pane may be yet to take
+            }
+            lender.setForeground(HtmlPane.this.getForeground());
+            lender.setDocument(empty);
+            lender.setDocument(kit.createDefaultDocument());
+            return empty;
+        }
+
+        /** The page's HTML, what it waits for kept here: the pane's own is the shown page's until this one is put. */
+        private String htmlHere() {
+            final Map<String, Supplier<String>> shownWaits = waitingFor;
+            final int shownFor = sizedFor;
+            waitingFor = new LinkedHashMap<>();
+            sizedFor = -1;
+            try {
+                return page.htmlFor(HtmlPane.this);
+            } finally {
+                waiting = waitingFor;
+                pictures = sizedFor;
+                waitingFor = shownWaits;
+                sizedFor = shownFor;
+            }
+        }
+
+        private void slice() {
+            if (building != this || document == null) {
+                return;
+            }
+            final int width = pageWidth();
+            if (width <= 0) {
+                widthless = true;
+                return;
+            }
+            if (stage == null || stage.width() != width) {
+                final OwnStyles kit = new OwnStyles();
+                kit.setStyleSheet(sheet);
+                stage = new PageStage(HtmlPane.this, document.getDefaultRootElement(), kit.getViewFactory(), width);
+            } else if (laidOut(stage)) {
+                final ReadyPage.Built built = new ReadyPage.Built(document, stage.page(), width, sheet, ground, tint,
+                        waiting, pictures);
+                // an event of its own: the page's last layout has just taken this one
+                Edt.later(() -> {
+                    if (building != this) {
+                        return;
+                    }
+                    if (pageWidth() == width) {
+                        handOver(new ReadyPage(page, built));
+                    } else {
+                        slice();
+                    }
+                });
+                return;
+            }
+            Edt.later(this::slice);
+        }
+
+        /** Lays out a slice of {@code page}; whether that was the last. */
+        private boolean laidOut(final PageStage page) {
+            boolean stepped = false;
+            slicing = true;
+            try {
+                final boolean last = page.step(SLICE_NANOS);
+                stepped = true;
+                return last;
+            } finally {
+                slicing = false;
+                if (!stepped) {
+                    handOver(new ReadyPage(this.page, null)); // put as a short one is, not waited for for ever
+                }
+            }
+        }
+
+        private void handOver(final ReadyPage made) {
+            building = null;
+            HtmlPane.this.handOver(made, ready);
         }
     }
 

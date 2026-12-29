@@ -49,6 +49,17 @@ the keeping of the reader's place would have to wait for: left for later. A scro
 read again now counts from where the reader was: a way to the top made in several turns ends at the top, and a key
 that moves the caret within the view leaves the place.
 
+2026-12-29: built. A page of more than 50,000 characters of Markdown (`HtmlPane.LONG_PAGE`) is read off the event
+thread, its blocks are laid out beside the page shown in slices of about 10 ms (`PageStage`), and it takes the shown
+page's place in one event; the shown page stays until then, and the newest page asked for wins. The comparison changes
+both its sides in one event and levels them after it. A theme chosen meanwhile, a new width and the keeping of the
+reader's place wait for the page being built. Three things made Swing lay a finished page out a second time, and are
+prevented: the pane's font and colour added to the document's rules as the pane takes it, a width one pixel off for the
+caret, and a change of look. What remains: a single code block, list or table is laid out in one event, 0.3 to
+0.6 s of CPU for one of 100 KB. Swing's reader copied a whole code block for each of its lines, so one of 1 MB ran out
+of memory; `PageDocument` gives each line itself. A new width, as the window or a splitter is dragged, lays the page shown
+out again in one event, 0.2 to 0.3 s at 1 MB. Tested in `LongPageTest` and `ChangeEditorTest`.
+
 ## 4. Alternatives
 
 The comparison's dialog made at startup, so the look would reach it: rejected, as the dialogs' tests run headless, where

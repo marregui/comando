@@ -121,7 +121,7 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 | panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `PanelStrip` (the tabs of panels both of them show), `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
 | widgets | `ui.widgets.*` | One folder per widget, and `RowSort`, the stable sort of row numbers the grid and the plot share. In `changes`, `PendingWrites` holds a `ChangeEditor`'s edits on their way to disk: only the newest write's answer counts |
 | contract | `ui.contract` | `Widget<V>`, `WidgetRegistry`, `WidgetContext`, `Unmountable`, the capabilities |
-| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media`. In `text`, `MarkdownPage` renders Markdown off the EDT, `HtmlPane` shows it and `ViewKeeper` keeps the pane's view |
+| kit | `ui.kit.*` | `theme`, `action`, `async`, `text`, `icon`, `tabs`, `tree`, `overlay`, `desktop`, `format`, `layout`, `vcs`, `web`, `media`. In `text`, `MarkdownPage` renders Markdown off the EDT, `HtmlPane` shows it, a long one once `PageStage` has laid it out in slices, and `ViewKeeper` keeps the pane's view |
 
 ### The contract
 

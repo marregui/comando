@@ -19,6 +19,7 @@ import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
 import dev.marregui.comando.ui.kit.text.MarkdownPage;
+import dev.marregui.comando.ui.kit.text.ReadyPage;
 import dev.marregui.comando.ui.kit.theme.FocusRing;
 import dev.marregui.comando.ui.kit.theme.Theme;
 
@@ -82,7 +83,11 @@ public final class MarkdownWidget implements Widget<ViewSpec.Markdown>, Copyable
             }
             Edt.later(() -> {
                 if (mine == asked) {
-                    show(page);
+                    pane.prepare(page, ready -> {
+                        if (mine == asked) {
+                            show(ready);
+                        }
+                    });
                 }
             });
         });
@@ -126,13 +131,13 @@ public final class MarkdownWidget implements Widget<ViewSpec.Markdown>, Copyable
         pane.setCaretPosition(0);
     }
 
-    private void show(final MarkdownPage page) {
+    private void show(final ReadyPage page) {
         final boolean first = fromTop;
         fromTop = false;
         final JScrollBar bar = scroll.getVerticalScrollBar();
         final boolean atEnd = bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - 4 && bar.getValue() > 0;
         final Point at = scroll.getViewport().getViewPosition();
-        pane.showPage(page);
+        pane.show(page);
         if (first) {
             pane.setCaretPosition(0);
             scroll.getViewport().setViewPosition(new Point(0, 0)); // the caret's own scroll stops at the border

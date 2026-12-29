@@ -282,6 +282,10 @@ The watchdog looks at both event loops. A slow handler is the one bug an event l
 | The reducer | one intent takes 200 ms (`STALL_MILLIS`): a log line naming its slowest part | still applying at 1 s (`HANG_MILLIS`): logged with the thread's stack, while it is stuck |
 | The EDT | a 200 ms pause: a log line | past 1 s: logged with the EDT's stack |
 
+A long rendered page would break the EDT's budget, as Swing lays a page out whole in one event. `HtmlPane` reads a page of
+more than 50,000 characters off the EDT and lays it out in slices beside the one shown
+([record 135](adr/0135-the-comparison-follows-the-theme-and-lies-level.md)).
+
 ### Bounded waits
 
 A wait that could last forever carries a bound and says what happens when it runs out.

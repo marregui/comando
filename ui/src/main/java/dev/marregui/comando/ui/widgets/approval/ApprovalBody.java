@@ -53,10 +53,10 @@ final class ApprovalBody {
         UiErrands.start("plan-render", () -> {
             final MarkdownPage page =
                     MarkdownPage.render(text, null, MarkdownHtml.Marks.NONE, MarkdownHtml.Anchors.NONE);
-            Edt.later(() -> {
-                plan.showPage(page);
+            Edt.later(() -> plan.prepare(page, ready -> {
+                plan.show(ready);
                 plan.setCaretPosition(0);
-            });
+            }));
         });
         final JScrollPane sp = new JScrollPane(plan);
         sp.setPreferredSize(new Dimension(400, 260));

@@ -259,7 +259,10 @@ class EditorPanelPreviewTest {
         final String filler = "\n\none paragraph of the text\n".repeat(2_000);
         final List<String> pages = new CopyOnWriteArrayList<>();
         final EditorPanel doc = panel("notes", p -> {
-            // each page is put into the one document of the pane
+            p.rendered().setSize(700, 300); // a long page is laid out at the pane's width
+            // a long page brings a document of its own, a short one is put into the document the pane has
+            p.rendered().addPropertyChangeListener("document",
+                    _ -> pages.add(shown(p).strip().lines().findFirst().orElse("")));
             p.rendered().getDocument().addDocumentListener(new DocumentListener() {
                 @Override
                 public void insertUpdate(final DocumentEvent e) {

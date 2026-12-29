@@ -64,7 +64,7 @@ class MarkdownPageTest {
                 own.setSize(500, 300);
                 own.showPage(MarkdownPage.render(TEXT, dir, marks, anchors));
                 shown.pane().setSize(500, 300);
-                shown.show(page);
+                shown.pane().prepare(page, shown::show);
                 assertThat(shown.pane().getText()).isEqualTo(own.getText())
                         .containsSubsequence("wide.png\"", "graph TD; A--&gt;B").doesNotContain("width=\"2000\"");
                 assertThat(textOf(shown.pane())).as("text like a stand-in stays text")

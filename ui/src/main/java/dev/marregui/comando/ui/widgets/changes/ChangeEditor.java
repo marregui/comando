@@ -30,6 +30,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -73,6 +74,7 @@ import dev.marregui.comando.ui.kit.text.HtmlPane;
 import dev.marregui.comando.ui.kit.text.MarkdownHtml;
 import dev.marregui.comando.ui.kit.text.MarkdownPage;
 import dev.marregui.comando.ui.kit.text.Plain;
+import dev.marregui.comando.ui.kit.text.ReadyPage;
 import dev.marregui.comando.ui.kit.text.RenderedMarkdown;
 import dev.marregui.comando.ui.kit.text.SplitDiff;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -934,9 +936,15 @@ public final class ChangeEditor implements Unmountable {
             }
             Edt.later(() -> {
                 // texts that changed meanwhile are compared again, which renders them
-                if (mine == rendersAsked && renderedShown() && before.equals(diff.left().getText())
-                        && after.equals(diff.right().getText())) {
-                    showSides(head, tree);
+                final BooleanSupplier wanted = () -> mine == rendersAsked && renderedShown()
+                        && before.equals(diff.left().getText()) && after.equals(diff.right().getText());
+                if (wanted.getAsBoolean()) {
+                    // both sides change in one event, a long one once it is built
+                    headRendered.pane().prepare(head, headReady -> treeRendered.pane().prepare(tree, treeReady -> {
+                        if (wanted.getAsBoolean()) {
+                            showSides(headReady, treeReady);
+                        }
+                    }));
                 }
             });
         });
@@ -953,7 +961,7 @@ public final class ChangeEditor implements Unmountable {
                 "Cannot show " + file.getFileName() + " rendered, its texts are shown: " + failure, failure));
     }
 
-    private void showSides(final MarkdownPage head, final MarkdownPage tree) {
+    private void showSides(final ReadyPage head, final ReadyPage tree) {
         final boolean keepPlace = !fromTop;
         fromTop = false;
         pagesAwaited = false;
@@ -1090,14 +1098,17 @@ public final class ChangeEditor implements Unmountable {
 
     /**
      * The passes of levelling, each in an event of its own: each draws a page again, and on a long page the passes in
-     * one event would hold the EDT past its budget. {@code passes} are left.
+     * one event would hold the EDT past its budget. A pass waits for the pages the one before it drew, which takes some
+     * events for a long page. {@code passes} are left.
      */
     private void level(final int passes) {
-        if (levelled(passes)) {
-            showPlace();
-        } else {
-            Edt.later(() -> level(passes - 1));
-        }
+        headRendered.pane().whenBuilt(() -> treeRendered.pane().whenBuilt(() -> {
+            if (levelled(passes)) {
+                showPlace();
+            } else {
+                Edt.later(() -> level(passes - 1));
+            }
+        }));
     }
 
     /** One pass of levelling, one of {@code passes} left; true when no other is needed. */
