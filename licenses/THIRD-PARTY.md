@@ -17,7 +17,7 @@ One row per jar of the package's library folder, comando's own seven (`app`, `cl
 | Component | Version | Copyright holder | Licence | Source |
 |---|---|---|---|---|
 | annotations (JetBrains) | 26.1.0 | JetBrains s.r.o. | [Apache-2.0](Apache-2.0) | <https://github.com/JetBrains/java-annotations> |
-| cdb | 1.15.0 | Miguel Arregui | [Apache-2.0](Apache-2.0); [what it carries](#3-what-cdb-carries) | <https://github.com/marregui/cdb> |
+| cdb | 1.16.0 | Miguel Arregui | [Apache-2.0](Apache-2.0); [what it carries](#3-what-cdb-carries) | <https://github.com/marregui/cdb> |
 | commonmark, commonmark-ext-gfm-tables | 0.31.0 | Atlassian Pty Ltd | BSD-2-Clause: [text](commonmark) | <https://github.com/commonmark/commonmark-java> |
 | flatlaf | 3.7.2 | FormDev Software GmbH | [Apache-2.0](Apache-2.0) | <https://github.com/JFormDesigner/FlatLaf> |
 | javafx-base, javafx-controls, javafx-graphics, javafx-media, javafx-swing, javafx-web | 25.0.4 | Oracle and/or its affiliates | [GPL-2.0 with the Classpath Exception](GPL-2.0-with-classpath-exception), [notes](openjdk-notes); [native libraries](#2-the-java-runtime-and-javafxs-native-libraries) | <https://github.com/openjdk/jfx25u> |
