@@ -300,7 +300,7 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | `StoreTest`, `JsonFileTest`, `PanelFilesTest`, `JsonGoldenTest` | The store files, byte for byte |
 | `IntentLogTest`, `LoggingTest`, `MainTest`, `AppConfigTest` | The intent log, logging, the lock, the data root |
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
-| `MachineCdbTest` | The machine cdb server and its registry |
+| `MachineCdbTest`, `MachineCdbWatchdogTest` | The machine cdb server and its registry; its watchdog |
 | `CdbHttpTest` | An answer that comes too slowly, a port no server can have and a closed client all count as no answer |
 | `AppMetricsLogTest` | The metrics log chosen: none when the machine's cdb is left out, and no metrics folder in the data root |
 | `StoreSaveNowTest`, `FileViewReloadsTest` | ⌘S puts the panels on disk before it completes; a file view follows its file |

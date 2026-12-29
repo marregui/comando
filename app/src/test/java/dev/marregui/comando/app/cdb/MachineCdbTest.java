@@ -11,7 +11,6 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -26,11 +25,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -42,7 +39,6 @@ import org.junit.jupiter.api.io.TempDir;
 import dev.marregui.comando.core.action.Action;
 import dev.marregui.comando.core.action.Actions;
 import dev.marregui.comando.core.intent.Intent;
-import dev.marregui.comando.core.json.Json;
 import dev.marregui.comando.core.json.JsonNode;
 import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.state.Notice;
@@ -60,29 +56,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - a start makes `start.sh`, `lib/` and `server.json` v1 with its owner and a token the server answers; another
 ///   instance uses it, starts no second one, and may not stop it; the owner's close leaves it up, its stop ends it
 /// - two concurrent starts start one server
-/// - the watchdog, on where a test asks for it, starts a killed server again and a hung one of its own, leaves one
-///   stopped on purpose down, also against a check its stopping server still answers and against `ensureUp`, until a
-///   start is asked for; it warns once across failing restarts and tells the recovery, restarts a server with a
-///   suspended table once, and warns once when that table is still suspended after it
 /// - a comando that finds its own server on another cdb jar moves it to its own, its data kept, also after a first try
 ///   the server did not answer; it goes back to the former jar when its own does not start; another owner's server
 ///   stays on its version
 /// - a start cut off by comando's close leaves no server a later start cannot use
-///
-/// Every server runs in a `@TempDir` machine folder on free loopback ports, never the defaults, and is stopped in
-/// a `finally` through its owner's stop; one a start left without a `server.json` is ended by the pid `start.sh`
-/// printed to the instance that launched it, while that process still names the test's machine folder.
-class MachineCdbTest {
+class MachineCdbTest extends MachineCdbFixture {
 
     /// The name of a copy of cdb's jar that is not this build's.
     private static final String FORMER_JAR = "cdb-000000000001.jar";
-    /// The machine server's default ports, which no test binds: a developer's machine server may hold them.
-    private static final List<Integer> DEFAULT_PORTS = List.of(8812, 9000, 9003, 9009);
-    /// A start copies the jar and waits up to 60 s for the server; a stop waits up to 75 s.
-    private static final Duration START_WITHIN = Duration.ofSeconds(90);
-    private static final Duration STOP_WITHIN = Duration.ofSeconds(90);
-    /// The watchdog asks for suspended tables every second here, not every minute, so a test sees several asks.
-    private static final Duration WAL_EVERY = Duration.ofSeconds(1);
 
     /// `start.sh` runs `CdbServe` from the copied jar on the machine folder's `cdb/`, on the HTTP and PG wire ports
     /// asked for, bound to `127.0.0.1`, with the machine folder as its auth folder, prints the pid, and names the Java
@@ -486,341 +467,6 @@ class MachineCdbTest {
         }
     }
 
-    /// With its watchdog on, the instance that started the server starts it again once its process is killed: a new
-    /// launch within a live check, the first backoff and `start.sh`'s 10 s, then a new live process in `server.json`,
-    /// one restart, and a notice that cdb was down and is up again; no warning.
-    @Test
-    void aKilledServerIsStartedAgain(@TempDir final Path dir) throws Exception {
-        final Path machine = dir.resolve("machine");
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb db = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
-        try {
-            assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + ports.http()));
-            final long first = registry(machine).path("pid").asLong();
-            final ProcessHandle killed = ProcessHandle.of(first).orElseThrow();
-            killed.destroyForcibly();
-            killed.onExit().get(STOP_WITHIN.toSeconds(), TimeUnit.SECONDS);
-
-            checkUntil(db, "a new launch", Duration.ofSeconds(13), () -> db.launchedPid() != first);
-            checkUntil(db, "the restart's end", START_WITHIN, () -> db.restarts() > 0 && !db.busy());
-            final Intent.Notify back = sink.await(Intent.Notify.class, n -> n.text().contains("up again"),
-                    Duration.ofSeconds(1));
-            assertThat(back.level()).isEqualTo(Notice.Level.INFO);
-            assertThat(back.text()).isEqualTo("cdb was down and is up again: PG wire on 127.0.0.1:" + ports.pg()
-                    + ", HTTP on http://localhost:" + ports.http());
-            final long second = registry(machine).path("pid").asLong();
-            assertThat(second).isNotEqualTo(first);
-            assertThat(ProcessHandle.of(second).map(ProcessHandle::isAlive)).contains(true);
-            assertThat(db.live()).isPresent();
-            assertThat(db.restarts()).isEqualTo(1);
-            assertThat(warnings(sink)).isEmpty();
-        } finally {
-            db.close();
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, db);
-            }
-        }
-    }
-
-    /// A server its owner stops on purpose stays down: neither the owner's watchdog nor another instance's in this JVM
-    /// restarts it over three live checks and the first backoff.
-    @Test
-    void aServerStoppedOnPurposeIsNotRestarted(@TempDir final Path dir) throws Exception {
-        final Path machine = dir.resolve("machine");
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb a = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
-        final MachineCdb b = new MachineCdb(machine, dir.resolve("b"), "b", new RecordingSink(), ports, WAL_EVERY);
-        try {
-            assertThat(a.ensureUp()).isPresent();
-            assertThat(b.ensureUp()).isPresent();
-            final long pid = registry(machine).path("pid").asLong();
-            assertThat(a.want(false)).startsWith("stopping cdb");
-            final Intent.Notify down = sink.await(Intent.Notify.class,
-                    n -> n.text().equals("cdb is down") || n.text().startsWith("Cannot"), STOP_WITHIN);
-            assertThat(down.text()).isEqualTo("cdb is down");
-
-            Awaitility.await("nothing restarts it").during(Duration.ofSeconds(6)).atMost(Duration.ofSeconds(8))
-                    .pollInterval(Duration.ofMillis(100)).until(() -> {
-                        a.isRunning();
-                        b.isRunning();
-                        return a.restarts() == 0 && b.restarts() == 0 && !Files.exists(machine.resolve("server.json"));
-                    });
-            assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
-        } finally {
-            a.close();
-            b.close();
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, a, b);
-            }
-        }
-    }
-
-    /// A stop on purpose holds against a live check that the stopping server still answers: another instance's
-    /// watchdog sees the stopped pid live while it shuts down (3 s here), then gone, and restarts nothing. The server
-    /// is a fake whose registry names a `bash` that takes 3 s to exit at SIGTERM.
-    @Test
-    void aCheckTheStoppingServerAnswersKeepsTheStop(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[]", new AtomicInteger());
-        final Process stand = stand(machine, "sleep 3;");
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb a = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports, WAL_EVERY);
-        final MachineCdb b = new MachineCdb(machine, dir.resolve("b"), "b", new RecordingSink(), ports, WAL_EVERY);
-        try {
-            final int port = fake.getAddress().getPort();
-            fakeRegistry(machine, stand.pid(), dir.resolve("a"), port);
-            assertThat(a.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-            assertThat(b.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-            assertThat(a.want(false)).startsWith("stopping cdb");
-
-            Awaitility.await("nothing restarts it").during(Duration.ofSeconds(8)).atMost(Duration.ofSeconds(10))
-                    .pollInterval(Duration.ofMillis(100)).until(() -> {
-                        a.isRunning();
-                        b.isRunning();
-                        return a.restarts() == 0 && b.restarts() == 0;
-                    });
-            assertThat(sink.await(Intent.Notify.class, n -> n.text().equals("cdb is down"), Duration.ofSeconds(1)))
-                    .isNotNull();
-            assertThat(stand.isAlive()).isFalse();
-            assertThat(machine.resolve("server.json")).doesNotExist();
-        } finally {
-            a.close();
-            b.close();
-            endStand(stand);
-            fake.stop(0);
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, a, b);
-            }
-        }
-    }
-
-    /// While a server is stopped on purpose, `ensureUp`, which the metrics sink calls, starts nothing and gives no
-    /// endpoint, in the instance that stopped it and in another; a start asked for ends that, and `ensureUp` gives the
-    /// new server.
-    @Test
-    void ensureUpStartsNothingAfterAStopOnPurposeUntilAStart(@TempDir final Path dir) throws Exception {
-        final Path machine = dir.resolve("machine");
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb a = new MachineCdb(machine, dir.resolve("a"), "a", sink, ports);
-        final MachineCdb b = new MachineCdb(machine, dir.resolve("b"), "b", new RecordingSink(), ports);
-        try {
-            assertThat(a.ensureUp()).isPresent();
-            assertThat(a.want(false)).startsWith("stopping cdb");
-            assertThat(sink.await(Intent.Notify.class, n -> n.text().equals("cdb is down") || n.text().startsWith(
-                    "Cannot"), STOP_WITHIN).text()).isEqualTo("cdb is down");
-
-            assertThat(b.ensureUp()).isEmpty();
-            assertThat(a.ensureUp()).isEmpty();
-            assertThat(machine.resolve("server.json")).doesNotExist();
-
-            sink.clear();
-            assertThat(a.want(true)).startsWith("starting cdb");
-            assertThat(sink.await(Intent.Notify.class, n -> n.text().startsWith("cdb is up")
-                    || n.text().startsWith("Cannot"), START_WITHIN).text()).startsWith("cdb is up");
-            assertThat(b.ensureUp()).contains(URI.create("http://127.0.0.1:" + ports.http()));
-        } finally {
-            a.close();
-            b.close();
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, a, b);
-            }
-        }
-    }
-
-    /// This instance's server, alive but not answering its token, is stopped and started again after three live
-    /// checks in a row: the hung process ended, a new server on the instance's ports, the notice saying so, no
-    /// warning. Meanwhile a start on the hung server's port is refused naming that server, not another process. The
-    /// hung server is a fake that answers 503, whose registry names a `sleep` this test started.
-    @Test
-    void aHungServerOfItsOwnIsStoppedAndStartedAgain(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final AtomicBoolean answering = new AtomicBoolean(true);
-        final HttpServer fake = fakeCdb(answering, "[]", new AtomicInteger());
-        final Process stand = new ProcessBuilder("sleep", "600").start();
-        final MachineCdb.Ports ports = freePorts();
-        final int port = fake.getAddress().getPort();
-        final RecordingSink sink = new RecordingSink();
-        final RecordingSink other = new RecordingSink();
-        final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
-        final MachineCdb onItsPort = new MachineCdb(machine, dir.resolve("other"), "other", other,
-                new MachineCdb.Ports(port, ports.httpMin(), ports.pg(), ports.ilp()));
-        try {
-            fakeRegistry(machine, stand.pid(), dir.resolve("data"), port);
-            assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-            answering.set(false);
-
-            onItsPort.toggle();
-            assertThat(other.await(Intent.Notify.class, n -> n.text().startsWith("Cannot start"), START_WITHIN)
-                    .text()).isEqualTo("Cannot start cdb: port " + port + " is held by cdb [pid=" + stand.pid()
-                    + "], which server.json names and which does not answer its token");
-
-            checkUntil(db, "the restart", START_WITHIN, () -> !upAgain(sink).isEmpty() && !db.busy());
-            assertThat(upAgain(sink)).singleElement().satisfies(n -> {
-                assertThat(n.level()).isEqualTo(Notice.Level.INFO);
-                assertThat(n.text()).isEqualTo("cdb did not answer and is up again: PG wire on 127.0.0.1:"
-                        + ports.pg() + ", HTTP on http://localhost:" + ports.http());
-            });
-            assertThat(stand.isAlive()).as("the hung server's process").isFalse();
-            assertThat(registry(machine).path("ports").path("http").asInt()).isEqualTo(ports.http());
-            assertThat(db.restarts()).isEqualTo(1);
-            assertThat(warnings(sink)).isEmpty();
-        } finally {
-            db.close();
-            onItsPort.close();
-            stand.destroyForcibly();
-            fake.stop(0);
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, db);
-            }
-        }
-    }
-
-    /// The process that answered is the only one the watchdog stops as hung, and only while that process lives: once it
-    /// has ended, its handle is never stopped, and the watchdog starts a new server as for one that died, with no stop
-    /// tried first. The server is a fake whose registry names a short `sleep` this test started and waits out.
-    @Test
-    void aServerWhoseProcessEndedIsStartedAgainWithoutAStop(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final AtomicBoolean answering = new AtomicBoolean(true);
-        final HttpServer fake = fakeCdb(answering, "[]", new AtomicInteger());
-        final Process brief = new ProcessBuilder("sleep", "2").start();
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
-        try {
-            final int port = fake.getAddress().getPort();
-            fakeRegistry(machine, brief.pid(), dir.resolve("data"), port);
-            assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-            answering.set(false);
-            // no live check runs meanwhile, so none sees the process alive and unanswered
-            assertThat(brief.waitFor(10, TimeUnit.SECONDS)).as("the answering process ended").isTrue();
-
-            checkUntil(db, "the restart", START_WITHIN, () -> !upAgain(sink).isEmpty() && !db.busy());
-            assertThat(upAgain(sink)).singleElement().extracting(Intent.Notify::text).isEqualTo(
-                    "cdb was down and is up again: PG wire on 127.0.0.1:" + ports.pg() + ", HTTP on http://localhost:"
-                            + ports.http());
-            assertThat(registry(machine).path("ports").path("http").asInt()).isEqualTo(ports.http());
-            assertThat(db.restarts()).isEqualTo(1);
-            assertThat(warnings(sink)).isEmpty();
-        } finally {
-            db.close();
-            brief.destroyForcibly();
-            fake.stop(0);
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, db);
-            }
-        }
-    }
-
-    /// A restart that keeps failing, here because a plain `ServerSocket` holds the instance's HTTP port, is told once
-    /// as a warning across two failed tries; when a server answers its token again, the recovery is told once, as
-    /// information. The first server is a fake that stops answering, so it is stopped as hung; the one that recovers
-    /// is the same fake under a second `sleep`, as if another writer had started it.
-    @Test
-    void aFailingRestartWarnsOnceAndTellsTheRecovery(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final AtomicBoolean answering = new AtomicBoolean(true);
-        final HttpServer fake = fakeCdb(answering, "[]", new AtomicInteger());
-        final Process stand = new ProcessBuilder("sleep", "600").start();
-        final Process again = new ProcessBuilder("sleep", "600").start();
-        // a backlog for every connect of the tries: the socket never accepts
-        try (final ServerSocket held = new ServerSocket(0, 50, loopback())) {
-            final MachineCdb.Ports free = freePorts();
-            final MachineCdb.Ports ports = new MachineCdb.Ports(held.getLocalPort(), free.httpMin(), free.pg(),
-                    free.ilp());
-            final int port = fake.getAddress().getPort();
-            fakeRegistry(machine, stand.pid(), dir.resolve("data"), port);
-            final RecordingSink sink = new RecordingSink();
-            try (final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY)) {
-                assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-                answering.set(false);
-
-                checkUntil(db, "two failed restarts", Duration.ofSeconds(60), () -> db.restarts() >= 2);
-                assertThat(warnings(sink)).singleElement().extracting(Intent.Notify::text)
-                        .isEqualTo("cdb is down and does not restart: port " + held.getLocalPort()
-                                + " is held by a process that is not this machine's comando cdb; comando keeps trying");
-
-                fakeRegistry(machine, again.pid(), dir.resolve("data"), port);
-                answering.set(true);
-                checkUntil(db, "the recovery", Duration.ofSeconds(60), () -> !upAgain(sink).isEmpty() && !db.busy());
-                assertThat(upAgain(sink)).singleElement().satisfies(n -> {
-                    assertThat(n.level()).isEqualTo(Notice.Level.INFO);
-                    assertThat(n.text()).endsWith("is up again: PG wire on 127.0.0.1:" + port
-                            + ", HTTP on http://localhost:" + port);
-                });
-                assertThat(warnings(sink)).hasSize(1);
-            }
-        } finally {
-            stand.destroyForcibly();
-            again.destroyForcibly();
-            fake.stop(0);
-        }
-    }
-
-    /// A table still suspended after the restart made for it is told once as a warning, and the server is not
-    /// restarted for it again over the next asks. The server is a fake whose registry names a `bash` that, at
-    /// SIGTERM, puts in place a registry naming a second `sleep` on the same fake: the restart finds that one live.
-    @Test
-    void aTableStillSuspendedAfterItsRestartIsToldOnce(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final AtomicInteger asked = new AtomicInteger();
-        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[[\"scratch_index\",true]]", asked);
-        final int port = fake.getAddress().getPort();
-        final Process next = new ProcessBuilder("sleep", "600").start();
-        Files.writeString(machine.resolve("next.json"), registryJson(next.pid(), dir.resolve("data"), port));
-        final Process stand = stand(machine, "mv next.json server.json;");
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb.Ports ports = freePorts();
-        final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
-        try {
-            fakeRegistry(machine, stand.pid(), dir.resolve("data"), port);
-            assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-
-            checkUntil(db, "the warning", Duration.ofSeconds(30), () -> !warnings(sink).isEmpty() && !db.busy());
-            assertThat(registry(machine).path("pid").asLong()).isEqualTo(next.pid());
-            final int before = asked.get();
-            Awaitility.await("no second restart").during(Duration.ofSeconds(5)).atMost(Duration.ofSeconds(7))
-                    .pollInterval(Duration.ofMillis(100)).until(() -> {
-                        db.isRunning();
-                        return db.restarts() == 1;
-                    });
-            assertThat(asked.get() - before).as("asks after the warning").isGreaterThanOrEqualTo(2);
-            assertThat(sink.of(Intent.Notify.class)).filteredOn(n -> n.text().startsWith("cdb restarted"))
-                    .singleElement().extracting(Intent.Notify::text).isEqualTo(
-                            "cdb restarted to resume table scratch_index: PG wire on 127.0.0.1:" + port
-                                    + ", HTTP on http://localhost:" + port);
-            assertThat(warnings(sink)).singleElement().extracting(Intent.Notify::text).isEqualTo(
-                    "cdb table scratch_index is still suspended after a restart; see " + machine.resolve("stdout.log"));
-        } finally {
-            db.close();
-            endStand(stand);
-            // waited for, so its pid is not seen alive by the stop below
-            next.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
-            fake.stop(0);
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, db);
-            }
-        }
-    }
-
     /// A stop asked of this instance's server whose process lives but was never seen answering its token signals
     /// nothing, as the pid may name another process, and says so as a warning.
     @Test
@@ -932,50 +578,6 @@ class MachineCdbTest {
         } finally {
             server.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
             fake.stop(0);
-        }
-    }
-
-    /// A live server of this instance whose `wal_tables()` lists a suspended table is restarted once: its process
-    /// stopped, a new server started on the instance's ports, the notice naming the table; no warning, and no second
-    /// restart over at least two more asks. The suspended server is a fake whose registry names a `sleep` this test
-    /// started.
-    @Test
-    void aSuspendedTableRestartsTheServerOnce(@TempDir final Path dir) throws Exception {
-        final Path machine = Files.createDirectories(dir.resolve("machine"));
-        final HttpServer fake = fakeCdb(new AtomicBoolean(true), "[[\"metrics\",false],[\"scratch_index\",true]]",
-                new AtomicInteger());
-        final Process stand = new ProcessBuilder("sleep", "600").start();
-        final MachineCdb.Ports ports = freePorts();
-        final RecordingSink sink = new RecordingSink();
-        final MachineCdb db = new MachineCdb(machine, dir.resolve("data"), "", sink, ports, WAL_EVERY);
-        try {
-            final int port = fake.getAddress().getPort();
-            fakeRegistry(machine, stand.pid(), dir.resolve("data"), port);
-            assertThat(db.ensureUp()).contains(URI.create("http://127.0.0.1:" + port));
-
-            checkUntil(db, "the restart", START_WITHIN, () -> !sink.of(Intent.Notify.class).isEmpty() && !db.busy());
-            final Intent.Notify restarted = sink.await(Intent.Notify.class,
-                    n -> n.text().startsWith("cdb restarted"), Duration.ofSeconds(1));
-            assertThat(restarted.level()).isEqualTo(Notice.Level.INFO);
-            assertThat(restarted.text()).isEqualTo("cdb restarted to resume table scratch_index: PG wire on 127.0.0.1:"
-                    + ports.pg() + ", HTTP on http://localhost:" + ports.http());
-            assertThat(stand.isAlive()).as("the suspended server's process").isFalse();
-            assertThat(registry(machine).path("ports").path("http").asInt()).isEqualTo(ports.http());
-            Awaitility.await("no second restart").during(Duration.ofSeconds(5)).atMost(Duration.ofSeconds(7))
-                    .pollInterval(Duration.ofMillis(100)).until(() -> {
-                        db.isRunning();
-                        return db.restarts() == 1;
-                    });
-            assertThat(warnings(sink)).isEmpty();
-        } finally {
-            db.close();
-            stand.destroyForcibly();
-            fake.stop(0);
-            try {
-                stopThroughOwner(machine, ports);
-            } finally {
-                endLaunched(machine, db);
-            }
         }
     }
 
@@ -1213,77 +815,6 @@ class MachineCdbTest {
                 });
     }
 
-    /// Calls `db.isRunning()` every 100 ms, as the window does every second, so its live checks and watchdog run, until
-    /// `until` holds; fails after `within`.
-    private static void checkUntil(
-            final MachineCdb db,
-            final String what,
-            final Duration within,
-            final Callable<Boolean> until
-    ) {
-        Awaitility.await(what).atMost(within).pollInterval(Duration.ofMillis(100)).until(() -> {
-            db.isRunning();
-            return until.call();
-        });
-    }
-
-    /// Ends a [#stand] and the processes it started.
-    private static void endStand(final Process stand) {
-        stand.descendants().forEach(ProcessHandle::destroyForcibly);
-        stand.destroyForcibly();
-    }
-
-    /// A fake cdb on a free loopback port: `/exec` answers the token query with `tok`, `wal_tables()` with `walRows`
-    /// and anything else with no rows, each with 200 while `answering` and 503 otherwise; `walAsked` counts the
-    /// `wal_tables()` asks. No bearer is asked for.
-    private static HttpServer fakeCdb(
-            final AtomicBoolean answering,
-            final String walRows,
-            final AtomicInteger walAsked
-    ) throws IOException {
-        final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/exec", exchange -> {
-            final String query = String.valueOf(exchange.getRequestURI().getQuery());
-            if (query.contains("wal_tables")) {
-                walAsked.incrementAndGet();
-            }
-            final String rows = query.contains("cdb_server") ? "[[\"tok\"]]"
-                    : query.contains("wal_tables") ? walRows : "[]";
-            final byte[] body = ("{\"dataset\":" + rows + "}").getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(answering.get() ? 200 : 503, body.length);
-            try (final OutputStream out = exchange.getResponseBody()) {
-                out.write(body);
-            }
-        });
-        server.start();
-        return server;
-    }
-
-    /// A `server.json` of this schema in `machine` naming `pid` as the server of the data root `owner`, on `port` for
-    /// every listener, with the fake's token `tok`.
-    private static void fakeRegistry(final Path machine, final long pid, final Path owner, final int port)
-            throws IOException {
-        Files.writeString(machine.resolve("server.json"), registryJson(pid, owner, port));
-    }
-
-    /// The text of a [#fakeRegistry].
-    private static String registryJson(final long pid, final Path owner, final int port) {
-        return """
-                {"version": 3, "pid": %d, "owner": "%s", "name": "comando", "started": "2026-12-11T00:00:00Z",
-                 "ports": {"http": %d, "httpMin": %d, "pg": %d, "ilp": %d}, "token": "tok", "jar": "cdb.jar"}
-                """.formatted(pid, owner.toAbsolutePath().normalize(), port, port, port, port);
-    }
-
-    /// The notices `sink` got that say cdb is up again.
-    private static List<Intent.Notify> upAgain(final RecordingSink sink) {
-        return sink.of(Intent.Notify.class).stream().filter(n -> n.text().contains("up again")).toList();
-    }
-
-    /// The notices `sink` got at the warning level.
-    private static List<Intent.Notify> warnings(final RecordingSink sink) {
-        return sink.of(Intent.Notify.class).stream().filter(n -> n.level() == Notice.Level.WARN).toList();
-    }
-
     /// Makes `server.json` name another copy than `jar`, as a server of a comando with another cdb has it; its name.
     private static String renameJar(final Path machine, final String jar) throws IOException {
         final Path file = machine.resolve("server.json");
@@ -1302,28 +833,6 @@ class MachineCdbTest {
                 });
     }
 
-    /// `request` with the owner secret in `machine` as its bearer; the server made the file at its start.
-    private static HttpRequest.Builder bearer(final Path machine, final HttpRequest.Builder request) {
-        return request.header("Authorization", "Bearer " + CdbHttp.secretIn(machine).orElseThrow());
-    }
-
-    /// Four ports free on loopback now, none of the defaults; released before the server binds them.
-    private static MachineCdb.Ports freePorts() throws IOException {
-        final List<ServerSocket> held = new ArrayList<>();
-        try {
-            for (int i = 0; i < 4; i++) {
-                held.add(new ServerSocket(0, 1, loopback()));
-            }
-            final List<Integer> ports = held.stream().map(ServerSocket::getLocalPort).toList();
-            assertThat(ports).doesNotContainAnyElementsOf(DEFAULT_PORTS);
-            return new MachineCdb.Ports(ports.get(0), ports.get(1), ports.get(2), ports.get(3));
-        } finally {
-            for (final ServerSocket s : held) {
-                s.close();
-            }
-        }
-    }
-
     private static Optional<InetAddress> lanAddress() throws SocketException {
         for (final NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
             if (n.isUp() && !n.isLoopback()) {
@@ -1335,50 +844,6 @@ class MachineCdbTest {
             }
         }
         return Optional.empty();
-    }
-
-    private static InetAddress loopback() throws IOException {
-        return InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
-    }
-
-    /// Ends the server each of `dbs` launched while it still runs and names this test's `machine` folder: a start
-    /// that timed out, failed its statements or was cut off leaves its process without a `server.json`, which
-    /// [#stopThroughOwner] then finds nothing in. The pid is the one `start.sh` printed to that instance, never a
-    /// process found by name; a pid the system gave to another process since names another folder and is left.
-    private static void endLaunched(final Path machine, final MachineCdb... dbs) throws Exception {
-        final String root = machine.toAbsolutePath().normalize().resolve("cdb").toString();
-        for (final MachineCdb db : dbs) {
-            final long pid = db.launchedPid();
-            final Optional<ProcessHandle> ours = pid <= 0 ? Optional.empty() : ProcessHandle.of(pid)
-                    .filter(ProcessHandle::isAlive)
-                    .filter(h -> h.info().arguments().map(args -> List.of(args).contains(root)).orElse(false));
-            if (ours.isPresent()) {
-                final ProcessHandle h = ours.get();
-                h.destroy();
-                try {
-                    h.onExit().get(STOP_WITHIN.toSeconds(), TimeUnit.SECONDS);
-                } catch (final TimeoutException _) {
-                    h.destroyForcibly();
-                    h.onExit().get(STOP_WITHIN.toSeconds(), TimeUnit.SECONDS);
-                }
-            }
-        }
-    }
-
-    /// `sql`'s answer from the server's `/exec`, sent with the owner secret in `machine`, which must be 200.
-    private static JsonNode query(
-            final Path machine,
-            final MachineCdb.Ports ports,
-            final String sql
-    ) throws IOException, InterruptedException {
-        try (final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
-            final URI uri = URI.create("http://127.0.0.1:" + ports.http() + "/exec?query="
-                    + URLEncoder.encode(sql, StandardCharsets.UTF_8).replace("+", "%20"));
-            final HttpResponse<String> r = http.send(bearer(machine, HttpRequest.newBuilder(uri))
-                    .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());
-            assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
-            return Json.readTree(r.body());
-        }
     }
 
     /// Runs `script` with bash, as a start does: it ends with 0 within 10 s and prints the pid of the background
@@ -1402,10 +867,6 @@ class MachineCdbTest {
         }
     }
 
-    private static JsonNode registry(final Path machine) throws IOException {
-        return Json.readTree(Files.readString(machine.resolve("server.json")));
-    }
-
     /// The status of a GET of `path` on the server's HTTP port, with the owner secret in `machine` when `withSecret`.
     private static int status(
             final Path machine,
@@ -1418,32 +879,6 @@ class MachineCdbTest {
             final HttpRequest.Builder request = HttpRequest.newBuilder(uri);
             return http.send((withSecret ? bearer(machine, request) : request).timeout(Duration.ofSeconds(5)).build(),
                     HttpResponse.BodyHandlers.discarding()).statusCode();
-        }
-    }
-
-    /// A stand-in server process: a `bash` in `machine` that waits on a `sleep` and, at SIGTERM, ends it, runs
-    /// `onTerm` and exits 0.
-    private static Process stand(final Path machine, final String onTerm) throws IOException {
-        final Path script = machine.resolve("stand.sh");
-        Files.writeString(script, "sleep 600 & s=$!\ntrap 'kill $s; " + onTerm + " exit 0' TERM\nwait\n");
-        return new ProcessBuilder("/bin/bash", script.toString()).directory(machine.toFile()).start();
-    }
-
-    /// Stops the server `server.json` names through a fresh instance on its owner's data root, as the owner would, and
-    /// waits for the notice; nothing when there is no `server.json`.
-    private static void stopThroughOwner(final Path machine, final MachineCdb.Ports ports) throws IOException {
-        if (!Files.exists(machine.resolve("server.json"))) {
-            return;
-        }
-        final RecordingSink sink = new RecordingSink();
-        final Path ownerRoot = Path.of(registry(machine).path("owner").asString());
-        try (final MachineCdb owner = new MachineCdb(machine, ownerRoot, "", sink, ports)) {
-            if (owner.want(false).startsWith("stopping")) {
-                sink.await(Intent.Notify.class,
-                        n -> n.text().equals("cdb is down") || n.text().contains("not stopped")
-                                || n.text().equals("cdb is not running") || n.text().startsWith("Cannot stop cdb"),
-                        STOP_WITHIN);
-            }
         }
     }
 }

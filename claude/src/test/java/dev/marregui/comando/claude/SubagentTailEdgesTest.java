@@ -33,7 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - a FIFO in place of a transcript is refused with a notice, never opened
 class SubagentTailEdgesTest {
 
-    private static final Duration WAIT = Duration.ofSeconds(15);
+    /** Ends as soon as what is waited for comes; long, as one test opens 512 sub-agents before it waits. */
+    private static final Duration WAIT = Duration.ofSeconds(60);
 
     private final RecordingSink sink = new RecordingSink();
     private final TranscriptRegistry transcripts = new TranscriptRegistry();

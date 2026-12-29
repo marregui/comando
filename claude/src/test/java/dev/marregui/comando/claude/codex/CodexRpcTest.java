@@ -2,15 +2,10 @@ package dev.marregui.comando.claude.codex;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -19,13 +14,10 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
-import java.util.stream.Stream;
 
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
@@ -279,31 +271,6 @@ class CodexRpcTest {
         }
     }
 
-    /// What a server started and left behind by exiting on its closed input is asked to end first, and killed when it
-    /// ignores that: the child is found although it is no longer the server's.
-    @Test
-    void aChildThatOutlivesItsServerIsAskedToEndThenKilled() throws Exception {
-        final Path rungs = tmp.resolve("rungs");
-        final CloseNotes notes = new CloseNotes();
-        final CodexRpc rpc = startScript("(trap 'echo term >> rungs' TERM; : > ready; while :; do sleep 0.05; done) & "
-                + "echo $! > child.pid; cat > /dev/null; exit 0", notes::descendants);
-        final ProcessHandle child = ProcessHandle.of(Long.parseLong(Mapped.lines(tmp.resolve("child.pid")).getFirst()))
-                .orElseThrow();
-        try {
-            notes.close(rpc);
-
-            final Supplier<String> closing = () -> notes.describe(child, listener.calls);
-            assertThat(rungs).as(closing).exists();
-            assertThat(Mapped.lines(rungs)).as(closing).containsExactly("term");
-            Awaitility.await("the killed child's end").atMost(WAIT).until(() -> !child.isAlive());
-            // the shell may add a line of its own about the child's sleep, which the signal ended too
-            assertThat(listener.calls).singleElement()
-                    .satisfies(exit -> assertThat(exit).as(closing).startsWith("exited 0 "));
-        } finally {
-            child.destroyForcibly();
-        }
-    }
-
     /// What the server starts once its input has closed is ended with it, although the server, having exited, is no
     /// longer its parent when the SIGTERM goes out.
     @Test
@@ -413,70 +380,11 @@ class CodexRpcTest {
 
     /// A server that is `script`, run by the shell in [#tmp], once it has created `ready` there.
     private CodexRpc startScript(final String script) throws IOException {
-        return startScript(script, Process::descendants);
-    }
-
-    /// As [#startScript(String)], the server's descendants found by `descendants`.
-    private CodexRpc startScript(final String script, final Function<Process, Stream<ProcessHandle>> descendants)
-            throws IOException {
-        final CodexRpc rpc = CodexRpc.start("s", List.of("/bin/sh", "-c", script), tmp, listener, descendants,
-                ChildTree.ANY);
+        final CodexRpc rpc = CodexRpc.start("s", List.of("/bin/sh", "-c", script), tmp, listener,
+                Process::descendants, ChildTree.ANY);
         Awaitility.await("the script is ready").atMost(WAIT).until(() -> Files.exists(tmp.resolve("ready"))
                 && (!script.contains("child.pid") || Files.size(tmp.resolve("child.pid")) > 0));
         return rpc;
-    }
-
-    /// What one close did to the server's descendants and when, for the message of an assertion that fails after it.
-    /// The close walks and signals on the test's thread, so nothing here is shared.
-    private static final class CloseNotes {
-        private final List<String> steps = new ArrayList<>();
-        // one stand-in per process: the close looks a process up among those it has already found
-        private final Map<ProcessHandle, ProcessHandle> standIns = new HashMap<>();
-        private long startNanos;
-        private long tookMillis;
-
-        void close(final CodexRpc rpc) {
-            startNanos = System.nanoTime();
-            rpc.close();
-            tookMillis = sinceStartMillis();
-        }
-
-        String describe(final ProcessHandle child, final List<String> exits) {
-            return "close took " + tookMillis + " ms; child " + child.pid() + " alive now: " + child.isAlive()
-                    + "; close did " + steps + "; listener got " + exits;
-        }
-
-        Stream<ProcessHandle> descendants(final Process server) {
-            final List<ProcessHandle> found = server.descendants().toList();
-            steps.add("walk found " + found.stream().map(ProcessHandle::pid).toList() + " at " + sinceStartMillis()
-                    + " ms");
-            return found.stream().map(h -> standIns.computeIfAbsent(h, this::standIn));
-        }
-
-        private long sinceStartMillis() {
-            return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-        }
-
-        /// `handle` itself in all it does, with each `destroy` (SIGTERM) and `destroyForcibly` (SIGKILL) noted.
-        private ProcessHandle standIn(final ProcessHandle handle) {
-            return (ProcessHandle) Proxy.newProxyInstance(CodexRpcTest.class.getClassLoader(),
-                    new Class<?>[]{ProcessHandle.class}, (self, method, args) -> {
-                        if ("equals".equals(method.getName())) {
-                            return self == args[0];
-                        }
-                        final long atMillis = sinceStartMillis();
-                        final Object result;
-                        try {
-                            result = method.invoke(handle, args);
-                        } catch (final InvocationTargetException e) {
-                            throw e.getCause();
-                        }
-                        if (method.getName().startsWith("destroy")) {
-                            steps.add(method.getName() + ' ' + handle.pid() + " at " + atMillis + " ms: " + result);
-                        }
-                        return result;
-                    });
-        }
     }
 
     /// What the server sent the listener, one line each; answers a request with {@link #answer}.

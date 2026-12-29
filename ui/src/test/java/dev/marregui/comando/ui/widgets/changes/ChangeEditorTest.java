@@ -1,29 +1,20 @@
 package dev.marregui.comando.ui.widgets.changes;
 
 import java.awt.AWTEvent;
-import java.awt.Component;
 import java.awt.Container;
 import java.awt.EventQueue;
-import java.awt.KeyEventDispatcher;
-import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
-import java.awt.event.ActionEvent;
-import java.awt.event.ComponentEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.InvocationEvent;
 import java.awt.event.KeyEvent;
-import java.awt.event.KeyListener;
-import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -34,31 +25,24 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
-import javax.swing.JComponent;
-import javax.swing.JLabel;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicScrollBarUI;
-import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
 import javax.swing.text.DefaultHighlighter;
 import javax.swing.text.Document;
 import javax.swing.text.Highlighter;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -97,29 +81,7 @@ import static org.awaitility.Awaitility.await;
 /// - the rendered sides stay level on what did not change, a block one side lacks leaving a gap there, and scroll
 ///   together on those blocks; a scroll the reader makes while they level stays where the reader put it
 /// - the header says what the window's title lacks; a theme chosen shades the comparison on screen again
-class ChangeEditorTest {
-
-    /// In place of where a view is scrolled to: the reader is taken to a heading instead.
-    private static final int AT_HEADING = -1;
-    /// How far apart the same block may sit on the two sides, in pixels.
-    private static final int LEVEL = 2;
-    /// The events one levelling takes at most: [ChangeEditor] starts it an event behind the render's, moves gaps in up
-    /// to three passes, one event each, and puts the view back in the next, the pass that finds the sides level.
-    private static final int LEVELLING_EVENTS = 1 + ChangeEditor.LEVEL_PASSES + 1;
-    /// How many events after the one that shows the new pages a link is still tried: levelling, with the layouts and
-    /// paints the pages queue among its passes, was over after 23, counted.
-    private static final int LINKED_EVENTS = 26;
-
-    private final List<Intent> sent = new CopyOnWriteArrayList<>();
-    private final List<Map.Entry<Path, String>> written = new CopyOnWriteArrayList<>();
-    private final AtomicInteger answer = new AtomicInteger(1);
-    private final List<String> asked = new CopyOnWriteArrayList<>();
-    private final AtomicInteger gone = new AtomicInteger();
-    /** Why a write fails; null writes. */
-    private final AtomicReference<String> failing = new AtomicReference<>();
-
-    @TempDir
-    Path root;
+class ChangeEditorTest extends ChangeEditorFixture {
 
     /// The first of two writes fails after the second succeeded: the first text is not written over the second.
     @Test
@@ -565,7 +527,7 @@ class ChangeEditorTest {
     /// the new texts are shown, where the reader's input lands when the comparison is worked out before it arrives.
     @Test
     void aScrollMadeBeforeThePlaceIsShownAgainStartsFromIt() throws Exception {
-        final WheelOnceShown w = wheeledOnceShown(false, ChangeEditorTest::wheeled);
+        final WheelOnceShown w = wheeledOnceShown(false, ChangeEditorFixture::wheeled);
         assertThat(w.from).as("the place, as the texts were shown").isEqualTo(200);
         assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
         assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
@@ -575,7 +537,7 @@ class ChangeEditorTest {
     /// the scroll, not where the wheel took it from the top.
     @Test
     void aScrollMadeAfterTheCaretsScrollStartsFromThePlace() throws Exception {
-        final WheelOnceShown w = wheeledOnceShown(true, ChangeEditorTest::wheeled);
+        final WheelOnceShown w = wheeledOnceShown(true, ChangeEditorFixture::wheeled);
         assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
         assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
         assertThat(w.head).as("the place plus the scroll").isEqualTo(200 + w.to - w.from);
@@ -586,7 +548,7 @@ class ChangeEditorTest {
     /// top, and the view still ends at the place plus the scroll.
     @Test
     void aScrollMadeAsASidesSizeSettlesStartsFromThePlace() throws Exception {
-        final WheelOnceShown w = wheeledOnceShown(paragraphs(80), true, ChangeEditorTest::wheeled,
+        final WheelOnceShown w = wheeledOnceShown(paragraphs(80), true, ChangeEditorFixture::wheeled,
                 ChangeEditor::sizeHeld);
         assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
         assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
@@ -601,7 +563,7 @@ class ChangeEditorTest {
     void aScrollMadeAsAPageIsDrawnAgainAtANewWidthStartsFromThePlace() throws Exception {
         final AtomicBoolean drawn = new AtomicBoolean();
         final WheelOnceShown w = wheeledOnceShown(paragraphs(80) + "![p](p.png)\n\n", true,
-                ChangeEditorTest::wheeled, x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(0).pane())));
+                ChangeEditorFixture::wheeled, x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(0).pane())));
         assertThat(drawn).as("the page was drawn again").isTrue();
         assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
         assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
@@ -616,7 +578,7 @@ class ChangeEditorTest {
     void aScrollMadeAsTheOtherSideIsDrawnAgainStartsFromThePlace() throws Exception {
         final AtomicBoolean drawn = new AtomicBoolean();
         final WheelOnceShown w = wheeledOnceShown("README.md", "Added.\n\n".repeat(30),
-                paragraphs(80) + "![p](p.png)\n\n", true, ChangeEditorTest::wheeled,
+                paragraphs(80) + "![p](p.png)\n\n", true, ChangeEditorFixture::wheeled,
                 x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(1).pane())));
         assertThat(drawn).as("the page was drawn again").isTrue();
         assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
@@ -732,121 +694,6 @@ class ChangeEditorTest {
         assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place + w.by);
     }
 
-    /// The same, the wheel turned up as far as it goes: the reader went to the top and stays there, though the top was
-    /// nearer than it is from the place.
-    @ParameterizedTest
-    @CsvSource({"0,0,true", "1,0,true", "0,0,false", "1,0,false", "0,1,false", "1,1,false"})
-    void aScrollToTheTopWhileSidesReadAgainAtTheirEndLevelStaysAtTheTop(final int drawn, final int turned,
-                                                                         final boolean placed) throws Exception {
-        final WheelOnce w = readAgainAtTheEnd(drawn, turned, placed, -1_000);
-        assertThat(-w.by).as("the way to the top, shorter than the place").isBetween(100, w.place - 100);
-        assertThat(place(w.editor, 0)).as("HEAD's side").isZero();
-        assertThat(place(w.editor, 1)).as("the working tree's side").isZero();
-    }
-
-    /// The same, the wheel turned down again from the top: both sides end as far from the top as it took them.
-    @ParameterizedTest
-    @CsvSource({"0,0,true", "1,0,true", "0,0,false", "1,0,false", "0,1,false", "1,1,false"})
-    void aScrollToTheTopAndDownWhileSidesReadAgainAtTheirEndLevelStartsFromTheTop(final int drawn, final int turned,
-                                                                                    final boolean placed)
-            throws Exception {
-        final WheelOnce w = readAgainAtTheEnd(drawn, turned, placed, -1_000, 5);
-        assertThat(w.from).as("where the short page showed the place").isBetween(1_000, w.place - 100);
-        assertThat(w.from + w.by).as("the way down from the top").isBetween(100, w.from - 100);
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.from + w.by);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.from + w.by);
-    }
-
-    /// The same, with a key pressed that is no scroll, by what the page binds it to: the caret moved by a character or
-    /// within its line, all selected, or a step to the next link on a page with none. It moves no view, and both sides
-    /// are at the end again once level.
-    @ParameterizedTest
-    @CsvSource({"LEFT,caret-backward", "meta LEFT,caret-begin-line", "meta A,select-all", "meta T,next-link-action"})
-    void aKeyThatIsNoScrollLeavesSidesReadAgainAtTheirEnd(final String stroke, final String action) throws Exception {
-        final KeyStroke key = KeyStroke.getKeyStroke(stroke);
-        final WheelOnce w = readAgainAtTheEnd(0, 0, true, scroll -> {
-            bind(scroll, key.getKeyCode(), key.getModifiers(), action);
-            acted(scroll, key.getKeyCode(), key.getModifiers(), action);
-        });
-        assertThat(w.from).as("where the short page showed the place").isBetween(1_000, w.place - 100);
-        assertThat(w.by).as("no scroll").isZero();
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place);
-    }
-
-    /// The same, with a key pressed that moves the caret up or down a line, or to the text's end, all in view: no view
-    /// moves, and both sides are at the end again once level, as when the key is pressed there on whole pages.
-    @ParameterizedTest
-    @CsvSource({"0,0,DOWN,caret-down", "1,0,UP,caret-up", "0,1,DOWN,caret-down", "1,1,UP,caret-up",
-        "0,0,KP_DOWN,caret-down", "1,0,KP_UP,caret-up", "0,0,ctrl N,caret-down", "1,0,ctrl P,caret-up",
-        "0,0,shift DOWN,selection-down", "1,0,shift UP,selection-up", "0,1,shift DOWN,selection-down",
-        "1,1,shift UP,selection-up", "0,0,meta DOWN,caret-end", "1,0,shift meta DOWN,selection-end"})
-    void aCaretsKeyThatScrollsNothingLeavesSidesReadAgainAtTheirEnd(final int drawn, final int turned,
-                                                                     final String stroke, final String action)
-            throws Exception {
-        final WheelOnce w = keyedAtTheEnd(drawn, turned, stroke, action);
-        assertThat(w.by).as("no scroll").isZero();
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place);
-    }
-
-    /// The same, with a key pressed that takes the caret to the text's beginning: both sides are at the caret there.
-    @ParameterizedTest
-    @CsvSource({"0,0,meta UP,caret-begin", "0,0,meta KP_UP,caret-begin", "1,0,shift meta UP,selection-begin",
-        "0,1,meta UP,caret-begin", "1,1,meta UP,caret-begin"})
-    void aKeyForTheTextsBeginningWhileSidesReadAgainAtTheirEndLevelEndsThere(final int drawn, final int turned,
-                                                                             final String stroke, final String action)
-            throws Exception {
-        final WheelOnce w = keyedAtTheEnd(drawn, turned, stroke, action);
-        final int at = w.from + w.by;
-        assertThat(at).as("where the caret is").isLessThan(100);
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(at);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(at);
-    }
-
-    /// The way up to the top taken in two turns of the wheel, `events` apart, while HEAD's page is too short for the
-    /// place and grows between them: the reader who went on to the top is at the top, and both sides end as far down as
-    /// the wheel then turns. The first turn is made as soon as the end is shown, or once the caret's scroll has left it
-    /// and it is shown again, or once the page has grown below it.
-    @ParameterizedTest
-    @CsvSource({"0,THE_END", "1,THE_END", "2,THE_END", "3,THE_END", "4,THE_END", "5,THE_END", "6,THE_END", "8,THE_END",
-        "10,THE_END", "11,THE_END", "12,THE_END", "16,THE_END", "0,THE_END_AGAIN", "1,THE_END_AGAIN",
-        "2,THE_END_AGAIN", "3,THE_END_AGAIN", "4,THE_END_AGAIN", "5,THE_END_AGAIN", "6,THE_END_AGAIN",
-        "8,THE_END_AGAIN", "10,THE_END_AGAIN", "11,THE_END_AGAIN", "12,THE_END_AGAIN", "16,THE_END_AGAIN",
-        "0,THE_END_GROWN", "1,THE_END_GROWN", "2,THE_END_GROWN", "4,THE_END_GROWN"})
-    void aScrollToTheTopInTwoTurnsWhileTheSidesLevelStartsFromTheTop(final int events, final TurnedFrom start)
-            throws Exception {
-        final WheelTwice w = turnedAsTheEndIsReadAgain(0, start, -10, events, -1_000, 5);
-        assertThat(w.first).as("part of the way to the top").isBetween(100, w.from - 100);
-        assertThat(w.last).as("the way down from the top").isBetween(100, w.from - 100);
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.last);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.last);
-    }
-
-    /// The same with `lost` blocks that only HEAD has: the two pages, each without its gaps, end at different places,
-    /// and the first turn begins at the end of HEAD's.
-    @ParameterizedTest
-    @CsvSource({"10,0,THE_END", "10,0,THE_END_GROWN", "10,1,THE_END_GROWN", "10,4,THE_END_GROWN", "20,0,THE_END",
-        "20,0,THE_END_GROWN", "20,2,THE_END_GROWN"})
-    void aScrollToTheTopFromTheEndOfTheSideWithBlocksOfItsOwnStartsFromTheTop(final int lost, final int events,
-                                                                              final TurnedFrom start)
-            throws Exception {
-        final WheelTwice w = turnedAsTheEndIsReadAgain(lost, start, -10, events, -1_000, 5);
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.last);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.last);
-    }
-
-    /// One small turn of the wheel up, made where the caret's scroll has taken the view for a moment, a few pixels from
-    /// the top: it reaches the top, but the reader scrolled those few pixels from the end, and both sides end there.
-    @Test
-    void aTurnUpToTheTopFromWhereTheCaretTookTheViewIsCountedFromThePlace() throws Exception {
-        final WheelTwice w = turnedAsTheEndIsReadAgain(0, TurnedFrom.THE_CARET, -1, 0);
-        assertThat(w.from).as("where the caret's scroll took the view").isBetween(1, 99);
-        assertThat(w.first).as("the turn reached the top").isZero();
-        assertThat(place(w.editor, 0)).as("HEAD's side").isEqualTo(w.place - w.from);
-        assertThat(place(w.editor, 1)).as("the working tree's side").isEqualTo(w.place - w.from);
-    }
-
     /// The new pages of a file read again arrive while HEAD's page, drawn again at a new width, is at its caret and
     /// not yet back: the sides keep the reader's place, not the caret's.
     @Test
@@ -869,166 +716,6 @@ class ChangeEditorTest {
         assertThat(queue.shownAt).as("where the view was as the new pages arrived").isLessThan(100);
         assertThat(place(e, 0)).as("HEAD's side").isEqualTo(200);
         assertThat(place(e, 1)).as("the working tree's side").isEqualTo(200);
-    }
-
-    /// Sides that cannot be compared, one scrolled to its end, and the other's page grows as its side is made narrower:
-    /// the side scrolled stays at its end.
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void aPageThatGrowsLeavesTheOtherSideWhereItWasScrolled(final int scrolled) throws Exception {
-        final ChangeEditor e = editor();
-        final String wraps = "Many words that wrap when the side is made narrower than it was. ".repeat(40) + "\n\n";
-        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, wraps + paragraphs(30), wraps + paragraphs(90)));
-        sized(e);
-        run(e, x -> x.diff().right().append("word ".repeat(2_100) + "\n"));
-        await().atMost(Duration.ofSeconds(10)).until(() -> str(e, ChangeEditor::countShown).contains("not compared"));
-        run(e, ChangeEditor::toggleRendered);
-        pagesShown(e);
-        final int grown = 1 - scrolled;
-        Await.until("the pages as long as their text at the width beside their bars", () -> is(e, x -> {
-            layOut(x.component());
-            return x.sides().stream().allMatch(side -> side.scroll().getVerticalScrollBar().isVisible()
-                    && side.pane().getHeight() == height(side));
-        }));
-        levelled(e);
-        final int end = end(e, scrolled);
-        run(e, x -> x.sides().get(scrolled).scroll().getVerticalScrollBar().setValue(end));
-        final int before = end(e, grown);
-        run(e, x -> {
-            final JScrollPane side = x.sides().get(grown).scroll();
-            side.setSize(side.getWidth() * 2 / 3, side.getHeight());
-            // a page wraps to its new width in one layout and is as long as that takes in the next
-            layOut(side);
-            layOut(side);
-        });
-        levelled(e);
-        assertThat(end(e, grown)).as("the other page grew").isGreaterThan(before + 20);
-        assertThat(place(e, scrolled)).as("the side scrolled, at its end").isEqualTo(end);
-        run(e, ChangeEditor::unmount);
-    }
-
-    /// A link takes one side to a heading and the window is made wider, where the paragraph only one side has takes
-    /// fewer lines: the side drawn again at the heading takes the other along once the sides are level again.
-    @ParameterizedTest
-    @CsvSource({"0,0", "0,1", "1,0", "1,1"})
-    void sidesAtAHeadingStayLevelAtANewWidth(final int linked, final int longer) throws Exception {
-        final ChangeEditor e = scrolledWhereOneSideWraps(linked, longer, AT_HEADING);
-        run(e, x -> {
-            x.component().setSize(1400, 400);
-            layOut(x.component());
-        });
-        levelled(e);
-        run(e, x -> x.sides().forEach(side -> side.pane().flushResize()));
-        // no layout until then: the one that follows finds the pages' new length
-        Await.until("the heading at one height on both pages", () -> is(e, x -> {
-            final int[] top = x.sides().stream().mapToInt(side -> onScreen(side, "Target")
-                    + side.scroll().getViewport().getViewPosition().y).toArray();
-            return Math.abs(top[0] - top[1]) <= LEVEL;
-        }));
-        levelled(e);
-        assertLevel(e, "Target");
-        final int at = linked;
-        assertThat(on(e, x -> onScreen(x.sides().get(at), "Target")).intValue()).as("the heading, from the view's top")
-                .isCloseTo(0, within(LEVEL));
-        run(e, ChangeEditor::unmount);
-    }
-
-    /// The window is made narrower or wider with one side at a heading, or scrolled to 200, and lays the pages out
-    /// after one event of the levelling that follows, whichever it is, or after each: the sides end level, the reader
-    /// where they were.
-    @ParameterizedTest
-    @CsvSource({"700,0,0,-1", "700,0,1,-1", "700,1,0,-1", "700,1,1,-1", "1400,0,0,-1", "1400,0,1,-1", "1400,1,0,-1",
-            "1400,1,1,-1", "700,0,1,200", "700,1,1,200", "1400,0,1,200", "1400,1,1,200"})
-    void sidesStayLevelWheneverTheWindowLaysThemOut(final int width, final int scrolled, final int longer,
-                                                    final int to) throws Exception {
-        final List<String> wrong = new ArrayList<>();
-        for (int at = LaidOutAfter.EACH; at <= LEVELLING_EVENTS; at++) {
-            final ChangeEditor e = scrolledWhereOneSideWraps(scrolled, longer, to);
-            run(e, x -> {
-                x.component().setSize(width, 400);
-                layOut(x.component());
-            });
-            levelled(e);
-            final LaidOutAfter queue = new LaidOutAfter(e, at);
-            Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-            try {
-                run(e, x -> {
-                    queue.armed = true;
-                    x.sizeHeld();
-                });
-                levelled(e);
-            } finally {
-                queue.done();
-            }
-            // the window's own layout and one more redraw: nothing left to come that would level the sides
-            run(e, x -> layOut(x.component()));
-            levelled(e);
-            run(e, ChangeEditor::sizeHeld);
-            levelled(e);
-            run(e, x -> layOut(x.component()));
-            levelled(e);
-            final int head = on(e, x -> onScreen(x.sides().get(0), "Target"));
-            final int tree = on(e, x -> onScreen(x.sides().get(1), "Target"));
-            final int off = to == AT_HEADING ? scrolled == 0 ? head : tree : place(e, scrolled) - to;
-            if (Math.abs(head - tree) > LEVEL || Math.abs(off) > LEVEL) {
-                wrong.add("laid out after event " + at + ": heading at " + head + " and " + tree + ", off by " + off);
-            }
-            run(e, ChangeEditor::unmount);
-        }
-        assertThat(wrong).as("the layouts that left the sides apart or the reader elsewhere").isEmpty();
-    }
-
-    /// A file is read again while the reader is at 200, and a link takes one side to a heading after any event of what
-    /// follows, from the one that shows the new pages to well past the last levelling: both sides end with the heading
-    /// at the top, whether gaps are to be opened for a block one side added (5 lines) or the pages are level as they
-    /// come, and whether or not the levelling a change of size asks for comes `resized` events after the link, as it
-    /// does on a slow machine (-1: only once all is level). The link is clicked or followed by key, `by`, also right
-    /// after a key that scrolls.
-    @ParameterizedTest
-    @CsvSource({"0,5,-1,CLICK", "1,5,-1,CLICK", "0,0,-1,CLICK", "1,0,-1,CLICK", "0,5,0,CLICK", "0,5,5,CLICK",
-            "0,0,3,CLICK", "1,0,3,CLICK", "0,5,0,KEY", "0,5,5,KEY", "0,0,3,KEY", "0,5,0,KEY_AFTER_PAGE_DOWN",
-            "0,5,5,KEY_AFTER_PAGE_DOWN", "1,0,3,KEY_AFTER_PAGE_DOWN", "0,5,0,KEY_AFTER_DOWN", "0,5,5,KEY_AFTER_DOWN"})
-    void aHeadingsLinkFollowedWhileTheSidesReadAgainLevelEndsAtTheHeading(final int linked, final int added,
-                                                                          final int resized, final FollowedBy by)
-            throws Exception {
-        final String tail = paragraphs(40) + "# Target\n\n" + paragraphs(40);
-        final String before = "One.\n\n" + tail;
-        final String after = "Uno.\n\n" + "Added.\n\n".repeat(added) + tail;
-        // the text read again: with no block added, a word changed, and no gap to open
-        final String again = added == 0 ? after.replace("Uno.", "Dos.") : after + "Last.\n";
-        final List<String> wrong = new ArrayList<>();
-        for (int at = 0; at <= LINKED_EVENTS; at++) {
-            final ChangeEditor e = rendered(before, after);
-            assertLevel(e, "Paragraph 0.");
-            levelled(e);
-            scroll(e, 0, 200);
-            final LinkedAfter queue = new LinkedAfter(e, linked, at, resized, by,
-                    x -> !x.pagesAwaited() && x.diff().right().getText().equals(again));
-            Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-            try {
-                run(e, x -> {
-                    queue.armed = true;
-                    x.show(texts("README.md", RepoStatus.Kind.MODIFIED, before, again), true);
-                });
-                Await.until("the link followed", () -> is(e, _ -> !queue.armed));
-                assertThat(is(e, _ -> queue.found)).as("the heading is on the side").isTrue();
-                levelled(e);
-            } finally {
-                queue.done();
-            }
-            // the window's own layout, and the levelling a change of size asks for
-            run(e, x -> layOut(x.component()));
-            levelled(e);
-            run(e, ChangeEditor::sizeHeld);
-            levelled(e);
-            final int head = on(e, x -> onScreen(x.sides().get(0), "Target"));
-            final int tree = on(e, x -> onScreen(x.sides().get(1), "Target"));
-            if (Math.abs(head) > LEVEL || Math.abs(tree) > LEVEL) {
-                wrong.add("followed after event " + at + ": heading at " + head + " and " + tree);
-            }
-            run(e, ChangeEditor::unmount);
-        }
-        assertThat(wrong).as("the links that did not end at their heading").isEmpty();
     }
 
     /// A line too long to compare is pasted and the sides are shown rendered: they never level, and scroll by the share
@@ -1065,7 +752,7 @@ class ChangeEditorTest {
     @Test
     void aScrollMadeAsAnotherFileShowsStartsFromItsTop() throws Exception {
         final WheelOnceShown w = wheeledOnceShown("OTHER.md", "Added.\n\n", paragraphs(80), true,
-                ChangeEditorTest::wheeled, _ -> { });
+                ChangeEditorFixture::wheeled, _ -> { });
         assertThat(w.from).as("where the caret's scroll took the view").isLessThan(100);
         assertThat(w.to - w.from).as("the wheel scrolled down the page").isGreaterThan(100);
         assertThat(w.head).as("the top plus the scroll").isEqualTo(w.to - w.from);
@@ -1077,7 +764,7 @@ class ChangeEditorTest {
     void anotherFileDrawnAgainAtANewWidthDoesNotKeepTheLastFilesPlace() throws Exception {
         final AtomicBoolean drawn = new AtomicBoolean();
         final WheelOnceShown w = wheeledOnceShown("OTHER.md", "Added.\n\n".repeat(30),
-                paragraphs(80) + "![p](p.png)\n\n", false, ChangeEditorTest::wheeled,
+                paragraphs(80) + "![p](p.png)\n\n", false, ChangeEditorFixture::wheeled,
                 x -> drawn.set(drawnAtANewWidth(x.component(), x.sides().get(0).pane())));
         assertThat(drawn).as("the page was drawn again").isTrue();
         assertThat(w.from).as("the last file's place, as the texts were shown").isEqualTo(200);
@@ -1103,7 +790,7 @@ class ChangeEditorTest {
         try {
             LocalImages.current().picture(first, () -> awaited(wheelTurned));
             final WheelOnceShown w = wheeledOnceShown(paragraphs(80) + "![p](p.png)\n\n", true,
-                    ChangeEditorTest::wheeled, x -> {
+                    ChangeEditorFixture::wheeled, x -> {
                         // told behind the page, which has waited since it was rendered
                         LocalImages.current().picture(picture, read::countDown);
                         wheelTurned.countDown();
@@ -1215,6 +902,19 @@ class ChangeEditorTest {
         assertThat(ChangeEditor.across(none, none, 50, 100, 300)).isEqualTo(150);
         assertThat(ChangeEditor.across(none, none, 0, 0, 300)).isZero();
         assertThat(ChangeEditor.across(new int[] {500}, new int[] {20}, 50, 100, 300)).isEqualTo(150);
+    }
+
+    /// Sides too long to be drawn in one event level as short ones do: the block one side added leaves its gap.
+    @Test
+    void longSidesLevelOnWhatBothKeep() throws Exception {
+        final String tail = "A paragraph of a long page, of some words.\n\n".repeat(1_300) + "Last of all.\n\n";
+        final ChangeEditor e = rendered("One.\n\n" + tail, "One.\n\nAdded.\n\n" + tail);
+        Await.until("the last block at one height on both sides", () -> is(e, x -> {
+            layOut(x.component());
+            final List<RenderedMarkdown> sides = x.sides();
+            return Math.abs(onScreen(sides.get(0), "Last of all.") - onScreen(sides.get(1), "Last of all.")) <= LEVEL;
+        }));
+        run(e, ChangeEditor::unmount);
     }
 
     /// Sides rendered before they had a size, as in a window not yet laid out, level once they have one.
@@ -1395,44 +1095,6 @@ class ChangeEditorTest {
         }
     }
 
-    /// Draws `page`, a side of the editor `whole`, again at a new width, now, in the event under way; false when no
-    /// redraw waited.
-    private static boolean drawnAtANewWidth(final Container whole, final HtmlPane page) {
-        whole.setSize(900, 400);
-        layOut(whole);
-        // heard now: the event the new size posts would come behind the place
-        page.dispatchEvent(new ComponentEvent(page, ComponentEvent.COMPONENT_RESIZED));
-        return page.flushResize();
-    }
-
-    private static <T> T on(final ChangeEditor e, final Function<ChangeEditor, T> f) throws Exception {
-        final AtomicReference<T> out = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> out.set(f.apply(e)));
-        return out.get();
-    }
-
-    private static boolean is(final ChangeEditor e, final Predicate<ChangeEditor> p) throws Exception {
-        return on(e, p::test);
-    }
-
-    private static String str(final ChangeEditor e, final Function<ChangeEditor, String> f) throws Exception {
-        return on(e, f);
-    }
-
-    private static void run(final ChangeEditor e, final Consumer<ChangeEditor> f) throws Exception {
-        SwingUtilities.invokeAndWait(() -> f.accept(e));
-    }
-
-    /** Shows {@code t} and waits until its comparison is on screen. */
-    private static void shown(final ChangeEditor e, final ChangeTexts t) throws Exception {
-        run(e, x -> x.show(t, false));
-        await().atMost(Duration.ofSeconds(10)).until(() -> on(e, x -> !x.countShown().startsWith("comparing")));
-    }
-
-    private static String right(final ChangeEditor e) throws Exception {
-        return on(e, x -> x.diff().right().getText());
-    }
-
     /// Presses and releases the middle button on the thumb of the vertical bar of {@code scroll}, whose look is
     /// [Thumbed]; where its view is then.
     private static int middlePressed(final JScrollPane scroll) {
@@ -1468,49 +1130,6 @@ class ChangeEditorTest {
         SwingUtilities.invokeLater(events == 0 ? task : () -> later(events - 1, task));
     }
 
-    /// Turns the wheel down on {@code scroll}; where its view is then.
-    private static int wheeled(final JScrollPane scroll) {
-        return wheeled(scroll, 5);
-    }
-
-    /// Turns the wheel by `turns` on `scroll`, down when positive; where its view is then.
-    private static int wheeled(final JScrollPane scroll, final int turns) {
-        scroll.dispatchEvent(new MouseWheelEvent(scroll, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0, 10, 10,
-                0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, turns));
-        return scroll.getVerticalScrollBar().getValue();
-    }
-
-    /// The key pressed on a side's page, heard by its key listeners straight away: with no window there is no focus
-    /// owner, and a key dispatched to the page reaches none of them.
-    private static Consumer<RenderedMarkdown> pressed(final int key, final int modifiers) {
-        return side -> heard(side.pane(), key, modifiers);
-    }
-
-    /// Tells the key listeners of {@code page} that {@code key} was pressed.
-    private static void heard(final Component page, final int key, final int modifiers) {
-        final KeyEvent pressed = new KeyEvent(page, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, key,
-                KeyEvent.CHAR_UNDEFINED);
-        for (final KeyListener l : page.getKeyListeners()) {
-            l.keyPressed(pressed);
-        }
-    }
-
-    /// Binds {@code key} to {@code action} on the page in {@code scroll}, whatever the platform binds it to.
-    private static void bind(final JScrollPane scroll, final int key, final int modifiers, final String action) {
-        ((JComponent) scroll.getViewport().getView()).getInputMap().put(KeyStroke.getKeyStroke(key, modifiers), action);
-    }
-
-    /// Presses {@code key} on the page in {@code scroll} and does the page's {@code action} in that event; where its
-    /// view is then.
-    private static int acted(final JScrollPane scroll, final int key, final int modifiers, final String action) {
-        final JComponent page = (JComponent) scroll.getViewport().getView();
-        asKey(key, modifiers, () -> {
-            heard(page, key, modifiers);
-            page.getActionMap().get(action).actionPerformed(new ActionEvent(page, 0, ""));
-        });
-        return scroll.getVerticalScrollBar().getValue();
-    }
-
     /// Renders the sides again, does {@code input} on the head side in the event after and moves its view to 300
     /// there, inside a dispatched input event as the reader's scroll is, so the page tells it from its own moves
     /// whatever the levelling has queued by then; the head side's place once levelled. That event comes ahead of the
@@ -1530,53 +1149,6 @@ class ChangeEditorTest {
         pagesShown(e);
         levelled(e);
         return on(e, x -> x.sides().get(0).scroll().getVerticalScrollBar().getValue());
-    }
-
-    /// Runs {@code move} while a mouse click is dispatched, as the reader's input runs: the click's component is
-    /// nowhere on the screen and does nothing else.
-    private static void asInput(final Runnable move) {
-        final JLabel hand = new JLabel();
-        hand.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(final MouseEvent click) {
-                move.run();
-            }
-        });
-        hand.dispatchEvent(new MouseEvent(hand, MouseEvent.MOUSE_CLICKED, System.currentTimeMillis(), 0, 0, 0, 1,
-                false, MouseEvent.BUTTON1));
-    }
-
-    /// Runs {@code move} while a key press is dispatched, as [#asInput] does for a click: with no window there is no
-    /// focus owner, so the press is taken before one is looked for.
-    private static void asKey(final int key, final int modifiers, final Runnable move) {
-        final JLabel hand = new JLabel();
-        final KeyEventDispatcher taken = _ -> {
-            move.run();
-            return true;
-        };
-        final KeyboardFocusManager focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-        focus.addKeyEventDispatcher(taken);
-        try {
-            hand.dispatchEvent(new KeyEvent(hand, KeyEvent.KEY_PRESSED, System.currentTimeMillis(), modifiers, key,
-                    KeyEvent.CHAR_UNDEFINED));
-        } finally {
-            focus.removeKeyEventDispatcher(taken);
-        }
-    }
-
-    /// Scrolls {@code side} down by 100 px in the event of a press of {@code key}, whichever it is. A real Page Down
-    /// scrolls there too; a real Down moves the caret there, and the view follows it in a later event.
-    private static void scrolledByKey(final RenderedMarkdown side, final int key) {
-        asKey(key, 0, () -> {
-            pressed(key, 0).accept(side);
-            final JScrollBar bar = side.scroll().getVerticalScrollBar();
-            bar.setValue(bar.getValue() + 100);
-        });
-    }
-
-    /// Waits until the pages asked for show: they are rendered off the event thread.
-    private static void pagesShown(final ChangeEditor e) {
-        Await.until("the rendered pages", () -> !is(e, ChangeEditor::pagesAwaited));
     }
 
     /// Runs `input` as [#later] does, counted from the event queued right after the next pages show, as a reader's
@@ -1602,117 +1174,11 @@ class ChangeEditorTest {
         });
     }
 
-    private static void sized(final ChangeEditor e) throws Exception {
-        run(e, x -> {
-            x.component().setSize(1000, 400);
-            layOut(x.component());
-        });
-    }
-
-    private static void layOut(final Container c) {
-        c.doLayout();
-        for (final Component child : c.getComponents()) {
-            if (child instanceof Container inner) {
-                layOut(inner);
-            }
-        }
-    }
-
-    private static String paragraphs(final int count) {
-        return IntStream.range(0, count).mapToObj(i -> "Paragraph " + i + ".\n\n").collect(Collectors.joining());
-    }
-
-    /// Scrolls side {@code side}, 0 for HEAD's, to {@code y}, and waits for what was queued behind the scroll.
-    private static void scroll(final ChangeEditor e, final int side, final int y) throws Exception {
-        run(e, x -> layOut(x.component()));
-        run(e, x -> x.sides().get(side).scroll().getVerticalScrollBar().setValue(y));
-        run(e, _ -> { });
-    }
-
-    /// Where the view of side `side`, 0 for HEAD's, is down its page.
-    private static int place(final ChangeEditor e, final int side) throws Exception {
-        return on(e, x -> valueOf(x, side));
-    }
-
-    /// As [#place], on the event thread.
-    private static int valueOf(final ChangeEditor x, final int side) {
-        return x.sides().get(side).scroll().getVerticalScrollBar().getValue();
-    }
-
-    /// The furthest down side `side`, 0 for HEAD's, scrolls.
-    private static int end(final ChangeEditor e, final int side) throws Exception {
-        return on(e, x -> endOf(x, side));
-    }
-
-    /// As [#end], on the event thread.
-    private static int endOf(final ChangeEditor x, final int side) {
-        final JScrollBar bar = x.sides().get(side).scroll().getVerticalScrollBar();
-        return bar.getMaximum() - bar.getVisibleAmount();
-    }
-
-    /// Waits out the levelling under way, the view put back where it wants: each event queued here runs after the pass
-    /// queued before it, so every queued event moves the levelling on by a pass at least, whatever the machine's speed.
-    private static void levelled(final ChangeEditor e) throws Exception {
-        for (int i = 0; i < LEVELLING_EVENTS; i++) {
-            run(e, _ -> { });
-        }
-    }
-
-    /// Asserts {@code text} sits at the same height on the screen on both sides, in at most 3 seconds.
-    private static void assertLevel(final ChangeEditor e, final String text) {
-        await().atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
-            run(e, x -> layOut(x.component()));
-            final int head = on(e, x -> onScreen(x.sides().get(0), text));
-            final int tree = on(e, x -> onScreen(x.sides().get(1), text));
-            assertThat(head).as(text).isCloseTo(tree, within(LEVEL));
-        });
-    }
-
-    /// The height of {@code text}'s first appearance, from the top of the view.
-    private static int onScreen(final RenderedMarkdown side, final String text) {
-        try {
-            final Document d = side.pane().getDocument();
-            final int at = d.getText(0, d.getLength()).indexOf(text);
-            assertThat(at).as(text + " on the page").isNotNegative();
-            return (int) side.pane().modelToView2D(at).getY() - side.scroll().getViewport().getViewPosition().y;
-        } catch (final BadLocationException ex) {
-            throw new AssertionError(ex);
-        }
-    }
-
-    private static int height(final RenderedMarkdown side) {
-        return side.pane().getPreferredSize().height;
-    }
-
     /// The colours of the words shaded on HEAD's text.
     private static List<Integer> wordShades(final ChangeEditor e) {
         return Arrays.stream(e.diff().left().getHighlighter().getHighlights()).map(Highlighter.Highlight::getPainter)
                 .filter(DefaultHighlighter.DefaultHighlightPainter.class::isInstance)
                 .map(p -> ((DefaultHighlighter.DefaultHighlightPainter) p).getColor().getRGB()).toList();
-    }
-
-    private ChangeEditor editor() throws Exception {
-        return on(null, _ -> {
-            final ChangeEditor e = new ChangeEditor(sent::add, (file, text) -> {
-                written.add(Map.entry(file, text));
-                return CompletableFuture.completedFuture(failing.get());
-            }, (_, text, _, _) -> {
-                asked.add(text);
-                return answer.get();
-            });
-            e.onGone(gone::incrementAndGet);
-            return e;
-        });
-    }
-
-    /** An editor whose writes answer in turn with {@code answers}, which the test completes, then at once. */
-    private ChangeEditor editor(final List<CompletableFuture<String>> answers) throws Exception {
-        final AtomicInteger next = new AtomicInteger();
-        return on(null, _ -> new ChangeEditor(sent::add, (file, text) -> {
-            written.add(Map.entry(file, text));
-            final int i = next.getAndIncrement();
-            return i < answers.size() ? answers.get(i) : CompletableFuture.completedFuture(null);
-        }, (_, _, _, _) -> answer.get()));
     }
 
     /** Edits and saves A.java twice, then shows B.java, both writes still unanswered. */
@@ -1732,10 +1198,6 @@ class ChangeEditorTest {
     private List<String> textsOf(final String name) {
         return written.stream().filter(w -> w.getKey().getFileName().toString().equals(name)).map(Map.Entry::getValue)
                 .toList();
-    }
-
-    private ChangeTexts texts(final String path, final RepoStatus.Kind kind, final String before, final String after) {
-        return new ChangeTexts(root.toString(), new RepoStatus.FileChange(path, "", kind), before, after, "");
     }
 
     /// As [#wheeledOnceShown(String, boolean, ToIntFunction, Consumer)], on paragraphs alone and nothing done in the
@@ -1787,109 +1249,6 @@ class ChangeEditorTest {
         return queue;
     }
 
-    /// As [#readAgainAtTheEnd(int, int, boolean, Consumer)], the wheel turned by each of `turns`.
-    private WheelOnce readAgainAtTheEnd(final int drawn, final int turned, final boolean placed, final int... turns)
-            throws Exception {
-        return readAgainAtTheEnd(drawn, turned, placed, scroll -> {
-            for (final int turn : turns) {
-                wheeled(scroll, turn);
-            }
-        });
-    }
-
-    /// Reads a file again whose sides are at their end, its working tree with a long block HEAD lacks, and draws side
-    /// `drawn` again at a new width right after the event that shows the new pages. The `reader` then acts on side
-    /// `turned`, with the place shown at the end of HEAD's page, too short for it: `placed`, once the caret's scroll
-    /// has left the view near the top and it is put back; else in the event of the redraw, ahead of the caret's scroll.
-    /// The queue, `place` where both sides were, once they are level.
-    private WheelOnce readAgainAtTheEnd(final int drawn, final int turned, final boolean placed,
-                                        final Consumer<JScrollPane> reader) throws Exception {
-        final String tail = paragraphs(80) + "![p](p.png)\n\n";
-        final String before = "One.\n\n" + tail;
-        final String after = "One.\n\n" + "Added.\n\n".repeat(30) + tail;
-        final ChangeEditor e = rendered(before, after);
-        assertLevel(e, "Paragraph 0.");
-        levelled(e);
-        run(e, x -> layOut(x.component()));
-        scroll(e, 0, end(e, 0));
-        final int end = place(e, 0);
-        assertThat(place(e, 1)).as("the other side, level").isEqualTo(end);
-        final AtomicBoolean redrawn = new AtomicBoolean();
-        final AtomicBoolean atCaret = new AtomicBoolean();
-        final WheelOnce queue = new WheelOnce(e, turned, reader, x -> {
-            if (x.pagesAwaited() || !x.diff().right().getText().equals(after + "Tail.\n")) {
-                return false;
-            }
-            if (!redrawn.get()) {
-                redrawn.set(drawnAtANewWidth(x.component(), x.sides().get(drawn).pane()));
-                layOut(x.component());
-                return !placed;
-            }
-            if (valueOf(x, 0) < 100) {
-                atCaret.set(true);
-            }
-            // the place cut to the short page is far below the caret
-            return atCaret.get() && valueOf(x, 0) > 1_000 && valueOf(x, 0) < end - 100;
-        });
-        queue.place = end;
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-        try {
-            run(e, x -> {
-                queue.armed = true;
-                x.show(texts("README.md", RepoStatus.Kind.MODIFIED, before, after + "Tail.\n"), true);
-            });
-            Await.until("the place shown again on short pages", () -> is(e, _ -> !queue.armed));
-            levelled(e);
-            levelled(e);
-            run(e, x -> layOut(x.component()));
-        } finally {
-            queue.done();
-        }
-        assertThat(end(e, 0)).as("the end is as far down as it was").isGreaterThanOrEqualTo(end);
-        return queue;
-    }
-
-    /// As [#readAgainAtTheEnd(int, int, boolean, Consumer)], the place shown again and `stroke` pressed, bound to
-    /// `action` on that side; the editor asks HEAD's page what a key is bound to, so on the other side only a key it
-    /// knows by its code will do.
-    private WheelOnce keyedAtTheEnd(final int drawn, final int turned, final String stroke, final String action)
-            throws Exception {
-        final KeyStroke key = KeyStroke.getKeyStroke(stroke);
-        return readAgainAtTheEnd(drawn, turned, true, scroll -> {
-            bind(scroll, key.getKeyCode(), key.getModifiers(), action);
-            acted(scroll, key.getKeyCode(), key.getModifiers(), action);
-        });
-    }
-
-    /// Reads a file again whose sides are at their end, HEAD with `lost` blocks its working tree lacks and the tree
-    /// with a long block HEAD lacks, and turns the
-    /// wheel on HEAD's side by `first` from `start`, and by each of `then` `events` events later; the queue, once the
-    /// sides are level.
-    private WheelTwice turnedAsTheEndIsReadAgain(final int lost, final TurnedFrom start, final int first,
-                                                 final int events, final int... then) throws Exception {
-        final String top = "One.\n\n" + paragraphs(40);
-        final String rest = paragraphs(40) + "![p](p.png)\n\n";
-        final String after = top + "Added.\n\n".repeat(30) + rest;
-        final String head = "One.\n\n" + "Gone.\n\n".repeat(lost) + paragraphs(40) + rest;
-        final ChangeEditor e = rendered(head, after);
-        assertLevel(e, "Paragraph 0.");
-        levelled(e);
-        run(e, x -> layOut(x.component()));
-        scroll(e, 0, end(e, 0));
-        final WheelTwice queue = new WheelTwice(e, after + "Tail.\n", place(e, 0), start, first, events, then);
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(queue);
-        try {
-            run(e, x -> x.show(texts("README.md", RepoStatus.Kind.MODIFIED, head, after + "Tail.\n"), true));
-            Await.until("the wheel turned", () -> is(e, _ -> queue.done));
-            levelled(e);
-            levelled(e);
-            run(e, x -> layOut(x.component()));
-        } finally {
-            queue.done();
-        }
-        return queue;
-    }
-
     /// Draws the sides `drawn` again in turn, at a new width, the two sides level with their views at 900, and turns
     /// the wheel on side `turned` right after the first event that leaves `when` true: both sides end at 900 plus the
     /// scroll.
@@ -1917,43 +1276,6 @@ class ChangeEditorTest {
         assertThat(queue.by).as("the wheel scrolled down the page").isGreaterThan(100);
         assertThat(place(e, turned)).as("the side scrolled, at the place plus the scroll").isEqualTo(900 + queue.by);
         assertThat(place(e, 1 - turned)).as("the other side").isEqualTo(900 + queue.by);
-    }
-
-    /// A file shown on sides of 1000 by 400 pixels, its two sides rendered, and drawn at that size where their pages
-    /// name a picture: left to its timer, that redraw would move the views at a time no test chose.
-    private ChangeEditor rendered(final String before, final String after) throws Exception {
-        final ChangeEditor e = editor();
-        shown(e, texts("README.md", RepoStatus.Kind.MODIFIED, before, after));
-        sized(e);
-        run(e, ChangeEditor::toggleRendered);
-        pagesShown(e);
-        run(e, x -> layOut(x.component()));
-        // the redraw is asked for in the event the layout posts
-        levelled(e);
-        run(e, x -> x.sides().forEach(side -> side.pane().flushResize()));
-        levelled(e);
-        return e;
-    }
-
-    /// As [#rendered], side `longer` alone with a paragraph that takes more lines the narrower the page is, above a
-    /// heading; the reader then takes side `scrolled` to that heading for [#AT_HEADING], else scrolls it to `to`.
-    private ChangeEditor scrolledWhereOneSideWraps(final int scrolled, final int longer, final int to)
-            throws Exception {
-        final String wraps = "Many words that wrap when the window is made narrower than it was. ".repeat(20) + "\n\n";
-        final String tail = paragraphs(5) + "# Target\n\n" + paragraphs(80);
-        final ChangeEditor e = rendered("One.\n\n" + (longer == 0 ? wraps : "") + tail,
-                "One.\n\n" + (longer == 1 ? wraps : "") + tail);
-        assertLevel(e, "Target");
-        run(e, x -> asInput(() -> {
-            final RenderedMarkdown side = x.sides().get(scrolled);
-            if (to == AT_HEADING) {
-                assertThat(side.pane().scrollToHeading("target")).isTrue();
-            } else {
-                side.scroll().getVerticalScrollBar().setValue(to);
-            }
-        }));
-        levelled(e);
-        return e;
     }
 
     private long writesOf(final String name) {
@@ -2018,227 +1340,6 @@ class ChangeEditorTest {
         /// Gives the queue's events back to the queue it was pushed on.
         void done() {
             pop();
-        }
-    }
-
-    /// An event queue that, once armed, has its `reader` act on one side, by default a turn of the wheel down, right
-    /// after the first event that leaves `when` true, and records where the view was and how far it moved. `place` is
-    /// where the test had the view before. Its fields are read as those of [WheelOnceShown].
-    private static final class WheelOnce extends EventQueue {
-        private final ChangeEditor editor;
-        private final int side;
-        private final Consumer<JScrollPane> reader;
-        private final Predicate<ChangeEditor> when;
-        private boolean armed;
-        private int from;
-        private int by;
-        private int place;
-
-        WheelOnce(final ChangeEditor editor, final int side, final Predicate<ChangeEditor> when) {
-            this(editor, side, ChangeEditorTest::wheeled, when);
-        }
-
-        WheelOnce(final ChangeEditor editor, final int side, final Consumer<JScrollPane> reader,
-                  final Predicate<ChangeEditor> when) {
-            this.editor = editor;
-            this.side = side;
-            this.reader = reader;
-            this.when = when;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (armed && when.test(editor)) {
-                armed = false;
-                from = valueOf(editor, side);
-                reader.accept(editor.sides().get(side).scroll());
-                by = valueOf(editor, side) - from;
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-    }
-
-    /// Where [WheelTwice] first turns the wheel: at the end of HEAD's page too short for the place, as soon as it is
-    /// shown or once shown again after the caret's scroll, or with the page grown below it since, or where that scroll
-    /// took the view.
-    private enum TurnedFrom { THE_END, THE_END_AGAIN, THE_END_GROWN, THE_CARET }
-
-    /// An event queue that lays the editor out after each event once `after` is shown, as a window does, and turns the
-    /// wheel on HEAD's side by `turn` right after the first one that leaves the view at `start`, then by each of
-    /// `then`, `events` later. It records where the view was, `from`, and where the `first` turn and the `last` took
-    /// it. `place` is where the test had the view before. Its fields are read as those of [WheelOnceShown].
-    private static final class WheelTwice extends EventQueue {
-        private final ChangeEditor editor;
-        private final String after;
-        private final int place;
-        private final TurnedFrom start;
-        private final int turn;
-        private final int events;
-        private final int[] then;
-        private boolean atCaret;
-        /// How many events ran since the first turn; -1 until then.
-        private int seen = -1;
-        private int from;
-        private int first;
-        private int last;
-        private boolean done;
-
-        WheelTwice(final ChangeEditor editor, final String after, final int place, final TurnedFrom start,
-                   final int turn, final int events, final int... then) {
-            this.editor = editor;
-            this.after = after;
-            this.place = place;
-            this.start = start;
-            this.turn = turn;
-            this.events = events;
-            this.then = then;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (done || editor.pagesAwaited() || !editor.diff().right().getText().equals(after)) {
-                return;
-            }
-            layOut(editor.component());
-            final JScrollPane scroll = editor.sides().get(0).scroll();
-            if (seen < 0) {
-                if (!atStart(valueOf(editor, 0))) {
-                    return;
-                }
-                from = valueOf(editor, 0);
-                first = wheeled(scroll, turn);
-            }
-            seen++;
-            if (seen == events) {
-                for (final int by : then) {
-                    last = wheeled(scroll, by);
-                }
-                done = true;
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-
-        private boolean atStart(final int value) {
-            atCaret |= value < 100;
-            // the place cut to the short page is far below the caret
-            final boolean atEnd = value > 1_000 && value < place - 100;
-            final JScrollBar bar = editor.sides().get(0).scroll().getVerticalScrollBar();
-            return switch (start) {
-                case THE_END -> atEnd;
-                case THE_END_AGAIN -> atEnd && atCaret;
-                case THE_END_GROWN -> atEnd && value < bar.getMaximum() - bar.getVisibleAmount();
-                case THE_CARET -> atCaret;
-            };
-        }
-    }
-
-    /// An event queue that, once armed, lays the editor out right after event `at`, counted from 0 for the one that
-    /// armed it, or after every event for [#EACH]. Its fields are written on the event thread and read there.
-    private static final class LaidOutAfter extends EventQueue {
-        private static final int EACH = -1;
-
-        private final ChangeEditor editor;
-        private final int at;
-        private boolean armed;
-        private int seen;
-
-        LaidOutAfter(final ChangeEditor editor, final int at) {
-            this.editor = editor;
-            this.at = at;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (armed) {
-                if (at == EACH || seen == at) {
-                    layOut(editor.component());
-                }
-                seen++;
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-    }
-
-    /// How the reader follows a link: by a click, by key, or by key right after a key that scrolls the page.
-    private enum FollowedBy { CLICK, KEY, KEY_AFTER_PAGE_DOWN, KEY_AFTER_DOWN }
-
-    /// An event queue that, once armed, takes one side to the heading Target, as the reader's link does, `events` after
-    /// the first one that leaves `when` true, and `resized` events later, unless negative, levels the sides as the
-    /// timer of a change of size does. Its fields are written on the event thread and read there, but for `found`,
-    /// read on the test thread after a round trip through the event thread.
-    private static final class LinkedAfter extends EventQueue {
-        private final ChangeEditor editor;
-        private final int side;
-        private final int events;
-        private final int resized;
-        private final FollowedBy by;
-        private final Predicate<ChangeEditor> when;
-        private boolean armed;
-        /// How many events ran since `when` was true; -1 until then.
-        private int seen = -1;
-        /// Whether the side had the heading to go to.
-        private boolean found;
-
-        LinkedAfter(final ChangeEditor editor, final int side, final int events, final int resized,
-                    final FollowedBy by, final Predicate<ChangeEditor> when) {
-            this.editor = editor;
-            this.side = side;
-            this.events = events;
-            this.resized = resized;
-            this.by = by;
-            this.when = when;
-        }
-
-        @Override
-        protected void dispatchEvent(final AWTEvent event) {
-            super.dispatchEvent(event);
-            if (seen < 0 && !(armed && when.test(editor))) {
-                return;
-            }
-            seen++;
-            if (seen == events) {
-                armed = false;
-                follow(editor.sides().get(side));
-            }
-            if (resized >= 0 && seen == events + resized) {
-                editor.sizeHeld();
-            }
-        }
-
-        /// Gives the queue's events back to the queue it was pushed on.
-        void done() {
-            pop();
-        }
-
-        private void follow(final RenderedMarkdown from) {
-            final Runnable link = () -> found = from.pane().scrollToHeading("target");
-            switch (by) {
-                case CLICK -> asInput(link);
-                case KEY -> asKey(KeyEvent.VK_ENTER, 0, link);
-                case KEY_AFTER_PAGE_DOWN -> {
-                    scrolledByKey(from, KeyEvent.VK_PAGE_DOWN);
-                    asKey(KeyEvent.VK_ENTER, 0, link);
-                }
-                case KEY_AFTER_DOWN -> {
-                    scrolledByKey(from, KeyEvent.VK_DOWN);
-                    asKey(KeyEvent.VK_ENTER, 0, link);
-                }
-            }
         }
     }
 

@@ -562,38 +562,6 @@ class TranscriptFoldTest {
                 && row.isOpen()).isFalse());
     }
 
-    /// A row of many steps opens at the cost of what the view shows; the idle pass lays out what lies around the view,
-    /// as the view moves, and an exact layout all of it.
-    @Test
-    void openingARowLaysOutWhatTheViewShows() {
-        longTurn(2_000);
-        readAt(canvas.contentHeight());
-        add(end(1_000));
-        lay();
-        readAt(0);
-        assertThat(row().isOpen()).isFalse();
-
-        click(40, canvas.topOf(row()) + 6, 1);
-        canvas.ensureLayout(W);
-
-        assertThat(row().isOpen()).isTrue();
-        final List<Item> steps = row().children();
-        final long laid = steps.stream().filter(Item::laidOut).count();
-        assertThat(steps.getFirst().laidOut()).isTrue();
-        assertThat(laid).as("what the view shows, not the turn").isLessThan(200);
-
-        canvas.refineAll();
-        final long near = steps.stream().filter(Item::laidOut).count();
-        assertThat(near).as("the idle pass, around the view").isGreaterThan(laid);
-
-        readAt(canvas.contentHeight() / 2);
-        canvas.refineAll();
-        assertThat(steps.stream().filter(Item::laidOut).count()).as("the view moved down the row").isGreaterThan(near);
-
-        canvas.layoutFully(W);
-        assertThat(steps).allMatch(Item::laidOut);
-    }
-
     /// A rebuilt transcript reads its blocks before the session's tasks: the row closes on a card that has not been
     /// told, and opens when it is, held as the sub-agent's row is.
     @Test

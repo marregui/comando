@@ -146,7 +146,7 @@ Run them with `./gradlew :claude:test`. No test starts the real Claude Code.
 
 | Tests | Prove |
 |---|---|
-| `ClaudeAdapterTest` | Whole sessions against fake CLI scripts: a normal run, a crash, sub-agents. |
+| `ClaudeAdapterTest`, `ClaudeAdapterStopTest`, `ClaudeAdapterFormerProcessTest` | Whole sessions against fake CLI scripts: a normal run, a crash, sub-agents; how a process is ended; never two on one conversation. |
 | `SessionProcessesTest` | What a crash left is ended; a reused pid and a running comando's process are not. |
 | `ClaudeProcessTest`, `ClaudeCommandTest` | Output delivered whole before the exit; the command line of a new, resumed or forked session. |
 | `ChildLinesTest`, `ChildStderrTest` | A line past the limit is skipped and the next one read; the bounds of the error output kept. |
@@ -159,7 +159,7 @@ Run them with `./gradlew :claude:test`. No test starts the real Claude Code.
 | `RunSettingsTest`, `ClaudeVersionTest`, `MetricsTest` | The model and effort of each message; the version range; live turns' metrics kept, replayed history's not. |
 | `PlanUsageReaderTest`, `CodexUsageReaderTest`, `ClaudeTopicsTest`, `GitBranchTest`, `SessionSubjectsTest` | The side readings. |
 | `UiInstructionsTest`, `SkillInstructionsTest`, `DeliveredPromptsTest`, `SubagentFilesProbeTest` | The instructions a session starts with, the kit's skills among them; delivered prompts; sub-agent files read from generated input. |
-| `CodexAdapterTest`, `CodexRpcTest`, `CodexMapperTest`, `CodexConfigTest`, `CodexInstructionsTest`, `TurnEffortEndpointTest` | Codex sessions against a fake `codex app-server` script, the JSON-RPC, the mapping, the launch, the effort listener. |
+| `CodexAdapterTest`, `CodexAdapterFormerServerTest`, `CodexAdapterUnansweredTest`, `CodexRpcTest`, `CodexMapperTest`, `CodexConfigTest`, `CodexInstructionsTest`, `TurnEffortEndpointTest` | Codex sessions against a fake `codex app-server` script, the JSON-RPC, the mapping, the launch, the effort listener. |
 
 ## Where next
 

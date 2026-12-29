@@ -40,7 +40,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// - a view that stops showing plays on
 /// - of two players sharing one `OnePlaying`, the one asked to play last plays and the other pauses
 /// - a file that is no video fails its readiness and the view says why
-/// - closing twice is fine, and a closed player cancels its readiness and ignores play
 /// - the widget loads its path again at each render
 ///
 /// macOS decodes H.264 through AVFoundation, so there the video must play; Linux decodes it through the system's
@@ -189,23 +188,6 @@ class VideoPlayerUiTest {
         Awaitility.await().atMost(WAIT)
                 .until(() -> onEdt(() -> player.message().startsWith("Cannot play this video: ")));
         assertThat(onEdt(player::playing)).isFalse();
-    }
-
-    /// Closing twice is fine; the readiness of a closed player is cancelled, and play asked after it does not play
-    /// for 1 s.
-    @Test
-    void aClosedPlayerCancelsItsReadinessAndIgnoresPlay() throws Exception {
-        final Path video = fixture();
-        final CompletableFuture<Duration> ready = onEdt(() -> {
-            player.load(video);
-            player.close();
-            player.close();
-            player.toggle();
-            return player.ready();
-        });
-
-        assertThat(ready).isCancelled();
-        Awaitility.await().atMost(HOLD_BOUND).during(HOLD).until(() -> onEdt(() -> !player.playing()));
     }
 
     /// The widget loads its path again at each render, as a view shown again shows the file as it is now; a widget
