@@ -44,7 +44,7 @@
   <g font-size="13" fill="#9AA0A6">
     <text x="790" y="157">rows in a grid</text><text x="790" y="187">series on a canvas</text><text x="790" y="217">two texts compared</text><text x="790" y="247">a rendered page</text>
     <text x="790" y="277">plain text</text><text x="790" y="307">a tree of nodes</text><text x="790" y="337">the hits of a search</text><text x="790" y="367">a command's output</text>
-    <text x="790" y="397">a subagent's work</text><text x="790" y="427">files a session wrote</text><text x="790" y="457">a repository's changes</text><text x="790" y="487">an MP4 video</text>
+    <text x="790" y="397">a sub-agent's work</text><text x="790" y="427">files a session wrote</text><text x="790" y="457">a repository's changes</text><text x="790" y="487">an MP4 video</text>
   </g>
 
   <!-- contract -->

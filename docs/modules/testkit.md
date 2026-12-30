@@ -80,7 +80,7 @@ The `claude` module's `StreamMapperTest` feeds them to the real mapper.
 | `clear.jsonl` | 24 | A clear, which starts a new conversation with an empty context |
 
 **A synthetic session.** `SyntheticSession` is the same conversation every time: eight turns of Markdown, 41 tool
-calls with their results, one subagent, about 10 000 tokens. The `ui` tests use it to measure and check how a
+calls with their results, one sub-agent, about 10 000 tokens. The `ui` tests use it to measure and check how a
 transcript renders.
 
 > **Learn: fixtures and golden files.** How do you test code that reads another program's output? You could
@@ -95,8 +95,8 @@ transcript renders.
 | Class | Used by the tests of |
 |---|---|
 | `RecordingSink` | `db`, `claude`, `mcp`, `tools`, `ui`, `app` |
-| `States` | `core`, `mcp`, `ui`, `app` |
-| `FakeClock` | `core`, `mcp`, `ui`, `app` |
+| `States` | `core`, `db`, `mcp`, `ui`, `app` |
+| `FakeClock` | `core`, `db`, `claude`, `mcp`, `ui`, `app` |
 | `FakeResult` | `core`, `mcp`, `ui` |
 | `SyntheticSession` | `ui`, `app` |
 | `RecordingPorts` | `core`, `app` |
@@ -104,12 +104,12 @@ transcript renders.
 | `MemoryPreferences` | `ui` |
 | `Specs` | `core`, `ui` |
 | `ThrownExceptions` | `core`, `claude` |
-| `Await` | `claude`, `tools`, `ui`, `app` |
+| `Await` | `db`, `claude`, `tools`, `ui`, `app` |
 | `FakeClaude` | `app` |
 | `Swing` | `ui`, `app` |
 
-The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) need little beyond `RecordingSink`.
-Modules that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded
+The pattern is visible in the table. Adapter modules (`db`, `claude`, `tools`) lean on `RecordingSink`, which records
+what they report, and `Await`, which waits for it. `claude` adds recorded streams (`Fixtures`). Modules that reason about state (`core`, `mcp`, `ui`) reach for `States` and `FakeClock`. `app` replays a recorded
 session through the real loop, router and window, with `RecordingPorts` behind the other five ports.
 
 ## 5. What testkit may depend on

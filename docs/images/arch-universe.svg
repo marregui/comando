@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="680" viewBox="0 0 1000 680" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>The comando universe: you and the window at the centre; around it sessions, agents, the kit, the brain, gates and measures, and the code, each with the pages that explain it; databases and cdb small, marked as a bonus</title>
+  <title>The comando universe: you and one client at the centre; around it sessions, agents, the kit, the brain, gates and measures, and the code, each with the pages that explain it; databases and cdb small, marked as a bonus</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></linearGradient>
   </defs>
   <rect width="1000" height="680" fill="url(#bg)"/>
   <text x="40" y="44" font-size="13" letter-spacing="3" fill="#E7C55A">THE COMANDO UNIVERSE</text>
-  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">You and one window, with the agents around you</text>
+  <text x="40" y="78" font-size="24" font-weight="300" fill="#E8E8E8">You in one place, with the agents around you</text>
 
   <!-- spokes from the centre -->
   <g stroke="#E7C55A" stroke-width="1.1" opacity="0.7">
@@ -35,7 +35,7 @@
     <text x="380" y="138" fill="#D98E5F">AGENTS</text>
     <text x="700" y="138" fill="#6CC69A">KIT</text>
     <text x="60" y="298" fill="#6FAEE8">MEASURES</text>
-    <text x="380" y="298" fill="#E7C55A">YOU · THE WINDOW</text>
+    <text x="380" y="298" fill="#E7C55A">YOU · ONE CLIENT</text>
     <text x="700" y="298" fill="#6CC69A">BRAIN</text>
     <text x="60" y="458" fill="#6CC69A">GATES</text>
     <text x="380" y="458" fill="#6FAEE8">THE CODE</text>
@@ -91,7 +91,7 @@
 
   <!-- legend -->
   <g font-size="13" fill="#9AA0A6">
-    <rect x="40" y="600" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="612">you and the window</text>
+    <rect x="40" y="600" width="14" height="14" rx="3" fill="#E7C55A"/><text x="62" y="612">you and the client</text>
     <rect x="216" y="600" width="14" height="14" rx="3" fill="#6FAEE8"/><text x="238" y="612">comando</text>
     <rect x="328" y="600" width="14" height="14" rx="3" fill="#D98E5F"/><text x="350" y="612">Claude Code</text>
     <rect x="462" y="600" width="14" height="14" rx="3" fill="#6CC69A"/><text x="484" y="612">kit and brain</text>

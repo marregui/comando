@@ -12,16 +12,8 @@ server. Read this page to learn how comando starts, stops, remembers and ships.
 ## 1. The idea: one place that knows everything
 
 [`core`](core.md) decides and names six ports. Each port is an interface for one kind of effect. A module implements
-a port and knows nothing of the other five. Only `app` sees them all.
-
-| Port of `core` | Class plugged in | Module |
-|---|---|---|
-| `DatabasePort` | `DbRouter` | [`db`](db.md) |
-| `ClaudePort` | `EnginePort`, over `ClaudeAdapter` and `CodexAdapter` | `core`, over [`claude`](claude.md) |
-| `ApprovalPort` | `McpServer` | [`mcp`](mcp.md) |
-| `UiPort` | `ComandoUi` | [`ui`](ui.md) |
-| `PersistencePort` | `Store` | `app` |
-| `ToolPort` | `ToolsAdapter` | [`tools`](tools.md) |
+a port and knows nothing of the other five. Only `app` sees them all. The six, and the class plugged into each:
+[Architecture §5](../architecture.md#5-ports-and-adapters).
 
 One line of `App` joins them: `new EffectRouter(db, engines, mcp, ui, store, devTools)`, where `engines` is the
 `EnginePort` over the two session adapters. The reducer needs an effect handler before those six exist, so
@@ -53,7 +45,9 @@ One line of `App` joins them: `new EffectRouter(db, engines, mcp, ui, store, dev
 
 1. Sets the window's appearance, before AWT starts.
 2. Reads `AppConfig` from system properties and the environment.
-3. Names the instance: `-Dcomando.name`, else `COMANDO_NAME`, else `instance.json` in the data root.
+3. Names the instance: `-Dcomando.name`, else `COMANDO_NAME`, else the name in the data root's `instance.json`, else
+   one made from the data root's folder: `~/.comando` has no name, `~/.comando-b` is `b`. A name comando keeps for
+   itself, such as `main`, is refused: comando says so and exits with 1.
 4. Configures logging (`Logging`).
 5. Takes the lock `comando.lock` in the data root. A second comando on the same root says so and exits with 1.
 6. Builds `App`, adds a shutdown hook that calls `App.close()`, and calls `App.start()`.
@@ -85,14 +79,15 @@ the last part built closes first. The table lists the parts in closing order.
 | 9 | `McpServer` | The tools the sessions call, and the approvals |
 | 10 | `LocalImages`, then `MermaidDiagrams` | The pictures and diagrams of previews |
 | 11 | `DbRouter` | Your connections, over `DbAdapter` and `CdbAdapter` |
-| 12 | `StateLoop` | The reducer and its thread |
-| 13 | `IntentLog`, when recording | After the loop, so the last intents are on record |
-| 14 | `App`'s errands | The checks made at start |
-| 15 | `Store` | The stored files; it writes what is pending |
-| 16 | `KitGit` | The git runs on the kit root |
-| 17 | The kit root | The root named before is named again |
-| 18 | `MachineCdb` | Its errands stop; the server keeps running |
-| 19 | `ComandoUi` | The window, greyed and titled "closing…" until then |
+| 12 | The listener for late write failures | Tells you in a notice of a file that could not be written after its writer went on |
+| 13 | `StateLoop` | The reducer and its thread |
+| 14 | `IntentLog`, when recording | After the loop, so the last intents are on record |
+| 15 | `App`'s errands | The checks made at start |
+| 16 | `Store` | The stored files; it writes what is pending |
+| 17 | `KitGit` | The git runs on the kit root |
+| 18 | The kit root | Code that asks for the kit root gets again the one set before this `App` was built |
+| 19 | `MachineCdb` | Its errands stop; the server keeps running |
+| 20 | `ComandoUi` | The window, greyed and titled "closing…" until then |
 
 The last two parts are built earlier and kept until the other parts have closed.
 
@@ -168,7 +163,8 @@ The rules of a store file, kept by `JsonFile`:
 - **Never guess a newer file.** A file of a later version is refused, kept as it is and never written. You are told.
 - **Never half a file.** Every write is an [atomic write](../workbench.md#72-store-files).
 - **No idle writes.** Bytes equal to the last write are not written again.
-- **Keep the evidence.** An unreadable file is renamed aside, `.corrupt-<time>`, and not overwritten.
+- **Keep the evidence.** A file that does not parse is renamed aside, `.corrupt-<time>`. A file that cannot be read
+  stays as it is: you are told, and nothing is saved to it until comando starts again.
 
 `Store` writes from immutable snapshots on its own thread, `store`. Panel text is saved 800 ms after its first unsaved
 change. `PanelFiles` adds three promises. A panel's file follows the panel's renames. A document bound to its own path
@@ -225,14 +221,16 @@ a real `StateLoop` from it. The window test `UiReplayTest` plays a recording thi
 | Registry | `server.json`, in its folder |
 | Who stops it | Only the instance that started it |
 | When comando quits | The server keeps running |
-| A comando with another cdb | Its first live check stops its own server and starts its copy of the jar; refused, again after a minute; if that cdb exits, the former copy runs again, with a warning; another owner's server stays on its version |
-| When it dies | The watchdog on the live check starts it again, unless this JVM stopped it; backoff 1 s to 60 s |
-| When it hangs | Its owner stops and starts it after 3 live checks its alive process does not answer |
-| A suspended table | Seen in `wal_tables()` at most once a minute; the owner restarts the server once per table |
-| Still suspended | One warning after that restart; no other restart until no table is suspended |
-| Stopped on purpose | Held until a start in this JVM; `ensureUp` gives a live server's endpoint, else starts nothing |
-| A stop of a server that does not answer | Stopped through the process that last answered a live check in this JVM; a process never seen answering is left running, with a warning, as its pid may be another's; the stop is held either way |
-| With `-Dcomando.metrics=false` | A private one under the data root, `machine-cdb/` |
+| When comando brings another cdb version | The instance stops the server it owns and starts its own copy of the jar. If the move is refused, it tries again after a minute |
+| When that new version exits at its start | The former version runs again, and you get a warning |
+| When another instance owns the server | The server stays on its version |
+| When it dies | The watchdog starts it again, unless this comando stopped it. After a failed start it waits 1 s, then twice as long each time, up to 60 s |
+| When it hangs | Its process runs but leaves 3 live checks in a row unanswered. Its owner then stops it and starts it again |
+| When a table is suspended (cdb no longer applies its writes) | Each comando asks `wal_tables()` at most once a minute. The owner restarts the server once for such a table; any other only logs it |
+| When the table is still suspended after that | You get one warning. The server is not restarted for that table again until a check finds none suspended |
+| When you stop it | This comando leaves it stopped until you, or an agent, start it here. A part that needs cdb meanwhile uses a server that is live, and starts none. Another comando that is running starts the server again |
+| When you stop it and it does not answer | comando ends the process it last saw answering. If it never saw one, it leaves the process running and warns you, as the process id may belong to another program. The watchdog does not start it again either way |
+| With `-Dcomando.metrics=false` | comando uses a private server, in `machine-cdb/` in the data root |
 
 `MachineCdb` implements three interfaces for three callers: `ui`'s `ServerToggle` (the button), `core`'s
 `ServerSwitch` (an agent's tools) and `claude`'s `MetricsEndpoint` (the metrics log).
@@ -253,7 +251,7 @@ The server itself: [the `cdb` module](https://github.com/marregui/cdb/blob/main/
 | `ui` | `ComandoUi` |
 
 No module depends on `app`. The module is two packages, `dev.marregui.comando.app` and
-`dev.marregui.comando.app.cdb` (the machine's cdb), with twenty main classes:
+`dev.marregui.comando.app.cdb` (the machine's cdb), with these main classes:
 
 | Class | Job |
 |---|---|
@@ -298,6 +296,9 @@ tabs, the lower tabs and the side pane against the final state. It also saves a 
 | Tests | Cover |
 |---|---|
 | `StoreTest`, `JsonFileTest`, `PanelFilesTest`, `JsonGoldenTest` | The store files, byte for byte |
+| `ReadOnlyDocumentSaveTest` | Saving a read-only document is refused and told; the panel keeps its text, over a restart too, and saves it once the file can be written |
+| `StoreAnswersAfterAnErrorTest` | A write, open or save that ends in an `Error` gives its reason, and the next one works |
+| `StoredResultSortTest` | A stored result sorts each column by exact value, `NULL` last |
 | `IntentLogTest`, `LoggingTest`, `MainTest`, `AppConfigTest` | The intent log, logging, the lock, the data root |
 | `AppCloseTest`, `DataRootFoldersTest` | The closing order, whatever a part throws; the folders of the data root |
 | `MachineCdbTest`, `MachineCdbWatchdogTest` | The machine cdb server and its registry; its watchdog |

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>The MCP server: a request from a session's process passes the checks at the door, among them capacity, token, origin and method, each with its refusal; then the tool runs: asking you, showing views, databases and results, sessions, terminals, pages, Slack, or the window's actions; every tool sends intents to the reducer as the window does, and every call adds a line to the audit log</title>
+  <title>The MCP server: a request from a session's process passes the checks at the door, among them capacity, token, origin and method, each with its refusal; then the tool runs: asking you, showing views, databases and results, sessions, terminals, pages, Slack, or the window's actions; a tool that changes something sends intents to the reducer as the window does, and every call adds a line to the audit log</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -44,14 +44,14 @@
     <text x="409" y="190">the calling session</text>
     <text x="594" y="172">a web page on another</text>
     <text x="594" y="190">host may not call</text>
-    <text x="779" y="172">initialize, ping,</text>
-    <text x="779" y="190">tools/list, tools/call</text>
+    <text x="779" y="172">POST only: the</text>
+    <text x="779" y="190">server opens no stream</text>
   </g>
   <g font-size="13" fill="#9AA0A6" text-anchor="middle">
     <text x="295" y="232">else 503</text>
     <text x="480" y="232">else 401</text>
     <text x="665" y="232">else 403</text>
-    <text x="850" y="232">else method-not-found</text>
+    <text x="850" y="232">else 405; DELETE 200</text>
   </g>
 
   <g stroke="#9AA0A6" stroke-width="1.3" fill="none" marker-end="url(#a)">
@@ -96,7 +96,7 @@
   </g>
 
   <g font-size="14" fill="#E8E8E8">
-    <text x="243" y="476">intents to the reducer, as the window sends</text>
+    <text x="243" y="476">changes: intents to the reducer</text>
     <text x="617" y="476">the audit log · one line per call</text>
   </g>
 

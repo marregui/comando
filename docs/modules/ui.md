@@ -33,10 +33,11 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 
 ## 2. The window and its panels
 
-![The window as its classes: sidebar, workspace, side pane, lower panel and three bars, divided by three split panes](../images/mod-ui-window.svg)
+![The main window as its classes: sidebar, workspace, side pane, lower panel and three bars, divided by three split panes](../images/mod-ui-window.svg)
 
-`ComandoUi` opens one `JFrame`; `WindowParts` builds its parts and wires them to each other. Each part is a class in
-`ui.panels` or one of its subpackages, except `FindBar`, which lives in `ui.contract.capability`.
+`ComandoUi` opens the main window, a `JFrame`; `WindowParts` builds its parts and wires them to each other. Each part
+is a class in `ui.panels` or one of its subpackages, except `FindBar`, which lives in `ui.contract.capability`. A panel
+can also float in a window of its own: see [Floating windows](#floating-windows).
 
 | Region | Class | What it holds |
 |---|---|---|
@@ -47,18 +48,30 @@ comando keeps one `AppState`, in [`core`](core.md). The window holds no second c
 | Under the lower panel | `SessionBar` | The session of the panel in front: model, effort, context and its buttons. |
 | Bottom | `FindBar`, `StatusBar` | Find in the focused view; then a notice, plan usage and running work. |
 
-Nine classes of `ui.shell` hold the frame together:
+These classes of `ui.shell` hold the windows together:
 
 | Class | Job |
 |---|---|
 | `WindowParts` | Builds the parts once, on the EDT, wires each to the others, and registers the widgets. |
 | `TranscriptFollower` | Draws the transcript in front again as its session writes. |
 | `ShellParts` | The record of the parts: frame, workspace, lower panel, side pane, sidebar and bars. |
-| `LayoutKeeper` | Owns the three `JSplitPane`s and where you drag their dividers. |
+| `FloatWindow` | One floating window. Its `All` makes, draws and disposes them. |
+| `LayoutKeeper` | Owns the main window's three `JSplitPane`s and where you drag their dividers. |
 | `FocusRouter` | Decides which part holds the keyboard, before and after each render. |
 | `Renderer` | Holds the parts drawn from the state, in order, and runs each through `RenderGuard`. |
 | `RenderGuard` | Renders each part on its own: a part that throws keeps its last picture, is logged once, and the others still draw. |
 | `WindowLayout`, `Settings` | Keep the arrangement in `settings.json` in the data root. `Settings` writes it on a strand of its own, `settings`, off the EDT. Quitting makes a failed write once more and waits up to 2 s, 4 s when the newest values wait behind a write under way. Past that the write is given up and the log says so; a disk that answers later can still change the file. |
+
+### Floating windows
+
+Each floating window is a `FloatWindow`, with a `JFrame` that is no child of the main one. It holds a strip of tabs, a
+`LowerPanel`, a `SessionBar` and a `FindBar` of its own. The sidebar, the side pane and the status bar stay in the main
+window.
+
+`PanelState.window` in the state names the window a panel is in. At each render `FloatWindow.All` opens the windows
+the state names, disposes those it no longer names, and draws each as if its front panel had the focus. What you can
+do with them is in [Workbench §1.2](../workbench.md#12-panels); the reasons are in
+[record 205](../adr/0205-panels-float-in-windows-of-their-own.md).
 
 ## 3. The render loop: the EDT and the reducer
 
@@ -82,8 +95,8 @@ public void request() {
 }
 ```
 
-A hundred state changes in a burst cost one render, and that render draws the last state. A second `Coalescer` does
-the same for the transcript.
+A hundred state changes in a burst cost one render, and that render draws the last state. That one `Coalescer` draws
+every window; each window also has its own, for its transcript alone.
 
 Slow work never runs on the EDT. The package `ui.kit.async` holds the tools for that:
 
@@ -116,7 +129,7 @@ The module is six layers of packages. A layer uses only the layers below it, as 
 
 | Layer | Package | Main classes |
 |---|---|---|
-| shell | `ui.shell` | `ComandoUi`, `WindowParts`, `TranscriptFollower`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
+| shell | `ui.shell` | `ComandoUi`, `WindowParts`, `FloatWindow`, `TranscriptFollower`, `Commands`, `Menus`, `Keys`, `LayoutKeeper`, `FocusRouter`, `QuitFlow`, `Notifier`, `HelpFiles` |
 | dialogs | `ui.dialogs` | `ResourceDialog` (sessions and connections; `Hooks` holds what it says for each kind), `FoldersDialog` and `JobsDialog` (each a `ListEditor`: a list beside the selected row's fields), `ImportSessionsDialog` |
 | panels | `ui.panels`, `ui.panels.*` | `Workspace`, `SidePane`, `PanelStrip` (the tabs of panels both of them show), `StatusBar`, `CommandButton`, which compose one subpackage per region: `sessions` (the sidebar, session rows, bar and cards), `files` (the Kit and Brain tabs), `editor`, `lower` (lower panel, results, terminals, plan), `views` (the view tabs), `theme`. The subpackages form no cycle and never use `ui.panels` itself |
 | widgets | `ui.widgets.*` | One folder per widget, and `RowSort`, the stable sort of row numbers the grid and the plot share. In `changes`, `PendingWrites` holds a `ChangeEditor`'s edits on their way to disk: only the newest write's answer counts |
@@ -194,7 +207,7 @@ with every word Claude streams.
 
 | Step | Type | What it does |
 |---|---|---|
-| Data | `Transcript`, in `core` | The session's blocks: `UserPrompt`, `AssistantText`, `Thinking`, `ToolCall`, `Note`, `TurnEnd`. A block with a `parent` belongs to a subagent, started by an Agent or a Skill call. |
+| Data | `Transcript`, in `core` | The session's blocks: `UserPrompt`, `AssistantText`, `Thinking`, `ToolCall`, `Note`, `TurnEnd`. A block with a `parent` belongs to a sub-agent, started by an Agent or a Skill call. |
 | Paragraphs | `MarkdownDoc.parse` | Markdown to a list of `Para`, each a run of `Span`s. A `path:line` reference becomes a link. |
 | Lines | `TextBox` | Breaks the lines at the width with `LineBreakMeasurer`. |
 | Item | `Item`, made by `Items` | The painter of one block. It keeps its layout until the block, the width or the style changes. |
@@ -222,9 +235,9 @@ with every word Claude streams.
 | `TranscriptWidget.Move` | Six commands, `transcript.<id>`: Home, End, ⌥↑ and ⌥↓ (previous and next prompt), PgUp, PgDn. |
 | `ToolCallItem` | A tool card: open or closed, with the call's input and result. |
 | `Fold` | Whether a card is open and who opened it. Your click wins over every automatic rule. |
-| `AgentTracker` | The running cards, the running subagents and the cards that wait for an approval. |
-| `AgentStrip` | One line above the transcript while subagents run: a chip for each. |
-| `AgentWidget` | A subagent's own tab: the same transcript, read from the subagent's file as it grows. |
+| `AgentTracker` | The running cards, the running sub-agents and the cards that wait for an approval. |
+| `AgentStrip` | One line above the transcript while sub-agents run: a chip for each. |
+| `AgentWidget` | A sub-agent's own tab: the same transcript, read from the sub-agent's file as it grows. |
 
 While you read further up, the block at the top of the view keeps its place as new blocks arrive.
 

@@ -52,7 +52,7 @@
 <rect x="960" y="426" width="192" height="88" rx="8"/>
 </g>
 <text x="976" y="158" font-size="13" fill="#E8E8E8" font-family="Menlo, Consolas, monospace">./gradlew</text>
-<text x="976" y="182" font-size="13" fill="#9AA0A6">or gradle-serial</text>
+<text x="976" y="182" font-size="13" fill="#9AA0A6">or a wrapper of yours</text>
 <text x="976" y="272" font-size="14" fill="#E8E8E8">folders on disk</text>
 <text x="976" y="362" font-size="13" fill="#E8E8E8" font-family="Menlo, Consolas, monospace">git</text>
 <text x="976" y="386" font-size="13" fill="#9AA0A6">as a child process</text>
@@ -85,7 +85,7 @@
 <g font-size="13" fill="#9AA0A6">
 <text x="64" y="628">finds text in those folders, with no index</text>
 <text x="440" y="628">the kit's version, and backups by git</text>
-<text x="816" y="628">where gradle-serial and the JDK are</text>
+<text x="816" y="628">where the JDK and your Gradle wrapper are</text>
 </g>
 
 <g font-size="13" fill="#9AA0A6">

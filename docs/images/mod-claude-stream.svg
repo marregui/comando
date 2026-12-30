@@ -46,7 +46,7 @@
 <text x="656" y="458" fill="#E8E8E8">one block shows the call and what came back</text>
 <rect x="640" y="488" width="420" height="52" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="656" y="510" fill="#6FAEE8" font-family="Menlo, Consolas, monospace">SessionTurnEnded</text>
-<text x="656" y="530" fill="#E8E8E8">the turn is over, with its cost</text>
+<text x="656" y="530" fill="#E8E8E8">the turn is over, with its time</text>
 </g>
 
 <g stroke="#9AA0A6" stroke-width="1.2">

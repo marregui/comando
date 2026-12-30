@@ -241,7 +241,7 @@ one starts from the result.
 | Station | What happens |
 |---|---|
 | 1. Use | the session loads the index, opens memory on cue, reads knowledge-base documents by title |
-| 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls ([Claude Code §3](claude-code.md#3-mcp-tools)) |
+| 2. Record | Claude Code keeps the transcript; comando keeps metrics and an audit of its own tool calls ([the metrics](claude-code.md#34-metrics), [the audit log](claude-code.md#33-the-audit-log)) |
 | 3. Measure | the kit's tools and scheduled jobs, when it has them, score recall, corrections and knowledge-base drift |
 | 4. Report | findings wait as tasks in the scratchpad; decisions wait on you |
 | 5. Reflect | `/reflect` turns findings and the session into memory, knowledge and confirmed kit changes |
@@ -308,7 +308,7 @@ One file is regenerated when it opens: the task index in the brain's `SCRATCHPAD
 
 ### It keeps brains apart
 
-Each comando instance has its own kit and brain. See [Running an instance](workbench.md#4-running-an-instance).
+Each comando instance can run on a kit and a brain of its own. See [the data root](workbench.md#71-the-data-root).
 
 ## 10. A new brain
 

@@ -2,10 +2,10 @@
 <title>The session bar and the status bar, part by part</title>
 <rect width="1100" height="470" fill="#161616"/>
 <text x="40" y="42" font-size="13" font-weight="600" fill="#E7C55A" letter-spacing="3">WORKBENCH · THE TWO BARS</text>
-<text x="40" y="74" font-size="22" font-weight="300" fill="#E8E8E8">The session bar tells one session's story; the status bar, the window's</text>
+<text x="40" y="74" font-size="22" font-weight="300" fill="#E8E8E8">The session bar tells one session's story; the status bar, every session's</text>
 
 <!-- session bar -->
-<text x="40" y="112" font-size="13" fill="#D98E5F" letter-spacing="2">THE SESSION BAR · THE FOCUSED PANEL'S SESSION</text>
+<text x="40" y="112" font-size="13" fill="#D98E5F" letter-spacing="2">THE SESSION BAR · THE SESSION OF THE PANEL IN FRONT</text>
 <rect x="40" y="124" width="1020" height="40" rx="6" fill="#1E1E1E" stroke="#D98E5F" stroke-width="1.2"/>
 <circle cx="62" cy="144" r="6" fill="none" stroke="#D98E5F" stroke-width="1.6"/>
 <text x="76" y="149" font-size="13" fill="#E8E8E8">tutor ⎇ main ▾</text>
@@ -44,7 +44,7 @@
 </g>
 
 <!-- status bar -->
-<text x="40" y="290" font-size="13" fill="#6FAEE8" letter-spacing="2">THE STATUS BAR · THE WHOLE WINDOW</text>
+<text x="40" y="290" font-size="13" fill="#6FAEE8" letter-spacing="2">THE STATUS BAR · EVERY SESSION</text>
 <rect x="40" y="302" width="1020" height="36" rx="6" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2"/>
 <text x="56" y="325" font-size="13" fill="#C8C8C8">Copied the view's content</text>
 <text x="300" y="325" font-size="13" fill="#C8C8C8">Claude Session 12% (resets 17:19 UTC) · Week 30%</text>

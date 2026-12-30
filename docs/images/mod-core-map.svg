@@ -75,7 +75,7 @@
 <rect x="420" y="560" width="360" height="84" rx="8" fill="#1E1E1E" stroke="#6FAEE8" stroke-width="1.2" stroke-dasharray="5 4"/>
 <text x="436" y="590" font-size="16" fill="#6FAEE8">testkit</text>
 <text x="512" y="590" font-size="14" fill="#E8E8E8">fakes, for tests only</text>
-<text x="436" y="622" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">Clock  +  the six effect ports</text>
+<text x="436" y="622" font-size="13" fill="#9AA0A6" font-family="Menlo, Consolas, monospace">Clock  IntentSink  +  the six effect ports</text>
 </g>
 
 <g font-size="13" fill="#9AA0A6">

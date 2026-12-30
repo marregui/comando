@@ -25,8 +25,8 @@
   <rect width="1200" height="950" fill="url(#bg)"/>
 
   <text x="40" y="50" class="cap" fill="#E7C55A">THE KIT AND THE BRAIN</text>
-  <text x="40" y="84" class="h">One window, five branches</text>
-  <text x="40" y="110" class="d">comando is the window. Each branch answers one question about the work done in it.</text>
+  <text x="40" y="84" class="h">One client, five branches</text>
+  <text x="40" y="110" class="d">comando is the client. Each branch answers one question about the work done in it.</text>
 
   <!-- limbs: the centre to each branch -->
   <path class="limb" stroke="#6CC69A" d="M541 419 Q480 380 430 292"/>
@@ -40,7 +40,7 @@
   <circle cx="600" cy="470" r="92" fill="none" stroke="#E7C55A" stroke-opacity=".25"/>
   <circle cx="600" cy="470" r="78" fill="#1E1E1E" stroke="#E7C55A" stroke-width="2"/>
   <text x="600" y="468" text-anchor="middle" class="c">comando</text>
-  <text x="601" y="496" text-anchor="middle" class="cap" fill="#6FAEE8">THE WINDOW</text>
+  <text x="601" y="496" text-anchor="middle" class="cap" fill="#6FAEE8">THE CLIENT</text>
 
   <!-- kit -->
   <g>
@@ -141,7 +141,7 @@
       <text x="380" y="866" class="s">guard hooks</text><text x="380" y="886" class="d">refuse a risky call</text>
       <text x="600" y="866" class="s">approval cards</text><text x="600" y="886" class="d">you answer in comando</text>
       <text x="820" y="866" class="s">acceptance checks</text><text x="820" y="886" class="d">a task proves it is done</text>
-      <text x="1040" y="866" class="s">audit log</text><text x="1040" y="886" class="d">every tool call, kept</text>
+      <text x="1040" y="866" class="s">audit log</text><text x="1040" y="886" class="d">comando's tool calls, kept</text>
     </g>
   </g>
 

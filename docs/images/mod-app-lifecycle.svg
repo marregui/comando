@@ -58,8 +58,8 @@
   </g>
   <g font-family="Menlo, Consolas, monospace" font-size="14">
     <text x="632" y="159" fill="#6FAEE8">ToolsAdapter</text>
-    <text x="632" y="187" fill="#6FAEE8">ClaudeAdapter</text>
-    <text x="632" y="204" fill="#6FAEE8">CodexAdapter</text>
+    <text x="632" y="187" fill="#6FAEE8">CodexAdapter</text>
+    <text x="632" y="204" fill="#6FAEE8">ClaudeAdapter</text>
     <text x="632" y="231" fill="#6FAEE8">McpServer</text>
     <text x="632" y="267" fill="#6FAEE8">DbRouter</text>
     <text x="632" y="303" fill="#6FAEE8">StateLoop</text>

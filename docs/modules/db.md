@@ -39,6 +39,14 @@ each connection name and each request id, so a cancel always finds the right one
 `DbAdapter` holds a `Lane` for each open connection. A lane is one JDBC connection and one strand named
 `db-<connection>`. It lives while it holds a connection or has work queued.
 
+| The driver gets | Value |
+|---|---|
+| URL | `jdbc:postgresql://<host>:<port>/<database>` |
+| Login | `loginTimeout=20`; `connectExecutor` is `LoginThread`, so that a login can be ended ([§3](#3-cancel-two-threads-one-lock)) |
+| Cancel | `cancelSignalTimeout=2` |
+| Socket | `tcpKeepAlive=true`, and `sslmode` from the connection |
+| Name | `ApplicationName=comando` |
+
 1. The reducer emits `ExecuteSql` with a request id. `DbAdapter.execute` puts a task on the lane and returns.
 2. The lane creates the statement and announces `SqlStarted`.
 3. Rows arrive. The lane appends them to a `ColumnarResult` and reports progress with `SqlRows`: first after 100
@@ -52,16 +60,15 @@ opening parentheses, is `SELECT`, `WITH`, `VALUES` or `TABLE`. In a transaction 
 leaves the transaction to you. Every other text runs in autocommit, as some statements refuse a transaction, and the
 driver reads its result whole: `EXPLAIN`, `SHOW`, a write with `RETURNING`, several statements at once.
 
-An agent's statement, a description and a schema load share the lane, so they can meet your open transaction. What the
-lane does then depends on the server, which says at login what it is.
+An agent's statement, a description and a schema load share the lane, so they can meet your open transaction. What you
+see then, and what a failed `COMMIT` keeps, is in [Databases §2](../databases.md#2-lanes). How the lane does it depends
+on the server, which says at login what it is.
 
-| Server | A question inside your open transaction | Your `COMMIT` after a statement of it failed |
-|---|---|---|
-| PostgreSQL | Runs behind a savepoint. When it fails, the lane goes back there, so your transaction and its writes stay. An agent's text that begins or ends a transaction, or changes its savepoints, is refused | Told as failed: the server rolls the transaction back and keeps none of its changes |
-| QuestDB, which has no savepoints and drops what you wrote when a later statement fails | An agent's is refused, with the reason. A schema load waits until your transaction ends | Told as failed: what you wrote before the failed statement is dropped, what you wrote after it is kept |
-| Any other, such as cdb | Runs as it is | On cdb, told as completed: cdb keeps the writes |
-
-A transaction an agent began, and in which you ran nothing, takes an agent's statements on every server.
+| Server | What the lane does with a question inside your transaction |
+|---|---|
+| PostgreSQL | Sets a savepoint first, and goes back to it when the question fails. It refuses an agent's text that would end the transaction or change its savepoints |
+| QuestDB, which has no savepoints and drops what you wrote when a later statement fails | Refuses an agent's. Holds the newest schema load until the transaction ends |
+| Any other, such as cdb | Sends it as it is |
 
 On PostgreSQL, when only your `BEGIN` and what you `SET` have run, the lane rolls them back and runs them again after a
 description, a schema load or an agent's statement that failed. Your first statement still finds a transaction just
@@ -118,17 +125,24 @@ orders a result against its release: a result released while it loads does not c
 The server is a third side, outside the lock. A cancel that reaches it before the statement does is dropped there. So
 the lane sends the cancel again every 100 ms until the run ends or its connection is dropped.
 
-A run cancelled while it waits behind another, or while the lane logs in for it, is told cancelled at once. Closing the
-lane cancels what runs, an agent's query or description included.
+A cancel tells a run that has not started its end at once, on the caller's thread. Closing the lane cancels what runs,
+an agent's query or description included.
 
-A cancel also ends the login made for its run, so the next run does not wait out the 20 s a login may take. It
-interrupts the lane's wait for the driver, which then gives the login up and interrupts the thread that logs in.
-`LoginThread` makes that a virtual thread, `db-login`, because an interrupt closes the socket a virtual thread waits
-on; the driver's own thread would wait on. A lock keeps the interrupt inside the login. If the login is done just
-before, its connection stays, for the next run. A first run opens its connection before it is queued: there core
-closes a connection still logging in whose last waiting run is cancelled (a cdb inside comando has no login). The user's Disconnect ends the login of their Connect the same way,
-and closing the lane ends any login. An address the system is still looking up is let go at once too, but the
-`db-login` thread ends only when the look-up does.
+A login may take 20 s, so a cancel ends that too. It interrupts the lane's wait for the driver, which then gives the
+login up and interrupts the thread that logs in. `LoginThread` makes that a virtual thread, `db-login`, because an
+interrupt closes the socket a virtual thread waits on; the driver's own thread would wait on. A lock keeps the
+interrupt inside the login.
+
+| What you cancel | The login | The connection |
+|---|---|---|
+| A run on an open connection the lane must log in for again, such as after an abort | Ends | None is made; the next run logs in anew |
+| The same, with the login just done | Was over | Stays, for the next run |
+| A run on a closed connection, which is still opening for it | Ends, unless another run waits for it | Closed by core; it stays when another run waits |
+| Your **Connect**, with **Disconnect** | Ends | None is made |
+| The lane, by closing it | Ends | Closed |
+
+When the system is still looking an address up, the
+lane goes on at once, but the `db-login` thread ends only when the look-up does. A cdb inside comando has no login.
 
 A cancel that arrives late would stop the wrong statement, the next one. While a query streams, the cancel goes to
 the server through the connection, so the lane first shuts that way, and waits for a cancel under way, and only then
@@ -139,13 +153,9 @@ A server can still ignore a cancel. The lane does not wait for good manners. The
 statement ends as `SqlCancelled`, and the next run opens a fresh one. The driver's cancel call is itself sent from
 a separate virtual thread, because it can block on the network.
 
-A connection you close or edit with a transaction open loses that transaction: the server rolls it back, and a warning
-says so. Quitting says nothing.
-
-A connection lost with your transaction open is told as lost. Unless you begin another transaction first, your next
-`COMMIT` or `ROLLBACK` is not sent. It is told as failed, saying that the transaction was not committed or, on a server
-other than PostgreSQL or when the connection broke during the commit, that the server did not say whether it kept the
-changes. What you ran in between ran outside the transaction.
+After a connection is lost with your transaction open, the lane does not send your next `COMMIT` or `ROLLBACK`, unless
+you began another transaction. It tells it as failed: the transaction was not committed or, on a server other than
+PostgreSQL or when the connection broke during the commit, the server did not say whether it kept the changes.
 
 > **Learn: a race condition.** Two threads *race* when the result depends on which one gets there first, and one
 > of the orders is wrong. Races hide well: the bad order may happen once in a million runs, and never while you

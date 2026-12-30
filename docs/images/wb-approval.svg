@@ -12,7 +12,7 @@
 <text x="124" y="157" font-size="13" fill="#9AA0A6">wants to run a tool</text>
 <text x="60" y="190" font-size="14" font-weight="600" fill="#E8E8E8">Bash</text>
 <rect x="60" y="202" width="500" height="44" rx="6" fill="#161616" stroke="#2E2E2E"/>
-<text x="74" y="229" font-family="Menlo, Consolas, monospace" font-size="13" fill="#C8C8C8">./gradlew :cdb:test --tests '*Wal*'</text>
+<text x="74" y="229" font-family="Menlo, Consolas, monospace" font-size="13" fill="#C8C8C8">./gradlew :core:test</text>
 <g font-size="13" text-anchor="middle">
 <rect x="60" y="264" width="124" height="32" rx="6" fill="#22382d" stroke="#6CC69A" stroke-width="1.4"/><text x="122" y="285" fill="#6CC69A">Allow once ⏎</text>
 <rect x="194" y="264" width="116" height="32" rx="6" fill="#1E1E1E" stroke="#5A5A5A"/><text x="252" y="285" fill="#E8E8E8">For session S</text>

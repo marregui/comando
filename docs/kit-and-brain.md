@@ -4,8 +4,8 @@
 
 ## In one paragraph
 
-comando is the one window where you work with agents. What makes that work organised, predictable, improvable and
-measurable is not the window alone. It is two folders comando hosts, and the sessions and agents that run on them.
+comando is the one place where you work with agents. What makes that work organised, predictable, improvable and
+measurable is not comando alone. It is two folders comando hosts, and the sessions and agents that run on them.
 The **kit** is how the sessions behave. The **brain** is what they remember and know. This page is the map: five
 branches around comando, the place each of the four qualities lives, and a link to the page that goes deep. Read it
 first if the words kit, brain, session, agent and gate are new to you.
@@ -19,7 +19,7 @@ Each branch answers one question.
 | [Kit](#3-the-kit) | How do sessions behave? | A folder of Claude Code configuration, in git | [The kit](kit.md) |
 | [Brain](#4-the-brain) | What do sessions remember and know? | A second folder, in git | [The brain](brain.md) |
 | [Sessions](#5-sessions) | Who does the work? | One Claude Code or Codex process per session | [Claude Code in comando](claude-code.md) |
-| [Agents](#6-agents) | Who helps, on what? | Sub-agents and other sessions in this window | [Claude Code in comando](claude-code.md) |
+| [Agents](#6-agents) | Who helps, on what? | Sub-agents and other sessions in comando | [Claude Code in comando](claude-code.md) |
 | [Gates](#7-gates) | What may stop an action? | The kit's rules and hooks, comando's approval card | [The kit](kit.md#8-agents-and-gates) |
 
 No kit ships with comando. You bring one or make one: [Make a minimal kit](kit.md#9-make-a-minimal-kit).
@@ -29,30 +29,22 @@ What an agent is, and the loop it runs, is in [Claude Code in comando](claude-co
 
 ## 2. Four qualities, and where each lives
 
-The [README](../README.md#why-a-harness) says what comando adds to the work of many agents. Four of those qualities
-come from a mechanism of the kit, the brain or a session, and each mechanism has one page that owns it.
+The [README](../README.md#why-a-harness) says what comando does for each quality. The mechanisms have pages of their own:
 
-| Quality | The mechanism | Owned by |
-|---|---|---|
-| **Organised** | one session per topic, each in its panel; a sub-agent opens as a tab you can read; a session prompts another with `session_send` and reads its answer with `session_read` | [Sessions](claude-code.md#1-the-claude-bridge), [subagents](claude-code.md#16-subagents), [the tools](claude-code.md#32-the-tools) |
-| **Predictable** | the kit's permission rules and guard hooks; an approval card for every call they leave to ask; an append-only audit log; agent specs that end in a check that runs | [Approvals](claude-code.md#4-approvals-and-safety), [agents and gates](kit.md#8-agents-and-gates) |
-| **Improvable** | the checkpoint writes what a session learned before its context shrinks; reflect keeps memory and the knowledge base true; the next session starts from them | [The checkpoint](claude-code.md#2-the-checkpoint), [the reflect cycle](brain.md#6-the-reflect-cycle) |
-| **Measurable** | context, plan usage and an ETA per run on screen; a row per turn, sub-agent, card and usage read in the machine's cdb; the kit's tools and jobs that score recall and corrections | [The status bar](workbench.md#17-the-session-bar-and-the-status-bar), [metrics](claude-code.md#3-mcp-tools), [the learning loop](brain.md#8-the-learning-loop) |
+- **Organised**: [sessions](claude-code.md#1-the-claude-bridge), [sub-agents](claude-code.md#16-subagents) and
+  [the tools](claude-code.md#32-the-tools) by which sessions prompt and read each other.
+- **Predictable**: [approvals](claude-code.md#4-approvals-and-safety) and [the kit's gates](kit.md#8-agents-and-gates).
+- **Improvable**: [the checkpoint](claude-code.md#2-the-checkpoint) and [the reflect cycle](brain.md#6-the-reflect-cycle).
+- **Measurable**: [the status bar](workbench.md#17-the-session-bar-and-the-status-bar),
+  [the metrics](claude-code.md#34-metrics) and [the learning loop](brain.md#8-the-learning-loop).
 
 The four feed one another. A measure shows where work goes wrong; the brain and the kit change; the gates keep the
 change safe; the next sessions run on it.
 
 ## 3. The kit
 
-The kit is the agent's habits, written down. It is one folder with eight parts: instructions (`CLAUDE.md`), rules
-(`settings.json`), reflexes (`hooks/`), procedures (`skills/`), helper types (`agents/`), saved prompts
-(`commands/`), programs (`tools/`) and a manifest for comando (`comando-kit.json`).
-
-comando finds the kit when it starts and points every session at it. It shows the folders the kit's manifest
-lists, and a `group` key there makes the **KIT** row. It backs the kit up with a git commit and a push. It offers
-an upgrade when a newer release tag is out.
-
-Read [The kit](kit.md) for each part, the manifest, and how comando finds and hosts the folder.
+The kit is the agent's habits, written down: one folder that every session runs on. Read [The kit](kit.md) for its
+eight parts, the manifest, and how comando finds, hosts, backs up and upgrades the folder.
 
 ## 4. The brain
 
@@ -100,10 +92,7 @@ The kit says how helpers are briefed. See [Agents and gates](kit.md#8-agents-and
 ## 7. Gates
 
 An agent acts through tools, and a tool can delete a file or send a message. A gate is a point where such a call
-can be stopped. The kit and comando stack several: permission rules, guard hooks, the approval card you answer,
-and acceptance checks on finished work. comando also keeps an audit log of what passed.
-
-Read [Agents and gates](kit.md#8-agents-and-gates) for the table of gates and who owns each.
+can be stopped. Read [Agents and gates](kit.md#8-agents-and-gates) for the gates and who owns each.
 
 > **Learn: human in the loop.** An automatic system is fast, and it can be wrong at full speed. One fix is to put
 > a person at the few steps that cannot be undone. The machine does the routine work and stops to ask before the
@@ -123,7 +112,7 @@ The branches are not a list. They are a loop, and every prompt walks it.
 5. **Agents** take the narrow tasks and report back.
 6. **The brain** grows: at the checkpoint, reflect writes down what the session learned.
 
-The next prompt starts from a brain that knows a little more. That is the point of the whole map: the window, the
+The next prompt starts from a brain that knows a little more. That is the point of the whole map: comando, the
 habits and the notebook together make each session better than the one before, and the measures show whether it
 is.
 

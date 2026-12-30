@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
-  <title>The three workflows: build starts on a push to main, a pull request, Mondays and by hand, and runs three jobs side by side, build on Ubuntu and macOS, window with :app:uiTest in shards (three on macOS, two on Ubuntu under xvfb-run), and disk-image with :app:dmg in the weekly run only; release starts on a tag v* or by hand and runs package on macOS and Ubuntu, starting each package, then release, the tag's GitHub release of the two files; assign starts on a pull request opened, reopened or ready for review from a branch of this repository and assigns it to the owner</title>
+  <title>The three workflows: build starts on a push to main, a pull request, Mondays and by hand, and runs three jobs side by side, build on Ubuntu and macOS, window with :app:uiTest in shards (three on each system, under xvfb-run on Ubuntu), and disk-image with :app:dmg in the weekly run only; release starts on a tag v* or by hand and runs package on macOS and Ubuntu, starting each package, then release, the tag's GitHub release of the two files; assign starts on a pull request opened, reopened or ready for review from a branch of this repository and assigns it to the owner</title>
   <defs>
     <radialGradient id="bg" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1B1B1B"/><stop offset="1" stop-color="#121212"/></radialGradient>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#9AA0A6" stroke-width="1.5"/></marker>
@@ -56,8 +56,8 @@
   <g font-size="13" fill="#9AA0A6">
     <text x="314" y="208">Ubuntu and macOS</text>
     <text x="314" y="226">a test report per module</text>
-    <text x="539" y="208">3 shards on macOS, 2 on</text>
-    <text x="539" y="226">Ubuntu under xvfb-run</text>
+    <text x="539" y="208">3 shards on each system,</text>
+    <text x="539" y="226">xvfb-run on Ubuntu</text>
     <text x="539" y="244">a test report per module</text>
     <text x="779" y="208">macOS, in the weekly</text>
     <text x="779" y="226">run only</text>

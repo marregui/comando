@@ -22,19 +22,28 @@ reference, feature by feature. The [tutorial](tutorial.md) is the guided walk. K
 6. [The Kit and Brain tabs](#6-the-kit-and-brain-tabs)
 7. [Persistence](#7-persistence)
 
+| Find it fast | Go to |
+|---|---|
+| Which key does what | [§2.3](#23-keys) |
+| Answer a session that waits | [§1.6](#16-approvals) |
+| Read the session bar | [§1.7](#17-the-session-bar-and-the-status-bar) |
+| Put a panel in a window of its own | [§1.2](#12-panels) |
+| What comes back after a restart | [§7.3](#73-after-a-restart) |
+
 ## 1. The window
 
-The window has eight regions. The numbers match the picture above.
+The main window has eight regions. The numbers match the picture above. A floating window has four of them: 2, 4, 6
+and 7 ([§1.2](#12-panels)).
 
 | # | Region | Holds |
 |---|---|---|
 | 1 | Sidebar | three tabs: Sessions, Kit, Brain ([§1.4](#14-the-sidebar)) |
 | 2 | Panel tabs | one tab per open panel ([§1.2](#12-panels)) |
 | 3 | Corner | Stop refreshing plots, the machine's cdb, the theme button, New panel |
-| 4 | Header and editor | the focused panel's icons and its text, with a gutter that marks each block's target |
+| 4 | Header and editor | the icons and the text of the panel in front, with a gutter that marks each block's target |
 | 5 | Side pane | what sits beside the editor: the schema, Changes, Search, any tab you move there |
 | 6 | Lower panel | Session, Approvals, Terminal, Results, then view tabs ([§1.5](#15-the-lower-panel-and-views)) |
-| 7 | Session bar | the focused panel's session ([§1.7](#17-the-session-bar-and-the-status-bar)) |
+| 7 | Session bar | the session of the panel in front ([§1.7](#17-the-session-bar-and-the-status-bar)) |
 | 8 | Status bar | the notice, the plans' usage, the work running, the UTC clock |
 
 You arrange the window; a session may arrange it too, and **Restore layout** undoes that
@@ -49,7 +58,7 @@ dialog edits connections and sessions. Folders have a window of their own
 
 | | Connection | Session | Folder |
 |---|---|---|---|
-| You set | name, host, port, database, user, password, production, TLS mode | name, folder, model, effort, checkpoint command, the conversation to continue | name, path, index file, names left out, icon, Trash, listing file, group |
+| You set | name, host, port, database, user, password, production, TLS mode | name, folder, model, effort, checkpoint prompt, the conversation to continue | name, path, index file, names left out, icon, Trash, listing file, group |
 | Live state | closed, opening, open, closing, failed | the same, plus turns, context, activity, branch, background tasks | none |
 | Stored in | `connections.json` | `sessions.json` | `folders.json` |
 
@@ -171,8 +180,8 @@ lower area back for it.
 
 **Panels in windows of their own** ([why](adr/0205-panels-float-in-windows-of-their-own.md)). A session's panel or a
 document floats in its own window, with its tabs, its lower panel and its session bar. The sidebar, the status bar and
-the menus stay in the main window. No window stays above another: ⌘\` moves between them, and the Window menu lists
-them.
+the menus stay in the main window. No window stays above another. The main window's **Window** menu lists the
+floating ones; on a Mac, ⌘\` moves between all of them.
 
 | To | Do |
 |---|---|
@@ -182,8 +191,12 @@ them.
 | Follow a link | It opens in a new tab of the same window. A file already open comes forward where it is. |
 | Close | A tab closes its panel, and the last one the window. Closing the window closes all its panels, and asks first when a shell runs a program. The sessions carry on. |
 
-A panel closed in a floating window opens again in the main one, and so does every panel after a restart. Views placed
-by agents stay in the main window.
+A panel closed in a floating window opens again in the main one, and so does every panel after a restart.
+
+**What only the main window does.** The keys work in a floating window, but these act in the main one and bring it
+forward: ⌘T, ⌘⇧T, ⌘1–9, ⌘K, ⌘⇧F, ⌘⇧E, ⌘⇧/, a plot, and **Keep in a tab**. ⌘B and ⌘\ show and hide the main window's
+sidebar and side pane, and leave the floating window in front. Views placed by agents show in the main window too.
+**Transcript above the prompt** ([§1.5](#15-the-lower-panel-and-views)) applies there only.
 
 ### 1.3 Themes
 
@@ -325,10 +338,10 @@ Each window's lower panel follows its tab in front. Four tabs are always there; 
 
 | Tab | Key | Shows |
 |---|---|---|
-| Session | ⌃1 | the transcript of the focused panel's session |
+| Session | ⌃1 | the transcript of the session of the panel in front |
 | Approvals | ⌃2 | every session's requests ([§1.6](#16-approvals)) |
-| Terminal | ⌃3 | the focused panel's shell ([§5.1](#51-terminal)) |
-| Results | ⌃4 | the focused panel's last SQL run ([Databases](databases.md#3-results)) |
+| Terminal | ⌃3 | the shell of the panel in front ([§5.1](#51-terminal)) |
+| Results | ⌃4 | the last SQL run of the panel in front ([Databases](databases.md#3-results)) |
 
 ⌃Tab and ⌃⇧Tab go to the next and the previous tab. ⌘⇧W closes the view in front. A request selects Approvals on
 the panel in front and on the asking session's panels, nowhere else.
@@ -365,8 +378,8 @@ A Markdown or Text view read from a file follows that file: within a second of a
 same scroll position, pinned or not. If the file is deleted, the view keeps what it last read. Opening the same file
 at a line goes to that line.
 
-**Transcript above the prompt** (palette, off by default) puts the lower area above the panels while a session's
-panel is in front. **Transcript below the prompt** puts it back.
+**Transcript above the prompt** (palette, off by default) puts the main window's lower area above its panels while a
+session's panel is in front. **Transcript below the prompt** puts it back.
 
 ### 1.6 Approvals
 
@@ -406,7 +419,8 @@ Which actions need a card, and how rules are stored, is in [Claude Code](claude-
 
 ![The session bar and the status bar, part by part](images/wb-bars.svg)
 
-**The session bar** shows the focused panel's session. A panel without one shows only the chip, "no session ▾".
+**The session bar** shows the session of the panel in front, in each window. A panel without one
+shows only the chip, "no session ▾".
 
 | Part | Shows | A click |
 |---|---|---|
@@ -416,7 +430,7 @@ Which actions need a card, and how rules are stored, is in [Claude Code](claude-
 | ETA | UTC start ▸ UTC delivery estimate ▸ elapsed time | hover for the card of the run |
 | Model, effort | what the session runs at | a menu that changes it now and keeps it |
 | Context | tokens in use and their share of the window, "ctx 412k (41%)" | none |
-| Reflect | purple as the checkpoint nears | sends the checkpoint command (`/reflect` by default) |
+| Reflect | purple as the checkpoint nears | sends the session's checkpoint prompt (`/reflect` by default) |
 | Compact | | sends `/compact` |
 | Clear | | sends `/clear`: a new conversation, the old one importable |
 | Wrap up | | empties the panel's text and sends `/clear`; once that has taken, stops the session and closes the panel. If the clear fails, nothing is stopped |
@@ -431,14 +445,14 @@ A stopped session starts to run any of the four buttons. Reflect blinks from two
 and the context turns purple at it. While a checkpoint runs, the ETA is purple and only the plug works. What a
 checkpoint does, and its threshold, are in [Claude Code §2](claude-code.md#2-the-checkpoint).
 
-**The status bar** shows the window's state.
+**The status bar**, in the main window, covers every session.
 
 | Part | Shows | A click |
 |---|---|---|
 | Notice | the latest notice | goes to what it is about; a right click lists recent notices |
 | Plan usage | each plan's session and week windows, with reset times in UTC | none; the tooltip gives the dates |
 | Work running | "2 sessions working", "1 to read", and in gold "1 waiting for approval" | lists who needs you, who works, what waits; a line goes to its panel |
-| Clock | the time in UTC; the other times comando shows are UTC too, and say so, but for a job's start time, which is local and says so | none; the tooltip gives local time |
+| Clock | the time in UTC. Other times are UTC too and say so; only a job's start time is local, and it says so | none; the tooltip gives local time |
 
 ### 1.8 The command palette and the menus
 
@@ -447,8 +461,9 @@ first, then a word that starts with it, then a name that contains it. The arrows
 or a click elsewhere closes. Commands sit under areas: Panels, Run, Session, Connection, Results, Edit, Find, Files,
 Kit, Window, comando, Theme and Help. Every command and its key is in [§2.3](#23-keys).
 
-**The menu bar** has three menus: Edit, Find and Help. Help holds Command palette (⌘⇧P), Manage connections… (⌘⇧O),
-Tutorial, Keyboard shortcuts (⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
+**The menu bar** has four menus: Edit, Find, Window and Help. The Window menu only lists the floating windows, and is
+greyed out while there are none; the commands of the palette's Window area are not in it. Help holds Command palette
+(⌘⇧P), Manage connections… (⌘⇧O), Tutorial, Keyboard shortcuts (⌘⇧/), Markdown sheet, Show the log, Show cdb's log and Reveal comando folder.
 
 **The corner** has two buttons left of the theme button: Stop refreshing plots, and the machine's cdb
 ([Databases](databases.md#5-the-machines-cdb)). Each shows what a click does, and is off when it cannot run.
@@ -481,7 +496,7 @@ Nothing is indexed and nothing is saved. A binary file is passed over.
 
 ## 2. Running text
 
-![How a block of text becomes SQL for the connection or a prompt for the session, and the five keys that run it](images/wb-run.svg)
+![How a block of text becomes SQL for the connection or a prompt for the session, the four keys that run it and the one that stops it](images/wb-run.svg)
 
 One editor holds prompts and SQL. A prompt goes to the panel's session; SQL goes to the panel's connection
 ([Databases](databases.md)). A prompt starts a stopped session, and running SQL opens a closed connection.
@@ -547,12 +562,12 @@ Every other key, by the palette's area. A command of the Find or Help menu sits 
 | Connection | ⌘⇧E | Explore the schema |
 | Results | ⌘J, ⌘⇧J | Plot; Plot, refreshing… |
 | | ⌘⇧R, ⌘⇧I | Keep in a tab, Attach to the editor |
-| Window | ⌘⇧P, ⌘B, ⌘\ | Command palette, Sidebar, Side pane |
+| Window | ⌘B, ⌘\ | Sidebar, Side pane |
 | | ⌘K, ⌘⇧S | Uncommitted changes, Export view… |
 | | ⌃1–⌃4 (also ⌘⌥1–4) | Session, Approvals, Terminal, Results |
 | | ⌃Tab, ⌃⇧Tab, ⌘⇧W | Next tab, Previous tab, Close the view in front |
 | | ⌘=, ⌘-, ⌘0 | Zoom in, Zoom out, Reset zoom |
-| Help | ⌘⇧O, ⌘⇧/ | Manage connections…, Keyboard shortcuts |
+| Help | ⌘⇧P, ⌘⇧O, ⌘⇧/ | Command palette, Manage connections…, Keyboard shortcuts |
 
 Commands without a key, reached from the palette or a menu:
 
@@ -570,12 +585,14 @@ Commands without a key, reached from the palette or a menu:
 | comando | About comando; Quit comando |
 | Theme | one command per theme |
 
-The run keys act while the keyboard is in the focused panel's editor. The transcript's keys act when the component
-with the keyboard does not take the key itself.
+The four keys that run text act while the keyboard is in a panel's editor. ⌘. and ⌘⇧. act wherever the keyboard is,
+while there is something to stop. The transcript's keys act when the component with the keyboard does not take the
+key itself.
 
 **Other desktops.** Each key is the same with Ctrl for ⌘: ⌘⇧P is Ctrl+Shift+P. Two differ, since Ctrl would clash:
-the lower tabs are Alt+1–4, and ⌃⏎ is Ctrl+Alt+⏎. Quit is Ctrl+Q. The palette and the shortcuts table name your
-desktop's own keys ([why](adr/0065-keys-on-desktops-other-than-macos.md)).
+the lower tabs are Alt+1–4, and ⌃⏎ is Ctrl+Alt+⏎. Quit is Ctrl+Q. In a terminal, Ctrl with a
+letter goes to the shell, so Ctrl+T or Ctrl+W reaches comando only from elsewhere. The palette and the shortcuts
+table name your desktop's own keys ([why](adr/0065-keys-on-desktops-other-than-macos.md)).
 
 ### 2.4 Where things land
 
@@ -591,16 +608,18 @@ or more ends with a desktop notification while the window is not active.
 
 ## 3. The database
 
-The same editor runs SQL: a block the classifier reads as SQL goes to the panel's connection, and its result lands
-in the Results tab ([§2](#2-running-text)). Connections, lanes, cancel, results, plots, the schema explorer and the
-machine's cdb are a bonus with a page of their own: [Databases](databases.md).
+Connections, results, plots, the schema explorer and the machine's cdb have a page of their own:
+[Databases](databases.md).
 
 ## 4. Running an instance
 
-Each running copy of comando has its own window, data root, kit and brain. Set `COMANDO_HOME` to choose a data root
-and `CLAUDE_CONFIG_DIR` to choose a kit. The `comando.lock` file prevents two copies opening the same data root.
+Several copies of comando can run at once, each on its own data root; a second start on the same one refuses. They
+may share a kit and its brain, or each have its own. [§7.1](#71-the-data-root) shows how to choose the data root and
+the kit.
 
 ## 5. Development tools
+
+Each panel has a terminal, and comando runs a project's Gradle tasks and shows their tests.
 
 ### 5.1 Terminal
 
@@ -613,8 +632,8 @@ tab: `$SHELL -l`, else `/bin/zsh`, else `/bin/sh`, in the session's folder, else
   shell to go quiet, at most 3 s.
 - **Start the shell**, **Stop the shell** and **Restart the shell** (palette) act on the focused panel's shell. An
   exited shell offers a restart bar.
-- **In the terminal**, Ctrl with a letter goes to the shell. comando's other keys still work, but ⌘K is the
-  terminal's own Clear Buffer.
+- **In the terminal**, Ctrl with a letter goes to the shell. On a Mac comando's ⌘ keys still work there, but
+  for ⌘K, the terminal's own Clear Buffer. On other desktops its keys with Shift, Alt or a digit still work there.
 - **Agents** reach a panel's terminal with the `terminal_*` tools. What an agent types waits for your Allow on a
   Terminal card, unless `agents.json` grants that agent `"terminal"` ([why](adr/0148-agents-drive-a-panel-terminal.md)).
 
@@ -631,7 +650,7 @@ panel's session: the nearest folder at or above its working folder with an execu
 
 | Aspect | Rule |
 |---|---|
-| Command | `gradle-serial <root> <tasks>` when an executable `gradle-serial` is on comando's `PATH`, else `<root>/gradlew --console=plain <tasks>`. Nothing configures it ([why](adr/0062-gradle-runs-by-convention.md)). |
+| Command | `gradle-serial <root> <tasks>` when an executable `gradle-serial` is on comando's `PATH`, else `<root>/gradlew --console=plain <tasks>`. `gradle-serial` is an optional program of your own that wraps Gradle; comando ships none. No setting chooses between the two ([why](adr/0062-gradle-runs-by-convention.md)). |
 | Output | A Console view, filled as output arrives. Past 4 Mi characters the rest is held back, and the last 64 Ki characters show at the end. |
 | Again | The same command replaces an unpinned view and stops the old run. |
 | Stop | SIGTERM to the process tree, SIGKILL 2 s later. |
@@ -676,9 +695,10 @@ Without a kit and without `folders.json`, the Kit tab shows one folder: Claude C
 
 A text file of at most 2 MB opens in a panel. A larger one, to 4 MB, or a binary one shows in the side pane.
 
-**A generated index.** A kit may supply a tool at `tools/task-index/task-index`. When it does, opening the
-scratchpad's `INDEX.md` first runs `task-index snapshot`, for at most 10 s, with the kit as `CLAUDE_CONFIG_DIR` and
-the brain as `COMANDO_BRAIN`, then shows the file it wrote. If the tool is missing, fails or runs past its time, the
+**A generated index.** With a kit, opening the `INDEX.md` of the brain's `SCRATCHPAD` folder, or of its newest dated
+folder when it has any, first runs the kit's `tools/task-index/task-index snapshot`, for at most 10 s, then shows the
+file it wrote. That tool is an optional program of your own; comando ships none. It gets the kit as
+`CLAUDE_CONFIG_DIR` and the brain as `COMANDO_BRAIN`. Without the tool, or when it fails or runs past its time, the
 file opens as it is and a notice says why.
 
 **Git's marks** follow a name; the name keeps its colour, and only a file in conflict is red.
@@ -741,6 +761,8 @@ with a notice; then another notice says whether the file was saved.
 > its `HEAD` version, then again on the words inside each changed stretch.
 
 ## 7. Persistence
+
+This section says what comando keeps on disk, where, and what comes back when you start it again.
 
 ### 7.1 The data root
 
@@ -811,7 +833,8 @@ A new data root starts with one connection, **local cdb**, and one panel, **scra
 ### 7.3 After a restart
 
 **Quitting** (⌘Q) asks first when it would stop work: a running query, a session's turn or background work, a shell's
-job, a Gradle run. The window stays, titled "closing…", until everything has closed. When the comparison window's edits
+job, a Gradle run. The main window stays, titled "closing…", until everything has closed. On a disk
+that does not answer that takes up to about 9 s, as comando waits for your files. When the comparison window's edits
 ([§6.1](#61-changes)) cannot be saved, or not within 2 s, a dialog, **Edits not saved**, says why; its one button is
 **Quit**.
 
@@ -819,8 +842,9 @@ job, a Gradle run. The window stays, titled "closing…", until everything has c
 |---|---|
 | Connections, sessions | closed; sessions with their stored transcripts and their To read marks |
 | Panels | with bindings and text; a binding to a name that no longer exists is dropped |
+| Floating panels | in the main window; the floating windows themselves are not kept |
 | Panels on the right side, the Search and Changes views | where they were |
-| The window | size, position, dividers, the sidebar's tab, the theme, the sessions' dragged order |
+| The main window | size, position, dividers, the sidebar's tab, the theme, the sessions' dragged order |
 | Folders | as stored; none read until opened |
 | Other views, results, terminals | not restored: they belong to one run |
 

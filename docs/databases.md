@@ -13,12 +13,15 @@ for approval, and a production database refuses an agent's writes. This page is 
 connection: how a query runs, where its result lands, how to cancel it, and the one cdb every comando on the machine
 shares. How a block becomes SQL or a prompt is in [Workbench §2](workbench.md#2-running-text).
 
-1. [How comando reaches a database](#1-how-comando-reaches-a-database)
-2. [Lanes](#2-lanes)
-3. [Results](#3-results)
-4. [Schema](#4-schema)
-5. [The machine's cdb](#5-the-machines-cdb)
-6. [Agents and your databases](#6-agents-and-your-databases)
+| You want to | Read |
+|---|---|
+| connect to a database, or see where its password is kept | [§1](#1-how-comando-reaches-a-database) |
+| run a query | [Workbench §2](workbench.md#2-running-text), then [§3](#3-results) for what comes back |
+| read, sort, plot or export a result | [§3](#3-results) |
+| cancel a run, or know what happens to your open transaction | [§2](#2-lanes) |
+| browse tables and complete their names | [§4](#4-schema) |
+| start, stop or find the machine's cdb | [§5](#5-the-machines-cdb) |
+| let an agent run SQL | [§6](#6-agents-and-your-databases) |
 
 ## 1. How comando reaches a database
 
@@ -34,7 +37,8 @@ another. A production connection frames its panels in red.
 The dialog's list shows each connection as a state icon and the name: blue connected, grey disconnected, faint in
 between, red failed. The name is in the accent colour while the focused panel uses it, and a red "prod" marks a
 production database. A save that changes the host, port, database or user drops the stored password unless you type it
-again.
+again. On macOS with the standard data root, your login keychain keeps the password. On Linux, or with another data
+root, it is plain text in `connections.json` ([where secrets live](claude-code.md#43-secrets)).
 
 The first connection, **local cdb**, is there from the start (`localhost:8812`, database `qdb`).
 
@@ -59,22 +63,20 @@ An agent's statement or a schema load can arrive while your transaction is open.
 
 A `COMMIT` after one of your own statements failed shows as failed on PostgreSQL, which kept none of the changes, and on
 QuestDB, which kept only what you wrote after the failure. cdb keeps all of it and shows it completed. When the connection
-is lost with a transaction open, comando says so, and your next `COMMIT` or `ROLLBACK` shows as failed.
+is lost with a transaction open, comando says so, and your next `COMMIT` or `ROLLBACK` shows as failed, unless you began
+another transaction first. What you ran in between ran outside a transaction. Quitting comando with a transaction open
+loses it too, with no warning.
 
-| Property | Value |
-|---|---|
-| URL | `jdbc:postgresql://<host>:<port>/<database>` |
-| Driver properties | `ApplicationName=comando`, `loginTimeout=20`, `connectExecutor` (a class of comando's, so that a login can be ended), `tcpKeepAlive=true`, `cancelSignalTimeout=2`, `sslmode` |
-| TLS mode | `prefer` by default; or `disable`, `allow`, `require`, `verify-ca`, `verify-full` |
-| Autocommit | on, but for the query that streams |
-| Fetch | a run of one query (`SELECT`, `WITH`, `VALUES` or `TABLE`) streams, 5,000 rows per round trip, in your open transaction or else in one of its own; the driver reads any other result whole before its first row. At most 5,000,000 rows or about 1 GB are kept, then the run is marked truncated |
-| Health check | `isValid(5)` every 60 s, skipped while a statement runs; a failure closes the connection and reports it lost |
+A transaction an agent began, and in which you ran nothing, takes an agent's statements on every server.
+
+Outside a transaction you began, each run commits by itself. The TLS mode of a connection is `prefer` by default;
+the others are `disable`, `allow`, `require`, `verify-ca` and `verify-full`.
 
 **Cancel.** ⌘. cancels the panel's run, queued or running. One that has not started, queued or waiting for a login, is
 cancelled at once. A login under way for it ends too, so the next run does not wait for a server that does not answer;
 a connection that was still logging in is then closed, unless another panel's run waits for it.
 A statement still running 2 s after its cancel has its connection aborted; the lane reconnects on the next run. How
-lanes are built is in [Architecture](architecture.md).
+a lane does all this is in [db](modules/db.md).
 
 > **Learn: a serial queue.** Picture one cashier and a line of customers. Nobody is served twice, nobody is served
 > at the same time, and the order is the order of arrival. A serial queue gives a program that same calm: tasks
@@ -86,6 +88,11 @@ lanes are built is in [Architecture](architecture.md).
 
 SQL lands in the Results tab of the lower panel (⌃4), errors included
 ([Workbench §2.4](workbench.md#24-where-things-land)). The grid and the plot read the rows while the fetch continues.
+
+A run keeps at most 5,000,000 rows or about 1 GB, and is then marked truncated. One query (`SELECT`, `WITH`, `VALUES`
+or `TABLE`) shows its rows as they arrive. Any other text, several statements at once included, is read whole before
+its first row shows. Only the row limit bounds that read, so it can take hundreds of megabytes of memory,
+and more when the rows are wide. To see a large result early, run its query alone.
 
 **The grid** fills the Results tab. A header click sorts (up to 5,000,000 rows; on a larger result it says why not)
 off the event thread, so the window stays live while it runs; a second click before it ends wins, and new rows drop

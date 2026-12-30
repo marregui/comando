@@ -96,7 +96,7 @@ file for the side-by-side view. Roll back, remove and unstage run in order on on
 |---|---|
 | Holding up your own git commands | Takes no optional lock |
 | A hidden prompt for a password | Prompts are switched off; the call fails instead |
-| A git that hangs | Every run ends after 10 s |
+| A git that hangs | Every run ends after 10 s; a commit step of a kit or brain backup after 60 s, and a call to its remote after 120 s |
 | A flood of output | Output stops at 32 MiB; a file to compare, at 4 MiB |
 | Binary files | Detected and not compared |
 | Losing your work on a roll back | What a roll back replaces is kept in the Trash |
@@ -125,8 +125,8 @@ Three public classes are used by [app](app.md) directly, not through `ToolPort`.
 | Class | What it does |
 |---|---|
 | `FolderSearch` | Finds text in the folder tabs' folders with no index: file names first, then contents. Several forks scan files; hits arrive in the walk's order, so the same search lists the same hits. Binary files are skipped. It is one source of core's `SearchPort`; see [ADR 0139](../adr/0139-one-window-finds-in-files-and-conversations.md) |
-| `KitGit` | Treats a kit folder as a git checkout: its version, newer releases on the remote, and a backup by commit and push. Each method blocks, so its callers run it off the window's thread; see [ADR 0117](../adr/0117-kit-jobs-a-row-and-a-window.md) |
-| `ToolSettings` | Where `gradle-serial` and the JDK are, found by convention at each run |
+| `KitGit` | Treats a kit folder as a git checkout: its version, newer releases on the remote, and a backup by commit and push. Each method blocks, so its callers run it off the window's thread; see [ADR 0118](../adr/0118-brain-and-kit-are-rows-each-one-unit.md) |
+| `ToolSettings` | Where the JDK is, and `gradle-serial`, an optional wrapper of your own that queues builds ([Development §1](../development.md#1-prerequisites)). Both are looked up at each run; with no wrapper on comando's `PATH`, a run uses `./gradlew` |
 
 `Args` deserves a note of its own. It splits `--tests 'com.x.FooTest'` the way a shell would: quotes group words and
 a backslash escapes a character. It expands nothing: no variables, no wildcards. What you type is what Gradle gets.
@@ -156,7 +156,10 @@ in temporary directories.
 | `KitGitTest` | Version and newer tags; a backup commits, pushes and reports a failed push |
 | `FolderSearchTest` | Names before lines, snippets, binary files skipped, the same order whichever fork reads first |
 | `ListingLinesTest` | Which lines leave a listing and which stay |
-| `ToolSettingsTest` | Finding `gradle-serial` on a path |
+| `ToolSettingsTest` | Finding your `gradle-serial` on a path |
+| `ForcedFolderReadTest` | A read you ask for is answered while another read of the folder runs |
+| `TestReportsTest` | Reports that cannot be read are counted in the tree's label; no report means no tree |
+| `CiTestReportTest` | CI's own check fails on a missing or unreadable result, and names skipped tests |
 
 Adapter tests wait for intents on a `RecordingSink`; see [testkit](testkit.md).
 

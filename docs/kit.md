@@ -5,7 +5,7 @@
 ## In one paragraph
 
 A kit is a folder that tells Claude Code how to work: its instructions, rules, hooks, skills, helper types and
-programs. comando runs every session on that folder, so every agent in the window works by the same written
+programs. comando runs every session on that folder, so every agent in comando works by the same written
 habits. That is what makes their work predictable: permission rules and guard hooks decide what an agent may do,
 and agent specs end in a check that runs ([Agents and gates](#8-agents-and-gates)). It also makes it improvable and
 measurable: a kit is versioned in git, its reflect skill feeds the brain, and its [scheduled jobs](#7-scheduled-jobs)
@@ -18,7 +18,7 @@ remember lives in the [brain](brain.md). The map of both is [The kit and the bra
 A kit is configuration, kept as plain files in one folder. Claude Code calls that folder its configuration
 directory. Change a file and every later session behaves differently. Nothing is compiled.
 
-Seven parts are Claude Code's. The eighth, the manifest, is comando's.
+Six parts are Claude Code's, `tools/` is the kit's own, and the manifest is comando's.
 
 | Part | What it is | What it does | Read by |
 |---|---|---|---|
@@ -191,9 +191,17 @@ An invented example:
 | `jobs` | Scheduled jobs | See [Scheduled jobs](#7-scheduled-jobs) |
 
 A folder entry has a `name` (used once), a `root` (`kit`, the default, or `brain`) and a `path` inside that root.
-The path is relative and has no `..`; `"."` is the root itself. Optional keys: `index` (the file that lists the
-folder), `excludes`, `icon` (`folder`, `scratchpad`, `memory`, `knowledge`, `skills` or `plugin`), `deletable`,
-`listedIn` and `group`. comando ignores keys it does not know.
+The path is relative and has no `..`; `"."` is the root itself. comando ignores keys it does not know. The other keys
+are optional:
+
+| Folder key | Meaning |
+|---|---|
+| `index` | The file inside the folder that lists it. The tab shows it first, and the folder's menu opens it |
+| `excludes` | A list of names to leave out wherever they appear, in any case. `node_modules`, `build`, `target`, `out` and `__pycache__` are always left out |
+| `icon` | `folder` (the default), `scratchpad`, `memory`, `knowledge`, `skills` or `plugin` |
+| `deletable` | `true` lets you move the folder's entries to the Trash, never the folder itself; `false` when absent |
+| `listedIn` | A file name, such as `INDEX.md`. An entry moved to the Trash also loses its lines in the nearest such file above it |
+| `group` | The row the folder shows under, as below |
 
 A `group` puts folders under one row, named by the group in capitals. A group of one folder is that folder's own
 row. A group of two or more folders that share a parent folder is the parent's row, with only those folders inside.
@@ -234,9 +242,9 @@ the same way ([ADR 0118](adr/0118-brain-and-kit-are-rows-each-one-unit.md)).
 | **Repair comando-kit.json…** | Rewrites the manifest without its bad entries | comando left entries out |
 | **Configure kit jobs** | Opens the **Kit jobs** window | there is a kit |
 
-comando also runs one optional tool. When the kit has `tools/task-index/task-index`, comando runs it to refresh the
-scratchpad's `INDEX.md` each time that file opens ([Workbench §6](workbench.md#6-the-kit-and-brain-tabs)). Without the
-tool the file opens as it is.
+comando also runs one optional program, which you write: comando ships none. When the kit has
+`tools/task-index/task-index`, comando runs it to refresh the scratchpad's `INDEX.md` each time that file opens
+([Workbench §6](workbench.md#6-the-kit-and-brain-tabs)). Without it the file opens as it is.
 
 A backup runs only when you click it: in the command palette, or in the menu of the KIT row, the BRAIN row or a
 brain folder's row. Its commit names what changed. The first line counts the changes per top folder, as in
@@ -262,12 +270,13 @@ manifest lists the jobs. The operating system's scheduler starts them.
 
 ![Scheduled jobs: comando asks the kit's installer, the installer writes the operating system's scheduler, the scheduler runs the job](images/kit-jobs.svg)
 
-comando never writes the scheduler's files. It calls the kit's own installer, `install/kit.py`, with `python3`:
+comando never writes the scheduler's files. It calls the kit's own installer, `install/kit.py`, with `python3`.
+comando ships no installer: you write it, and it must answer these calls.
 
 | Call | Purpose |
 |---|---|
-| `jobs --json --root <root>` | Lists the jobs and whether each is installed |
-| `jobs set --root <root>` | Takes the whole edited list on standard input and installs it |
+| `jobs --json --root <root>` | Prints the jobs and how each stands, as in the example below |
+| `jobs set --root <root>` | Takes the whole edited list on standard input, a JSON array in the form of the manifest's `jobs`; writes it to the manifest and installs it |
 | `job run <name> --root <root>` | Starts one job now, through the scheduler |
 
 Each call waits 60 seconds at most. Its exit code says how it went.
@@ -279,11 +288,37 @@ Each call waits 60 seconds at most. Its exit code says how it went.
 | `2` | Refused; nothing written |
 | `3` | An unexpected error; part may be done |
 
+`jobs --json` prints one object with a `jobs` array. Any exit code but `0` means the list cannot be read, and comando
+shows the first line of the error output.
+
+```json
+{"jobs": [
+  {"name": "nightly-tidy", "description": "Tidies the scratchpad", "schedule": {"daily": "02:00"},
+   "days": [], "time": "02:00", "command": ["tools/tidy/tidy.py"], "env": {}, "log": "",
+   "enabled": true, "awake": false, "installed": true, "current": true, "loaded": true, "running": false,
+   "last": {"start": "2026-05-04T02:00:00+02:00", "exit": 0}, "next": "2026-05-05T02:00+02:00",
+   "logPath": "/Users/you/garden-kit/.kit-jobs/nightly-tidy.log"}
+]}
+```
+
+| Output key | Meaning |
+|---|---|
+| `days`, `time` | When the job runs: a list of `MON`…`SUN`, empty for every day, and `HH:MM`. comando reads these two; of `schedule` it reads only whether it holds `service` |
+| `installed` | The scheduler's files for the job exist |
+| `current` | Those files match the manifest |
+| `loaded` | The scheduler has taken the job in; `null` when not known |
+| `running` | It runs now |
+| `last` | The last run: its start and its exit code; `null` before the first |
+| `next` | The next run; `null` while paused |
+| `logPath` | The log file, as an absolute path |
+
+The other keys are the manifest's:
+
 | Job key | Meaning |
 |---|---|
 | `name` | A lower-case letter, then up to 31 of `a-z`, `0-9`, `-` |
-| `description` | One line for the **Kit jobs** window |
-| `schedule` | `{"daily": "HH:MM"}`, `{"weekly": "MON,THU HH:MM"}` with days `MON`…`SUN`, or `{"service": "always"}` |
+| `description` | One line, at most 80 characters, for the **Kit jobs** window |
+| `schedule` | `{"daily": "HH:MM"}`, `{"weekly": "MON,THU HH:MM"}` with days `MON`…`SUN`, or `{"service": "always"}`. A range works too, and comando writes one for three or more days in a row: `MON-FRI 10:15` |
 | `command` | A program inside the root, then its arguments |
 | `env` | Extra variables; names use capitals, digits and `_` |
 | `log` | The log file; `.kit-jobs/<name>.log` when absent |
@@ -291,7 +326,8 @@ Each call waits 60 seconds at most. Its exit code says how it went.
 | `awake` | Keeps a Mac from sleeping while the job runs (macOS only) |
 
 The **Kit** tab shows a **Jobs** row first inside the KIT row, when the group `Kit` holds one folder. It reads "none"
-for a kit with no jobs and "cannot be read" when the installer fails. The reasons are in
+when the installer lists no jobs. It reads "cannot be read" when the installer fails, or when the manifest lists jobs
+and the kit has no installer. A kit with neither has no such row. The reasons are in
 [ADR 0117](adr/0117-kit-jobs-a-row-and-a-window.md).
 
 The **Kit jobs** window lists the jobs on the left. Each row has a mark for how the job stands (a tick for a last
@@ -364,7 +400,8 @@ You can host a kit with five files. This one is invented; grow it from there.
 4. Restart comando. The **Kit** tab shows the KIT row and the **Brain** tab the BRAIN row, one per `folders` entry.
    A row is missing? **Use the kit's folders** adds it ([the actions](#6-what-comando-shows-and-does)).
 
-Add a remote and `vN.N.N` tags, and comando offers backups and upgrades. Add `install/kit.py`, and it shows your jobs.
+Add a remote and `vN.N.N` tags, and comando offers backups and upgrades. For scheduled jobs,
+write an installer, `install/kit.py`, that answers [comando's calls](#7-scheduled-jobs).
 
 ## Where next
 

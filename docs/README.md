@@ -1,16 +1,16 @@
 # comando's documentation
 
-![The comando universe: you and the window at the centre; around it sessions, agents, the kit, the brain, gates and measures, and the code, each with the pages that explain it; databases and cdb small, marked as a bonus](images/arch-universe.svg)
+![The comando universe: you and one client at the centre; around it sessions, agents, the kit, the brain, gates and measures, and the code, each with the pages that explain it; databases and cdb small, marked as a bonus](images/arch-universe.svg)
 
 ## In one paragraph
 
 This is the map of comando's documentation. comando is a desktop harness for working with AI agents: many sessions
 at once, organised by topic, predictable because their actions pass rules and your approval, improvable because what
-they learn is kept, measurable because their context, usage and time are on screen, and all of it in one window.
+they learn is kept, measurable because their context, usage and time are on screen, and all of it in one client.
 The pages follow that frame: the window and its sessions first, then the kit and the brain that make agents better
-over time, then the code. Databases are a bonus the same editor carries, on a page of their own. Every page starts
-with a picture and one paragraph, so you can stop early and still know the idea. Boxes marked **Learn** explain the
-computer science behind a design, in plain words. Pick a path below, or jump to any page from the table.
+over time, then the code. Databases are a bonus the same editor carries, on a page of their own. A page that explains
+starts with a picture and one paragraph, so you can stop early and still know the idea. Boxes marked **Learn** explain
+the computer science behind a design, in plain words. Pick a path below, or jump to any page from the table.
 
 ## Three reading paths
 
@@ -28,7 +28,7 @@ computer science behind a design, in plain words. Pick a path below, or jump to 
 
 | Page | What it explains |
 |---|---|
-| [INSTALL](../INSTALL.md) | how Claude Code installs comando for you |
+| [INSTALL](../INSTALL.md) | how to install, upgrade and remove comando, with Claude Code or by hand |
 | [Tutorial](tutorial.md) | a guided first session: a prompt, a transcript, an approval card, a second session, the checkpoint |
 | [Workbench](workbench.md) | the window as the one client for agents: panels, the sidebar, views, approvals, the session bar and status bar |
 | [Claude Code in comando](claude-code.md) | sessions, the checkpoint, the tools an agent has in comando, approvals and safety |
@@ -67,7 +67,8 @@ computer science behind a design, in plain words. Pick a path below, or jump to 
 
 ## How to read a page
 
-Every page has the same shape, so you always know where you are.
+The pages that explain comando have the same shape, so you always know where you are. INSTALL is a list of steps to
+follow, and the decision records have a form of their own.
 
 1. **A picture.** The whole idea, before any words.
 2. **In one paragraph.** What it is, who it is for, why it exists.

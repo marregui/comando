@@ -33,7 +33,7 @@ Nothing here listens on the network: every server comando starts binds `127.0.0.
 
 ## 2. Modules
 
-![comando's eight modules and their dependencies: app on top depends on ui, claude, mcp, tools and db; each of those depends on core; db also depends on the cdb library's jar; core depends on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
+![comando's eight modules and their dependencies: app on top depends on ui, claude, mcp, tools, db and core; each of the other five depends on core; db also depends on the cdb library's jar; core depends on the JDK alone; testkit holds the fakes the tests share](images/arch-modules.svg)
 
 The code is eight Gradle modules. An arrow in the picture means "depends on". Arrows only point down, so there are no
 cycles.
@@ -82,16 +82,9 @@ You type a block and press a key. Here is what happens.
 
 ### Where a block goes
 
-A *block* is the run of lines around the caret, up to a blank line. Three keys send it.
-
-| Key (Ctrl for ⌘ on Linux) | Sends the block |
-|---|---|
-| ⌘⏎ | where `Classifier` says: SQL to the database, a prompt or a command to Claude |
-| ⌘⇧⏎ | to the panel's Claude session |
-| ⌥⏎ | to the panel's database, as SQL |
-
-`Classifier` in `core.dispatch` decides, by the first of five rules that fits:
-[Workbench §2.2](workbench.md#22-sql-or-prompt).
+A *block* is the run of lines around the caret, up to a blank line. ⌘⏎ sends it where `Classifier` says, and two
+other keys send it to a side you choose: [Workbench §2.3](workbench.md#23-keys). `Classifier`, in `core.dispatch`,
+decides by the first of five rules that fits: [Workbench §2.2](workbench.md#22-sql-or-prompt).
 
 The tutorial shows this from the user's side: [Tutorial](tutorial.md).
 
@@ -121,10 +114,10 @@ The names are what you read from a state. Three smaller records hold some of the
 The state holds names and ids only. Big data stays out of it: result rows, transcripts, console output, schemas. They
 live in *stores*, each written by one owner and referenced from the state by id. A copy of the state stays cheap.
 
-- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface of 95
-  records.
-- **An effect** is something to do: open a connection, send a prompt, save a file. `Effect` is a sealed interface of 42
-  records.
+- **An intent** is something that happened: a key, a row batch, a session event. `Intent` is a sealed interface
+  of records, one per kind.
+- **An effect** is something to do: open a connection, send a prompt, save a file. `Effect` is a sealed
+  interface of records too.
 - **The reducer** is a pure function between them. The same state, intent, clock time, home folder and checkpoint
   setting always give the same result.
   It lives in `core.reduce`, split by domain: `PanelRules`, `SessionRules`, `TurnRules`, `QueryRules`, `ApprovalRules`,
@@ -154,7 +147,7 @@ A *port* is a Java interface in `core.port`. It says what `core` needs from the 
 | Port | An effect asks it to | Adapter | Module |
 |---|---|---|---|
 | `DatabasePort` | open, run, cancel, close | `DbRouter`, over `DbAdapter` and `CdbAdapter` | [db](modules/db.md) |
-| `ClaudePort` | start a session, send a prompt, interrupt, stop | `EnginePort`, over `ClaudeAdapter` and `CodexAdapter`: each call goes to the adapter of the session's engine | [claude](modules/claude.md) |
+| `ClaudePort` | start a session, send a prompt, interrupt, stop | `EnginePort`, over `ClaudeAdapter` and `CodexAdapter`: each call goes to the adapter of the session's engine | [core](modules/core.md), over [claude](modules/claude.md) |
 | `ApprovalPort` | hand your answer to a waiting card | `McpServer` | [mcp](modules/mcp.md) |
 | `UiPort` | do what only the window can | `ComandoUi` | [ui](modules/ui.md) |
 | `PersistencePort` | save specs and panels | `Store` | [app](modules/app.md) |
@@ -294,9 +287,7 @@ A wait that could last forever carries a bound and says what happens when it run
 |---|---|---|
 | An approval card | 24 h | the call is denied, the card withdrawn |
 | The reducer at close | 2 s (`CLOSE_MILLIS`) | logged with its stack |
-| A written file's force to the disk and its move into place | 10 s on any thread but the event thread | the write fails and the old file stays. The exception is a move already begun, which cannot be called back: the writer waits until it ends, without a bound, and one log line says so |
-| The same, on the event thread | 100 ms, shared by the writes that follow a slow one | the writer goes on and the write ends behind it; a failure then is logged and told in a notice |
-| The disk's strand at quit | 2 s, after every part has closed | the JVM exits; a file not moved yet keeps its old text |
+| A written file on its way to the disk | set by `core`'s disk thread | see [core §6](modules/core.md#6-the-toolbox-other-modules-borrow) |
 
 The other bounds belong to the adapter that waits: see its module page. The reasons for the six kinds and the budget:
 [Threads by kind, with a budget](adr/0082-threads-by-kind-with-a-budget.md).
@@ -344,8 +335,10 @@ What a session can do, and every tool it has: [Claude Code in comando](claude-co
 
 ## 8. Instances
 
-Each running instance has its own JVM, window and data root. See [Workbench](workbench.md#4-running-an-instance)
-for how to choose the root and kit.
+Each running instance has its own JVM, main window and data root. The lock `comando.lock` in the data root keeps a
+second comando off it: that start says so and ends. The instances of one machine share its cdb server
+([app §6](modules/app.md#6-the-machines-cdb)). How to choose the root and the kit:
+[Workbench](workbench.md#4-running-an-instance).
 
 ## 9. Data on disk
 

@@ -24,7 +24,7 @@ the window. They report back by telling `core` what happened.
 | Word | Type | Meaning | Size |
 |---|---|---|---|
 | State | `state.AppState` | Everything the app knows, as one immutable record | 10 fields |
-| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | 95 records |
+| Intent | `intent.Intent` | One thing that happened: a click, an answer, a failure | About a hundred records |
 | Effect | `effect.Effect` | One thing to do in the outside world | 42 records |
 
 [Architecture §5](../architecture.md#5-ports-and-adapters) explains ports and adapters. The `core.port` package holds 16
@@ -72,7 +72,8 @@ are intents, and the slow work is the effects, done by other threads.
 `AppState` is a Java record. Its fields are mostly lists of smaller records: panels, connections, sessions, folders,
 SQL runs, approvals, views, notices. Fields that change together sit in a record of their own: `PanelSet` (open and
 closed panels, the focused one), `PanelTabs` and `Noticeboard`; in a session, `Usage` and `Checkpoint`. A change
-builds a new `AppState` through a `with…` method and shares everything it did not touch. Its constructor refuses a state with no panel, or a focus on a panel that is not there.
+builds a new `AppState` through a `with…` method and shares everything it did not touch. Its constructor refuses a
+state with no panel, or a focus on a panel that is not there.
 
 `Intent` and `Effect` are *sealed* interfaces: the full list of their records sits in one file each.
 
@@ -96,7 +97,7 @@ holds only an id; the bytes live in a registry (`result.ResultRegistry`, `transc
 
 > **Learn: sealed types and the switch that cannot forget.** Suppose you sort mail into boxes and a new kind of
 > letter appears. If nobody tells you, it lands on the floor. A *sealed* type tells the compiler the complete list of
-> kinds. A `switch` over it must then handle every kind, or the program does not compile. Add a 43rd effect to
+> kinds. A `switch` over it must then handle every kind, or the program does not compile. Add a new effect to
 > comando and `EffectRouter` stops compiling until you say which port takes it. The mistake is caught at your desk,
 > not in front of a user.
 
@@ -115,7 +116,7 @@ exceptions are listed in [Architecture §6](../architecture.md#6-threads). It of
 | Independent jobs with one owner | `new Errands(owner).start(name, task)` | A thread per job; `close()` interrupts all and waits 2 s |
 | To stop executors on quit | `ExecutorStop.now(…)`, `ExecutorStop.drain(…)` | A bounded stop: 2 s by default |
 | A regular look at something | `Watchdog.shared().watch(look)` | One platform thread, a look every 100 ms |
-| A file forced to the disk | `DiskThread.shared().run(what, task, finish, undo)` | One platform thread, ended 5 s after its last task. `finish`, the move into place, runs only after `task`, the force; `undo` runs when either fails. The caller waits 10 s, then gets a failure, or, once `finish` has begun, waits until it ends. The event thread alone waits 100 ms and goes on, and `onLateFailure` hears what failed behind it; `core` has no AWT, so the application says which thread that is (`eventThreadIs`). `drain(millis)` waits for all of it at quit |
+| A file forced to the disk | `DiskThread.shared().run(what, task, finish, undo)` | One platform thread that forces the file and moves it into place; its bounds and failures are in [§6](#6-the-toolbox-other-modules-borrow) |
 | A child process with limits | `Processes.run(argv, timeout, maxOut)` | Exit code and output; past the limit the process tree is killed |
 | To know a queue's depth | `Queues.gauge(name)` | Depth and peak, readable with `Queues.read()` |
 
@@ -164,13 +165,19 @@ permissions, writes the file a link points to and leaves the link, and has the d
 `DiskThread` does both last steps for every file, the force and the move, so a virtual thread that writes holds no
 operating-system thread. A write that fails removes its temporary file and leaves the target as it was.
 
+In `DiskThread.run(what, task, finish, undo)`, `task` is the force and `finish` the move. `finish` runs only after a
+`task` that did not fail, and `undo` runs when either fails. The thread ends 5 s after its last task.
+
 A write returns once the file is in place, on a platform thread as on a virtual one. It waits 10 s for a disk that does
 not answer and then gets the failure; the file is not moved after that. Once the move has begun nothing can call it
 back, so the writer waits for the move's own result, however long that takes: a write told as failed never replaces the
 file later. The event thread alone waits 100 ms, a bound its calls that follow a slow one share until the disk has been
 quick for 1 s, and goes on: the write ends behind it, in order, and a failure is logged and told to the listener of
-`onLateFailure`. `App` names the event thread as it starts, through `eventThreadIs`; until then no thread is taken for
-it. 64 writes can wait. One that finds no place within its bound fails, whichever thread asks.
+`onLateFailure`. `core` has no AWT, so `App` names the event thread as it starts, through `eventThreadIs`; until then no
+thread is taken for it. 64 writes can wait. One that finds no place within its bound fails, whichever thread asks.
+
+At quit, `drain(millis)` waits for the writes left behind. `App` gives it 2 s, after every part has closed. A file not
+moved by then keeps its old text.
 
 ## 7. What core may depend on
 
@@ -189,13 +196,13 @@ Run them with `./gradlew :core:test`. They need no display, no network and no da
 
 | Area | Tests |
 |---|---|
-| The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest`, `EffectRulesTest`, `UnsentTurnTest` |
+| The rules | `ReducerTest`, `ReducerAttentionTest`, `ReducerNoticeAndLayoutTest`, `ReducerSubagentTest`, `ReducerChangesTest`, `ReducerFamilyTest`, `ReducerEtaTest`, `ReducerLowerTabTest`, `ReducerPartitionTest`, `ReducerFloatTest`, `ReducerJudgedSqlTest`, `EffectRulesTest`, `UnsentTurnTest` |
 | The loop and threads | `StateLoopTest`, `ThreadKitTest`, `ExecutorStopTest`, `WatchdogTest`, `DiskThreadTest`, `ProcessesTest`, `QueuesTest`, `NotifyLoggedTest` |
 | Routing | `EffectRouterTest`, `EnginePortTest` |
 | Intents and specs | `FromAgentTest`, `SessionSpecTest` |
 | SQL or a prompt | `ClassifierTest`, `BlocksTest`, `StatementsTest` |
 | JSON | `JsonParserTest`, `JsonWriterTest`, `JsonNodeTest`, `JsonContainerTest`, `JsonGoldenTest`, `BinderTest` |
-| Files | `AtomicFilesTest`, `MappedTest`, `MappedCutTest`, `ByteScanTest`, `OwnerOnlyTest` |
+| Files | `AtomicFilesTest`, `InterruptedWriteTest`, `WriteOnlyTargetTest`, `MappedTest`, `MappedCutTest`, `ByteScanTest`, `OwnerOnlyTest` |
 | Results, transcripts, consoles | `FormatsTest`, `ResultTextTest`, `ResultStatsTest`, `TranscriptTest`, `TopicSourceTest`, `ConsoleTest` |
 | Kit and model | `KitRootTest`, `KitVersionTest`, `KitFoldersTest`, `KitJobTest`, `HomeDirTest`, `InstanceNameTest`, `LinearTicketsTest` |
 | State, views | `AttentionTest`, `ReflectionTest`, `SessionEtaTest`, `ResourceKindTest`, `FileViewTest`, `ClipTest`, `DayIndexTest` |

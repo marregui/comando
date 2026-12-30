@@ -6,13 +6,33 @@
 
 comando does not imitate an agent. It runs one. A Claude session is a real `claude -p` process with your own Claude
 Code setup loaded: your login, your rules, your hooks and your skills. A session on a Codex model is a real
-`codex app-server` process ([§1.8](#18-codex-sessions)). comando is the window where the session's work lands, and the
-place where a Claude session asks you before it acts. This page holds the mechanisms that make work with many agents
-organised, predictable, improvable and measurable: one process per session and a tab per subagent
+`codex app-server` process ([§1.8](#18-codex-sessions)). comando is where the session's work lands, and where a Claude
+session asks you about what your permission rules leave open. In bypass mode it asks about much less. The first table
+says what a session may do without asking. The rest is the reference: one process per session and a tab per sub-agent
 ([§1](#1-the-claude-bridge)), the checkpoint that saves what a session learned ([§2](#2-the-checkpoint)), the tools
-through which agents drive the window and each other, the audit log and the metrics ([§3](#3-mcp-tools)), and the
-approval cards that decide what runs without you ([§4](#4-approvals-and-safety)). It is for you if you want to know
-what a session may do without asking, or if you work on the `claude` and `mcp` modules.
+through which agents drive comando and each other, the audit log and the metrics ([§3](#3-mcp-tools)), and the
+approval cards ([§4](#4-approvals-and-safety)).
+
+**What a session may do without asking**
+
+| The session wants to | What happens |
+|---|---|
+| do something your Claude Code permission rules settle | It runs, or is refused, as the rule says. comando is not asked ([§4.1](#41-approval-cards)). |
+| do something your rules leave open | A card asks you, and the session waits ([§4.1](#41-approval-cards)). |
+| run a command or edit a file, in a Claude session in bypass mode | It runs, unless a rule forbids it. Claude Code may still ask about a command it cannot check, or one your rules say to ask about. comando then allows it for you, unless it holds `rm` or `rmdir`: that one gets a card. An `rm` that Claude Code does not ask about runs without one ([§4.1](#41-approval-cards)). |
+| run a command or edit a file, in a Codex session | It runs, anywhere your user may write, with the network on ([§1.8](#18-codex-sessions)). |
+| ask you a question, or show you a plan | It waits for your answer. |
+
+Some of comando's own tools have a gate of their own. A Claude session's call passes your permission rules first; then:
+
+| The tool would | What happens |
+|---|---|
+| read a database | It runs ([§4.2](#42-sql-from-claude)). |
+| change a database | A card asks you. On a production connection it is refused ([§4.2](#42-sql-from-claude)). |
+| type into a terminal | A card asks you, unless you granted the session `terminal` ([§4.1](#41-approval-cards)). |
+| clear a connection's production mark, or lower its TLS mode | A card asks, and only you can answer it ([§4.2](#42-sql-from-claude)). |
+| remove a session, a panel or a connection, clear a session's transcript, or end a terminal's shell | It is refused, unless you granted the session `destructive` or it made the session it removes or clears ([§3.2](#32-the-tools)). |
+| do anything else, such as stop a session, edit its settings or run Gradle | It runs, with a few exceptions: for example, only you or a session's creator can start it again once it was stopped, and a session cannot answer its own card ([§3.2](#32-the-tools)). The status bar names the session behind each change, and the audit log keeps every call ([§3.3](#33-the-audit-log)). |
 
 > **Learn: an LLM agent.** A language model does one thing: it reads text and writes the text that comes next. An
 > agent is a loop around that. A program shows the model a task and a list of tools. The model answers with words, or
@@ -26,7 +46,8 @@ This section describes Claude sessions. [§1.8](#18-codex-sessions) says what di
 
 comando starts one child process per session. It writes your prompts to the process's standard input and reads
 events from its standard output, one JSON object per line. That format is called stream-JSON. Each event becomes a
-block in the transcript, an intent for the window, or both.
+block in the transcript, an intent, or both. An intent is a message that asks comando to change what it holds or shows
+([Architecture §4](architecture.md#4-state-intents-effects)).
 
 ![A session's life: closed, opening, open (idle or with a turn running), closing, and failed when the process cannot start or ends by itself with an exit code that is not 0; below, the stop sequence: interrupt and close stdin, SIGTERM after 3 seconds, SIGKILL 2 seconds later](images/cc-session.svg)
 
@@ -56,7 +77,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose \
 | Your setup | No `--bare`: the session loads CLAUDE.md, hooks, plugins, skills and your MCP servers as a terminal session does. The login is Claude Code's own; comando stores no key. |
 | Permissions | No `--add-dir`, and no `--permission-mode` except for a session in plan mode ([§1.7](#17-models-and-effort)). A session runs under the root's `settings.json`. Its working folder's `.claude/settings.json` and `settings.local.json` apply on top and may change the mode and widen the rules ([record 7](adr/0007-default-permission-mode.md)). An agent may give a session any working folder, so the kit's rules do not bound a session it creates. The session dialog names the project's files and the mode they set. |
 | MCP configuration | One file per running process under `run/` in the data root, readable by its owner only from creation. It names comando's server, a bearer token for this process, and a timeout of 24 hours and 5 minutes, so an approval card can wait its 24 hours ([record 150](adr/0150-a-card-only-when-a-session-cannot-go-on.md)). comando deletes the file and revokes the token when the process exits. Files a killed comando left are deleted at the next start. |
-| After a crash | A session's process can outlive a comando that crashed. The session's next start ends it first, then resumes the conversation, and a note in the transcript names it. The command it was running is cut off; the files it changed stay ([record 204](adr/0204-a-start-ends-what-a-crash-left.md)). |
+| After a crash | A session's process can outlive a comando that crashed. The session's next start ends it first, then resumes the conversation, and a note in the transcript names it. The command it was running is cut off; the files it changed stay ([record 204](adr/0204-a-start-ends-what-a-crash-left.md)). If that process has not ended after about 5 s, the session does not start. Every later start tries again, and is refused until the process is gone. |
 | Instructions | `--append-system-prompt` carries `UiInstructions`: comando's tools and when to use them. A view when a table, plot or diff shows a result better than text; explanations stay in text. |
 | Working folder | The session's. comando reads its git branch from `.git/HEAD` after each turn. A folder inside Claude Code's own folder shows no branch ([§1.5](#15-what-a-session-works-on)). |
 
@@ -65,9 +86,9 @@ comando points the process at it with environment variables. [The kit](kit.md) l
 each.
 
 A Claude session costs one operating-system thread, `claude-out-<session>`, which reads the process's standard output.
-Everything else runs on virtual threads, and every change to a session runs in order on its own strand. So the
-transcript has one writer and the process one owner. The classes are in [claude](modules/claude.md); the thread
-kinds are in [Architecture](architecture.md).
+Everything else runs on virtual threads. Every change to a session runs in order on the session's own strand, a queue
+that runs one task at a time. So the transcript has one writer and the process one owner. The classes are in
+[claude](modules/claude.md); the thread kinds are in [Architecture](architecture.md).
 
 Beside the sessions, comando runs Claude Code in three ways and Codex in one, each with a time limit:
 
@@ -116,7 +137,11 @@ result is kept to 64 kB of text and shown to 400 lines.
 | A prompt mid-turn | Claude Code folds it into the running turn or queues it. `result.queued_turn_count` says what is still queued, and the session is busy while that count is above zero. |
 | A turn ends | With nothing queued, comando posts "Turn finished" or "Turn failed: <message>" as a desktop notification while the window is not active. A turn that handed work to the background notifies when the turn after that work ends. |
 | Interrupt | comando writes a `control_request` with subtype `interrupt`. The turn ends marked "interrupted", in ivory, not red. The session stays open and no failure is notified. |
-| Stop | Interrupt, close stdin, SIGTERM after 3 s to what is left of the process tree, SIGKILL 2 s later. What the session starts while it ends is stopped too, except what a process starts in about the last 20 ms before it exits. Removing a running session ends it by the same steps. A session started on the same conversation waits up to 11 s for the old process, and does not start if it has not ended. What the old process started and no signal ends, another user's process for one, is not waited for once the old process has ended and these steps have run; the log names its pid. Quitting ends every session with SIGTERM at once and SIGKILL 2 s later; one already stopping keeps the rest of its 5 s. A prompt sent while stopping is refused with a notice and stays in the editor. |
+| Stop | Interrupt, close stdin, SIGTERM after 3 s to what is left of the process tree, SIGKILL 2 s later. What the session starts while it ends is stopped too, except what a process starts in about the last 20 ms before it exits. |
+| Remove a running session | The same steps as Stop. |
+| A prompt while the session stops | Refused with a notice; the text stays in the editor. |
+| Start again on the same conversation | The start waits up to 11 s for the old process, and fails if it has not ended. What the old process started and no signal ends, another user's process for one, is not waited for once the stop steps have run; the log names its pid. |
+| Quit comando | Every session gets SIGTERM at once and SIGKILL 2 s later. One already stopping keeps the rest of its 5 s. |
 | The process ends mid-tool | The tool card reads "no result: the session ended before the tool returned". |
 | A prompt after the input closed | An error note, and the turn ends "session input closed". |
 | A process that cannot start | Reported once, naming `COMANDO_CLAUDE` or the run folder when one of them is the cause. |
@@ -133,9 +158,9 @@ never writes them.
 | What | How |
 |---|---|
 | Import | The session catalogue reads `<root>/projects/*/*.jsonl` and lists the newest 500. It reads a file's first 64 kB for the folder and branch, and its last 256 kB for the title, the last prompt and the latest branch. An imported session's next start is a fork. Its dialog can set "Conversation" to resume, which is safe only when no terminal holds the conversation; comando does not check. |
-| History | A session with a conversation id shows its stored transcript without starting a process. After a restart every session comes back closed with its transcript. Nothing is sent until you send something, and the first prompt resumes the conversation. |
+| History | A session with a conversation id shows its stored transcript without starting a process. After a restart every session comes back closed with its transcript. Nothing is sent until you send something, and the first prompt resumes the conversation. The whole file is read, whatever its size; each tool result is still kept to 64 kB. |
 | Turn ends in history | A stored conversation records no turn results. A turn ends where a message stopped with `stop_reason` `end_turn`; a turn cut off mid-way gets no end ([record 137](adr/0137-a-turn-reads-as-its-report.md)). |
-| Search | `TranscriptSearch` scans the top-level conversation files, newest first, with no index and no subagent files. It maps each file and looks for the word in the raw bytes, ASCII letters in either case. Only a line that holds the word is parsed. |
+| Search | `TranscriptSearch` scans the top-level conversation files, newest first, with no index and no sub-agent files. It maps each file and looks for the word in the raw bytes, ASCII letters in either case. Only a line that holds the word is parsed. |
 
 A search hit must lie in a prompt, yours or one another session sent, or in an assistant's text block: not in a key,
 metadata, thinking or a tool. A message gives one hit, with at most 200 characters around it. A word that is not
@@ -161,30 +186,30 @@ The session bar shows the branch and repository, and the session's card shows th
 
 ### 1.6 Subagents
 
-![A subagent shown twice: its stream events carry parent_tool_use_id and nest in the Agent card of the Session tab; Claude Code also writes the subagent's conversation to a file under the session's subagents folder, and comando tails that file every 2 seconds into a tab of its own, at most 4 tabs at once](images/cc-subagent.svg)
+![A sub-agent shown twice: its stream events carry parent_tool_use_id and nest in the Agent card of the Session tab; Claude Code also writes the sub-agent's conversation to a file under the session's subagents folder, and comando tails that file every 2 seconds into a tab of its own, at most 4 tabs at once](images/cc-subagent.svg)
 
-> **Learn: subagents.** A hard task splits into smaller ones. An agent can hand a part to a helper: a second agent
+> **Learn: sub-agents.** A hard task splits into smaller ones. An agent can hand a part to a helper: a second agent
 > loop with a fresh, empty context and one clear job. The helper reads twenty files and returns three sentences. The
 > main agent keeps its context small and can run several helpers at once. The price is that the helper knows only
 > what its brief says. comando shows a helper's work live, so you can see what it does.
 
-A session calls Claude Code's Agent tool to start a subagent. comando shows it in two places.
+A session calls Claude Code's Agent tool to start a sub-agent. comando shows it in two places.
 
 | Place | Source | What you see |
 |---|---|---|
-| The Agent card in the Session tab | stream events with `parent_tool_use_id` set to the Agent call | the subagent's blocks, nested in the card that started them |
-| A tab of its own in the lower panel | the subagent's file on disk, read as it grows | its whole conversation as a transcript ([record 109](adr/0109-a-sub-agent-is-a-session-tab.md)) |
+| The Agent card in the Session tab | stream events with `parent_tool_use_id` set to the Agent call | the sub-agent's blocks, nested in the card that started them |
+| A tab of its own in the lower panel | the sub-agent's file on disk, read as it grows | its whole conversation as a transcript ([record 109](adr/0109-a-sub-agent-is-a-session-tab.md)) |
 
-A background subagent returns from its Agent call at once. Its messages keep arriving with the same parent, so its
+A background sub-agent returns from its Agent call at once. Its messages keep arriving with the same parent, so its
 blocks nest as a foreground one's do. The card reads as running in the background while the task is listed, and a
 `task_notification` ends it ([record 64](adr/0064-sub-agents-are-shown-live.md)).
 
-Claude Code does not document the subagent files. comando reads what it observes:
+Claude Code does not document the sub-agent files. comando reads what it observes:
 
 | File | Holds |
 |---|---|
 | `<session-id>.jsonl` | the session's conversation |
-| `<session-id>/subagents/agent-<id>.jsonl` | one subagent's whole conversation |
+| `<session-id>/subagents/agent-<id>.jsonl` | one sub-agent's whole conversation |
 | `<session-id>/subagents/agent-<id>.meta.json` | its type, its description, the Agent call's id, and `finished: true` once it ended |
 
 `ClaudeAdapter.showSubagent` finds the meta file whose `toolUseId` matches the card. While the session runs, it
@@ -193,10 +218,10 @@ the tab says so.
 
 | The tail stops when | Note |
 |---|---|
-| the stream says the subagent ended | the Agent call's result, or a background task's `task_notification` |
+| the stream says the sub-agent ended | the Agent call's result, or a background task's `task_notification` |
 | the meta file says `finished` | |
 | the session stops | |
-| the file has not grown for 10 minutes | a backstop: a subagent writes nothing while a tool runs or the model answers |
+| the file has not grown for 10 minutes | a backstop: a sub-agent writes nothing while a tool runs or the model answers |
 | a fifth tab starts to follow | at most 4 tabs follow at once; the oldest stops first |
 
 The tab's last line says whether it still updates and, if not, why. A file that is missing or moved gives the
@@ -232,7 +257,9 @@ effort comes from the root's `settings.json`: `modelSettings.<model>.effortLevel
 > writes, typing into a terminal, a change that weakens a connection.
 
 A session's model chooses its agent. `sol`, `astra`, `luna` or any `gpt-…` id runs OpenAI's Codex; every other model,
-and an empty one, runs Claude Code. Pick the model in the session dialog, or let an agent pass it to `session_new`.
+and an empty one, runs Claude Code. Pick the model in the session dialog, or type a `gpt-…` id there. An agent passes
+`sol`, `astra` or `luna` to `session_new`, which refuses a `gpt-…` id.
+
 You need the Codex CLI ([Prerequisites](development.md#1-prerequisites)). comando starts one `codex app-server` process
 per session and speaks JSON-RPC with it over its standard input and output. The startup log records the executable and
 the version the process reports. The panel, the transcript, the session bar and the checkpoint work as they do for a
@@ -265,8 +292,10 @@ comando refuses to start the session, and says why, when:
 | `/reflect` | Runs the kit's reflect skill; refused when there is none. |
 | Any other Claude Code command | Its turn ends in error: "… is a Claude Code command; Codex sessions do not have it". |
 | The checkpoint | The same threshold. A running turn that reaches it is told once to finish its step. |
-| Subagents | The same card and tab, read from Codex's threads; the limits in [§1.6](#16-subagents) do not apply. |
-| Stop | comando closes the process's input and waits up to 2 s, then SIGTERM to what is left of its process tree, SIGKILL 2 s later. When comando quits, 1 s each. Removing a running session ends it by the same steps. A session started on the same conversation waits up to 12 s for the old process, and does not start if it has not ended; what it started and no signal ends is treated as for Claude Code ([§1.3](#13-turns-interrupt-stop)). |
+| Sub-agents | The same card and tab, read from Codex's threads; the limits in [§1.6](#16-subagents) do not apply. |
+| Stop, Remove | comando closes the process's input and waits up to 2 s, then SIGTERM to what is left of its process tree, SIGKILL 2 s later. |
+| Quit comando | The same steps, with 1 s for each wait. |
+| Start again on the same conversation | As for Claude Code ([§1.3](#13-turns-interrupt-stop)), with a wait of up to 12 s. |
 
 **When Codex stops a turn.** Codex can stop a turn under its own usage policy, with the error `cyberPolicy`. The
 transcript keeps the turn's earlier output and adds the warning with the failure details Codex gave. **Copy
@@ -286,7 +315,7 @@ agent's model, so one saved with the wrong model can be put back.
 
 ## 2. The checkpoint
 
-![The checkpoint: a session's context grows turn by turn; when a turn ends at or above the threshold, 40 percent of the context window by default, comando sends the checkpoint command with --auto, then /compact, then one prompt to continue; the session is locked during the first two](images/cc-checkpoint.svg)
+![The checkpoint: a session's context grows turn by turn; when a turn ends at or above the threshold, 40 percent of the context window by default, comando sends the checkpoint prompt with --auto, then /compact, then one prompt to continue; the session is locked during the first two](images/cc-checkpoint.svg)
 
 > **Learn: the context window.** A model has no memory between calls. Everything it knows about your task is the
 > text sent with the call: the context. The context window is the most text one call can hold, counted in tokens,
@@ -299,17 +328,17 @@ You start each half by hand, one at a time, from the session bar, the session's 
 
 | Action | Sends |
 |---|---|
-| Reflect | the session's checkpoint command alone, `/reflect` by default |
+| Reflect | the session's checkpoint prompt, `/reflect` by default; `/compact` follows by itself when that turn ends at or above the threshold |
 | Compact the conversation | `/compact` |
 | Clear the conversation | `/clear` |
 
-The checkpoint command belongs to the session: its **Checkpoint prompt** in the session dialog, `/reflect` by
+The checkpoint prompt belongs to the session: the field **Checkpoint prompt** in its dialog, `/reflect` by
 default. A session may set another command. An empty one hides **Reflect** and turns the automatic checkpoint off.
 
-The automatic checkpoint and the `session_checkpoint` tool send the pair. comando sends the checkpoint command.
+The automatic checkpoint and the `session_checkpoint` tool send the pair. comando sends the checkpoint prompt.
 Once that turn has finished, with nothing queued and no background work still out, comando sends `/compact`. The
 same conversation goes on, and the panel's text stays ([record 129](adr/0129-a-checkpoint-reflects-then-compacts.md)).
-A checkpoint command you type goes out as you typed it, and one from another session is a prompt like any other.
+A checkpoint prompt you type goes out as you typed it, and one from another session is a prompt like any other.
 Neither compacts anything, unless its turn ends at or above the threshold; the rules below say what happens then.
 
 **The automatic checkpoint.** The threshold is a share of the session's own context window:
@@ -319,9 +348,9 @@ from its automatic checkpoint.
 
 | Step | What comando does |
 |---|---|
-| The context comes within 2 points of the threshold | **Reflect** blinks until the checkpoint command is sent. |
+| The context comes within 2 points of the threshold | **Reflect** blinks until the checkpoint prompt is sent. |
 | A turn ends at or above the threshold | The session falls due; the session bar's context and checkpoint turn purple. |
-| 1 | It sends the checkpoint command with `--auto`. |
+| 1 | It sends the checkpoint prompt with `--auto`. |
 | 2 | Once that turn has ended, it sends `/compact`. |
 | 3 | Once the compaction has ended normally, it sends one prompt: "Continue the work the checkpoint paused, from the summary above: its next step first." |
 
@@ -330,23 +359,29 @@ checkpoint continues by itself; after Reflect the session waits for your next pr
 
 | Rule | Detail |
 |---|---|
-| Once per crossing | Any checkpoint command sent disarms the session. A model call that reads below the threshold, a fresh start or `/clear` arms it again. |
+| Once per crossing | Any checkpoint prompt sent disarms the session. A model call that reads below the threshold, a fresh start or `/clear` arms it again. |
 | Only a measured size arms it | The count Claude Code reports after a compaction is shown but never arms it. |
-| A reflect already running | A checkpoint command you send, typed or by Reflect, owns the crossing its own work makes: its model calls arm nothing, and when its turn ends at or above the threshold comando sends `/compact` alone, with no `--auto` reflect and no continue prompt. Ending below, it compacts nothing. |
+| A reflect already running | A checkpoint prompt you send, typed or by Reflect, owns the crossing its own work makes: its model calls arm nothing, and when its turn ends at or above the threshold comando sends `/compact` alone, with no `--auto` reflect and no continue prompt. Ending below, it compacts nothing. |
 | No loop | After the continue prompt, a turn that ends above the threshold starts no checkpoint. A prompt from you or another session, or a model call below the threshold, allows the next one. |
 | It waits | While a prompt is queued or background work is out. |
-| It does not run | After a failed or interrupted turn, for a session without a checkpoint command, or while the context window is not known. |
+| It does not run | After a failed or interrupted turn, for a session without a checkpoint prompt, or while the context window is not known. |
 
-**When nothing is compacted.** comando sends no `/compact` when a prompt arrives before the checkpoint's turn ends,
-the turn fails or is interrupted, or the process ends, nor when the automatic checkpoint or `session_checkpoint` gets
-a blank answer. For those two, a warning tells you of the prompt or the blank answer. Otherwise you see only that the
-turn failed or was interrupted, or that the process ended with an error. It sends no continue
-prompt in those cases either, nor when a prompt was sent or queued meanwhile: that prompt runs instead. A session
-that holds a carried summary puts it in front of its next prompt that is not a slash command; until then a
-checkpoint runs its command alone ([record 86](adr/0086-a-checkpoint-clears-and-carries-its-summary.md)).
+**When nothing is compacted.** In these cases comando sends no `/compact` and no continue prompt:
+
+| What happens before the checkpoint's turn ends well | What you see |
+|---|---|
+| A prompt arrives | for the automatic checkpoint and `session_checkpoint`, a warning |
+| The automatic checkpoint or `session_checkpoint` gets a blank answer | a warning |
+| The turn fails or is interrupted | that the turn failed or was interrupted |
+| The process ends | the session is closed; if the process failed, its exit code and error |
+
+A prompt sent or queued during the compaction takes the place of the continue prompt. A session that holds a carried
+summary puts it in front of its next prompt that is not a slash command; until then a checkpoint runs its command
+alone ([record 86](adr/0086-a-checkpoint-clears-and-carries-its-summary.md)).
 
 **The lock.** While a checkpoint runs, by any route, the session is locked until its turn has ended and, when
-`/compact` follows, until the compaction has ended ([record 130](adr/0130-a-session-locks-while-its-checkpoint-runs.md)).
+`/compact` follows, until the compaction has ended ([record
+130](adr/0130-a-session-locks-while-its-checkpoint-runs.md)).
 
 | While locked | Behaviour |
 |---|---|
@@ -374,21 +409,12 @@ ask as usual.
 > **Learn: tool use and MCP.** A model cannot click, query or save. It can only write text. So a program offers it
 > tools: each has a name, a description and a list of arguments. The model writes a call, the program runs it and
 > returns the result as text. The Model Context Protocol (MCP) is a standard way to offer tools, so any agent can
-> use any server. comando is an MCP server: its tools let an agent show a table, run SQL or open a session in
-> your window.
+> use any server. comando is an MCP server: its tools let an agent show you a table, run SQL or open a session.
 
 ### 3.1 The server
 
-| Property | Value |
-|---|---|
-| Transport | streamable HTTP, `POST /mcp` on `127.0.0.1`, a port the system picks |
-| Authentication | a 256-bit random bearer token per process, which names the calling session; revoked when the process ends; an unknown token gets 401, and its body is never read |
-| Origin | an `Origin` that names a host other than `localhost`, `127.0.0.1` or `::1` gets 403, so a web page cannot call the tools |
-| Protocol versions | `2025-03-26`, `2025-06-18`, `2025-11-25`; `initialize` answers the client's when supported, else `2025-06-18` |
-| Methods | `initialize`, `tools/list`, `tools/call`, `ping`; a notification gets 202; anything else gets method-not-found. Over HTTP, `DELETE` is answered 200 and any method but `POST` 405 |
-| Capacity | a virtual thread per request; at most 256 requests at once and 16 per session token, one past either gets 503 and `Retry-After: 1` |
-| Bounds | a request has 5 s to arrive whole, else its connection is closed; at most 1 024 connections; a body over 64 MB gets 413, and one that is not a single JSON-RPC object 400; the bodies of the running requests share 128 MB, one past it gets 503 and `Retry-After: 1`; a client has 2 minutes to take its answer |
-| Implementation | JSON-RPC over the JDK's `HttpServer` and comando's own JSON; no MCP library ([mcp](modules/mcp.md)) |
+comando's MCP server speaks streamable HTTP and answers on this machine only; the checks every request passes, and
+their limits, are in [mcp §3](modules/mcp.md#3-how-a-request-runs).
 
 > **Learn: loopback and a bearer token.** `127.0.0.1` is the loopback address: it reaches only programs on the same
 > machine. That keeps the network out, but not other local programs or a web page in your browser. So each session
@@ -407,7 +433,7 @@ ask as usual.
 | `ui_insert` | `text`, `panel`, `mode`, `force` | adds text as its own block, at the end (`append`) or after the block that ran last (`insert`); your caret and selection stay put |
 | `ui_open_file` | `path`, `line` | shows a file in the side pane: Markdown rendered when no `line` is given, other text read-only at the line; at most 4 MB. HTML and video: below the table |
 | `ui_notify` | `text`, `level` | a status-bar message, and a desktop notification while the window is not active |
-| `ui_get_state` | none | what the window holds: open and closed panels with bindings and last run, the lower tab in front, connections, sessions with model, effort and creator, open views, pending cards, the folder tabs' folders, the local cdb server |
+| `ui_get_state` | none | what the window holds: open and closed panels with bindings and last run, the lower tab in front, connections, sessions with model, effort and creator, open views, pending cards, the folder tabs' folders, and this machine's [cdb](databases.md#5-the-machines-cdb) server (cdb is comando's own time-series database) |
 | `ui_set_layout` | `panel`, `lower_tab`, `sidebar`, `side_pane`, `lower_share`, `transcript_above` | arranges the window for this session's panel; panes and shares change once you have not typed for 2 s; "Restore layout" in the palette undoes it |
 | `ui_close_view` | `id` | closes a view this session placed; yours and pinned views are refused |
 | `db_run_sql` | `sql`, `connection`, `max_rows`, `show`, `title` | runs SQL under the policy ([§4.2](#42-sql-from-claude)); returns the first result as tab-separated text in PostgreSQL COPY text form (`\N` is SQL NULL); `show` also opens it as a table |
@@ -450,28 +476,46 @@ intent that has no action.
 
 Tools marked \* are destructive. Notes on single tools:
 
-- `session_new` takes a name, a working folder, a model, an effort, a checkpoint command and an optional first
+- `session_new` takes a name, a working folder, a model, an effort, a checkpoint prompt and an optional first
   `prompt`, which starts the session. It takes no permission mode ([§1.1](#11-the-process)).
 - `session_eta` reports the step under way and the task's goal in minutes from now, the timebox you gave, and a
   percentage from 0 to 100. The [session bar](workbench.md#17-the-session-bar-and-the-status-bar) shows the timing.
-- `terminal_read` returns numbered lines of plain text, at most 64 kB, and can wait up to 120 s. Its `until`
-  expression has 1 s to match, else the tool answers an error that asks for a simpler one. `terminal_send` raises
-  a card ([§4.1](#41-approval-cards)).
-- `page_snapshot` draws the page a panel shows into a PNG and answers its path, for the Read tool; `page_read`
-  answers its file, its title, the user's selection and its visible text: 65,536 characters unless asked for more, at
-  most 256 kB.
+- `terminal_send` types at most 4 096 characters, with no control character but tab and newline. It raises a card
+  ([§4.1](#41-approval-cards)).
+- `terminal_read` returns numbered lines of plain text: the last 200 unless asked for more, at most 2 000 lines and 64
+  kB. With `wait_seconds`, at most 120, it waits until a line matches `until`, the output has been quiet for
+  `quiet_ms` (100 to 10 000), the shell ends or the time is up. Without it, it answers at once. The `until` expression
+  has 1 s to match, else the tool answers an error that asks for a simpler one.
+- `page_snapshot` draws the page a panel shows into a PNG and answers its path, for the Read tool; `page_read` answers
+  its file, its title, the user's selection and its visible text: 65,536 characters unless asked for more, at most 256
+  kB.
 
 Rules every action follows:
 
 | Rule | Detail |
 |---|---|
-| The answer | An action first asks the reducer whether it would refuse the intent (`Reducer.refusal`), and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after what the window queued. For SQL in a panel the answer adds that it runs only if the panel is still open on the connection judged and unchanged, with no statement someone else started running there, and gives the id of the panel's last run and a request id of its own. In `ui_get_state`, the same id in `lastRun` means the SQL has not run; a later one is this SQL's run only when its `request` is the answer's. A run that a later one replaced is in `lastRun.earlier`: the panel's last 16 replaced requests, oldest first, each with the status it ended in. A request in neither place has not run, unless 16 are listed: an older one is no longer there. `lastRun.from` names who started the run; it follows a renamed session, and has ` (removed)` after the name once that session is removed. |
+| The answer | An action first asks the reducer, the one function that changes comando's state ([Architecture §4](architecture.md#4-state-intents-effects)), whether it would refuse the intent, and answers a refusal as a tool error. Otherwise it answers `sent: <intent>`, and the intent applies in order after those already queued. For SQL the answer says more: see below. |
 | The creator | A session made by `session_new` or `session_import` records its caller in `createdBy`. Removing a session hands its children to its own creator, so no chain breaks. |
 | No self-approval | `approval_answer` refuses a card for any caller in the asker's creation family: the asker, its creators, and every session any of them made. Only you or an unrelated session answers it. A connection card and a terminal card take no agent's answer, only yours. |
 | Destructive tools | A destructive tool runs only for a caller you granted it in the data root's `agents.json`: `{"grants": {"<caller>": ["destructive"]}}`. `session_clear` and `session_remove` also run for the session's creator. |
 | What runs at once | Every other action, such as stopping a session or editing its settings: no card, a line in the audit log. Three things raise a card first: typing into a terminal, SQL that writes, and a change that weakens a connection ([§4.1](#41-approval-cards)). |
 | Starting a stopped session | Only you or one of its creators start it again, whichever action would start it. Stopping and interrupting are open to every caller. |
 | A notice | Every act except a read and a refusal names its caller in the status bar. |
+
+**What became of SQL sent to a panel.** `panel_run` and `panel_refresh` answer before the SQL runs. It runs only if
+the panel is still open, unchanged and on the connection judged, with no statement someone else started running there.
+`panel_refresh` also needs the panel's last statement to be the one it repeats, and to have ended. The answer gives
+the id of the panel's last run and a request id of its own. Compare them with the panel's `lastRun` in `ui_get_state`:
+
+| `lastRun` shows | The SQL |
+|---|---|
+| the id the answer gave | has not run |
+| a later id, and the answer's `request` | is this run |
+| the answer's `request` in `earlier` | ran, and a later run replaced it; the entry has the status it ended in |
+| the answer's `request` in neither place | has not run, unless `earlier` lists 16: it may have run and dropped off |
+
+`earlier` holds the panel's last 16 replaced requests, oldest first. `lastRun.from` names who started the run; it
+follows a renamed session, and has ` (removed)` after the name once that session is removed.
 
 Rules the `ui_` and `db_` tools follow:
 
@@ -487,12 +531,19 @@ A prompt from another session is marked as a relay (`isSynthetic: true`), so Cla
 typed; its turn and hooks run as usual. A reloaded transcript shows the relay as a delivered prompt, and the search
 finds it, also when it was sent during a turn.
 
-**The audit log.** comando appends every tool call and approval decision to `audit/audit-<UTC date>.jsonl` in the
-data root, one file per day, readable by your user only. A line holds the time, session, event, tool, the arguments
-clipped to 2 000 characters and the outcome; credentials in the arguments are written as `***`. comando never reads
-the log back.
+### 3.3 The audit log
 
-**Metrics.** These rows make the work measurable: how long turns take, what they cost in context, how subagents
+comando appends each call of its tools to `audit/audit-<UTC date>.jsonl` in the data root, one file per day, readable
+by your user only. A line holds the time, session, event, tool, the arguments clipped to 2 000 characters and the
+outcome; credentials in the arguments are written as `***`. The decision on a permission, yours or comando's own, has
+a line of its own, and so has your answer to a question or a plan of Claude Code's, or to an SQL write card. For an
+`ask_user`, connection or terminal card, the log has only the outcome of the call that raised it. What a session does
+with Claude Code's or Codex's own tools is in its transcript, not in this log, unless it asked comando first. comando
+never reads the log back.
+
+### 3.4 Metrics
+
+These rows make the work measurable: how long turns take, what they cost in context, how sub-agents
 end, how long cards wait on you. What sessions spend and how their work ends goes to the machine's cdb, and to no file
 ([record 146](adr/0146-every-metric-goes-to-the-machine-questdb.md),
 [record 180](adr/0180-cdb-is-the-machine-server.md)). Each row carries the data root as `instance`.
@@ -501,7 +552,7 @@ end, how long cards wait on you. What sessions spend and how their work ends goe
 |---|---|
 | `comando_turn` | turn: model, base effort, duration, model calls, token usage, context and window, how it ended |
 | `comando_turn_model` | model of a turn's `modelUsage`, as running totals per conversation |
-| `comando_agent` | subagent's end: type, description, model, status, duration, tool calls, and its spend read from its own file |
+| `comando_agent` | sub-agent's end: type, description, model, status, duration, tool calls, and its spend read from its own file |
 | `comando_usage` | plan-usage read: provider, window, percent, reset |
 | `comando_queue` | queue reading: depth and peak |
 | `comando_wait` | closed approval card: who asked, the kind and tool, how it ended, how long it waited |
@@ -527,8 +578,7 @@ metrics, as the tests do ([record 110](adr/0110-metrics-for-calibration.md)).
 
 `--permission-prompt-tool mcp__comando__approve` makes Claude Code ask comando before each tool call that its own
 permission rules do not settle. The call waits while its card shows in the Approvals tab, and your answer returns as
-the call's result. Other sessions work on meanwhile. The audit log keeps every call and every decision
-([§3.2](#32-the-tools)).
+the call's result. Other sessions work on meanwhile. The audit log keeps your answer ([§3.3](#33-the-audit-log)).
 
 ![An approval: claude -p calls the approve tool on comando's MCP server with the tool's name, input and id; the server puts a card in the Approvals tab and waits until you answer, at most 24 hours; your answer goes back to Claude Code as allow or deny, with any changed input and any permission rule to remember](images/approval.svg)
 
@@ -536,7 +586,7 @@ the call's result. Other sessions work on meanwhile. The audit log keeps every c
 |---|---|---|
 | tool | Bash, Edit, Write, an MCP tool | Allow once (⏎ or A), For session (S), Always (L twice; Bash and WebFetch only), Deny (D or Esc) |
 | question | Claude Code's `AskUserQuestion` or comando's `ask_user` | Answer (⏎ or A, once every question has one) or Skip (D or Esc). Each question has a plain text box. |
-| plan | `ExitPlanMode` | Approve plan (⏎ or A), "Approve, auto-accept edits", Keep planning (D or Esc); a session in bypass stays in bypass |
+| plan | `ExitPlanMode` | Approve plan (⏎ or A), "Approve, auto-accept edits", Keep planning (D or Esc). After a yes, a session in bypass stays in bypass, and one with `planMode` set ([§1.7](#17-models-and-effort)) stays in plan mode |
 | SQL write | `db_run_sql`, `panel_run` or `panel_refresh` with a statement that is not read-only | Run (⏎ or A), Deny (D or Esc); the card names the connection and the statement |
 | connection | `connection_save` that clears `production` or lowers the TLS mode | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent |
 | terminal | `terminal_send` | Allow (⏎ or A), Deny (D or Esc), by you only: `approval_answer` refuses it for every agent. A caller granted `"terminal"` in `agents.json` raises no card |
@@ -545,11 +595,11 @@ Codex uses `ask_user` in a regular session. The card displays up to four questio
 Type your own answer, or choose an option and add feedback in the same box. If the question offers **Do later**,
 select it and submit to send that choice back to the session. A cancelled call withdraws its card.
 
-**A session in bypass** gets no card for Bash, Edit, Write, MultiEdit or NotebookEdit. comando allows the call once,
-saves no rule, writes `Allow[self: session in bypass]` to the audit log and names the call in a notice. These keep
-their card: an MCP tool, a question, a plan, a session that reports `plan` mode, comando's own cards, and a Bash
-command that holds `rm` or `rmdir` as a word, `git rm` apart
-([record 164](adr/0164-comando-allows-claude-codes-own-cards-in-bypass.md)).
+**A session in bypass** gets no card for Bash, Edit, Write, MultiEdit or NotebookEdit. When Claude Code asks about
+one, comando allows the call once, saves no rule, writes `Allow[self: session in bypass]` to the audit log and names
+the call in a notice. When Claude Code asks about one of these, you get the card: an MCP tool, a question, a plan, a
+session that reports `plan` mode, comando's own cards, and a Bash command that holds `rm` or `rmdir` as a word, `git
+rm` apart ([record 164](adr/0164-comando-allows-claude-codes-own-cards-in-bypass.md)).
 
 **The rule an answer saves.** "For session" and "Always" return a rule to Claude Code, for the session or for the
 project's `.claude/settings.local.json`. The card shows the rule before you answer. For most Bash commands the rule
@@ -577,7 +627,7 @@ hold a quote, `$`, `=` or an option.
 | Event | Behaviour |
 |---|---|
 | A new card | The Approvals tab comes forward at its top. The keyboard stays where it is, so your typing goes on. The tool call reads "waiting for your approval · ⌃2" in the Session tab. |
-| The queue | One queue for the window, in groups: the focused panel's session first, then each other session, the group with the oldest card first. The title counts the cards: "Approvals (2)". |
+| The queue | One queue for all sessions, in groups: the focused panel's session first, then each other session, the group with the oldest card first. The title counts the cards: "Approvals (2)". |
 | Always | It writes a project file, so press its key twice within 3 s. Esc cancels a pending Always before it denies. |
 | Deny | It carries the note you type on the card. ⌘⏎ denies with the note. ↑ and ↓ move between cards. |
 | The last card answered | The Session tab of the session that asked comes forward, with the keyboard. |
@@ -595,18 +645,21 @@ Databases are a bonus of comando, described in [Databases](databases.md). For an
 tools, `db_run_sql`, `db_describe` and the `result_` tools ([§3.2](#32-the-tools)), and the same rule holds as for
 every other tool: what can change something passes a gate first. This section is that gate.
 
-`db_run_sql` runs on the connection's lane, behind your own runs. It waits at most 90 s: a statement still queued
-is then withdrawn, and a running one ends at its 60 s statement timeout. Your ⌘. does not stop it. While you have a
-transaction open, some statements are refused, and on QuestDB all ([Databases §2](databases.md#2-lanes)).
+`db_run_sql` runs on the connection's lane, the queue that runs that connection's statements one at a time, behind your
+own runs ([Databases §2](databases.md#2-lanes)). It waits at most 90 s: a statement still queued is then withdrawn, and
+a running one ends at its 60 s statement timeout. Your ⌘. does not stop it. While you have a transaction open, some
+statements are refused, and on QuestDB all.
 
 SQL an agent runs in a panel, with `panel_run` or `panel_refresh`, passes the same gate before it reaches the panel:
 the policy below judges the text the panel would run, on the connection the panel is bound to. A write that was
 allowed runs only if the panel is still open and still bound to the connection judged; if it closed or moved to
-another connection meanwhile, nothing runs, and a notice naming the caller says so. Your own runs in a panel pass no gate.
+another connection meanwhile, nothing runs, and a notice naming the caller says so. Your own runs in a panel pass no
+gate.
 
 An agent does not replace a statement someone else started: while one runs in the panel, `panel_run` and
 `panel_refresh` are refused, and the panel is looked at again when the run is applied. An agent may replace its own
-statement, and you may replace any. `panel_refresh` is also refused in a panel that has run no statement.
+statement, and you may replace any. `panel_refresh` is also refused in a panel that has run no statement, or whose
+statement still runs, the agent's own included.
 
 | Statement | Ordinary connection | Production connection |
 |---|---|---|
