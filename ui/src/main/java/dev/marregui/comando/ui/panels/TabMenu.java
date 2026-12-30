@@ -38,13 +38,17 @@ final class TabMenu {
 
     /**
      * See {@link Workspace#tabMenu(JTabbedPane, int)}: {@code side} is the partition's strip, null when there is none;
-     * {@code close} closes one tab as its close button does, {@code closeTabs} several.
+     * {@code close} closes one tab as its close button does, {@code closeTabs} several; {@code floater} moves a panel
+     * to a floating window of its own, null when there are none, and {@code floating} says the strip is such a
+     * window's.
      */
     JPopupMenu menu(final JTabbedPane strip,
                     final int index,
                     final JTabbedPane side,
                     final Consumer<PanelId> close,
-                    final BiConsumer<PanelId, List<PanelId>> closeTabs) {
+                    final BiConsumer<PanelId, List<PanelId>> closeTabs,
+                    final Consumer<PanelId> floater,
+                    final boolean floating) {
         final PanelId clicked = ((EditorPanel) strip.getComponentAt(index)).panel().id();
         final int n = strip.getTabCount();
         final List<PanelId> others = ids(strip, 0, n, index);
@@ -56,8 +60,18 @@ final class TabMenu {
         menu.add(menuItem("Close others", "close", !others.isEmpty(), () -> closeTabs.accept(clicked, others)));
         menu.add(menuItem("Close to the right", "close", !right.isEmpty(), () -> closeTabs.accept(clicked, right)));
         menu.add(menuItem("Close to the left", "close", !left.isEmpty(), () -> closeTabs.accept(clicked, left)));
-        if (side != null) {
+        if (side != null || floater != null) {
             menu.addSeparator();
+        }
+        if (floater != null) {
+            // the last panel of the main tabs stays there, and one alone in its floating window has a window of its own
+            menu.add(menuItem("Float in a new window", "open-file", strip == side || n > 1,
+                    () -> floater.accept(clicked)));
+        }
+        if (floating) {
+            menu.add(menuItem("Return to main window", "move-main", true,
+                    () -> intents.dispatch(new Intent.PlacePanel(clicked, false))));
+        } else if (side != null) {
             if (strip == side) {
                 menu.add(menuItem("Move to the main tabs", "move-main", true,
                         () -> intents.dispatch(new Intent.PlacePanel(clicked, false))));

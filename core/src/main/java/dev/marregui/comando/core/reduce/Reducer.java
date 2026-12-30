@@ -122,6 +122,7 @@ public final class Reducer {
             case Intent.RefreshSql i -> QueryRules.refreshRefusal(s, i);
             case Intent.PromptSession i -> TurnRules.promptSessionRefusal(s, i);
             case Intent.PlacePanel i -> PanelRules.placeRefusal(s, i);
+            case Intent.FloatPanel i -> PanelRules.floatRefusal(s, i);
             case Intent.ClosePanel i -> PanelRules.closeRefusal(s, i);
             case Intent.SessionEta i -> SessionRules.etaRefusal(i);
             case Intent.AddPanel _, Intent.PinPanel _, Intent.PlaceView _, Intent.RemovePanel _, Intent.RenamePanel _,
@@ -264,6 +265,7 @@ public final class Reducer {
             case Intent.RenamePanel i -> PanelRules.renamePanel(clock, s, i);
             case Intent.MovePanel i -> PanelRules.movePanel(s, i);
             case Intent.PlacePanel i -> PanelRules.placePanel(clock, s, i);
+            case Intent.FloatPanel i -> PanelRules.floatPanel(clock, s, i);
             case Intent.PinPanel i -> PanelRules.pinPanel(s, i);
             case Intent.PlaceView i -> ViewRules.placeView(s, i);
             case Intent.ReopenPanel i -> PanelRules.reopenPanel(s, i);

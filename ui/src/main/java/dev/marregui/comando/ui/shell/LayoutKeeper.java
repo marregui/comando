@@ -135,7 +135,10 @@ final class LayoutKeeper {
     private Layout pendingLayout;
     /** Saves the window layout a second after the last resize or move. */
     private Timer layoutSaver;
-    /** When the user last pressed a key in the window; a session's layout change waits until typing pauses. */
+    /**
+     * When the user last pressed a key in the main window or a floating one; a session's layout change waits until
+     * typing pauses.
+     */
     private long lastKeyNanos;
 
     LayoutKeeper(final ComandoUi.Dependencies deps, final WindowLayout windowLayout, final ShellParts parts,
@@ -146,7 +149,7 @@ final class LayoutKeeper {
         this.render = render;
         this.keyClock = e -> {
             if (e.getID() == KeyEvent.KEY_PRESSED && e.getSource() instanceof Component c
-                    && SwingUtilities.getWindowAncestor(c) == parts.frame()) {
+                    && parts.floats().idOf(c).isPresent()) {
                 lastKeyNanos = System.nanoTime();
             }
         };

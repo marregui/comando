@@ -58,6 +58,9 @@ final class FilesMenu {
     /** Brings the scheduler to the manifest: applies what it has not taken yet; set by {@link #onJobs}. */
     private Runnable applyJobs = () -> {
     };
+    /** Adds the items of the window that shows a file to its menu; set by {@link #onFileMenu}. */
+    private BiConsumer<Path, JPopupMenu> fileMenu = (_, _) -> {
+    };
     /** Adds the window's own items to a folder row's menu: the brain's backup, or the kit's backup and upgrade. */
     private BiConsumer<FolderRoot, JPopupMenu> folderMenu = (_, _) -> {
     };
@@ -98,6 +101,11 @@ final class FilesMenu {
         applyJobs = apply;
     }
 
+    /** See {@link FilesTab#onFileMenu}. */
+    void onFileMenu(final BiConsumer<Path, JPopupMenu> extra) {
+        fileMenu = extra;
+    }
+
     /** What a top-level row's menu gains from the window, after its own items. */
     void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
         folderMenu = extra;
@@ -109,10 +117,10 @@ final class FilesMenu {
     }
 
     /**
-     * The context menu of {@code n}, selected in the tree in front: a file's opens it rendered or as its text and, when
-     * it changed, compares it with {@code HEAD}; a folder row's opens its index file; a top-level row's shows the
-     * changes inside it and gains the window's items for it, the backup (record 118); any other node has none. In a
-     * deletable folder, a file's or a subfolder's menu also moves the selection to the Trash.
+     * The context menu of {@code n}, selected in the tree in front: a file's opens it rendered or as its text, says
+     * which window shows it and, when it changed, compares it with {@code HEAD}; a folder row's opens its index file; a
+     * top-level row's shows the changes inside it and gains the window's items for it, the backup (record 118); any
+     * other node has none. In a deletable folder, a file's or a subfolder's menu also moves the selection to the Trash.
      */
     JPopupMenu menuFor(final ViewSpec.TreeNode n) {
         final JPopupMenu menu = new JPopupMenu();
@@ -125,6 +133,7 @@ final class FilesMenu {
         } else if (n.link().startsWith(SourceLinks.SCHEME)) {
             final Path file = Path.of(SourceLinks.path(n.link()));
             menu.add(IconMenus.item("Open in a panel", "text", () -> open.accept(file)));
+            fileMenu.accept(file, menu);
             menu.add(IconMenus.item("Edit in a panel", "edit", () -> editFile.accept(file)));
             addCompare(menu, file);
             addTrash(menu);

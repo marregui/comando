@@ -179,6 +179,7 @@ val uiTestClasses = listOf(
     "StoredPageUiTest",
     "FxNodeInitUiTest",
     "VideoPlayerUiTest",
+    "FloatWindowUiTest",
 )
 
 // The classes of CI's shard of the window replay (-PuiShard=<k>/<n>), else every class.

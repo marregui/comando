@@ -37,7 +37,8 @@ import dev.marregui.comando.ui.widgets.transcript.TranscriptWidget;
  * Terminal (the focused panel's shell), Results, then one tab per view placed below. Selecting a tab updates the
  * state. Results and Session carry a dot when something new arrived while another tab was in front.
  * The palette's Clear empties the Session tab (record 104);
- * the conversation goes on, whole in Claude Code's files.
+ * the conversation goes on, whole in Claude Code's files. A floating window has one of its own, with the four fixed
+ * tabs and the main window's terminals (record 205).
  */
 public final class LowerPanel {
 
@@ -61,7 +62,9 @@ public final class LowerPanel {
     private final LockVeil veil;
     private final ApprovalInbox inbox;
     private final ViewTabs views;
-    private final TerminalTabs terminals = new TerminalTabs();
+    private final TerminalTabs terminals;
+    /** Whether the views placed below show here: in the main window only. */
+    private final boolean placedViews;
     /** The transcript version the user last saw on the Session tab, by session. */
     private final Map<String, Long> seenTranscript = new HashMap<>();
     /** The run the user last saw on the Results tab, by panel: request id and status. */
@@ -74,7 +77,20 @@ public final class LowerPanel {
 
     public LowerPanel(final WidgetContext context, final ResultRegistry results, final TranscriptRegistry transcripts,
             final WidgetRegistry registry) {
+        this(context, results, transcripts, registry, new TerminalTabs(), true);
+    }
+
+    /** A floating window's, which shows {@code main}'s terminals and no placed view. */
+    public LowerPanel(final WidgetContext context, final ResultRegistry results, final TranscriptRegistry transcripts,
+            final WidgetRegistry registry, final LowerPanel main) {
+        this(context, results, transcripts, registry, new TerminalTabs(main.terminals), false);
+    }
+
+    private LowerPanel(final WidgetContext context, final ResultRegistry results, final TranscriptRegistry transcripts,
+            final WidgetRegistry registry, final TerminalTabs terminals, final boolean placedViews) {
         this.context = context;
+        this.terminals = terminals;
+        this.placedViews = placedViews;
         this.transcripts = transcripts;
         this.results = new ResultsView(results);
         this.transcript = new TranscriptWidget(context);
@@ -196,7 +212,7 @@ public final class LowerPanel {
             final int pending = s.approvals().size();
             tabs.setTitleAt(APPROVALS, approvalsTitle(pending));
             tabs.setForegroundAt(APPROVALS, pending == 0 ? null : Theme.ATTENTION);
-            views.render(s.views());
+            views.render(placedViews ? s.views() : List.of());
             final int want = switch (s.lowerTab().kind()) {
                 case RESULTS -> RESULTS;
                 case SESSION -> SESSION;

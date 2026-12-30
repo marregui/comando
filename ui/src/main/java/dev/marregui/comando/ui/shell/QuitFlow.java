@@ -67,8 +67,13 @@ final class QuitFlow {
 
     /** "Quitting stops main's turn.", or what it stops one per line when several things run. */
     static String quitQuestion(final List<String> work) {
-        return work.size() == 1 ? "Quitting stops " + work.getFirst() + "."
-                : "Quitting stops:\n" + work.stream().map(w -> "• " + w).collect(Collectors.joining("\n"));
+        return question("Quitting stops", work);
+    }
+
+    /** What {@code verb} does to {@code work}: in the sentence when it is one thing, else one per line. */
+    static String question(final String verb, final List<String> work) {
+        return work.size() == 1 ? verb + " " + work.getFirst() + "."
+                : verb + ":\n" + work.stream().map(w -> "• " + w).collect(Collectors.joining("\n"));
     }
 
     /**
@@ -124,7 +129,8 @@ final class QuitFlow {
     private void quitWith(final Map<PanelId, String> jobs) {
         final List<String> work = runningWork(deps.state().get(), jobs);
         final JFrame frame = parts.frame();
-        final boolean keep = !work.isEmpty() && !PanelFiles.confirm(frame, "Quit comando?", quitQuestion(work), "Quit");
+        final boolean keep = !work.isEmpty() && !PanelFiles.confirm(frame, "Quit comando?",
+                quitQuestion(work), "Quit");
         confirmingQuit = false;
         if (keep) {
             pendingQuits.forEach(QuitResponse::cancelQuit);

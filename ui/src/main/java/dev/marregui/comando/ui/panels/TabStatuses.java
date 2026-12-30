@@ -2,8 +2,10 @@ package dev.marregui.comando.ui.panels;
 
 import java.awt.Font;
 import java.awt.Rectangle;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -54,8 +56,8 @@ final class TabStatuses {
     /** One wheel for every spinning tab; the timer turns it and repaints only the spinning tabs' bounds. */
     private final SpinnerIcon spinner = new SpinnerIcon(16);
     private final ShownTimer spin;
-    /** The right-hand partition's strip, whose spinning tabs turn too; null until there is one. */
-    private JTabbedPane side;
+    /** The right-hand partition's strip and the floating windows', whose spinning tabs turn too. */
+    private final List<JTabbedPane> others = new ArrayList<>();
     private Runnable attention = () -> {
     };
 
@@ -66,8 +68,14 @@ final class TabStatuses {
         this.spin = SpinnerIcon.timer(tabs, this::spinTabs);
     }
 
-    void partition(final JTabbedPane strip) {
-        side = strip;
+    /** Another strip that holds panels, beside the main tabs. */
+    void add(final JTabbedPane strip) {
+        others.add(strip);
+    }
+
+    /** A strip is gone, its floating window closed. */
+    void drop(final JTabbedPane strip) {
+        others.remove(strip);
     }
 
     void onAttention(final Runnable run) {
@@ -76,8 +84,8 @@ final class TabStatuses {
 
     /**
      * The status, icon, title mark and tooltip of {@code view}'s tab in {@code strip}, for {@code p} in {@code s}. The
-     * preview tab's title is in italics, on a label of its own, since a tab's font is the strip's; a side panel's
-     * tooltip is the tab's own, the hover card being the main tabs'. True when the tooltip, which the card shows,
+     * preview tab's title is in italics, on a label of its own, since a tab's font is the strip's; outside the
+     * main tabs the tooltip is the tab's own, the hover card being theirs. True when the tooltip, which the card shows,
      * changed.
      */
     boolean refresh(final PanelState p, final AppState s, final EditorPanel view, final JTabbedPane strip) {
@@ -120,7 +128,7 @@ final class TabStatuses {
             strip.setTabComponentAt(at, null);
         }
         final String tip = tooltip(p, s, status);
-        if (strip == side) {
+        if (strip != tabs) {
             strip.setToolTipTextAt(at, tip);
         }
         return !tip.equals(tips.put(p.id(), tip));
@@ -171,9 +179,7 @@ final class TabStatuses {
     private void spinTabs() {
         spinner.advance();
         spinTabs(tabs);
-        if (side != null) {
-            spinTabs(side);
-        }
+        others.forEach(this::spinTabs);
     }
 
     private void spinTabs(final JTabbedPane strip) {

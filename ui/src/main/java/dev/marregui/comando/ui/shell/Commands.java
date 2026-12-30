@@ -42,7 +42,6 @@ import dev.marregui.comando.core.view.ViewSpec;
 import dev.marregui.comando.ui.contract.capability.Capabilities;
 import dev.marregui.comando.ui.contract.capability.Copyable;
 import dev.marregui.comando.ui.contract.capability.Exportable;
-import dev.marregui.comando.ui.contract.capability.FindBar;
 import dev.marregui.comando.ui.contract.capability.Searchable;
 import dev.marregui.comando.ui.contract.capability.Zoomable;
 import dev.marregui.comando.ui.dialogs.folders.FoldersDialog;
@@ -56,7 +55,6 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.theme.NamedTheme;
 import dev.marregui.comando.ui.panels.Workspace;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
-import dev.marregui.comando.ui.panels.lower.LowerPanel;
 import dev.marregui.comando.ui.panels.lower.TerminalTabs;
 import dev.marregui.comando.ui.panels.sessions.ConnectionRow;
 import dev.marregui.comando.ui.panels.sessions.SessionBar;
@@ -107,11 +105,12 @@ final class Commands {
     void register(final int shortcut, final int lowerTabKey, final HelpActions help, final KitActions kit,
             final JobActions jobs) {
         final Workspace workspace = parts.workspace();
-        final LowerPanel lower = parts.lower();
-        final FindBar findBar = parts.findBar();
         final LivePlots livePlots = parts.livePlots();
         // file
-        cmd("panel.new", "New panel", key(KeyEvent.VK_T, shortcut), () -> workspace.newPanel());
+        cmd("panel.new", "New panel", key(KeyEvent.VK_T, shortcut), () -> {
+            workspace.newPanel();
+            parts.floats().raise("");
+        });
         cmd("panel.openSpec", "Open file…", key(KeyEvent.VK_O, shortcut), files::openSpec);
         cmd("panel.reopen", "Reopen closed panel", key(KeyEvent.VK_T, shortcut | SHIFT), files::reopenPanel,
                 () -> workspace.hasClosed());
@@ -151,12 +150,13 @@ final class Commands {
             final Copyable c = focus.capability(Copyable.class);
             return c != null && c.canCopy();
         });
-        cmd("view.find", "Find…", key(KeyEvent.VK_F, shortcut), () -> findBar.open(focus.capability(Searchable.class)),
+        cmd("view.find", "Find…", key(KeyEvent.VK_F, shortcut),
+                () -> parts.actingFindBar().open(focus.capability(Searchable.class)),
                 () -> focus.capability(Searchable.class) != null);
-        cmd("view.findNext", "Find next", key(KeyEvent.VK_G, shortcut), () -> findBar.next(true),
-                () -> findBar.isOpen());
-        cmd("view.findPrevious", "Find previous", key(KeyEvent.VK_G, shortcut | SHIFT), () -> findBar.next(false),
-                () -> findBar.isOpen());
+        cmd("view.findNext", "Find next", key(KeyEvent.VK_G, shortcut), () -> parts.actingFindBar().next(true),
+                () -> parts.actingFindBar().isOpen());
+        cmd("view.findPrevious", "Find previous", key(KeyEvent.VK_G, shortcut | SHIFT),
+                () -> parts.actingFindBar().next(false), () -> parts.actingFindBar().isOpen());
         cmd("view.findInFiles", "Find in files…", key(KeyEvent.VK_F, shortcut | SHIFT), this::toggleSearch);
         // the search's hits, while the preview tab or the Search view has the keyboard; elsewhere the focused view's
         // own F7, as the Changes view's files; a changed file's differences are walked in the comparison window, a
@@ -200,7 +200,8 @@ final class Commands {
                 () -> focusedSession().ifPresent(x -> deps.intents().dispatch(new Intent.InterruptSession(x.name()))),
                 () -> focusedSession().map(SessionState::isBusy).orElse(false));
         // the Session tab emptied, the conversation going on: from the palette only, once a turn has ended (record 104)
-        cmd("transcript.clear", "Clear the Session tab", null, lower::clearTranscript, lower::canClearTranscript);
+        cmd("transcript.clear", "Clear the Session tab", null, () -> parts.actingLower().clearTranscript(),
+                () -> parts.actingLower().canClearTranscript());
         // through the conversation the transcript in front shows; a component that has the key itself (the editor)
         // keeps it
         for (final TranscriptWidget.Move m : TranscriptWidget.Move.values()) {
@@ -225,7 +226,8 @@ final class Commands {
                 () -> focusedSession().filter(SessionBar::canClear).isPresent());
         // the bar's Wrap up itself: the bar keeps the wrap-up under way, which stops the session and closes the panel
         // once its /clear has taken
-        cmd("session.wrapUp", "Wrap up", null, parts.sessionBar()::wrapUp, parts.sessionBar()::canWrapUp);
+        cmd("session.wrapUp", "Wrap up", null, () -> parts.actingSessionBar().wrapUp(),
+                () -> parts.actingSessionBar().canWrapUp());
         cmd("session.fresh", "Start a new conversation", null, () -> focusedSession().ifPresent(x ->
                         deps.intents().dispatch(new Intent.StartFresh(x.name()))),
                 () -> focusedSession().filter(SessionBar::canStartFresh).isPresent());
@@ -259,7 +261,7 @@ final class Commands {
         }
         cmd("panel.bindSession", "Open a session…", null, () -> choose("Session to open",
                 deps.state().get().sessions().stream().map(x -> x.name()).toList(),
-                name -> deps.intents()
+                name -> parts.floats()
                         .dispatch(new Intent.OpenSession(name, deps.state().get().focused(), PanelId.random()))));
         // the focused panel's session in the dialog, or a new one when the panel has none
         cmd("session.dialog", "Session settings…", key(KeyEvent.VK_K, shortcut | SHIFT),
@@ -318,14 +320,16 @@ final class Commands {
         cmd("kit.backup", KitActions.BACK_UP, null, kit::backUp, kit::canBackUp);
         cmd("kit.backupKit", KitActions.BACK_UP_KIT, null, kit::backUpKit, kit::canBackUpKit);
         cmd("kit.repair", KitActions.REPAIR, null, kit::repair, kit::canRepair);
-        cmd("terminal.restart", "Restart the shell", null, () -> lower.terminals().restartFocused(deps.state().get()));
-        cmd("terminal.start", "Start the shell", null, () -> lower.terminals().startFocused(deps.state().get()),
-                () -> !lower.terminals().focusedRunning());
-        cmd("terminal.stop", "Stop the shell", null, () -> lower.terminals().stopFocused(),
-                () -> lower.terminals().focusedRunning());
+        cmd("terminal.restart", "Restart the shell", null,
+                () -> parts.actingLower().terminals().restartFocused(deps.state().get()));
+        cmd("terminal.start", "Start the shell", null,
+                () -> parts.actingLower().terminals().startFocused(deps.state().get()),
+                () -> !parts.actingLower().terminals().focusedRunning());
+        cmd("terminal.stop", "Stop the shell", null, () -> parts.actingLower().terminals().stopFocused(),
+                () -> parts.actingLower().terminals().focusedRunning());
         // view
         cmd("view.palette", "Command palette", key(KeyEvent.VK_P, shortcut | SHIFT),
-                () -> new CommandPalette(actions).show(parts.frame()));
+                () -> new CommandPalette(actions).show(parts.actingFrame()));
         cmd("focus.editor", "Focus the editor", key(KeyEvent.VK_E, shortcut), () -> {
             final EditorPanel p = workspace.focused();
             if (p != null) {
@@ -354,17 +358,18 @@ final class Commands {
                 layout::transcriptAbove);
         // ⌃1–⌃4 follow the lower tabs' order: Session, Approvals, Terminal, Results
         cmd("view.session", "Session", key(KeyEvent.VK_1, lowerTabKey),
-                () -> focus.showLowerAndFocus(LowerTab.SESSION, lower.transcript().canvas()));
+                () -> focus.showLowerAndFocus(LowerTab.SESSION, parts.actingLower().transcript().canvas()));
         cmd("view.approvals", "Approvals", key(KeyEvent.VK_2, lowerTabKey),
-                () -> focus.showLowerAndFocus(LowerTab.APPROVALS, lower.inbox().component(),
-                        lower.inbox()::focusFirst));
+                () -> focus.showLowerAndFocus(LowerTab.APPROVALS, parts.actingLower().inbox().component(),
+                        parts.actingLower().inbox()::focusFirst));
         cmd("view.terminal", "Terminal", key(KeyEvent.VK_3, lowerTabKey), () -> {
-            layout.lowerFor(deps.state().get(), true);
+            focus.showLower();
             deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.TERMINAL));
-            Edt.later(() -> lower.terminals().focusShown(deps.state().get()));
+            Edt.later(() -> parts.actingLower().terminals().focusShown(deps.state().get()));
         });
         cmd("view.results", "Results", key(KeyEvent.VK_4, lowerTabKey),
-                () -> focus.showLowerAndFocus(LowerTab.RESULTS, lower.results().grid().table()));
+                () -> focus.showLowerAndFocus(LowerTab.RESULTS,
+                        parts.actingLower().results().grid().table()));
         // ⌘⌥1–4 as well: macOS Mission Control takes ⌃1–⌃4 when its desktop shortcuts are on
         final String[] lowerTabs = {"view.session", "view.approvals", "view.terminal", "view.results"};
         for (int i = 0; i < lowerTabs.length; i++) {
@@ -372,11 +377,12 @@ final class Commands {
             cmd(target + ".alt", actions.get(target).label() + " tab", key(KeyEvent.VK_1 + i, shortcut | ALT),
                     () -> actions.run(target));
         }
-        cmd("view.nextTab", "Next tab", key(KeyEvent.VK_TAB, CTRL), () -> lower.selectRelative(1));
-        cmd("view.previousTab", "Previous tab", key(KeyEvent.VK_TAB, CTRL | SHIFT), () -> lower.selectRelative(-1));
+        cmd("view.nextTab", "Next tab", key(KeyEvent.VK_TAB, CTRL), () -> parts.actingLower().selectRelative(1));
+        cmd("view.previousTab", "Previous tab", key(KeyEvent.VK_TAB, CTRL | SHIFT),
+                () -> parts.actingLower().selectRelative(-1));
         cmd("view.closeLower", "Close the view in front", key(KeyEvent.VK_W, shortcut | SHIFT),
-                () -> deps.intents().dispatch(new Intent.CloseView(lower.selectedView())),
-                () -> lower.selectedView() >= 0);
+                () -> deps.intents().dispatch(new Intent.CloseView(parts.actingLower().selectedView())),
+                () -> parts.actingLower().selectedView() >= 0);
         cmd("panel.next", "Next panel", key(KeyEvent.VK_CLOSE_BRACKET, shortcut | SHIFT),
                 () -> workspace.selectRelative(1));
         cmd("panel.previous", "Previous panel", key(KeyEvent.VK_OPEN_BRACKET, shortcut | SHIFT),
@@ -477,14 +483,14 @@ final class Commands {
 
     /**
      * What an Edit command acts on: the text of the comparison window while it has the keyboard, since macOS's menu bar
-     * takes the command's key before that window sees it; else the main window's.
+     * takes the command's key before that window sees it; else of the window the user is in.
      */
     private Component editTarget() {
         final Component c = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
         return c != null && parts.diffWindow().holds(c) ? c : focus.focusOwnerInFrame();
     }
 
-    /** The text selected in the main window's focused text, when it is one line; a search has no use for more. */
+    /** The text selected where the keyboard is, when it is one line; a search has no use for more. */
     private String selectedLine() {
         final String selected = focus.focusOwnerInFrame() instanceof JTextComponent t ? t.getSelectedText() : null;
         return selected == null || selected.indexOf('\n') >= 0 ? "" : selected;
@@ -516,6 +522,7 @@ final class Commands {
                 layout.revealSidePane();
             }
             focus.focusOnceShown(p.focusTarget());
+            parts.floats().raise("");
         }
     }
 
@@ -594,8 +601,7 @@ final class Commands {
             deps.intents().dispatch(new Intent.CloseView(open.get().id()));
         } else {
             layout.revealSidePane();
-            deps.intents()
-                    .dispatch(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
+            showInMain(new Intent.ShowView("", ViewSpec.Changes.TITLE, new ViewSpec.Changes(), Placement.SIDE));
         }
     }
 
@@ -607,7 +613,7 @@ final class Commands {
             deps.intents().dispatch(new Intent.CloseView(open.get().id()));
         } else {
             layout.revealSidePane();
-            deps.intents().dispatch(new Intent.ShowView("", ViewSpec.Deliverables.TITLE, new ViewSpec.Deliverables(),
+            showInMain(new Intent.ShowView("", ViewSpec.Deliverables.TITLE, new ViewSpec.Deliverables(),
                     Placement.SIDE));
         }
     }
@@ -625,6 +631,7 @@ final class Commands {
         }
         // the selection is read before the side pane moves the keyboard
         final String selection = selectedLine();
+        parts.floats().toMain();
         layout.revealSidePane();
         if (open.isPresent()) {
             // a view shown again with the same spec renders nothing new, so its tab is brought forward here, where the
@@ -645,7 +652,7 @@ final class Commands {
     private void runGradle() {
         final String dir = focusedSession().map(x -> Labels.shortPath(x.spec().workDir()))
                 .orElse("the session's directory");
-        final String tasks = (String) JOptionPane.showInputDialog(parts.frame(),
+        final String tasks = (String) JOptionPane.showInputDialog(parts.actingFrame(),
                 Plain.text("Tasks and options, run in " + dir + ":"),
                 "Run Gradle", JOptionPane.PLAIN_MESSAGE, null, null, windowLayout.gradleTasks());
         if (tasks != null && !tasks.isBlank()) {
@@ -661,7 +668,7 @@ final class Commands {
      * then on is told who checkpoints it.
      */
     private void checkpointThreshold() {
-        final String answer = (String) JOptionPane.showInputDialog(parts.frame(),
+        final String answer = (String) JOptionPane.showInputDialog(parts.actingFrame(),
                 Plain.text("Share of a session's context window, in percent, at which it falls due and a turn's end "
                         + "runs its checkpoint, "
                         + "then /compact; " + Reflection.MIN_PERCENT + " to 100:"),
@@ -724,7 +731,7 @@ final class Commands {
         deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.TERMINAL));
         Edt.later(() -> {
             // the posted send may run before the render that creates the panel's terminal: render it here first
-            final TerminalTabs tabs = parts.lower().terminals();
+            final TerminalTabs tabs = parts.actingLower().terminals();
             tabs.render(deps.state().get(), true);
             final TerminalWidget t = tabs.focused();
             if (t != null) {
@@ -748,8 +755,8 @@ final class Commands {
         }
         // names can come from stored conversations: shown guarded, mapped back to the real name
         final List<String> shown = names.stream().map(Plain::text).toList();
-        final Object pick = JOptionPane.showInputDialog(parts.frame(), title, title, JOptionPane.PLAIN_MESSAGE, null,
-                shown.toArray(), shown.getFirst());
+        final Object pick = JOptionPane.showInputDialog(parts.actingFrame(), title, title, JOptionPane.PLAIN_MESSAGE,
+                null, shown.toArray(), shown.getFirst());
         if (pick != null) {
             chosen.accept(names.get(shown.indexOf(pick.toString())));
         }
@@ -777,7 +784,7 @@ final class Commands {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, "The panel has no result to attach", false));
             return;
         }
-        final ResultView r = parts.lower().results().shown();
+        final ResultView r = parts.actingLower().results().shown();
         String block;
         if (run.status() == RunStatus.FAILED) {
             block = Attachments.error(run.sql(), run.error());
@@ -793,7 +800,7 @@ final class Commands {
 
     /** The grid's selected rows as result rows, in the order shown, at most 500; empty when nothing is selected. */
     private int[] selectedResultRows(final ResultView r) {
-        return Arrays.stream(parts.lower().results().grid().selectedSourceRows())
+        return Arrays.stream(parts.actingLower().results().grid().selectedSourceRows())
                 .filter(i -> i >= 0 && i < r.rowCount()).limit(500).toArray();
     }
 
@@ -802,8 +809,8 @@ final class Commands {
      */
     private void plotLastResult() {
         try {
-            final ViewSpec.Plot plot = ResultViews.plot(parts.lower().results().shown());
-            deps.intents().dispatch(new Intent.ShowView("", "plot · " + deps.state().get().focusedPanel().title(), plot,
+            final ViewSpec.Plot plot = ResultViews.plot(parts.actingLower().results().shown());
+            showInMain(new Intent.ShowView("", "plot · " + deps.state().get().focusedPanel().title(), plot,
                     Placement.LOWER));
         } catch (final IllegalArgumentException e) {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, e.getMessage(), false));
@@ -820,12 +827,12 @@ final class Commands {
         }
         ViewSpec.Plot plot;
         try {
-            plot = ResultViews.plot(parts.lower().results().shown());
+            plot = ResultViews.plot(parts.actingLower().results().shown());
         } catch (final IllegalArgumentException e) {
             deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, e.getMessage(), false));
             return;
         }
-        final String every = (String) JOptionPane.showInputDialog(parts.frame(),
+        final String every = (String) JOptionPane.showInputDialog(parts.actingFrame(),
                 "Re-run the query and refresh the plot every N seconds:",
                 "Live plot", JOptionPane.PLAIN_MESSAGE, null, null, "5");
         if (every == null) {
@@ -846,12 +853,12 @@ final class Commands {
         final String title = "live · " + s.focusedPanel().title();
         parts.livePlots().start(s.focused(), run.sql(), title, seconds);
         // the plot checked before the dialog: a run that ended while it was open is plotted by the first refresh
-        deps.intents().dispatch(new Intent.ShowView("", title, plot, Placement.LOWER));
+        showInMain(new Intent.ShowView("", title, plot, Placement.LOWER));
     }
 
     /** Copies the focused panel's last result into its own tab, which later runs do not replace. */
     private void keepResult() {
-        final ResultView r = parts.lower().results().shown();
+        final ResultView r = parts.actingLower().results().shown();
         final AppState s = deps.state().get();
         final SqlRun run = s.runOf(s.focused()).orElse(null);
         if (r == null || run == null) {
@@ -860,6 +867,12 @@ final class Commands {
         }
         final String sql = run.sql().replace('\n', ' ').strip();
         final String title = "result · " + Clip.keepStart(sql, 41) + " #" + run.requestId();
-        deps.intents().dispatch(new Intent.ShowView("", title, ResultViews.table(r), Placement.LOWER));
+        showInMain(new Intent.ShowView("", title, ResultViews.table(r), Placement.LOWER));
+    }
+
+    /** Shows a view the user asked for, from a floating window too, which shows none: they are taken to it. */
+    private void showInMain(final Intent.ShowView view) {
+        parts.floats().toMain();
+        deps.intents().dispatch(view);
     }
 }

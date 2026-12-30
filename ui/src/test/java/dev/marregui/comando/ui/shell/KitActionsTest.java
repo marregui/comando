@@ -280,6 +280,6 @@ class KitActionsTest {
         };
         return new KitActions(new ComandoUi.Dependencies(sent::add, state::get, null, null, null, null, null, null,
                 List::of, null, setup, "test", null, null, () -> {
-        }), () -> null);
+        }), () -> null, sent::add);
     }
 }

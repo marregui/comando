@@ -280,6 +280,7 @@ public final class SessionsSidebar {
             final FilesTab t = new FilesTab(intents, shelf, watch.part(), dialogs::openFile, dialogs::editFile,
                     questions);
             t.name(shelf.title());
+            t.onFileMenu(menus::addFileItems);
             made.add(t);
         }
         folderTabs = List.copyOf(made);
@@ -488,6 +489,12 @@ public final class SessionsSidebar {
 
     public JPopupMenu sessionMenu(final SessionState s) {
         return menus.menu(s);
+    }
+
+    /** The Kit and Brain tabs, in that order. */
+    @TestOnly
+    public List<FilesTab> folderTabs() {
+        return folderTabs;
     }
 
     /**
@@ -735,6 +742,15 @@ public final class SessionsSidebar {
 
         /** Opens a file in a panel, or brings forward the panel that has it. */
         void openFile(Path file);
+
+        /** As {@link #openFile}, a file not open yet in a new floating window. */
+        default void openInWindow(final Path file) {
+            openFile(file);
+        }
+
+        /** Closes a panel as its tab does: asks first when its shell runs a program. */
+        default void closePanel(final PanelId panel) {
+        }
 
         /** The session dialog on a new session named {@code name}: "New session ‹title›…" of a panel without one. */
         default void newSession(final String name) {

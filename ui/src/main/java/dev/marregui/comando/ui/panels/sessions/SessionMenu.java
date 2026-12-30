@@ -1,5 +1,6 @@
 package dev.marregui.comando.ui.panels.sessions;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -18,6 +19,7 @@ import dev.marregui.comando.core.model.Engine;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.port.IntentSink;
+import dev.marregui.comando.core.reduce.Reducer;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
@@ -29,7 +31,7 @@ import dev.marregui.comando.ui.panels.editor.EditorPanel;
 
 /**
  * Builds a session's own menu, the one its row's right click and the palette open, and the Model and Effort choices
- * every menu that offers them shows.
+ * every menu that offers them shows, and the items that say which window a session's or a file's panel is in.
  */
 final class SessionMenu {
 
@@ -96,6 +98,9 @@ final class SessionMenu {
         final boolean free = !s.isCheckpointing();
         m.add(IconMenus.item("Open in a panel", "claude",
                 () -> intents.dispatch(new Intent.OpenSession(s.name(), state.get().focused(), PanelId.random()))));
+        addWindowItems(m, state.get().homePanel(s.name()),
+                () -> intents.dispatch(new Intent.OpenSession(s.name(), state.get().focused(), PanelId.random(),
+                        PanelId.random().value())));
         m.addSeparator();
         if (s.status().isUsable()) {
             m.add(IconMenus.item("Stop", "stop", () -> intents.dispatch(new Intent.StopSession(s.name()))));
@@ -148,6 +153,13 @@ final class SessionMenu {
         return m;
     }
 
+    /** Adds to {@code file}'s menu in a folder tab the window items of the panel that has it open. */
+    void addFileItems(final Path file, final JPopupMenu m) {
+        addWindowItems(m, state.get().panels().stream()
+                .filter(p -> texts.file(p.id()).filter(f -> PanelTexts.samePath(f, file)).isPresent())
+                .findFirst(), () -> dialogs.openInWindow(file));
+    }
+
     private static JMenuItem tipped(final JMenuItem i, final String tip) {
         i.setToolTipText(Plain.text(tip));
         return i;
@@ -176,6 +188,27 @@ final class SessionMenu {
         final JCheckBoxMenuItem i = new JCheckBoxMenuItem(text, Icons.get(icon), current);
         i.addActionListener(_ -> r.run());
         return i;
+    }
+
+    /**
+     * Adds what a menu offers for the window of its panel, {@code open}: none open, a new window for it; in the main
+     * window, a move to a new one; floating, the way back; open anywhere, its close. What the reducer would refuse for
+     * the last panel of the main tabs is disabled.
+     */
+    private void addWindowItems(final JPopupMenu m, final Optional<PanelState> open, final Runnable openInWindow) {
+        if (open.isEmpty()) {
+            m.add(IconMenus.item("Open in a new window", "open-file", openInWindow));
+            return;
+        }
+        final PanelId id = open.get().id();
+        final boolean floating = !open.get().window().isEmpty();
+        final Intent move = floating ? new Intent.PlacePanel(id, false)
+                : new Intent.FloatPanel(id, PanelId.random().value());
+        m.add(IconMenus.item(floating ? "Return to main window" : "Float in a new window",
+                floating ? "move-main" : "open-file", () -> intents.dispatch(move)))
+                .setEnabled(Reducer.refusal(state.get(), move).isEmpty());
+        m.add(IconMenus.item("Close panel", "close", () -> dialogs.closePanel(id)))
+                .setEnabled(Reducer.refusal(state.get(), new Intent.ClosePanel(id)).isEmpty());
     }
 
     /**

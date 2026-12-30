@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import javax.swing.JFrame;
+import javax.swing.JTabbedPane;
 import javax.swing.WindowConstants;
 
 import dev.marregui.comando.core.intent.Intent;
@@ -15,6 +16,7 @@ import dev.marregui.comando.core.loop.StateLoop;
 import dev.marregui.comando.core.model.ChangeAsk;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.InstanceName;
+import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.RepoStatus;
 import dev.marregui.comando.core.model.SearchHit;
 import dev.marregui.comando.core.state.Notice;
@@ -108,10 +110,10 @@ final class WindowParts {
      * before what is built over it, the widgets before the panes that hold them, the workspace before what acts on it.
      */
     ShellParts build() {
-        final WidgetContext ctx = new WidgetContext(deps.intents(), actions);
+        final WidgetContext ctx = new WidgetContext(i -> dispatchFrom("", i), actions);
         registerWidgets();
         final JFrame frame = newFrame();
-        notifier = new Notifier(frame);
+        notifier = new Notifier();
         final DiffWindow diffWindow = newDiffWindow(frame);
         AppIcon.install(frame);
         badgeDockIcon();
@@ -124,17 +126,18 @@ final class WindowParts {
         // the panels moved to the right side are the partition's, beside its views
         workspace.partition(side);
         final SessionsSidebar sidebar = newSidebar(workspace, diffWindow, ResourceActions.Questions.MODAL);
-        final StatusBar status = new StatusBar(deps.intents(), ui::noticeTarget);
+        final StatusBar status = new StatusBar(this::dispatchGesture, ui::noticeTarget);
         // a To read row lands on the report of the session it opens (record 136)
         status.onReport(ui::showReportOf);
-        final SessionBar sessionBar = newSessionBar(workspace);
+        final SessionBar sessionBar = newSessionBar(workspace, new SessionBar(deps.intents()));
         final SearchHub searchHub = newSearchHub(sidebar);
         parts = new ShellParts(frame, workspace, lower, side, sidebar, status, sessionBar, new FindBar(), diffWindow,
-                searchHub, livePlots);
+                searchHub, livePlots,
+                new FloatWindow.All(frame, workspace, deps.state(), deps.intents(), this::newFloat));
         return parts;
     }
 
-    /** The desktop's notifications, over the frame {@link #build} made. */
+    /** The desktop's notifications, which {@link #build} made. */
     Notifier notifier() {
         return notifier;
     }
@@ -145,7 +148,8 @@ final class WindowParts {
      */
     SessionsSidebar newSidebar(final Workspace workspace, final DiffWindow diffWindow,
             final ResourceActions.Questions questions) {
-        final SessionsSidebar sidebar = new SessionsSidebar(deps.intents(), new SessionsSidebar.Dialogs() {
+        final SessionsSidebar sidebar = new SessionsSidebar(this::dispatchGesture,
+                new SessionsSidebar.Dialogs() {
             @Override
             public ResourceActions.Editor sessions() {
                 return ui.sessionsEditor();
@@ -159,6 +163,16 @@ final class WindowParts {
             @Override
             public void openFile(final Path file) {
                 ui.openFile(file);
+            }
+
+            @Override
+            public void openInWindow(final Path file) {
+                ui.files().openInWindow(file, PanelId.random().value());
+            }
+
+            @Override
+            public void closePanel(final PanelId panel) {
+                ui.files().closePanel(panel);
             }
 
             @Override
@@ -291,17 +305,18 @@ final class WindowParts {
 
     /** The panels' tabs, and the links double-clicked anywhere, which open their file as a panel. */
     private Workspace newWorkspace() {
-        final Workspace workspace = new Workspace(deps.intents(), deps.texts(), deps.schemas());
+        final Workspace workspace = new Workspace(this::dispatchLink, deps.texts(), deps.schemas());
         workspace.onAttention(notifier::attention);
         workspace.onClose(id -> ui.files().closePanel(id));
-        workspace.onOpenFile(ui::openFile);
+        workspace.onOpenFile(ui::openLink);
+        workspace.onFloat(id -> deps.intents().dispatch(new Intent.FloatPanel(id, PanelId.random().value())));
         workspace.outline(windowLayout.outlineShown(), windowLayout::outlineShown);
         // a link double-clicked anywhere opens its file as a panel's page does: in a panel, at its heading (record 94)
         Links.install((file, heading) -> {
             if (heading != null) {
                 workspace.headingWhenOpen(file, heading);
             }
-            ui.openFile(file);
+            ui.openLink(file);
         }, text -> deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, text, false)),
                 session -> deps.state().get().session(session).map(x -> Path.of(x.spec().workDir())).orElse(null));
         workspace.topics(options.topics(), deps.transcripts()::of);
@@ -309,8 +324,47 @@ final class WindowParts {
         return workspace;
     }
 
-    private SessionBar newSessionBar(final Workspace workspace) {
-        final SessionBar sessionBar = new SessionBar(deps.intents());
+    /** The floating window {@code window} over {@code strip}, not shown yet; the shells stay the main window's. */
+    private FloatWindow newFloat(final String window, final JTabbedPane strip) {
+        final LowerPanel lower = new LowerPanel(new WidgetContext(i -> dispatchFrom(window, i), actions),
+                deps.results(), deps.transcripts(), widgets, parts.lower());
+        final FloatWindow w = new FloatWindow(window, strip, parts.workspace(), lower,
+                newSessionBar(parts.workspace(), new SessionBar(deps.intents(), parts.sessionBar())),
+                deps.transcripts(), () -> ui.files().closeWindow(window));
+        actions.bind(w.frame().getRootPane());
+        return w;
+    }
+
+    /** An intent of the sidebar or the status bar, which send some before the windows are built. */
+    private void dispatchGesture(final Intent i) {
+        if (parts == null) {
+            deps.intents().dispatch(i);
+        } else {
+            parts.floats().dispatch(i);
+        }
+    }
+
+    /**
+     * An intent of {@code window}'s lower panel: a lower tab is chosen for the panel in front of that window, whichever
+     * is focused, and a file its conversation links to opens in that window.
+     */
+    private void dispatchFrom(final String window, final Intent i) {
+        if (i instanceof Intent.OpenFile f) {
+            ui.files().showLinked(f, window);
+            return;
+        }
+        if (i instanceof Intent.SelectLowerTab) {
+            parts.floats().focusFront(window);
+        }
+        deps.intents().dispatch(i);
+    }
+
+    /** An intent of the panels: a file a floating page links to opens in its window. */
+    private void dispatchLink(final Intent i) {
+        dispatchFrom(i instanceof Intent.OpenFile ? parts.floats().followed() : "", i);
+    }
+
+    private SessionBar newSessionBar(final Workspace workspace, final SessionBar sessionBar) {
         sessionBar.checkpointThreshold(windowLayout::checkpointThreshold);
         // one card at a time: the bar's closes the tabs' and the rows'
         sessionBar.onCard(workspace::hideCard);

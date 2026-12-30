@@ -497,6 +497,11 @@ public final class FilesTab {
         menu.onJobs(configure, apply);
     }
 
+    /** What a file's menu gains after Open in a panel: the items that move its panel between windows and close it. */
+    public void onFileMenu(final BiConsumer<Path, JPopupMenu> extra) {
+        menu.onFileMenu(extra);
+    }
+
     /** What a top-level row's menu gains from the window, after its own items. */
     public void onFolderMenu(final BiConsumer<FolderRoot, JPopupMenu> extra) {
         menu.onFolderMenu(extra);

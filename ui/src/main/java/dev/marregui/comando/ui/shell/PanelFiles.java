@@ -4,11 +4,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 
@@ -16,6 +21,7 @@ import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.FolderRoot;
 import dev.marregui.comando.core.model.HomeDir;
 import dev.marregui.comando.core.model.PanelId;
+import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.view.FileView;
@@ -32,6 +38,7 @@ import dev.marregui.comando.ui.kit.text.Plain;
 import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.panels.Workspace;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.lower.TerminalTabs;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
 
 /**
@@ -58,8 +65,8 @@ final class PanelFiles {
     private final Set<PanelId> closingPanels = new HashSet<>();
     /** Previews asked to stay while their file is read: each arrives as a tab that stays, previewed since or not. */
     private final Set<Path> pinOnArrival = new HashSet<>();
-    /** Files reopened with ⌘⇧T from the right-hand partition, which they open in again once read (record 141). */
-    private final Set<Path> sideOnArrival = new HashSet<>();
+    /** Where a file being read goes once its panel is added, by file: the partition or a floating window. */
+    private final Map<Path, Function<PanelId, Intent>> placeOnArrival = new HashMap<>();
     /** The file asked for the preview tab last, until its read answers; null when none is being read. */
     private Path previewing;
     /** What {@link #previewing} marks as it arrives: the latest hit asked for it, with the keyboard when asked. */
@@ -85,7 +92,29 @@ final class PanelFiles {
      * {@link FileView} reads it (a binary file said to be one, a file over {@link FileView#MAX_BYTES} refused).
      */
     void openFile(final Path chosen) {
-        openFile(chosen, false);
+        openFile(chosen, null);
+    }
+
+    /** {@link #openFile(Path)} at a gesture of the user's: the window the file shows in comes to the front. */
+    void openAndRaise(final Path chosen) {
+        parts.floats().raise(panelOf(chosen.toAbsolutePath().normalize()).map(PanelState::window).orElse(""));
+        openFile(chosen);
+    }
+
+    /**
+     * {@link #openFile(Path)} in the floating window {@code window} (record 205); a panel that has the file open
+     * comes forward where it is.
+     */
+    void openInWindow(final Path chosen, final String window) {
+        panelOf(chosen.toAbsolutePath().normalize()).ifPresent(p -> parts.floats().raise(p.window()));
+        openFile(chosen, id -> new Intent.FloatPanel(id, window));
+    }
+
+    /** {@link #openInWindow} for a link followed there: in the main tabs when that window closed meanwhile. */
+    void openLinked(final Path chosen, final String window) {
+        panelOf(chosen.toAbsolutePath().normalize()).ifPresent(p -> parts.floats().raise(p.window()));
+        openFile(chosen, id -> panelsIn(window).isEmpty() ? new Intent.FocusPanel(id)
+                : new Intent.FloatPanel(id, window));
     }
 
     /**
@@ -102,6 +131,7 @@ final class PanelFiles {
             showHits(open.get().id(), marks, takeKeyboard);
             deps.intents().dispatch(new Intent.FocusPanel(open.get().id()));
             bringForward(open.get().id());
+            parts.floats().raise(open.get().window());
             return;
         }
         // a later hit in the file being read: it arrives with that hit's marks, read once
@@ -156,6 +186,7 @@ final class PanelFiles {
             if (p != null) {
                 focus.focusOnceShown(p.focusTarget());
             }
+            parts.floats().raise(open.get().window());
         } else if (file.equals(previewing)) {
             pinOnArrival.add(file);
         } else {
@@ -168,45 +199,25 @@ final class PanelFiles {
      * panel; a page without a line opens in a panel, rendered. Any thread.
      */
     void showFile(final String session, final String path, final String baseDir, final int line) {
-        UiErrands.start("show-file", () -> {
-            try {
-                final Path p = located(session, path, baseDir);
-                // a file named without a line opens as the sidebar opens it: in a panel, or its panel comes forward;
-                // a binary or large one, and one at a line, show in the side pane (record 111)
-                if (line <= 0 && Files.isRegularFile(p) && OpenFiles.isText(p)) {
-                    Edt.run(() -> openFile(p));
-                    return;
-                }
-                final FileView file = dayIndex.index().open(p, line,
-                        why -> deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, why, false)));
-                // a file opens on the user's click only: it shows even in a side pane the user hid earlier, and even
-                // when it replaces the same file's view in place
-                Edt.run(() -> {
-                    if (file.placement() == Placement.SIDE) {
-                        layout.revealSidePane();
-                    }
-                    openedFiles.add(p);
-                    deps.intents().dispatch(new Intent.ShowView(session, file.title(), file.spec(), file.placement()));
-                    render.run();
-                    // a video opened on purpose shows, also over a document that hides the lower area while it reads
-                    if (file.placement() == Placement.LOWER) {
-                        layout.lowerFor(deps.state().get(), true);
-                    }
-                });
-            } catch (final IOException | RuntimeException e) {
-                // a path that is no path (a NUL in it) is told like a file that cannot be read
-                final String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                deps.intents()
-                        .dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot open " + path + ": " + why, e));
-            }
-        });
+        showFile(session, path, baseDir, line, this::openFile, () -> { });
+    }
+
+    /**
+     * {@link #showFile} for a link followed in {@code window}, the main one when empty, where its panel opens; what
+     * shows in the main window, a refusal too, takes the user there.
+     */
+    void showLinked(final Intent.OpenFile link, final String window) {
+        final String workDir = deps.state().get().session(link.session()).map(x -> x.spec().workDir()).orElse("");
+        showFile(link.session(), link.path(), workDir, link.line(),
+                window.isEmpty() ? this::openAndRaise : p -> openLinked(p, window), parts.floats()::toMainAfterRead);
     }
 
     /** Files ▸ Open file…: a file chosen anywhere, starting in the panels' folder. */
     void openSpec() {
         final Optional<Path> folder = deps.texts().folder();
         if (folder.isPresent()) {
-            FileChoosers.open(parts.frame(), "Open a file in a panel", folder.get()).ifPresent(this::openFile);
+            FileChoosers.open(parts.actingFrame(), "Open a file in a panel", folder.get())
+                    .ifPresent(this::openAndRaise);
         }
     }
 
@@ -215,6 +226,8 @@ final class PanelFiles {
      * bindings; a document opens on its file again. A panel removed since is skipped.
      */
     void reopenPanel() {
+        // a closed panel comes back in the main window
+        parts.floats().raise("");
         final Workspace workspace = parts.workspace();
         while (workspace.hasClosed()) {
             final Workspace.ClosedPanel c = workspace.popClosed().orElseThrow();
@@ -224,7 +237,7 @@ final class PanelFiles {
                     return;
                 }
             } else if (c.file() != null) {
-                openFile(c.file(), c.side());
+                openFile(c.file(), c.side() ? id -> new Intent.PlacePanel(id, true) : null);
                 return;
             }
         }
@@ -247,8 +260,10 @@ final class PanelFiles {
      * the EDT, so the close happens, or the question opens, once the check answers.
      */
     void closePanel(final PanelId id) {
-        // the last panel is never closed: the reducer says so, with nothing asked first
-        if (deps.state().get().panels().size() <= 1) {
+        // the last panel of the main tabs is never closed: the reducer says so, with nothing asked first
+        final AppState s = deps.state().get();
+        if (s.panel(id).filter(PanelState::inMainTabs).isPresent()
+                && s.panels().stream().filter(PanelState::inMainTabs).count() == 1) {
             deps.intents().dispatch(new Intent.ClosePanel(id));
             return;
         }
@@ -260,6 +275,33 @@ final class PanelFiles {
                 answerClose(id, jobs.get(id));
             } finally {
                 closingPanels.remove(id);
+            }
+        });
+    }
+
+    /**
+     * Closes every panel of the floating window {@code window}, and so the window; asks once first when their shells
+     * run programs, which closing would end.
+     */
+    void closeWindow(final String window) {
+        final List<PanelId> ids = panelsIn(window);
+        if (!Collections.disjoint(closingPanels, ids)) {
+            return; // a close of one of them is being checked or asked about
+        }
+        closingPanels.addAll(ids);
+        parts.lower().terminals().checkJobs(ids, jobs -> {
+            try {
+                final List<String> work = deps.state().get().panels().stream()
+                        .filter(p -> p.window().equals(window) && jobs.get(p.id()) != null)
+                        .map(p -> TerminalTabs.jobLine(jobs.get(p.id()), p.title())).toList();
+                if (work.isEmpty() || confirm(parts.floats().frame(window), "Close the window?",
+                        QuitFlow.question("Closing the window ends", work), "Close window")) {
+                    // a tab that came while the question was open was not asked about: it stays, and so does its window
+                    panelsIn(window).stream().filter(ids::contains)
+                            .forEach(id -> deps.intents().dispatch(new Intent.ClosePanel(id)));
+                }
+            } finally {
+                ids.forEach(closingPanels::remove);
             }
         });
     }
@@ -285,7 +327,7 @@ final class PanelFiles {
             return;
         }
         final Path dir = windowLayout.exportDir();
-        Capabilities.export(parts.frame(), e, dir, (file, error) -> {
+        Capabilities.export(parts.actingFrame(), e, dir, (file, error) -> {
             if (error == null) {
                 windowLayout.exportDir(file.toAbsolutePath().getParent());
                 deps.intents().dispatch(new Intent.Notify(Notice.Level.INFO, "Exported to " + file, false));
@@ -296,18 +338,56 @@ final class PanelFiles {
         });
     }
 
-    /** {@link #openFile(Path)}, the new panel moved to the right-hand partition when {@code side}. */
-    private void openFile(final Path chosen, final boolean side) {
+    private void showFile(final String session, final String path, final String baseDir, final int line,
+            final Consumer<Path> inPanel, final Runnable toMain) {
+        UiErrands.start("show-file", () -> {
+            try {
+                final Path p = located(session, path, baseDir);
+                // a file named without a line opens as the sidebar opens it: in a panel, or its panel comes forward;
+                // a binary or large one, and one at a line, show in the side pane (record 111)
+                if (line <= 0 && Files.isRegularFile(p) && OpenFiles.isText(p)) {
+                    Edt.run(() -> inPanel.accept(p));
+                    return;
+                }
+                final FileView file = dayIndex.index().open(p, line,
+                        why -> deps.intents().dispatch(new Intent.Notify(Notice.Level.WARN, why, false)));
+                // a file opens on the user's click only: it shows even in a side pane the user hid earlier, and even
+                // when it replaces the same file's view in place
+                Edt.run(() -> {
+                    toMain.run();
+                    if (file.placement() == Placement.SIDE) {
+                        layout.revealSidePane();
+                    }
+                    openedFiles.add(p);
+                    deps.intents().dispatch(new Intent.ShowView(session, file.title(), file.spec(), file.placement()));
+                    render.run();
+                    // a video opened on purpose shows, also over a document that hides the lower area while it reads
+                    if (file.placement() == Placement.LOWER) {
+                        layout.lowerFor(parts.mainState(deps.state().get()), true);
+                    }
+                });
+            } catch (final IOException | RuntimeException e) {
+                // a path that is no path (a NUL in it) is told like a file that cannot be read
+                Edt.run(toMain);
+                final String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                deps.intents()
+                        .dispatch(Intent.Notify.logged(LOG, Notice.Level.ERROR, "Cannot open " + path + ": " + why, e));
+            }
+        });
+    }
+
+    /** {@link #openFile(Path)}, the panel then moved by {@code place}; null leaves it in the main tabs. */
+    private void openFile(final Path chosen, final Function<PanelId, Intent> place) {
         final Path file = chosen.toAbsolutePath().normalize();
         openedFiles.add(file);
         // what the file opens from, read now, at the request: closing it gives the keyboard back there (record 112)
         final FocusOrigins.Origin from = focus.originNow();
         // the kit's day index is regenerated first: a panel then loads the new text once, never the old text first
-        dayIndex.open(file, () -> openRead(file, side, from));
+        dayIndex.open(file, () -> openRead(file, place, from));
     }
 
-    /** {@link #openFile(Path, boolean)} once {@code file} is as it opens, {@code from} read at the request. */
-    private void openRead(final Path file, final boolean side, final FocusOrigins.Origin from) {
+    /** {@link #openFile(Path, Function)} once {@code file} is as it opens, {@code from} read at the request. */
+    private void openRead(final Path file, final Function<PanelId, Intent> place, final FocusOrigins.Origin from) {
         final Optional<PanelState> open = panelOf(file);
         if (open.isPresent()) {
             focus.opened("panel:" + open.get().id().value(), from);
@@ -323,22 +403,29 @@ final class PanelFiles {
         for (final PanelState p : deps.state().get().closed()) {
             if (deps.texts().file(p.id()).map(f -> PanelTexts.samePath(f, file)).orElse(false)) {
                 focus.opened("panel:" + p.id().value(), from);
-                deps.intents().dispatch(new Intent.ReopenPanel(p.id()));
+                final Intent placed = place == null ? null : place.apply(p.id());
+                // one that floats comes back in its window at once, never through the main tabs
+                if (!(placed instanceof Intent.FloatPanel)) {
+                    deps.intents().dispatch(new Intent.ReopenPanel(p.id()));
+                }
+                if (placed != null) {
+                    deps.intents().dispatch(placed);
+                }
                 return;
             }
+        }
+        if (place != null) {
+            // also while it is being read for another ask: the latest place wins
+            placeOnArrival.put(file, place);
         }
         if (!openingFiles.add(file)) {
             return;
         }
-        if (side) {
-            sideOnArrival.add(file);
-        }
         UiErrands.start("open-file", () -> {
             if (!OpenFiles.isText(file)) {
-                deps.intents().dispatch(new Intent.OpenFile("", file.toString(), 0));
                 Edt.later(() -> {
-                    openingFiles.remove(file);
-                    sideOnArrival.remove(file);
+                    readEnded(file);
+                    deps.intents().dispatch(new Intent.OpenFile("", file.toString(), 0));
                 });
                 return;
             }
@@ -352,10 +439,18 @@ final class PanelFiles {
                         final boolean document = deps.texts().document(id);
                         final String title = document ? PanelTexts.documentTitle(file, deps.state().get()::titleTaken)
                                 : PanelTexts.titleOf(file);
-                        deps.intents().dispatch(new Intent.AddPanel(id, title, document));
                         Edt.run(() -> {
-                            if (sideOnArrival.remove(file)) {
-                                deps.intents().dispatch(new Intent.PlacePanel(id, true));
+                            final Function<PanelId, Intent> arrives = placeOnArrival.remove(file);
+                            final Intent placed = arrives == null ? null : arrives.apply(id);
+                            // one that floats is added in its window: a render between two intents would show it in
+                            // the main tabs and change their front
+                            if (placed instanceof Intent.FloatPanel f) {
+                                deps.intents().dispatch(new Intent.AddPanel(id, title, document, false, f.window()));
+                                return;
+                            }
+                            deps.intents().dispatch(new Intent.AddPanel(id, title, document));
+                            if (placed != null) {
+                                deps.intents().dispatch(placed);
                             }
                         });
                     }
@@ -372,12 +467,20 @@ final class PanelFiles {
                 if (failure != null) {
                     readFailed(file, failure);
                 }
-                Edt.later(() -> {
-                    openingFiles.remove(file);
-                    sideOnArrival.remove(file);
-                });
+                Edt.later(() -> readEnded(file));
             });
         });
+    }
+
+    /**
+     * The read of {@code file} is over. One asked for in another place that no panel took there shows in the main
+     * window, or the reason it does not open does: the user is taken there.
+     */
+    private void readEnded(final Path file) {
+        openingFiles.remove(file);
+        if (placeOnArrival.remove(file) != null && panelOf(file).isEmpty()) {
+            parts.floats().toMainAfterRead();
+        }
     }
 
     /** The closed panel that holds {@code file}. */
@@ -492,6 +595,15 @@ final class PanelFiles {
         });
     }
 
+    /** The frame of the window that holds {@code id}'s tab. */
+    private JFrame frameOf(final PanelId id) {
+        return parts.floats().frame(deps.state().get().panel(id).map(PanelState::window).orElse(""));
+    }
+
+    private List<PanelId> panelsIn(final String window) {
+        return deps.state().get().panels().stream().filter(p -> p.window().equals(window)).map(PanelState::id).toList();
+    }
+
     /** The open panel bound to {@code file}. */
     private Optional<PanelState> panelOf(final Path file) {
         return deps.state().get().panels().stream()
@@ -532,7 +644,7 @@ final class PanelFiles {
                     ? "comando cannot tell whether the shell in its Terminal tab is running a program; closing the "
                             + "panel ends anything it runs."
                     : "The shell in its Terminal tab is running " + job + "; closing the panel ends it.";
-            if (!confirm(parts.frame(), "Close " + title + "?", why, "Close panel")) {
+            if (!confirm(frameOf(id), "Close " + title + "?", why, "Close panel")) {
                 return;
             }
         }

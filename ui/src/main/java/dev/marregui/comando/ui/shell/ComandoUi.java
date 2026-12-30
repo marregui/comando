@@ -19,6 +19,7 @@ import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.prefs.Preferences;
 import javax.swing.JFrame;
+import javax.swing.JMenuBar;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.Timer;
@@ -56,6 +57,7 @@ import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.ConnectionState;
 import dev.marregui.comando.core.state.LowerTab;
 import dev.marregui.comando.core.state.Notice;
+import dev.marregui.comando.core.state.PanelState;
 import dev.marregui.comando.core.state.SessionState;
 import dev.marregui.comando.core.transcript.TranscriptRegistry;
 import dev.marregui.comando.core.view.DayIndex;
@@ -84,6 +86,7 @@ import dev.marregui.comando.ui.kit.vcs.OpenedFiles;
 import dev.marregui.comando.ui.kit.vcs.RepoChanges;
 import dev.marregui.comando.ui.panels.StatusBar;
 import dev.marregui.comando.ui.panels.editor.EditorPanel;
+import dev.marregui.comando.ui.panels.lower.LowerPanel;
 import dev.marregui.comando.ui.panels.lower.TerminalAccess;
 import dev.marregui.comando.ui.panels.sessions.ConnectionRow;
 import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
@@ -187,7 +190,12 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private Timer tickTimer;
     /** The requests waiting at the last render: a lower tab that changed as one came or went was not asked for. */
     private int renderedApprovals;
-    /** The focused panel at the last render: a tab that changes with the focus is that panel's own, never asked. */
+    /** The main window's lower tab at the last render. */
+    private LowerTab renderedLowerTab = LowerTab.SESSION;
+    /**
+     * The main window's panel in front at the last render: a tab that changes with the focus is that panel's own, never
+     * asked.
+     */
     private PanelId renderedFocused;
     private boolean tornDown;
 
@@ -203,9 +211,12 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 Preferences.userRoot().node(System.getProperty("comando.prefsNode", "dev/marregui/comando"))));
         this.openedFiles = deps.home() == null ? OpenedFiles.inMemory()
                 : OpenedFiles.load(deps.home().resolve("opened-files"));
-        this.help = new HelpActions(deps, this::frame, this::openFile, actions::run, () -> layout.revealSidePane(),
+        this.help = new HelpActions(deps, this::frame, this::openFile, actions::run, () -> {
+            parts.floats().toMain();
+            layout.revealSidePane();
+        },
                 actions::all);
-        this.kit = new KitActions(deps, this::frame);
+        this.kit = new KitActions(deps, this::frame, i -> parts.floats().dispatch(i));
         this.jobs = new JobActions(deps, this::frame, this::openFile);
         this.terminals = new TerminalAccess(() -> parts == null ? null : parts.lower().terminals(), deps.state());
         this.pages = new PageAccess(() -> parts == null ? null : parts.workspace()::panel, deps.state());
@@ -367,7 +378,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
      * the side pane. Called on the EDT.
      */
     public void openFile(final Path chosen) {
-        files.openFile(chosen);
+        files.openAndRaise(chosen);
     }
 
     /** Ends the shells and live plots and closes the window, without quitting the application. */
@@ -418,6 +429,16 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         }
     }
 
+    /** Opens the file of a link: in the floating window it was followed in, else as {@link #openFile} does. */
+    void openLink(final Path chosen) {
+        final String window = parts.floats().followed();
+        if (window.isEmpty()) {
+            openFile(chosen);
+        } else {
+            files.openLinked(chosen, window);
+        }
+    }
+
     /**
      * A theme was chosen, from the swatch beside New panel or the palette: kept, and every window takes its ground and
      * its tint in one pass, faded in over the theme before (record 103).
@@ -455,6 +476,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     /** The user asked for the explorer: it shows, even in a side pane the user hid earlier. */
     void exploreSchema(final String connection) {
+        parts.floats().toMain();
         layout.revealSidePane();
         deps.intents().dispatch(new Intent.ExploreSchema(connection));
     }
@@ -515,7 +537,10 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         return switch (n.kind()) {
             case "log" -> deps.logDir() == null ? Optional.empty() : millis(n.key()).map(at -> () -> showLogEntry(at));
             case "panel" -> deps.state().get().panel(new PanelId(n.key()))
-                    .map(p -> () -> deps.intents().dispatch(new Intent.FocusPanel(p.id())));
+                    .map(p -> () -> {
+                        deps.intents().dispatch(new Intent.FocusPanel(p.id()));
+                        parts.floats().raise(p.window());
+                    });
             default -> Optional.empty();
         };
     }
@@ -523,7 +548,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     /** Brings the Session tab forward for {@code session}'s report, shown once its transcript is the one in front. */
     void showReportOf(final String session) {
         reportFor = session;
-        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
+        focus.showLowerAndFocus(LowerTab.SESSION, lowerOf(session).transcript().component(), () -> { });
     }
 
     /**
@@ -544,7 +569,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         findFor = session.get();
         findQuery = query;
         deps.intents().dispatch(new Intent.OpenSession(findFor, deps.state().get().focused(), PanelId.random()));
-        focus.showLowerAndFocus(LowerTab.SESSION, parts.lower().transcript().component(), () -> { });
+        parts.floats().raise(deps.state().get().homePanel(findFor).map(PanelState::window).orElse(""));
+        focus.showLowerAndFocus(LowerTab.SESSION, lowerOf(findFor).transcript().component(), () -> { });
         // the session already in front renders nothing new
         landOnFind(deps.state().get());
     }
@@ -657,11 +683,15 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         final Map<String, String> areas = Menus.areas();
         new Commands(this, deps, actions, parts, focus, layout, files, quitFlow, windowLayout).register(shortcut,
                 lowerTabKey, help, kit, jobs);
-        frame.setJMenuBar(menus.menuBar());
+        final JMenuBar bar = menus.menuBar();
+        // before Help, as on every macOS menu bar
+        bar.add(parts.floats().menu(), bar.getMenuCount() - 1);
+        frame.setJMenuBar(bar);
         parts.workspace().corner(menus.cornerButtons());
         actions.bind(frame.getRootPane());
         actions.areas(areas);
-        keyPriority = KeyPriority.install(actions, frame, TerminalWidget::keepsKey);
+        keyPriority = KeyPriority.install(actions, w -> parts.floats().idOf(w).isPresent(),
+                TerminalWidget::keepsKey);
         KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .addPropertyChangeListener("permanentFocusOwner", focusListener);
         layout.watchKeys();
@@ -707,7 +737,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 null,
                 Intent.StartSession::new,
                 Intent.StopSession::new,
-                (s, name) -> new Intent.OpenSession(name, s.focused(), PanelId.random())), deps.intents());
+                (s, name) -> new Intent.OpenSession(name, s.focused(), PanelId.random())), parts.floats()::dispatch);
         sessionsDialog.conversations(deps.catalogue());
         importDialog = new ImportSessionsDialog(frame, deps.intents(), deps.catalogue());
     }
@@ -773,6 +803,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         parts.sidebar().tick();
         parts.status().tick();
         parts.lower().results().tick();
+        parts.floats().tick();
     }
 
     private void render() {
@@ -788,16 +819,19 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         renderer.add("workspace", parts.workspace()::render);
         // after the tabs: the lower area follows the main tabs' front panel, which a move to the right side changes
         renderer.add("lower layout", this::renderLowerLayout);
-        renderer.add("lower panel", parts.lower()::render);
+        renderer.add("lower panel", s -> parts.lower().render(parts.mainState(s)));
+        // after the main lower panel: a shell back in the main window leaves its floating window before that closes
+        renderer.add("floating windows", parts.floats()::render);
         renderer.add("report", this::landOnReport);
         renderer.add("find", this::landOnFind);
-        renderer.add("side pane", s -> layout.sidePane(s, parts.side().render(s)));
+        renderer.add("side pane", s -> layout.sidePane(parts.mainState(s), parts.side().render(s)));
         renderer.add("status bar", parts.status()::render);
-        renderer.add("session bar", parts.sessionBar()::render);
+        renderer.add("session bar", s -> parts.sessionBar().render(parts.mainState(s)));
         renderer.add("kit", kit::render);
         renderer.add("connections", connectionsDialog::render);
         renderer.add("sessions", sessionsDialog::render);
-        renderer.add("transcript followed", s -> watchTranscript(s.focusedPanel().session()));
+        renderer.add("transcript followed",
+                s -> watchTranscript(parts.mainState(s).focusedPanel().session()));
         renderer.add("keyboard after", focus::afterRender);
         renderer.add("find bar", _ -> {
             if (parts.findBar().isOpen() && !parts.findBar().targetShowing()) {
@@ -813,13 +847,15 @@ public final class ComandoUi implements UiPort, AutoCloseable {
         });
     }
 
-    private void renderLowerLayout(final AppState s) {
+    private void renderLowerLayout(final AppState all) {
+        final AppState s = parts.mainState(all);
         // a tab chosen on the panel that stayed focused; not one that came with another panel, nor one a request
         // brought forward or took away as it came or went (record 160)
-        final boolean lowerAsked = !s.lowerTab().equals(focus.renderedLowerTab())
+        final boolean lowerAsked = !s.lowerTab().equals(renderedLowerTab)
                 && s.focused().equals(renderedFocused) && s.approvals().size() == renderedApprovals;
         renderedApprovals = s.approvals().size();
         renderedFocused = s.focused();
+        renderedLowerTab = s.lowerTab();
         layout.lowerFor(s, lowerAsked);
     }
 
@@ -827,8 +863,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private void landOnReport(final AppState s) {
         if (s.session(reportFor).isEmpty()) {
             reportFor = "";
-        } else if (parts.lower().transcriptSession().equals(reportFor)) {
-            parts.lower().transcript().showReport();
+        } else if (parts.actingLower().transcriptSession().equals(reportFor)) {
+            parts.actingLower().transcript().showReport();
             reportFor = "";
         }
     }
@@ -837,8 +873,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
     private void landOnFind(final AppState s) {
         if (s.session(findFor).isEmpty()) {
             findFor = "";
-        } else if (parts.lower().transcriptSession().equals(findFor)) {
-            parts.findBar().open(parts.lower().transcript(), findQuery);
+        } else if (parts.actingLower().transcriptSession().equals(findFor)) {
+            parts.actingFindBar().open(parts.actingLower().transcript(), findQuery);
             findFor = "";
         }
     }
@@ -850,6 +886,11 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     private void renderTranscript() {
         parts.lower().renderTranscript(parts.lower().transcriptSession());
+    }
+
+    /** The lower panel of the window whose panel shows {@code session}, else the main one's. */
+    private LowerPanel lowerOf(final String session) {
+        return parts.floats().showing(session).map(FloatWindow::lower).orElse(parts.lower());
     }
 
     private void forgetTerminal(final PanelId panel) {
@@ -872,8 +913,8 @@ public final class ComandoUi implements UiPort, AutoCloseable {
 
     /**
      * Saves the layout and the comparison window's edits, then stops what the window runs: its timers and listeners,
-     * the shells, the live plots and the watchdog; once, at quit or at close. No state renders after it, so the closing
-     * window keeps its title.
+     * the shells, the live plots, the floating windows and the watchdog; once, at quit or at close. No state renders
+     * after it, so the closing window keeps its title.
      */
     private void teardown() {
         if (tornDown) {
@@ -906,6 +947,7 @@ public final class ComandoUi implements UiPort, AutoCloseable {
                 .removePropertyChangeListener("permanentFocusOwner", focusListener));
         step("terminals", parts.lower().terminals()::closeAll);
         step("live plots", parts.livePlots()::stopAll);
+        step("floating windows", parts.floats()::dispose);
         step("watchdog", () -> {
             if (watchdog != null) {
                 watchdog.close();

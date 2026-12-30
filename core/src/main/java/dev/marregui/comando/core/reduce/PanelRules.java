@@ -30,9 +30,9 @@ final class PanelRules {
     }
 
     /**
-     * Adds a panel at the end of the main tabs and focuses it. A preview takes the place of the preview before it,
-     * which is dropped as a closed document is; the preview's file opened again brings it forward, and opened to stay
-     * pins it (record 141).
+     * Adds a panel at the end of the main tabs, or of its floating window's, and focuses it. A preview takes the place
+     * of the preview before it, which is dropped as a closed document is; the preview's file opened again brings it
+     * forward, and opened to stay pins it (record 141).
      */
     static Transition addPanel(final AppState s, final Intent.AddPanel i) {
         final Optional<PanelState> open = s.panel(i.panel());
@@ -65,7 +65,7 @@ final class PanelRules {
         final String title = i.title().isBlank() ? defaultTitle(base) : uniqueTitle(base, i.title().strip());
         final List<PanelState> panels = new ArrayList<>(base.panels());
         final PanelState added = new PanelState(i.panel(), title, current.connection(), "", i.document(), side,
-                i.preview());
+                i.preview(), i.window());
         if (before.isPresent()) {
             panels.set(s.panels().indexOf(before.get()), added);
         } else {
@@ -101,14 +101,15 @@ final class PanelRules {
 
     /**
      * The main tabs keep one panel at least: the last one there is not closed, and removed it leaves an empty one in
-     * its place. A panel keeps its side when closed, so it reopens where it was; a preview is never kept closed.
+     * its place. A panel keeps its side when closed, so it reopens where it was,
+     * one that floated in the main tabs; a preview is never kept closed.
      */
     static Transition dropPanel(final Clock clock, AppState s, final PanelId id, final boolean remove) {
         final Optional<PanelState> panel = s.panel(id);
         if (panel.isEmpty()) {
             return Transition.of(s);
         }
-        if (!panel.get().side() && mainTabs(s) == 1) {
+        if (panel.get().inMainTabs() && mainTabs(s) == 1) {
             if (!remove) {
                 final String why = s.panels().size() == 1 ? "The last panel cannot be closed"
                         : "The last panel of the main tabs cannot be closed";
@@ -128,7 +129,7 @@ final class PanelRules {
         final int idx = s.panels().indexOf(panel.get());
         final List<PanelState> panels = new ArrayList<>(s.panels());
         panels.remove(idx);
-        final PanelId focused = s.focused().equals(id) ? neighbour(panels, idx, panel.get().side()).id() : s.focused();
+        final PanelId focused = s.focused().equals(id) ? neighbour(panels, idx, panel.get()).id() : s.focused();
         next = next.withPanels(panels, focused);
         if (remove) {
             next = notice(clock, next, Notice.Level.INFO, "Removed " + panel.get().title());
@@ -137,7 +138,7 @@ final class PanelRules {
             effects.add(new Effect.ForgetPanel(id));
             if (!panel.get().document() && !panel.get().preview()) {
                 final List<PanelState> closed = new ArrayList<>(next.closed());
-                closed.add(panel.get());
+                closed.add(panel.get().window().isEmpty() ? panel.get() : panel.get().withWindow(""));
                 next = next.withClosed(closed);
             }
         }
@@ -185,7 +186,7 @@ final class PanelRules {
         if (refused.isPresent()) {
             return Transition.of(notice(clock, s, Notice.Level.WARN, refused.get()));
         }
-        if (panel.get().side() == i.side()) {
+        if (panel.get().side() == i.side() && panel.get().window().isEmpty()) {
             return Transition.of(s.withFocused(i.panel()));
         }
         final List<PanelState> panels = new ArrayList<>(s.panels());
@@ -197,13 +198,40 @@ final class PanelRules {
 
     /** Why {@link #placePanel} would refuse: the last panel of the main tabs sent to the side. */
     static Optional<String> placeRefusal(final AppState s, final Intent.PlacePanel i) {
-        return s.panel(i.panel()).filter(p -> i.side() && !p.side() && mainTabs(s) == 1)
+        return s.panel(i.panel()).filter(p -> i.side() && p.inMainTabs() && mainTabs(s) == 1)
                 .map(_ -> "The last panel of the main tabs cannot move to the right side");
+    }
+
+    /**
+     * A panel moves to the end of a floating window's tabs, opened again when it is closed, and is focused; a
+     * preview tab stays from then on, and the last panel of the main tabs stays there (record 205).
+     */
+    static Transition floatPanel(final Clock clock, final AppState s, final Intent.FloatPanel i) {
+        final Optional<PanelState> panel = s.panel(i.panel());
+        if (panel.isEmpty()) {
+            return s.closedPanel(i.panel()).map(p -> floatPanel(clock, reopen(s, p).state(), i))
+                    .orElse(Transition.of(s));
+        }
+        final Optional<String> refused = floatRefusal(s, i);
+        if (refused.isPresent()) {
+            return Transition.of(notice(clock, s, Notice.Level.WARN, refused.get()));
+        }
+        final List<PanelState> panels = new ArrayList<>(s.panels());
+        panels.remove(panel.get());
+        panels.add(panel.get().withPreview(false).withWindow(i.window()));
+        final AppState next = s.withPanels(panels, i.panel());
+        return new Transition(next, List.of(savePanels(next)));
+    }
+
+    /** Why {@link #floatPanel} would refuse: the last panel of the main tabs. */
+    static Optional<String> floatRefusal(final AppState s, final Intent.FloatPanel i) {
+        return s.panel(i.panel()).filter(p -> p.inMainTabs() && mainTabs(s) == 1)
+                .map(_ -> "The last panel of the main tabs cannot float");
     }
 
     /** What an agent's close of the main tabs' last panel is told: the close does nothing (record 141). */
     static Optional<String> closeRefusal(final AppState s, final Intent.ClosePanel i) {
-        return s.panel(i.panel()).filter(p -> !p.side() && mainTabs(s) == 1)
+        return s.panel(i.panel()).filter(p -> p.inMainTabs() && mainTabs(s) == 1)
                 .map(_ -> s.panels().size() == 1 ? "The last panel cannot be closed"
                         : "The last panel of the main tabs cannot be closed");
     }
@@ -301,9 +329,49 @@ final class PanelRules {
     /**
      * Opens a session's own panel: open, it comes forward; closed, it opens again; none yet, a panel of comando's own
      * with no session and the session's name becomes it, or a new one titled with the name, on {@code target}'s
-     * connection. Another panel is never taken (record 88).
+     * connection. Another panel is never taken (record 88). It floats when {@code i} names a window.
      */
     static Transition openSession(final Clock clock, final AppState s, final Intent.OpenSession i) {
+        final Transition opened = openOwnPanel(clock, s, i);
+        final Optional<PanelState> own = opened.state().homePanel(i.session());
+        if (i.window().isEmpty() || own.isEmpty()) {
+            return opened;
+        }
+        final Transition floated = floatPanel(clock, opened.state(),
+                new Intent.FloatPanel(own.get().id(), i.window()));
+        final List<Effect> effects = new ArrayList<>(opened.effects());
+        effects.addAll(floated.effects());
+        return new Transition(floated.state(), effects);
+    }
+
+    static Transition focusPanel(final AppState s, final Intent.FocusPanel i) {
+        return s.panel(i.panel()).isPresent() ? Transition.of(s.withFocused(i.panel())) : Transition.of(s);
+    }
+
+    static Transition editPanel(final Clock clock, final AppState s, final Intent.EditPanel i) {
+        final PanelId target = i.panel() != null ? i.panel() : s.focused();
+        final Optional<PanelState> panel = s.panel(target);
+        if (panel.isEmpty()) {
+            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No panel " + target));
+        }
+        AppState next = s;
+        if (!i.session().isEmpty()) {
+            // a session's write into the user's editor is announced, so it never goes unnoticed
+            final long lines = i.text().isEmpty() ? 0 : i.text().lines().count();
+            final String what = switch (i.mode()) {
+                case REPLACE -> "replaced the text of " + panel.get().title() + " (⌘Z undoes)";
+                case INSERT -> "inserted " + lines + (lines == 1 ? " line" : " lines") + " in " + panel.get().title();
+                case APPEND -> "added " + lines + (lines == 1 ? " line" : " lines") + " to " + panel.get().title();
+                case CARET -> "typed " + lines + (lines == 1 ? " line" : " lines") + " at the caret in " + panel.get()
+                        .title();
+            };
+            next = notice(clock, s, Notice.Level.INFO, i.session() + " " + what);
+        }
+        return new Transition(next, List.of(new Effect.EditPanelText(target, i.text(), i.mode())));
+    }
+
+    /** {@link #openSession}, the panel in the tabs a plain open puts it in. */
+    private static Transition openOwnPanel(final Clock clock, final AppState s, final Intent.OpenSession i) {
         if (s.session(i.session()).isEmpty()) {
             return Transition.of(notice(clock, s, Notice.Level.ERROR, "No session called " + i.session()));
         }
@@ -339,32 +407,6 @@ final class PanelRules {
         return new Transition(next, List.of(savePanels(next)));
     }
 
-    static Transition focusPanel(final AppState s, final Intent.FocusPanel i) {
-        return s.panel(i.panel()).isPresent() ? Transition.of(s.withFocused(i.panel())) : Transition.of(s);
-    }
-
-    static Transition editPanel(final Clock clock, final AppState s, final Intent.EditPanel i) {
-        final PanelId target = i.panel() != null ? i.panel() : s.focused();
-        final Optional<PanelState> panel = s.panel(target);
-        if (panel.isEmpty()) {
-            return Transition.of(notice(clock, s, Notice.Level.ERROR, "No panel " + target));
-        }
-        AppState next = s;
-        if (!i.session().isEmpty()) {
-            // a session's write into the user's editor is announced, so it never goes unnoticed
-            final long lines = i.text().isEmpty() ? 0 : i.text().lines().count();
-            final String what = switch (i.mode()) {
-                case REPLACE -> "replaced the text of " + panel.get().title() + " (⌘Z undoes)";
-                case INSERT -> "inserted " + lines + (lines == 1 ? " line" : " lines") + " in " + panel.get().title();
-                case APPEND -> "added " + lines + (lines == 1 ? " line" : " lines") + " to " + panel.get().title();
-                case CARET -> "typed " + lines + (lines == 1 ? " line" : " lines") + " at the caret in " + panel.get()
-                        .title();
-            };
-            next = notice(clock, s, Notice.Level.INFO, i.session() + " " + what);
-        }
-        return new Transition(next, List.of(new Effect.EditPanelText(target, i.text(), i.mode())));
-    }
-
     /** The state without {@code id}'s SQL run: a run still going is cancelled, and its result let go. */
     private static AppState withoutRun(final AppState s, final PanelId id, final List<Effect> effects) {
         final Optional<SqlRun> run = s.runOf(id);
@@ -379,33 +421,34 @@ final class PanelRules {
     }
 
     /**
-     * The panel to focus once the one at {@code idx} has gone: the nearest before it in the same tabs, else after it,
-     * else the one before it in the other tabs.
+     * The panel to focus once {@code gone}, which was at {@code idx}, has gone: the nearest before it in the same
+     * tabs, else after it, else the nearest in the main tabs, else the one before it.
      */
-    private static PanelState neighbour(final List<PanelState> panels, final int idx, final boolean side) {
+    private static PanelState neighbour(final List<PanelState> panels, final int idx, final PanelState gone) {
         for (int j = idx - 1; j >= 0; j--) {
-            if (panels.get(j).side() == side) {
+            if (panels.get(j).sameTabs(gone)) {
                 return panels.get(j);
             }
         }
         for (int j = idx; j < panels.size(); j++) {
-            if (panels.get(j).side() == side) {
+            if (panels.get(j).sameTabs(gone)) {
                 return panels.get(j);
             }
         }
-        return panels.get(Math.max(0, idx - 1));
+        return gone.inMainTabs() ? panels.get(Math.max(0, idx - 1))
+                : neighbour(panels, idx, gone.withWindow(""));
     }
 
     /** How many open panels the main tabs hold. */
     private static long mainTabs(final AppState s) {
-        return s.panels().stream().filter(p -> !p.side()).count();
+        return s.panels().stream().filter(PanelState::inMainTabs).count();
     }
 
     private static Transition reopen(final AppState s, final PanelState p) {
         final List<PanelState> panels = new ArrayList<>(s.panels());
         // after the focused panel when both are in the same tabs, else at the end of its own
         final PanelState focused = s.focusedPanel();
-        final int at = focused.side() == p.side() ? s.panels().indexOf(focused) + 1 : panels.size();
+        final int at = focused.sameTabs(p) ? s.panels().indexOf(focused) + 1 : panels.size();
         panels.add(Math.min(at, panels.size()), p);
         final AppState next = s.withPanels(panels, p.id())
                 .withClosed(s.closed().stream().filter(c -> !c.id().equals(p.id())).toList());

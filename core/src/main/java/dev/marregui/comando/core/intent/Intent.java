@@ -55,8 +55,19 @@ public sealed interface Intent {
      * Adds a panel bound to the focused one's connection and to no session, as a session has one panel; the caller
      * makes the id so the reducer stays deterministic. {@code document} marks a file opened from outside comando's
      * panels folder.
+     *
+     * @param window the floating window the panel opens in, as {@link FloatPanel} has it; empty for the main tabs
      */
-    record AddPanel(PanelId panel, String title, boolean document, boolean preview) implements Intent {
+    record AddPanel(PanelId panel, String title, boolean document, boolean preview, String window) implements Intent {
+        public AddPanel {
+            window = window == null ? "" : window; // an intent logged before panels floated has none
+        }
+
+        /** A panel of the main window. */
+        public AddPanel(final PanelId panel, final String title, final boolean document, final boolean preview) {
+            this(panel, title, document, preview, "");
+        }
+
         /** A panel that stays. */
         public AddPanel(final PanelId panel, final String title, final boolean document) {
             this(panel, title, document, false);
@@ -73,6 +84,14 @@ public sealed interface Intent {
      * at the end of them, and focuses it; the main tabs keep one panel at least (record 141).
      */
     record PlacePanel(PanelId panel, boolean side) implements Intent {
+    }
+
+    /**
+     * Moves an open panel's tab to the floating window {@code window}, made when no panel is in it, and focuses
+     * it; a closed panel opens again there. The main tabs keep one panel at least (record 205). {@link PlacePanel}
+     * brings it back. The caller makes the window's id, so the reducer stays deterministic.
+     */
+    record FloatPanel(PanelId panel, String window) implements Intent {
     }
 
     /** Keeps the preview tab as a tab that stays: the next file previewed opens a tab of its own (record 141). */
@@ -142,8 +161,18 @@ public sealed interface Intent {
      * panel of comando's own with no session and the session's name becomes it; else a new panel {@code newPanel},
      * titled after the session and bound to it and to {@code target}'s connection. Another panel is never taken
      * (record 88). The caller makes the new id, so the reducer stays deterministic.
+     *
+     * @param window the floating window the panel opens in, as {@link FloatPanel} has it; empty for a plain open
      */
-    record OpenSession(String session, PanelId target, PanelId newPanel) implements Intent {
+    record OpenSession(String session, PanelId target, PanelId newPanel, String window) implements Intent {
+        public OpenSession {
+            window = window == null ? "" : window; // an intent logged before panels floated has none
+        }
+
+        /** A plain open. */
+        public OpenSession(final String session, final PanelId target, final PanelId newPanel) {
+            this(session, target, newPanel, "");
+        }
     }
 
     // ---- running text

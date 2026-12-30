@@ -1,10 +1,11 @@
 package dev.marregui.comando.ui.shell;
 
 import java.awt.AWTException;
+import java.awt.Frame;
+import java.awt.KeyboardFocusManager;
 import java.awt.SystemTray;
 import java.awt.Taskbar;
 import java.awt.TrayIcon;
-import java.awt.Window;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.time.Duration;
@@ -16,10 +17,10 @@ import dev.marregui.comando.ui.kit.async.UiErrands;
 import dev.marregui.comando.ui.kit.desktop.Platform;
 
 /**
- * Desktop notifications for work that finished while the user looked elsewhere, shown only while the window is not
- * active: Notification Center on macOS (through {@code osascript}, on the window's {@code notify} errand), a tray
- * balloon where the desktop has a tray. And the desktop's attention when a session needs the user: the Dock icon
- * bounces until the window is activated.
+ * Desktop notifications for work that finished while the user looked elsewhere, shown only while neither the main
+ * window nor a floating one is active: Notification Center on macOS (through {@code osascript}, on the window's
+ * {@code notify} errand), a tray balloon where the desktop has a tray. And the desktop's attention when a session needs
+ * the user: the Dock icon bounces until comando is in front.
  */
 final class Notifier {
 
@@ -29,15 +30,10 @@ final class Notifier {
     /** Where a notification's text is cut; a judgement, not a measurement. */
     private static final int MAX_CHARS = 200;
 
-    private final Window window;
     private TrayIcon trayIcon;
 
-    Notifier(final Window window) {
-        this.window = window;
-    }
-
     void notify(final String title, final String text) {
-        if (window.isActive()) {
+        if (inFront()) {
             return;
         }
         if (!Platform.isMac()) {
@@ -71,10 +67,11 @@ final class Notifier {
     }
 
     /**
-     * Asks for the desktop's attention while the window is not active: the Dock icon bounces until comando is in front.
+     * Asks for the desktop's attention while the user is not in comando: the Dock icon bounces until comando is in
+     * front.
      */
     void attention() {
-        if (window.isActive() || !Taskbar.isTaskbarSupported()) {
+        if (inFront() || !Taskbar.isTaskbarSupported()) {
             return;
         }
         final Taskbar taskbar = Taskbar.getTaskbar();
@@ -90,6 +87,11 @@ final class Notifier {
     /** {@code s} cut to its first 200 characters and escaped for an AppleScript string, on one line. */
     static String escape(final String s) {
         return Clip.keepStart(s, MAX_CHARS).replace("\\", "\\\\").replace("\"", "\\\"").replace('\n', ' ');
+    }
+
+    /** Whether the user is in one of comando's frames, the main one or a floating one. */
+    private static boolean inFront() {
+        return KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow() instanceof Frame;
     }
 
     /** Elsewhere: a tray balloon, where the desktop has a tray; nothing otherwise. */

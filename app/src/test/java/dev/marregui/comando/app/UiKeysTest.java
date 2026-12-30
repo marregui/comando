@@ -627,8 +627,8 @@ class UiKeysTest {
             }
             return out;
         });
-        assertThat(titles).containsExactly("Edit", "Find", "Help");
-        final List<String> help = onEdt(() -> Stream.of(bar.getMenu(2).getMenuComponents())
+        assertThat(titles).containsExactly("Edit", "Find", "Window", "Help");
+        final List<String> help = onEdt(() -> Stream.of(bar.getMenu(3).getMenuComponents())
                 .filter(JMenuItem.class::isInstance).map(JMenuItem.class::cast).map(JMenuItem::getText).toList());
         assertThat(help).containsExactly("Command palette", "Manage connections…", "Tutorial", "Keyboard shortcuts",
                 "Markdown sheet", "Show the log", "Show cdb's log", "Reveal comando folder");

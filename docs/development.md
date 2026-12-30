@@ -97,6 +97,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | Class | Checks |
 |---|---|
 | `UiKeysTest` | the keyboard with macOS's keys and with the other desktops' (`comando.keys`): no two commands share a key, Ctrl with a letter reaches the terminal's shell, the run keys run, every text names this desktop's keys ([record 65](adr/0065-keys-on-desktops-other-than-macos.md)) |
+| `FloatWindowUiTest` | panels floating in windows of their own: moves, links, closing, and what each window shows ([record 205](adr/0205-panels-float-in-windows-of-their-own.md)) |
 | `FocusBackUiTest` | closing what a double click opened gives the keyboard back to what opened it ([record 112](adr/0112-closing-gives-the-keyboard-back.md)) |
 | `FocusRouterUiTest` | a view opened in the lower area while the keyboard is in a panel's text takes nothing from it, and closing it in the background moves nothing ([record 112](adr/0112-closing-gives-the-keyboard-back.md)) |
 | `CompareKeysUiTest` | F7 and ⇧F7 walk the differences of the comparison window a changed file opens in |

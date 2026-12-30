@@ -18,6 +18,7 @@ import dev.marregui.comando.core.model.KitRoot;
 import dev.marregui.comando.core.model.PanelId;
 import dev.marregui.comando.core.model.SessionSpec;
 import dev.marregui.comando.core.model.Status;
+import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.state.AppState;
 import dev.marregui.comando.core.state.Notice;
 import dev.marregui.comando.core.state.SessionState;
@@ -40,6 +41,8 @@ final class KitActions {
 
     private final ComandoUi.Dependencies deps;
     private final Supplier<JFrame> frame;
+    /** Sends an intent that brings a panel forward, with its window. */
+    private final IntentSink forward;
     /** Sessions stopped to start again on the new kit, started once they have stopped. */
     private final Set<String> restarting = new LinkedHashSet<>();
     private BiConsumer<Path, String> release;
@@ -55,9 +58,10 @@ final class KitActions {
      */
     private boolean repaired;
 
-    KitActions(final ComandoUi.Dependencies deps, final Supplier<JFrame> frame) {
+    KitActions(final ComandoUi.Dependencies deps, final Supplier<JFrame> frame, final IntentSink forward) {
         this.deps = deps;
         this.frame = frame;
+        this.forward = forward;
     }
 
     /** Where the kit's newer release shows, the Kit tab's KIT row (record 119), once the window is built. */
@@ -200,7 +204,7 @@ final class KitActions {
         if (session.isEmpty()) {
             deps.intents().dispatch(new Intent.SaveSession("", SessionSpec.fresh(name, root.dir().toString())));
         }
-        deps.intents().dispatch(new Intent.OpenSession(name, s.focused(), PanelId.random()));
+        forward.dispatch(new Intent.OpenSession(name, s.focused(), PanelId.random()));
         deps.intents().dispatch(new Intent.SessionCommand(name, prompt(root.dir(), tag)));
         upgrade = new Upgrade(tag, false);
         LOG.log(System.Logger.Level.INFO, "kit upgrade sent [tag=" + tag + ", root=" + root.dir() + ']');

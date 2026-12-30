@@ -1,5 +1,6 @@
 package dev.marregui.comando.ui.panels;
 
+import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +66,8 @@ import dev.marregui.comando.ui.panels.views.TabLook;
  * turn or query that finished (or failed) while another tab was in front keeps its check (or red mark) until the user
  * looks at it; a session waiting for the user keeps its question mark until answered; a running one spins.
  * A tab's menu closes it, the others, or those to its right or its left; such a close keeps the tabs waiting for the
- * user and those whose shell runs a program.
+ * user and those whose shell runs a program. A panel whose state names a floating window has its tab in that window's
+ * strip, made with its first tab and gone with its last; the shell puts each strip in a window (record 205).
  *
  * <p>A tab shows a {@link TabCard} rather than a tooltip: its status, the Linear tickets its text names, and the
  * panel's topic, a few sentences Haiku wrote on what the panel is about. A topic is read when its card first shows,
@@ -113,12 +116,18 @@ public final class Workspace {
     private final PanelStrip.Owner strips = new Strips();
     /** The main tabs' strip; its front panel is the focused one. */
     private final PanelStrip main;
+    /** Each floating window's strip, by the window's id, in the order they opened. */
+    private final Map<String, PanelStrip> floats = new LinkedHashMap<>();
 
     /** The right-hand partition's strip, where the side panels go; null until {@link #partition} hands it over. */
     private PanelStrip side;
     /** The focused panel at the last render: the partition brings a side panel forward when the focus moves to it. */
     private PanelId focusedBefore;
+    /** Whether that panel was in a floating window. */
+    private boolean floatedBefore;
     private Consumer<PanelId> closer;
+    /** Moves a panel to a floating window of its own; null until the shell, which makes the windows, gives it. */
+    private Consumer<PanelId> floater;
     /** Whether a panel's shell runs a program, which closing the panel would end; the shell tells. */
     private Predicate<PanelId> runsProgram = _ -> false;
     /** Opens a file a panel's link names; the shell's own open. */
@@ -154,9 +163,7 @@ public final class Workspace {
         this.closer = id -> intents.dispatch(new Intent.ClosePanel(id));
         texts.onOutsideChange(change -> Edt.later(() -> takeOutside(change)));
         texts.onDeleted(deleted -> Edt.later(() -> closeDeleted(deleted)));
-        TabLook.apply(tabs);
-        // the region's frame under the console style; none, and no room, under the plain one (record 151)
-        tabs.setBorder(new BracketBorder());
+        dress(tabs);
         final JButton add = new JButton(Icons.get("add"));
         add.setToolTipText(KeyText.of("New panel (⌘T)"));
         add.getAccessibleContext().setAccessibleName("New panel");
@@ -176,10 +183,6 @@ public final class Workspace {
         at.insets = new Insets(0, 0, 0, Theme.GAP);
         trailing.add(add, at);
         tabs.putClientProperty("JTabbedPane.trailingComponent", trailing);
-        // a dragged tab moves its panel to where the tab it lands on sits among all panels, side ones included; the
-        // render that follows puts the tabs in the state's order
-        tabs.onMove((from, to) -> intents.dispatch(
-                new Intent.MovePanel(((EditorPanel) tabs.getComponentAt(from)).panel().id(), listIndex(to))));
         cards.listen();
         tabs.addMouseListener(new MouseAdapter() {
             @Override
@@ -201,7 +204,7 @@ public final class Workspace {
      * first render.
      */
     public void partition(final SidePane pane) {
-        marks.partition(pane.strip());
+        marks.add(pane.strip());
         side = new PanelStrip(pane.strip(), intents, strips);
     }
 
@@ -241,6 +244,11 @@ public final class Workspace {
     /** Whether a panel's shell runs a program: a tab closed with others stays open while it does. */
     public void onRunsProgram(final Predicate<PanelId> runs) {
         runsProgram = runs;
+    }
+
+    /** How a tab's menu moves its panel to a floating window of its own; without it no menu offers that. */
+    public void onFloat(final Consumer<PanelId> toNewWindow) {
+        floater = toNewWindow;
     }
 
     /** Where a panel's Locate button shows its file, or its session, in the sidebar (record 119). */
@@ -387,7 +395,8 @@ public final class Workspace {
     }
 
     public void rename(final EditorPanel p) {
-        PanelNames.rename(p.panel(), tabs, intents);
+        final PanelStrip strip = holder(p);
+        PanelNames.rename(p.panel(), strip == null ? tabs : strip.pane(), intents);
     }
 
     /** The state's focused panel, in the main tabs or the partition; before a render, the main tab in front. */
@@ -404,6 +413,18 @@ public final class Workspace {
         return Optional.ofNullable(main.front()).map(v -> v.panel().id());
     }
 
+    /** The tabs of each floating window, by the window's id, as last rendered. */
+    public Map<String, JTabbedPane> floats() {
+        final Map<String, JTabbedPane> out = new LinkedHashMap<>();
+        floats.forEach((window, strip) -> out.put(window, strip.pane()));
+        return out;
+    }
+
+    /** The panel in front of the floating window {@code window}; empty once it is gone. */
+    public Optional<PanelId> front(final String window) {
+        return Optional.ofNullable(floats.get(window)).map(PanelStrip::front).map(v -> v.panel().id());
+    }
+
     public EditorPanel panel(final PanelId id) {
         return panels.get(id);
     }
@@ -412,10 +433,14 @@ public final class Workspace {
         return new ArrayList<>(panels.values());
     }
 
+    /** Selects the tab {@code delta} places on, around: in the focused panel's floating window, else the main tabs. */
     public void selectRelative(final int delta) {
-        final int n = tabs.getTabCount();
+        final EditorPanel focused = focused();
+        final PanelStrip holding = focused == null ? null : holder(focused);
+        final JTabbedPane pane = holding == null || holding == side ? tabs : holding.pane();
+        final int n = pane.getTabCount();
         if (n > 0) {
-            tabs.setSelectedIndex(Math.floorMod(tabs.getSelectedIndex() + delta, n));
+            pane.setSelectedIndex(Math.floorMod(pane.getSelectedIndex() + delta, n));
         }
     }
 
@@ -429,12 +454,14 @@ public final class Workspace {
             // a menu's close is done once none of its tabs is open: its one notice now
             menu.closed(ids);
             final boolean movedIn = placePanels(s);
+            dropEmptyFloats();
             bringFocusedForward(s, movedIn);
             // a tab added, moved or removed above may have brought another panel forward
             main.renderFront();
             if (side != null) {
                 side.renderFront();
             }
+            floats.values().forEach(PanelStrip::renderFront);
             marks.spinWhileWorking();
             cards.placeCard();
             // the card shown follows its session: status, context, model; it closes when its panel or session is gone
@@ -452,12 +479,14 @@ public final class Workspace {
 
     /**
      * The menu of the panel's tab at {@code index} of {@code strip}: close it, the strip's other panels, or those to
-     * its right or its left, in the order shown; then its move to the other strip, once there is a partition. The tabs
-     * each item closes are taken as the menu opens, so a tab that closes while it is open changes nothing. The last
-     * panel of the main tabs does not move: the main tabs keep one.
+     * its right or its left, in the order shown; then its move to a floating window of its own and to the other strip,
+     * once there is a partition, or back to the main window. The tabs each item closes are taken as the menu opens, so
+     * a tab that closes while it is open changes nothing. The last panel of the main tabs does not move: the main tabs
+     * keep one.
      */
     JPopupMenu tabMenu(final JTabbedPane strip, final int index) {
-        return menu.menu(strip, index, side == null ? null : side.pane(), id -> closer.accept(id), this::closeTabs);
+        return menu.menu(strip, index, side == null ? null : side.pane(), id -> closer.accept(id), this::closeTabs,
+                floater, floats.values().stream().anyMatch(f -> f.pane() == strip));
     }
 
     /**
@@ -579,17 +608,25 @@ public final class Workspace {
     }
 
     /**
-     * Adds new panels at their position in their strip, the main tabs or the partition's, and updates titles and
-     * bindings; a panel whose strip changed moves to it, the same component with its state. Whether one came into the
-     * partition.
+     * Adds new panels at their position in their strip, the main tabs, the partition's or a floating window's, and
+     * updates titles and bindings; a panel whose strip changed moves to it, the same component with its state. Whether
+     * one came into the partition.
      */
     private boolean placePanels(final AppState s) {
-        int mainAt = 0;
-        int sideAt = 0;
+        // first out of the strips they leave: a tab still there would shift the others, whose reinsertion moves the
+        // strip's front
+        for (final PanelState p : s.panels()) {
+            final EditorPanel view = panels.get(p.id());
+            final PanelStrip was = view == null ? null : holder(view);
+            if (was != null && was != stripOf(p)) {
+                was.pane().remove(view);
+            }
+        }
+        final Map<PanelStrip, Integer> placed = new HashMap<>();
         boolean movedIn = false;
         for (final PanelState p : s.panels()) {
-            final PanelStrip strip = p.side() && side != null ? side : main;
-            final int i = strip == main ? mainAt++ : sideAt++;
+            final PanelStrip strip = stripOf(p);
+            final int i = placed.merge(strip, 1, Integer::sum) - 1;
             EditorPanel view = panels.get(p.id());
             if (view == null) {
                 view = new EditorPanel(p, intents, schemas);
@@ -614,10 +651,14 @@ public final class Workspace {
                 movedIn |= strip == side;
             } else if (strip.pane().indexOfComponent(view) != i) {
                 final PanelStrip was = holder(view);
+                final Component front = strip.pane().getSelectedComponent();
                 if (was != null) {
                     was.pane().remove(view);
                 }
                 strip.insert(title(p), view, i);
+                if (front != null) {
+                    strip.pane().setSelectedComponent(front); // taken out and put in again, it is still the front
+                }
                 // a tab put in again has the strip's colour: its grey, if any, is set again below
                 marks.reinserted(p.id());
                 movedIn |= strip == side && was != side;
@@ -638,33 +679,77 @@ public final class Workspace {
 
     /**
      * Shows the focused panel in the strip that holds it; in the partition only when the focus or the panel moved
-     * there, so a view the user brought forward over it stays.
+     * there, so a view the user brought forward over it stays. The focus a floating window left as its last panel
+     * closed goes to the main tab in front, which the state does not know, not to the tab it names.
      */
     private void bringFocusedForward(final AppState s, final boolean movedIn) {
         final EditorPanel focused = panels.get(s.focused());
         final PanelStrip holding = focused == null ? null : holder(focused);
-        if (holding != null && (holding == main || movedIn || !s.focused().equals(focusedBefore))) {
+        final boolean floatClosed = floatedBefore && !panels.containsKey(focusedBefore);
+        final boolean focusMoved = !s.focused().equals(focusedBefore);
+        focusedBefore = s.focused();
+        floatedBefore = !s.focusedPanel().window().isEmpty();
+        if (floatClosed && holding == main && main.front() != focused) {
+            intents.dispatch(new Intent.FocusPanel(main.front().panel().id()));
+        } else if (holding != null && (holding != side || movedIn || focusMoved)) {
             holding.bringForward(focused);
         }
-        focusedBefore = s.focused();
     }
 
-    /** Where among all panels the main tab at {@code tab} sits: side panels take places in the state's order too. */
-    private int listIndex(final int tab) {
-        final int n = tabs.getTabCount();
-        if (shown == null || n == 0 || !(tabs.getComponentAt(Math.clamp(tab, 0, n - 1)) instanceof EditorPanel at)) {
+    /** Gives a strip of the main tabs' kind its look, its frame and the tabs' drag. */
+    private void dress(final MovableTabs pane) {
+        TabLook.apply(pane);
+        // the region's frame under the console style; none, and no room, under the plain one (record 151)
+        pane.setBorder(new BracketBorder());
+        // a dragged tab moves its panel to where the tab it lands on sits among all panels, those of other strips
+        // included; the render that follows puts the tabs in the state's order
+        pane.onMove((from, to) -> intents.dispatch(new Intent.MovePanel(
+                ((EditorPanel) pane.getComponentAt(from)).panel().id(), listIndex(pane, to))));
+    }
+
+    /** The strip the state puts {@code p} in; a floating window's is made with its first panel. */
+    private PanelStrip stripOf(final PanelState p) {
+        if (!p.window().isEmpty()) {
+            return floats.computeIfAbsent(p.window(), _ -> {
+                final MovableTabs pane = named(new MovableTabs(), "float-tabs");
+                dress(pane);
+                marks.add(pane);
+                return new PanelStrip(pane, intents, strips);
+            });
+        }
+        return p.side() && side != null ? side : main;
+    }
+
+    /** Forgets the floating windows whose last tab closed or moved away. */
+    private void dropEmptyFloats() {
+        floats.values().removeIf(strip -> {
+            final boolean empty = strip.pane().getTabCount() == 0;
+            if (empty) {
+                marks.drop(strip.pane());
+            }
+            return empty;
+        });
+    }
+
+    /** Where among all panels {@code pane}'s tab at {@code tab} sits: other strips' take places in that order too. */
+    private int listIndex(final JTabbedPane pane, final int tab) {
+        final int n = pane.getTabCount();
+        if (shown == null || n == 0 || !(pane.getComponentAt(Math.clamp(tab, 0, n - 1)) instanceof EditorPanel at)) {
             return tab;
         }
         final List<PanelId> ids = shown.panels().stream().map(PanelState::id).toList();
         return ids.indexOf(at.panel().id());
     }
 
-    /** The strip whose tab holds {@code view}, the main tabs or the partition's; null when neither does. */
+    /** The strip whose tab holds {@code view}: the main tabs, the partition's or a floating window's; else null. */
     private PanelStrip holder(final EditorPanel view) {
         if (main.holds(view)) {
             return main;
         }
-        return side != null && side.holds(view) ? side : null;
+        if (side != null && side.holds(view)) {
+            return side;
+        }
+        return floats.values().stream().filter(f -> f.holds(view)).findFirst().orElse(null);
     }
 
     /** The tab's status, icon, title mark and tooltip for {@code p} in {@code s}; the card follows a new tooltip. */
@@ -702,7 +787,7 @@ public final class Workspace {
         @Override
         public void cameForward(final PanelStrip strip) {
             final EditorPanel front = strip.front();
-            if (strip == main && front != null) {
+            if (strip != side && front != null) {
                 intents.dispatch(new Intent.FocusPanel(front.panel().id()));
             }
         }

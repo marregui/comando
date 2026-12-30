@@ -418,6 +418,8 @@ public final class Actions {
         m.put(Intent.RollBack.class, git);
         m.put(Intent.RemoveFiles.class, git);
         m.put(Intent.Unstage.class, git);
+        m.put(Intent.FloatPanel.class, "the windows on the user's screen are theirs to open (record 205); "
+                + "panel_place brings a floating panel back");
         m.put(Intent.DeleteFiles.class, "a folder tab's entry: needs the folder tree the window holds (record 121, "
                 + "increment 2)");
         m.put(Intent.AddFolder.class, "the folders window (record 121, increment 3, with the Setup actions)");

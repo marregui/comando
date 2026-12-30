@@ -49,23 +49,27 @@ final class FocusRouter {
     /**
      * The keyboard moved to {@code c}: a panel it entered that is not the focused one, a side panel beside the main tab
      * in front or the main tab beside a focused side panel, becomes the focused panel, so the commands, the lower tabs
-     * and the keyboard's way back mean it.
+     * and the keyboard's way back mean it. Anywhere else in a window that does not hold the focused panel, as when the
+     * user activates it, that window's panel in front does. While a render of another focused panel is due, the
+     * keyboard went where it was before that panel was asked for, as in a window raised for it, and changes nothing.
      */
     void keyboardMoved(final Component c) {
-        if (rendering || c == null || SwingUtilities.getWindowAncestor(c) != parts.frame()) {
+        final String window = rendering || c == null ? null : parts.floats().idOf(c).orElse(null);
+        if (window == null) {
+            return;
+        }
+        final AppState s = deps.state().get();
+        if (renderedFront != null && !renderedFront.equals("panel:" + s.focused().value())) {
             return;
         }
         if (SwingUtilities.getAncestorOfClass(EditorPanel.class, c) instanceof EditorPanel p) {
-            final AppState s = deps.state().get();
             final PanelId id = p.panel().id();
             if (!id.equals(s.focused()) && s.panel(id).isPresent()) {
                 deps.intents().dispatch(new Intent.FocusPanel(id));
             }
+        } else {
+            parts.floats().focusFront(window);
         }
-    }
-
-    LowerTab renderedLowerTab() {
-        return renderedLowerTab;
     }
 
     /**
@@ -86,7 +90,7 @@ final class FocusRouter {
     /** After the panes changed at a render: the keyboard goes where the render left it to go. */
     void afterRender(final AppState s) {
         rendering = false;
-        final LowerPanel lower = parts.lower();
+        final LowerPanel lower = parts.actingLower();
         // the last card answered: the Session tab came forward, and the keyboard the inbox held goes with it
         final Component owner = focusOwnerInFrame();
         if (renderedLowerTab.equals(LowerTab.APPROVALS) && s.lowerTab().equals(LowerTab.SESSION)
@@ -113,6 +117,7 @@ final class FocusRouter {
             focusAfterRender = null;
             Edt.later(focus);
         }
+        parts.floats().keepFocus();
     }
 
     /** Remembers that the panel or view {@code key} opened from {@code from}. */
@@ -131,13 +136,16 @@ final class FocusRouter {
 
     // ---- the view a command means
 
-    /** The component with the keyboard in the main window; while a popup or the palette has it, the last one it had. */
+    /**
+     * The component with the keyboard in the main window or a floating one; while a popup or the palette has it, the
+     * last one the window the commands act in had.
+     */
     Component focusOwnerInFrame() {
         final Component c = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        if (c != null && SwingUtilities.getWindowAncestor(c) == parts.frame()) {
+        if (c != null && parts.floats().idOf(c).isPresent()) {
             return c;
         }
-        return parts.frame().getMostRecentFocusOwner();
+        return parts.actingFrame().getMostRecentFocusOwner();
     }
 
     boolean editorFocused() {
@@ -157,7 +165,7 @@ final class FocusRouter {
      */
     <T> T capability(final Class<T> type) {
         final T t = Capabilities.at(focusOwnerInFrame(), type);
-        return t != null ? t : Capabilities.within(parts.lower().selected(), type);
+        return t != null ? t : Capabilities.within(parts.actingLower().selected(), type);
     }
 
     /** The placed view that holds the focus, in the lower panel or the side pane; -1 when the focus is elsewhere. */
@@ -196,13 +204,19 @@ final class FocusRouter {
      * showing yet refuses the keyboard, so the focus waits for the render that shows the tab.
      */
     void showLowerAndFocus(final LowerTab tab, final Component shown, final Runnable focus) {
-        layout.lowerFor(deps.state().get(), true);
+        showLower();
         if (deps.state().get().lowerTab().equals(tab) && shown.isShowing()) {
             focus.run();
             return;
         }
         focusAfterRender = new FocusAfterRender(shown, focus);
         deps.intents().dispatch(new Intent.SelectLowerTab(tab));
+    }
+
+    /** Shows the lower area of the window the commands act in, asked for over a document it hides under. */
+    void showLower() {
+        parts.floats().acting().ifPresentOrElse(FloatWindow::askLower,
+                () -> layout.lowerFor(deps.state().get(), true));
     }
 
     /** The panels and views open, as {@link FocusOrigins} keys them. */
@@ -238,7 +252,7 @@ final class FocusRouter {
     }
 
     private boolean inLower(final Component c) {
-        return SwingUtilities.isDescendingFrom(c, parts.lower().component());
+        return SwingUtilities.isDescendingFrom(c, parts.actingLower().component());
     }
 
     /** The panel or view that holds {@code c}, as {@link FocusOrigins} keys it; null outside both. */
@@ -262,6 +276,9 @@ final class FocusRouter {
      * comes forward; then that lower tab or view; and the component takes the keyboard once it shows.
      */
     private void giveKeyboardBack(final FocusOrigins.Origin back, final AppState s) {
+        if (SwingUtilities.getWindowAncestor(back.owner()) != parts.actingFrame()) {
+            return; // it was in another window: the user stays in this one
+        }
         final String key = back.ownerKey();
         final String panel = key != null && key.startsWith("panel:") ? key : back.front();
         if (panel != null && panel.startsWith("panel:")) {
@@ -277,7 +294,7 @@ final class FocusRouter {
             if (lowerView && !s.lowerTab().equals(LowerTab.view(id))) {
                 deps.intents().dispatch(new Intent.SelectLowerTab(LowerTab.view(id)));
             }
-        } else if (SwingUtilities.isDescendingFrom(back.owner(), parts.lower().component())
+        } else if (SwingUtilities.isDescendingFrom(back.owner(), parts.actingLower().component())
                 && !s.lowerTab().equals(back.lowerTab())) {
             deps.intents().dispatch(new Intent.SelectLowerTab(back.lowerTab()));
         }

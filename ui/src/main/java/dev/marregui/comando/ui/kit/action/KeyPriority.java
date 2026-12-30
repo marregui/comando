@@ -13,7 +13,7 @@ import javax.swing.SwingUtilities;
 import org.jetbrains.annotations.TestOnly;
 
 /**
- * Gives the commands' keys priority over the focused component in one window. Swing offers a key to the focused
+ * Gives the commands' keys priority over the focused component in comando's windows. Swing offers a key to the focused
  * component's own bindings before menu accelerators and window-wide bindings, so a widget that binds the same
  * stroke takes it: RSyntaxTextArea binds ⌘⏎, ⌘J and ⌘⇧K, and the terminal consumes every key. The key typed event
  * that follows a claimed press is swallowed as well, so the stroke leaves no character behind. A component may keep
@@ -35,13 +35,13 @@ public final class KeyPriority implements KeyEventDispatcher, AutoCloseable {
     }
 
     /**
-     * Installs the priority for {@code window}, except for the keys {@code keeps} leaves to the component they are
-     * pressed in; close the result to remove it.
+     * Installs the priority for the windows {@code windows} accepts, except for the keys {@code keeps} leaves to the
+     * component they are pressed in; close the result to remove it.
      */
-    public static KeyPriority install(final ActionRegistry registry, final Window window,
+    public static KeyPriority install(final ActionRegistry registry, final Predicate<Window> windows,
                                       final BiPredicate<Component, KeyStroke> keeps) {
         final KeyPriority p = new KeyPriority(registry,
-                c -> c == window || SwingUtilities.getWindowAncestor(c) == window, keeps);
+                c -> windows.test(c instanceof Window w ? w : SwingUtilities.getWindowAncestor(c)), keeps);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(p);
         return p;
     }

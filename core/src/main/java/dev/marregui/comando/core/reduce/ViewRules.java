@@ -58,8 +58,10 @@ final class ViewRules {
         views.add(new ViewState(id, i.title(), i.spec(), i.placement(), false, i.session(), 1L));
         final AppState next = s.withIdTaken().withViews(views);
         // a new view takes the lower panel for the user's own command or the session the user is looking at; a
-        // session working in another panel adds its tab without moving the user
-        final boolean lookingAt = i.session().isEmpty() || i.session().equals(s.focusedPanel().session());
+        // session working in another panel, or in a floating window, which shows no view, adds its tab without moving
+        // the user
+        final boolean lookingAt = i.session().isEmpty() || i.session().equals(s.focusedPanel().session())
+                && s.focusedPanel().window().isEmpty();
         if (i.placement() == Placement.LOWER && lookingAt) {
             return Transition.of(next.withLowerTab(LowerTab.view(id)));
         }

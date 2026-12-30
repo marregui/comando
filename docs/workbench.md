@@ -4,14 +4,14 @@
 
 ## In one paragraph
 
-The workbench is comando's one window, the one client from which you work with agents. It is for you, at the keyboard
-while several sessions work at once. It keeps that work organised: each session has its own panel, an editor to
-write to it and a transcript of what it does, and the sidebar groups the sessions by what each asks of you. It keeps
-it predictable: what a session may not do alone becomes a card you answer here. And it keeps it measurable: the
-session bar and the status bar show context, plan usage, an ETA per run, and who works and who waits. Everything
-else gathers around that: the views a session opens, a terminal, Gradle runs, the kit and the brain as folders, git
-changes. The same editor runs SQL too, a bonus described in [Databases](databases.md). This page is the reference,
-feature by feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as macOS writes them
+The workbench is comando's window and the panels floated out of it, the one client from which you work with agents. It
+is for you, at the keyboard while several sessions work at once. It keeps that work organised: each session has its
+own panel, an editor to write to it and a transcript of what it does, and the sidebar groups the sessions by what each
+asks of you. It keeps it predictable: what a session may not do alone becomes a card you answer here. And it keeps it
+measurable: the session bar and the status bar show context, plan usage, an ETA per run, and who works and who waits.
+Everything else gathers around that: the views a session opens, a terminal, Gradle runs, the kit and the brain as
+folders, git changes. The same editor runs SQL too, a bonus described in [Databases](databases.md). This page is the
+reference, feature by feature. The [tutorial](tutorial.md) is the guided walk. Keys are written as macOS writes them
 ([§2.3](#23-keys)).
 
 1. [The window](#1-the-window)
@@ -169,6 +169,22 @@ why.
 ([why](adr/0160-each-panel-keeps-its-lower-tab.md)). A file opened to read takes the whole height; ⌃1–⌃4 bring the
 lower area back for it.
 
+**Panels in windows of their own** ([why](adr/0205-panels-float-in-windows-of-their-own.md)). A session's panel or a
+document floats in its own window, with its tabs, its lower panel and its session bar. The sidebar, the status bar and
+the menus stay in the main window. No window stays above another: ⌘\` moves between them, and the Window menu lists
+them.
+
+| To | Do |
+|---|---|
+| Float a panel | **Float in a new window**, in its tab's menu, its session's or its file's. The last panel of the main tabs stays. |
+| Open one that is closed in a window of its own | **Open in a new window**, in the session's or the file's menu. |
+| Bring it back | **Return to main window**, in the same menus. The window's other tabs stay. |
+| Follow a link | It opens in a new tab of the same window. A file already open comes forward where it is. |
+| Close | A tab closes its panel, and the last one the window. Closing the window closes all its panels, and asks first when a shell runs a program. The sessions carry on. |
+
+A panel closed in a floating window opens again in the main one, and so does every panel after a restart. Views placed
+by agents stay in the main window.
+
 ### 1.3 Themes
 
 A theme is a ground and the tint made for it. Everything follows it: panels, editors, the terminal, diffs, plots and
@@ -284,6 +300,7 @@ tickets the panel names. While a card is open, the pointer on another row shows 
 | Item | Does |
 |---|---|
 | Open in a panel | Brings the session's own panel forward. |
+| Open in a new window, Float in a new window, Return to main window, Close panel | Those that fit where the session's panel is ([§1.2](#12-panels)). |
 | Start, Stop | Starts or stops the process. |
 | Interrupt the turn | As ⌘⇧. |
 | Start a new conversation | Starts a stopped session at once, on a new conversation. The old one stays importable. A running session is left as it is. |
@@ -304,7 +321,7 @@ file. A double click opens one. Its menu: Open (or Bring forward), Rename…, Ne
 
 ### 1.5 The lower panel and views
 
-The lower panel follows the focused panel. Four tabs are always there; view tabs follow them.
+Each window's lower panel follows its tab in front. Four tabs are always there; view tabs follow them.
 
 | Tab | Key | Shows |
 |---|---|---|
@@ -652,7 +669,7 @@ Without a kit and without `folders.json`, the Kit tab shows one folder: Claude C
 
 | On | A double click | The menu |
 |---|---|---|
-| A file | opens it in a panel (⏎ too) | Open in a panel; Edit in a panel; Compare with HEAD when it changed; Move to the Trash in a deletable folder |
+| A file | opens it in a panel (⏎ too) | Open in a panel; the window items of its panel ([§1.2](#12-panels)); Edit in a panel; Compare with HEAD when it changed; Move to the Trash in a deletable folder |
 | A folder | nothing beyond open or close | Open ‹index file› on a listed folder's own row; Move to the Trash on a subfolder of a deletable folder |
 | **Jobs**, on Kit | opens the Kit jobs window | Configure kit jobs; Apply pending changes, when there are any ([Kit §7](kit.md#7-scheduled-jobs)) |
 | A top row | shows its changes ([§6.1](#61-changes)) | Show changes in it; **Back up the brain** on BRAIN; **Back up the kit** and **Upgrade the kit…** on KIT |

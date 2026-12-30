@@ -1,6 +1,7 @@
 package dev.marregui.comando.ui.panels.lower;
 
 import java.awt.CardLayout;
+import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -30,7 +31,8 @@ import dev.marregui.comando.ui.widgets.terminal.TerminalWidget;
  * directory; an exit bar and a restart use the directory of the panel's session in the latest rendered
  * state when the bar shows and when Restart is clicked. A shell the user stopped stays stopped until it is
  * started, restarted or clicked, or its tab is shown again. Agents reach the terminals through
- * {@link TerminalAccess}, which creates and starts them without showing them.
+ * {@link TerminalAccess}, which creates and starts them without showing them. A floating window's tabs show the main
+ * window's terminals: one moves to the window that shows its panel, its shell running on.
  */
 public final class TerminalTabs {
 
@@ -39,12 +41,14 @@ public final class TerminalTabs {
 
     private final CardLayout layout = new CardLayout();
     private final JPanel cards = new JPanel(layout);
-    private final Map<PanelId, TerminalWidget> terminals = new HashMap<>();
+    /** The main window's, which holds every terminal, whatever window shows it; this one there. */
+    private final TerminalTabs owner;
+    private final Map<PanelId, TerminalWidget> terminals;
     private final Function<Path, TerminalWidget> factory;
     /** The panels whose shell the user stopped: a render does not start them again. */
-    private final Set<PanelId> stopped = new HashSet<>();
+    private final Set<PanelId> stopped;
     /** The working directory each terminal last took from its panel's session, by panel; empty for home. */
-    private final Map<PanelId, String> bound = new HashMap<>();
+    private final Map<PanelId, String> bound;
     private PanelId shown;
     /** The panel whose terminal the last render showed with the Terminal tab in front; null when the tab was not. */
     private PanelId visibleFor;
@@ -57,7 +61,20 @@ public final class TerminalTabs {
 
     /** Terminals made by {@code factory} from their first directory, for tests. */
     TerminalTabs(final Function<Path, TerminalWidget> factory) {
+        this.owner = this;
         this.factory = factory;
+        this.terminals = new HashMap<>();
+        this.stopped = new HashSet<>();
+        this.bound = new HashMap<>();
+    }
+
+    /** A floating window's view of {@code owner}'s terminals. */
+    TerminalTabs(final TerminalTabs owner) {
+        this.owner = owner;
+        this.factory = owner.factory;
+        this.terminals = owner.terminals;
+        this.stopped = owner.stopped;
+        this.bound = owner.bound;
     }
 
     /** "man cat in notes' Terminal tab": a job a question names, with where it runs, comando's own terminal. */
@@ -79,10 +96,12 @@ public final class TerminalTabs {
         last = s;
         bound.keySet().removeIf(id -> s.panel(id).isEmpty());
         terminals.forEach((id, t) -> s.panel(id).ifPresent(p -> follow(t, s, p)));
-        final TerminalWidget t = show(s);
         final PanelId id = s.focused();
-        if (t.isStarted() || visible && !id.equals(visibleFor)) {
-            // started again by a click, or its tab shown anew: a stop no longer holds
+        final TerminalWidget before = terminals.get(id);
+        final boolean moved = before != null && before.component().getParent() != cards;
+        final TerminalWidget t = show(s);
+        if (t.isStarted() || visible && !moved && !id.equals(visibleFor)) {
+            // started again by a click, or its tab shown anew, not in another window: a stop no longer holds
             stopped.remove(id);
         }
         visibleFor = visible ? id : null;
@@ -213,7 +232,10 @@ public final class TerminalTabs {
         final TerminalWidget t = terminals.remove(panel);
         if (t != null) {
             t.close();
-            cards.remove(t.component());
+            final Container holder = t.component().getParent(); // the window that showed it last
+            if (holder != null) {
+                holder.remove(t.component());
+            }
         }
         stopped.remove(panel);
         if (panel.equals(shown)) {
@@ -271,7 +293,11 @@ public final class TerminalTabs {
         final PanelId id = s.focused();
         final TerminalWidget t = terminals.computeIfAbsent(id, k -> create(k, directory(s)));
         follow(t, s, s.focusedPanel());
-        if (!id.equals(shown)) {
+        final boolean elsewhere = t.component().getParent() != cards;
+        if (elsewhere) {
+            cards.add(t.component(), id.value()); // leaves the window that showed it; the shell runs on
+        }
+        if (elsewhere || !id.equals(shown)) {
             shown = id;
             layout.show(cards, id.value());
         }
@@ -280,7 +306,7 @@ public final class TerminalTabs {
 
     private TerminalWidget create(final PanelId panel, final Path dir) {
         final TerminalWidget w = factory.apply(dir);
-        w.setDirectorySource(() -> currentDirectory(panel));
+        w.setDirectorySource(() -> owner.currentDirectory(panel));
         cards.add(w.component(), panel.value());
         return w;
     }

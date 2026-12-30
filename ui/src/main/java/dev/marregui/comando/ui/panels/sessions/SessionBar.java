@@ -13,8 +13,10 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -133,13 +135,13 @@ public final class SessionBar {
      * {@code /clear} turn has ended, stops the session and closes the panel; the four clicks he made by hand.
      */
     private final JButton wrapUp = EditorPanel.iconButton();
+    /** The wrap-ups waiting for their {@code /clear} to end, by session; every window's bar shares them. */
+    private final Map<String, WrapUp> wrapping;
     /** Closes the tabs' and the session rows' card, so one card shows at a time; the shell's. */
     private Runnable othersCard = () -> { };
     /** Empties a panel's editor; the workspace's. */
     private Consumer<PanelId> clearPanel = _ -> {
     };
-    /** The wrap-up waiting for its {@code /clear} to end, if any. */
-    private WrapUp wrapping;
     /**
      * The blink's phase: while Reflect blinks, the shell's one-second tick turns this over and the bookmark is drawn
      * grey on every other tick; false while it does not blink.
@@ -156,7 +158,17 @@ public final class SessionBar {
     private Slices drawn;
 
     public SessionBar(final IntentSink intents) {
+        this(intents, new HashMap<>());
+    }
+
+    /** A floating window's: a wrap-up begun in one window ends whichever window its panel is in by then. */
+    public SessionBar(final IntentSink intents, final SessionBar main) {
+        this(intents, main.wrapping);
+    }
+
+    private SessionBar(final IntentSink intents, final Map<String, WrapUp> wrapping) {
         this.intents = intents;
+        this.wrapping = wrapping;
         root.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0,
                 Theme.CARD_BORDER),
                 BorderFactory.createEmptyBorder(3, Theme.PAD, 3, Theme.PAD)));
@@ -367,7 +379,7 @@ public final class SessionBar {
             if (Reducer.refusal(state, clearing).isPresent()) {
                 return;
             }
-            wrapping = new WrapUp(x.name(), panel.id(), x.spec().claudeSessionId());
+            wrapping.put(x.name(), new WrapUp(x.name(), panel.id(), x.spec().claudeSessionId()));
             clearPanel.accept(panel.id());
             intents.dispatch(clearing);
         });
@@ -382,10 +394,11 @@ public final class SessionBar {
     public void render(final AppState s) {
         state = s;
         panel = s.focusedPanel();
-        finishWrapUp(s);
+        finishWrapUps(s);
         refreshCard();
         final Optional<SessionState> x = shown();
-        final Slices now = new Slices(panel, x.orElse(null), wrapping, threshold.getAsInt(), Theme.style(),
+        final Slices now = new Slices(panel, x.orElse(null), wrapping.get(panel.session()), threshold.getAsInt(),
+                Theme.style(),
                 Theme.tint());
         if (!now.same(drawn)) {
             draw(x);
@@ -790,35 +803,33 @@ public final class SessionBar {
 
     /** As Clear, and not while a wrap-up of the same session waits for its {@code /clear}. */
     private boolean canWrapUp(final SessionState ss) {
-        return canClear(ss) && (wrapping == null || !wrapping.session().equals(ss.name()));
+        return canClear(ss) && !wrapping.containsKey(ss.name());
     }
 
     /**
-     * Ends a wrap-up once its {@code /clear} has taken: the session is idle on a conversation other than the one it had
-     * at the click, as {@code /clear} starts a new one; then the session stops and its panel closes. Read from the
-     * state, not from a turn seen running, as renders coalesce. A session removed, stopped or failed, or a clear that
-     * failed, drops the wrap-up with nothing stopped or closed.
+     * Ends each wrap-up once its {@code /clear} has taken: the session is idle on a conversation other than the one
+     * it had at the click, as {@code /clear} starts a new one; then the session stops and its panel closes. Read from
+     * the state, not from a turn seen running, as renders coalesce. A session removed, stopped or failed, or a clear
+     * that failed, drops the wrap-up with nothing stopped or closed.
      */
-    private void finishWrapUp(final AppState s) {
-        if (wrapping == null) {
+    private void finishWrapUps(final AppState s) {
+        List.copyOf(wrapping.values()).forEach(w -> finish(w, s.session(w.session()).orElse(null)));
+    }
+
+    private void finish(final WrapUp w, final SessionState x) {
+        if (x == null) {
+            wrapping.remove(w.session());
             return;
         }
-        final Optional<SessionState> found = s.session(wrapping.session());
-        if (found.isEmpty()) {
-            wrapping = null;
-            return;
-        }
-        final SessionState x = found.get();
         if (x.isBusy() || x.status() == Status.OPENING) {
             return;
         }
         if (!x.status().isUsable() || !x.lastTurnError().isEmpty()) {
-            wrapping = null;
-        } else if (!x.spec().claudeSessionId().equals(wrapping.conversation())) {
-            final WrapUp done = wrapping;
-            wrapping = null;
-            intents.dispatch(new Intent.StopSession(done.session()));
-            intents.dispatch(new Intent.ClosePanel(done.panel()));
+            wrapping.remove(w.session());
+        } else if (!x.spec().claudeSessionId().equals(w.conversation())) {
+            wrapping.remove(w.session());
+            intents.dispatch(new Intent.StopSession(w.session()));
+            intents.dispatch(new Intent.ClosePanel(w.panel()));
         }
     }
 

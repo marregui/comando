@@ -128,7 +128,8 @@ class JsonGoldenTest {
 
     /// A state line written before the state's components were grouped, and before a run named who asked for it, reads
     /// field by field as it was written, those two and the earlier requests empty; and the state is written back as
-    /// that line, those three added, so the version that wrote the line reads what this one writes.
+    /// that line, those three and the panels' window added, so the version that wrote the line reads what this one
+    /// writes.
     @Test
     void aStateLineWrittenBeforeTheGroupsReadsFieldByField(@TempDir final Path dir) throws IOException {
         final String line = text("intent-log-ungrouped.jsonl");
@@ -188,6 +189,9 @@ class JsonGoldenTest {
         assertThat(session.stopped()).isTrue();
 
         final JsonNode written = Json.readTree(line).path("state");
+        for (final String panels : List.of("panels", "closed")) {
+            written.path(panels).forEach(p -> ((ObjectNode) p).put("window", ""));
+        }
         final ObjectNode run = (ObjectNode) written.at("/runs/0");
         run.put("from", "");
         run.put("request", "");
