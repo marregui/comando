@@ -1,10 +1,10 @@
 name: release
 
 # A version tag (v1.0.0) builds comando's package on macOS and Linux, installs and starts each one, and publishes the
-# two files as the tag's GitHub release, its notes docs/releases/<tag>.md. Run by hand, it builds and starts the
-# packages and keeps them as the run's artifacts, without a release; run by hand on a tag with dry run off, it makes
-# that tag's release (when the tag's own run failed). Nothing is signed: the install clears macOS's quarantine flag
-# (INSTALL.md).
+# two files and their SHA256SUMS as the tag's GitHub release, its notes docs/releases/<tag>.md; a version with a hyphen
+# (v1.0.0-rc.1) is a pre-release. Run by hand, it builds and starts the packages and keeps them as the run's
+# artifacts, without a release; run by hand on a tag with dry run off, it makes that tag's release (when the tag's own
+# run failed). Nothing is signed: the install clears macOS's quarantine flag (INSTALL.md).
 on:
   push:
     tags: ['v*']
@@ -77,5 +77,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # bare file names, so that the sums are checked beside the downloaded files
+          (cd dist && sha256sum comando-* > SHA256SUMS && cat SHA256SUMS)
           ls -l dist
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file "docs/releases/$TAG.md" --verify-tag
+          kind=()
+          if [[ "$TAG" == *-* ]]; then
+              kind+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/* "${kind[@]}" --title "$TAG" --notes-file "docs/releases/$TAG.md" --verify-tag

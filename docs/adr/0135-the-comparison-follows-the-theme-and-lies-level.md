@@ -60,6 +60,13 @@ caret, and a change of look. What remains: a single code block, list or table is
 of memory; `PageDocument` gives each line itself. A new width, as the window or a splitter is dragged, lays the page shown
 out again in one event, 0.2 to 0.3 s at 1 MB. Tested in `LongPageTest` and `ChangeEditorTest`.
 
+2026-12-30: a long block is no longer one event. The paragraphs of a block longer than 2,000 characters (a line of
+code, a list item's text, a cell's) are laid out in slices of their own (`PageStage.LONG_BLOCK`). The longest event of a
+block of 100 KB, in processor time: code 10 ms (295 before), a list 10 ms (117 before), a table of three columns 51 to
+57 ms (206 before). What remains: a table's columns need all its cells, so its last event grows with their number: 95 to
+117 ms for 100 KB of four columns of short words or numbers, 250 ms (1.4 s before) when each cell is one character, and
+0.5 s for a table of 1 MB. A paragraph is laid out whole: one of 100 KB takes 0.2 s.
+
 ## 4. Alternatives
 
 The comparison's dialog made at startup, so the look would reach it: rejected, as the dialogs' tests run headless, where

@@ -173,7 +173,7 @@ The wrapper pins Gradle 9.9.1 and the distribution's SHA-256.
 | Workflow | Starts on | Does |
 |---|---|---|
 | `build` | every push to `main` and every pull request; Mondays; by hand | Three jobs side by side. `build`: `./gradlew build` with the unit tests in shards, two runners on macOS and four on Ubuntu; the first of each runs Checkstyle, the packaging and `:ui:testDocs` too. `window`: `:app:uiTest` in shards, three runners on each system (under `xvfb-run` on Ubuntu). `disk-image`: `:app:dmg` on macOS, in the weekly run only, as a tag builds the packages in `release`. |
-| `release` | a tag `v*`; by hand | `:app:package` with `-PreleaseVersion=<tag without v>` on macOS and Ubuntu, without the tests, then a start check of each package: `ci/StartCheck.java` installs it into a home folder of its own, starts it, and requires that comando gets ready and the machine's cdb answers. Then the tag's GitHub release of the two files, its notes `docs/releases/<tag>.md`. A failed check or a missing notes file ends the run with nothing published. |
+| `release` | a tag `v*`; by hand | `:app:package` with `-PreleaseVersion=<tag without v>` on macOS and Ubuntu, without the tests, then a start check of each package: `ci/StartCheck.java` installs it into a home folder of its own, starts it, and requires that comando gets ready and the machine's cdb answers. Then the tag's GitHub release of the two files and their `SHA256SUMS`, its notes `docs/releases/<tag>.md`; a version with a hyphen (`v1.0.0-rc.1`) is a pre-release. A failed check or a missing notes file ends the run with nothing published. |
 | `assign` | every pull request opened, reopened or ready for review from a branch of this repository; forks and Dependabot are skipped | Assigns it to the owner; checks out nothing. |
 
 **Tag a green commit.** Put a tag only on a commit whose CI is green: `release` packages the tag and does not run the
@@ -472,7 +472,7 @@ departure is kept on purpose, with its reason and, where there is one, the condi
 | 6. Project packages | `^dev\.marregui\.comando\.` |
 | 7. Preview features | None |
 | 8. Doc comments in main code | `/** */` |
-| 9. Nullability annotations | None; from `org.jetbrains:annotations`, declared `compileOnly`, only `@TestOnly` is used (G-13.5) |
+| 9. Nullability annotations | None required; from `org.jetbrains:annotations`, declared `compileOnly`, `@TestOnly` is used (G-13.5), and `@Nullable` in the page classes of `ui/kit/text` and one test fixture |
 | 10. Licence header | None; G-10.8's header clause is not checked |
 | 11. Logging | `System.Logger` (G-6.5), JUL behind it; no hot-path logger |
 | 12. Test framework | JUnit Jupiter 6.1.3, AssertJ, Awaitility. Lifecycle: `@BeforeEach`/`@AfterEach`; `@BeforeAll`/`@AfterAll` for a fixture shared by a class (the embedded cdb, a Postgres container), closed in `@AfterAll`; `@TempDir` for scratch folders; `@ExtendWith(OnEdt.class)` runs a test on the EDT; `@ParameterizedTest` for tables of cases |

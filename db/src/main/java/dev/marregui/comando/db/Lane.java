@@ -124,6 +124,9 @@ final class Lane implements AutoCloseable {
      */
     private static final Pattern OPENING = Pattern.compile(
             "(?:BEGIN|START|SET(?!(?: SESSION)? TRANSACTION SNAPSHOT))\\b", Pattern.CASE_INSENSITIVE);
+    /** The first words of a statement that ends a transaction and begins the next one with its characteristics. */
+    private static final Pattern CHAIN = Pattern.compile(
+            "(?:COMMIT|END|ROLLBACK|ABORT)(?: WORK| TRANSACTION)? AND CHAIN\\b", Pattern.CASE_INSENSITIVE);
     /** The savepoint of a query or a description; one of the user's own of that name is only hidden while it is set. */
     private static final String SAVEPOINT = "comando_question";
     /** How often the savepoint's end is tried. A choice: a cancel stops one statement, and a question gets few. */
@@ -174,8 +177,8 @@ final class Lane implements AutoCloseable {
      */
     private final Object cancelFence = new Object();
     /**
-     * Lane thread only: what ran since the user's transaction began, while it only began and set the transaction; empty
-     * once anything else ran.
+     * Lane thread only: what begins the user's transaction again, while it only began and set the transaction: the
+     * rollback, which chains when the transaction was chained, then what ran since; empty once anything else ran.
      */
     private final List<String> opening = new ArrayList<>();
     /**
@@ -316,6 +319,7 @@ final class Lane implements AutoCloseable {
                     noteOpening(sql);
                 }
                 final boolean hasRows = st.execute(sql);
+                noteChain(sql);
                 if (undone != null) {
                     final int after = Statements.split(sql).size() - 1; // they ran: a retry would run them again
                     throw new IllegalStateException(after == 0 ? undone
@@ -716,7 +720,36 @@ final class Lane implements AutoCloseable {
             opening.clear();
         }
         if (opens && untouched) {
+            if (idle) {
+                opening.add("ROLLBACK");
+            }
             opening.add(sql);
+        }
+    }
+
+    /**
+     * Notes what begins the transaction again that {@code sql} left only begun, by the last statement in it that ended
+     * one: that chained the next, or was followed by a BEGIN. Called once it ran: one that did not leaves the user's
+     * transaction open, with what they wrote in it. A text with a backslash notes nothing: with
+     * standard_conforming_strings off the server ends a literal elsewhere than {@link Statements#split} does.
+     */
+    private void noteChain(final String sql) {
+        if (sql.indexOf('\\') >= 0) {
+            return;
+        }
+        final List<String> all = Statements.split(sql);
+        for (int i = all.size() - 1; i >= 0; i--) {
+            final boolean chains = starts(CHAIN, all.get(i));
+            if (chains || starts(COMMIT, all.get(i)) || starts(ROLLBACK, all.get(i))) {
+                final List<String> since = all.subList(i + 1, all.size());
+                if (since.stream().allMatch(s -> starts(OPENING, s))
+                        && (chains || !since.isEmpty() && starts(BEGIN, since.getFirst()))) {
+                    opening.clear();
+                    opening.add(chains ? "ROLLBACK AND CHAIN" : "ROLLBACK");
+                    opening.addAll(since);
+                }
+                return;
+            }
         }
     }
 
@@ -745,7 +778,6 @@ final class Lane implements AutoCloseable {
      */
     private void beginAgain(final Statement st) {
         try {
-            st.execute("ROLLBACK");
             for (final String sql : opening) {
                 st.execute(sql);
             }
@@ -1231,6 +1263,7 @@ final class Lane implements AutoCloseable {
             noteOpening(sql);
             final boolean hasRows = st.execute(sql);
             final long execMillis = millisSince(startNanos);
+            noteChain(sql);
             if (undone != null) {
                 if (requests.tell(requestId)) {
                     sink.dispatch(new Intent.SqlFailed(requestId, undone, execMillis));

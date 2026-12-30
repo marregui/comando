@@ -628,6 +628,149 @@ class DbAdapterPostgresTest {
         assertCompleted(216L);
     }
 
+    /// A description and a schema load come between the user's chained end of a transaction and their SET TRANSACTION
+    /// in the next one: the level is set, what the user set before it is kept, and so is what the chained end did.
+    @ParameterizedTest
+    @ValueSource(strings = {"COMMIT AND CHAIN", "ROLLBACK AND CHAIN", "END AND CHAIN"})
+    void aChainedTransactionsLevelIsSetAfterAQuestion(final String end) throws Exception {
+        elsewhere("DROP TABLE IF EXISTS chained");
+        elsewhere("CREATE TABLE chained (id int)");
+        db.execute(300L, spec, "BEGIN");
+        db.execute(301L, spec, "INSERT INTO chained VALUES (1)");
+        db.execute(302L, spec, end);
+        db.execute(303L, spec, "SET LOCAL application_name = 'mine'");
+        db.describe(spec, "chained");
+        db.loadSchema(spec, false);
+        db.execute(304L, spec, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+        final CompletableFuture<QueryPort.Rows> level = db.query(spec,
+                "SELECT current_setting('transaction_isolation') || ' ' || current_setting('application_name')", 1);
+        db.execute(305L, spec, "COMMIT");
+
+        assertCompleted(304L);
+        assertThat(cell(level)).isEqualTo("serializable mine");
+        assertCompleted(305L);
+        assertThat(elsewhere("SELECT count(*) FROM chained")).isEqualTo(end.startsWith("ROLLBACK") ? "0" : "1");
+    }
+
+    /// The same when the end of the transaction is one of several statements of a text that leaves the next one only
+    /// begun: what the text wrote before the end is kept.
+    @ParameterizedTest
+    @ValueSource(strings = {"INSERT INTO texted VALUES (1); COMMIT AND CHAIN",
+            "INSERT INTO texted VALUES (1); COMMIT AND CHAIN; SET LOCAL work_mem = '1MB'",
+            "INSERT INTO texted VALUES (1); COMMIT AND CHAIN; ROLLBACK AND CHAIN",
+            "INSERT INTO texted VALUES (1); COMMIT; BEGIN"})
+    void aTextThatLeavesATransactionOnlyBegunLetsTheLevelBeSet(final String text) throws Exception {
+        elsewhere("DROP TABLE IF EXISTS texted");
+        elsewhere("CREATE TABLE texted (id int)");
+        db.execute(350L, spec, "BEGIN");
+        db.execute(351L, spec, text);
+        db.describe(spec, "texted");
+        db.execute(352L, spec, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+        db.execute(353L, spec, "COMMIT");
+
+        assertCompleted(352L);
+        assertCompleted(353L);
+        assertThat(elsewhere("SELECT count(*) FROM texted")).isEqualTo("1");
+    }
+
+    /// A text that writes after the end of a transaction leaves the next one with that write in it, which a description
+    /// keeps; so does a BEGIN inside a transaction, which begins none.
+    @ParameterizedTest
+    @ValueSource(strings = {"COMMIT AND CHAIN; INSERT INTO rewritten VALUES (1)",
+            "COMMIT; BEGIN; INSERT INTO rewritten VALUES (1)", "INSERT INTO rewritten VALUES (1); BEGIN",
+            "COMMIT AND CHAIN; INSERT INTO rewritten VALUES (1); BEGIN; SET LOCAL work_mem = '1MB'"})
+    void aTextThatWritesInTheTransactionItLeavesOpenKeepsTheWrite(final String text) throws Exception {
+        elsewhere("DROP TABLE IF EXISTS rewritten");
+        elsewhere("CREATE TABLE rewritten (id int)");
+        db.execute(360L, spec, "BEGIN");
+        db.execute(361L, spec, text);
+        db.describe(spec, "rewritten");
+        db.execute(362L, spec, "COMMIT");
+
+        assertCompleted(362L);
+        assertThat(elsewhere("SELECT count(*) FROM rewritten")).isEqualTo("1");
+    }
+
+    /// A description asked in a chained REPEATABLE READ transaction leaves it at that level, and does not fix what it
+    /// sees: a row committed before the user's own first query is there.
+    @Test
+    void aQuestionDoesNotFixTheSnapshotOfAChainedTransaction() throws Exception {
+        elsewhere("CREATE TABLE chained_seen (id int)");
+        db.execute(310L, spec, "BEGIN ISOLATION LEVEL REPEATABLE READ");
+        db.execute(311L, spec, "SELECT count(*) FROM chained_seen");
+        db.execute(312L, spec, "COMMIT AND CHAIN");
+        db.describe(spec, "chained_seen").get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        elsewhere("INSERT INTO chained_seen VALUES (1)");
+
+        assertThat(cell(db.query(spec,
+                "SELECT current_setting('transaction_isolation') || ' ' || count(*) FROM chained_seen", 1)))
+                .isEqualTo("repeatable read 1");
+        db.execute(313L, spec, "COMMIT");
+        assertCompleted(313L);
+    }
+
+    /// What the user wrote in a chained transaction before a description is committed with it.
+    @Test
+    void aQuestionKeepsWhatTheUserWroteInAChainedTransaction() throws Exception {
+        elsewhere("CREATE TABLE chained_written (id int)");
+        db.execute(320L, spec, "BEGIN");
+        db.execute(321L, spec, "COMMIT AND CHAIN");
+        db.execute(322L, spec, "INSERT INTO chained_written VALUES (1)");
+        db.describe(spec, "chained_written");
+        db.execute(323L, spec, "COMMIT");
+
+        assertCompleted(323L);
+        assertThat(elsewhere("SELECT count(*) FROM chained_written")).isEqualTo("1");
+    }
+
+    /// A commit that says it chains no transaction leaves none open: after a description, the user's next write is
+    /// committed on its own.
+    @Test
+    void aQuestionAfterACommitWithoutAChainBeginsNoTransaction() throws Exception {
+        elsewhere("CREATE TABLE unchained (id int)");
+        db.execute(330L, spec, "BEGIN");
+        db.execute(331L, spec, "INSERT INTO unchained VALUES (1)");
+        db.execute(332L, spec, "COMMIT AND NO CHAIN");
+        db.describe(spec, "unchained");
+        db.execute(333L, spec, "INSERT INTO unchained VALUES (2)");
+
+        assertCompleted(333L);
+        assertThat(elsewhere("SELECT count(*) FROM unchained")).isEqualTo("2");
+    }
+
+    /// A chained end the driver refuses before the server sees it ends nothing: what the user wrote stays through a
+    /// description, and is committed.
+    @Test
+    void aQuestionKeepsWhatAChainThatNeverRanLeftOpen() throws Exception {
+        elsewhere("CREATE TABLE refused_chain (id int)");
+        db.execute(340L, spec, "BEGIN");
+        db.execute(341L, spec, "INSERT INTO refused_chain VALUES (1)");
+        db.execute(342L, spec, "COMMIT AND CHAIN 'now");
+        db.describe(spec, "refused_chain");
+        db.execute(343L, spec, "COMMIT");
+
+        sink.await(Intent.SqlFailed.class, f -> f.requestId() == 342L, WAIT);
+        assertCompleted(343L);
+        assertThat(elsewhere("SELECT count(*) FROM refused_chain")).isEqualTo("1");
+    }
+
+    /// Where a backslash escapes in every literal, the end of a transaction written inside one ends nothing: what the
+    /// user wrote stays through a description, and is committed.
+    @Test
+    void aQuestionKeepsWhatWasWrittenBesideAnEndInsideALiteral() throws Exception {
+        elsewhere("CREATE TABLE literal_end (id int)");
+        db.execute(370L, spec, "SET standard_conforming_strings = off");
+        db.execute(371L, spec, "BEGIN");
+        db.execute(372L, spec, "INSERT INTO literal_end VALUES (1)");
+        db.execute(373L, spec, "INSERT INTO literal_end SELECT length('a\\'; COMMIT; BEGIN; --')");
+        db.describe(spec, "literal_end");
+        db.execute(374L, spec, "COMMIT");
+
+        assertCompleted(373L);
+        assertCompleted(374L);
+        assertThat(elsewhere("SELECT count(*) FROM literal_end")).isEqualTo("2");
+    }
+
     /// An agent's query that writes, as the first one in the user's transaction, is committed with it.
     @Test
     void anAgentsWriteInsideTheUsersTransactionIsKept() throws Exception {

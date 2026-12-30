@@ -70,10 +70,12 @@ on the server, which says at login what it is.
 | QuestDB, which has no savepoints and drops what you wrote when a later statement fails | Refuses an agent's. Holds the newest schema load until the transaction ends |
 | Any other, such as cdb | Sends it as it is |
 
-On PostgreSQL, when only your `BEGIN` and what you `SET` have run, the lane rolls them back and runs them again after a
-description, a schema load or an agent's statement that failed. Your first statement still finds a transaction just
-begun, and `now()` in it is a moment after the question. The lane does not do so after an agent's statement that
-succeeded, whose effects stay in your transaction, or when you named another transaction's snapshot.
+On PostgreSQL, when only your `BEGIN` (or the `COMMIT AND CHAIN` before it) and what you `SET` have run, the lane
+rolls them back and runs them again after a description, a schema load or an agent's statement that failed. Your first
+statement still finds a transaction just begun, and `now()` in it is a moment after the question. The lane does not do
+so after an agent's statement that succeeded, whose effects stay in your transaction, when you named another
+transaction's snapshot, or when a text of several statements that ended one transaction and began the next holds a
+backslash.
 
 The result itself does not travel inside an intent. It sits in core's `ResultRegistry` under its request id, and the
 intents carry only the id and the count.

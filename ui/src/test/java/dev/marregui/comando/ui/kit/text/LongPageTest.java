@@ -9,6 +9,7 @@ import java.awt.Point;
 import java.awt.Toolkit;
 import java.awt.event.ComponentEvent;
 import java.awt.event.ComponentListener;
+import java.awt.geom.Rectangle2D;
 import java.io.StringReader;
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
@@ -38,6 +39,8 @@ import javax.swing.text.html.HTML;
 import javax.swing.text.html.HTMLEditorKit;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import dev.marregui.comando.ui.kit.theme.Ground;
 import dev.marregui.comando.ui.kit.theme.Theme;
@@ -134,29 +137,37 @@ class LongPageTest {
     /// one event it takes three times that.
     @Test
     void noEventOfAMegabyteTakesTheEventThreadsBudget() throws Exception {
+        assertThat(longestEvent(blocks("mega", 1_000_000), "mega 0")).isLessThan(Duration.ofMillis(200));
+    }
+
+    /// One block of 100 KB, whatever its kind, holds the event thread for less than 200 ms of its processor time at
+    /// once.
+    @ParameterizedTest
+    @EnumSource(LongBlock.class)
+    void noEventOfOneLongBlockTakesTheEventThreadsBudget(final LongBlock kind) throws Exception {
+        longestEvent(kind.markdown(100_000), "block"); // warms the code up, as a window in use has
+        assertThat(longestEvent(kind.markdown(100_000), "block")).isLessThan(Duration.ofMillis(200));
+    }
+
+    /// Built in slices, one long block of each kind lies as when it is put at once.
+    @ParameterizedTest
+    @EnumSource(LongBlock.class)
+    void aLongBlockLiesAsWhenPutAtOnce(final LongBlock kind) throws Exception {
+        final String text = kind.markdown(HtmlPane.LONG_PAGE * 2) + "\n\nafter it\n";
         final Shown shown = shown(700);
-        final MarkdownPage page = page(blocks("mega", 1_000_000));
-        final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-        final AtomicLong longest = new AtomicLong();
-        final AtomicLong last = new AtomicLong(onEdt(threads::getCurrentThreadCpuTime));
-        final Watched watched = new Watched(() -> {
-            final long now = threads.getCurrentThreadCpuTime();
-            longest.accumulateAndGet(now - last.getAndSet(now), Math::max);
+        onEdt(() -> {
+            shown.pane.showPage(page(text));
+            return null;
         });
-        Toolkit.getDefaultToolkit().getSystemEventQueue().push(watched);
-        try {
-            onEdt(() -> {
-                shown.pane.showPage(page);
-                return null;
-            });
-            awaitText(shown, "mega 0");
-        } finally {
-            onEdt(() -> {
-                watched.pop();
-                return null;
-            });
-        }
-        assertThat(Duration.ofNanos(longest.get())).isLessThan(Duration.ofMillis(200));
+        awaitText(shown, "block");
+        final Shown atOnce = shown(700);
+        onEdt(() -> {
+            atOnce.pane.showPage(MarkdownPage.render("short", null, MarkdownHtml.Marks.NONE, LINES));
+            atOnce.pane.setMarkdown(text);
+            return null;
+        });
+        assertThat(settledHeights(shown)).isEqualTo(settledHeights(atOnce));
+        assertThat(places(shown)).hasSizeGreaterThan(100).isEqualTo(places(atOnce));
     }
 
     /// A pane that loses its width while a long page is laid out waits, posting no events, and shows the page once it
@@ -534,6 +545,46 @@ class LongPageTest {
         assertThat(at).containsExactly("two");
     }
 
+    /** The most processor time one event of the event thread takes while {@code text} is shown. */
+    private static Duration longestEvent(final String text, final String first) throws Exception {
+        final Shown shown = shown(700);
+        final MarkdownPage page = page(text);
+        final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        final AtomicLong longestNanos = new AtomicLong();
+        final AtomicLong lastNanos = new AtomicLong(onEdt(threads::getCurrentThreadCpuTime));
+        final Watched watched = new Watched(() -> {
+            final long nowNanos = threads.getCurrentThreadCpuTime();
+            longestNanos.accumulateAndGet(nowNanos - lastNanos.getAndSet(nowNanos), Math::max);
+        });
+        Toolkit.getDefaultToolkit().getSystemEventQueue().push(watched);
+        try {
+            onEdt(() -> {
+                shown.pane.showPage(page);
+                return null;
+            });
+            awaitText(shown, first);
+        } finally {
+            onEdt(() -> {
+                watched.pop();
+                return null;
+            });
+        }
+        return Duration.ofNanos(longestNanos.get());
+    }
+
+    /** Where every 500th character of the page lies. */
+    private static List<Rectangle2D> places(final Shown shown) throws Exception {
+        return onEdt(() -> {
+            layOut(shown.scroll);
+            layOut(shown.scroll);
+            final List<Rectangle2D> out = new ArrayList<>();
+            for (int at = 0; at < shown.pane.getDocument().getLength(); at += 500) {
+                out.add(shown.pane.modelToView2D(at));
+            }
+            return out;
+        });
+    }
+
     private static MarkdownPage page(final String text) {
         return MarkdownPage.render(text, null, MarkdownHtml.Marks.NONE, LINES);
     }
@@ -624,6 +675,31 @@ class LongPageTest {
             }
         }
         return found;
+    }
+
+    /** The blocks that can be long alone. */
+    private enum LongBlock {
+        CODE("```java\n", "final int block%d = %d; // a line of code as long as many a line is\n", "```\n"),
+        LIST("", "- block %d with **bold**, `code` and words enough to go over the line's end in the window %d\n", ""),
+        TABLE("| a | b | c |\n|---|---|---|\n", "| block %d | `code` | some words of prose in the cell %d |\n", "");
+
+        private final String head;
+        private final String line;
+        private final String tail;
+
+        LongBlock(final String head, final String line, final String tail) {
+            this.head = head;
+            this.line = line;
+            this.tail = tail;
+        }
+
+        String markdown(final int length) {
+            final StringBuilder out = new StringBuilder(length + 200).append(head);
+            for (int i = 0; out.length() < length; i++) {
+                out.append(line.replace("%d", Integer.toString(i)));
+            }
+            return out.append(tail).toString();
+        }
     }
 
     private record Shown(HtmlPane pane, JScrollPane scroll) {

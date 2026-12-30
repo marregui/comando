@@ -2,12 +2,14 @@
 
 ![The walk as a map: nine stops in one window, from the first panel to the checkpoint, with SQL as an optional last stop.](images/tut-map.svg)
 
-**In one paragraph.** This page is a walk you take with your hands on the keys. You open comando, start a Claude
+## In one paragraph
+
+This page is a walk you take with your hands on the keys. You open comando, start a Claude
 session, send it a prompt, read what it did, and answer the one request it cannot carry out alone. Then you start a
 second session on another topic and watch both from the status bar: who works, who waits, how full each context is,
 how much of your plan is spent and when a turn should end. Last, you run the checkpoint that keeps a long session
 healthy. It is for anyone who has used an AI chat and wants to work with agents in an organised, predictable,
-improvable and measurable way, from one window. Each stop says what to type, what you see, and what idea is at work.
+improvable and measurable way, from one place. Each stop says what to type, what you see, and what idea is at work.
 The picture helps, and the text is complete without it.
 
 | Stop | You do | You learn |
@@ -21,7 +23,7 @@ The picture helps, and the text is complete without it.
 | [6. Who works, who waits](#6-who-works-who-waits) | read the status bar and the sidebar | one place for every session |
 | [7. Context, plan and ETA](#7-context-plan-and-eta) | read the session bar | measuring an agent |
 | [8. The checkpoint](#8-the-checkpoint) | run Reflect, then Compact | keeping a long session healthy |
-| [9. Optional: SQL](#9-optional-sql) | start the database, run one query | the bonus: databases |
+| [9. Optional: SQL](#9-optional-sql) | connect to the database, run one query | the bonus: databases |
 
 ## 0. Before you start
 
@@ -44,7 +46,7 @@ Start comando: the installed application, or `./gradlew :app:run` in a clone. Th
 
 | Part | What it is |
 |---|---|
-| **Sidebar**, left | tabs in one row: **Sessions**, **Kit**, **Brain**; the Sessions tab lists every session |
+| **Sidebar**, left | a row of icons, each a tab: **Sessions**, **Kit**, **Brain** (rest the pointer on one to read its name); the Sessions tab lists every session |
 | **Panel tabs**, top | each tab is a panel: one editor with its own text |
 | **Editor** | where you write prompts, and SQL when you want it, mixed in one text |
 | **Session bar** | the panel's session: its state, its ETA, its model, its context and the checkpoint buttons |
@@ -59,7 +61,7 @@ shows the table of keys.
 
 > **Learn: why a harness.** A single chat with a model is easy to start and hard to keep in order. Run three at once
 > and you lose track of which one waits for you, what each has cost and which one is about to forget its task. A
-> harness puts every session in one window and shows the same facts about each, always in the same place. That makes
+> harness puts every session in one place and shows the same facts about each, always in the same place. That makes
 > the work organised and predictable. Because each turn is measured, you can also see what got better when you
 > changed a prompt, a model or a habit.
 
@@ -68,7 +70,8 @@ shows the table of keys.
 A session is a Claude Code process, or a Codex one when you pick a Codex model, that comando starts for you in a folder
 you choose. It keeps one conversation, and it comes with a panel of its own.
 
-1. Right-click the **Sessions** tab in the sidebar and choose **New session…**. Fill in:
+1. Right-click the first icon at the top of the sidebar (its tooltip says **Sessions**) and choose
+   **New session…**. Fill in:
 
    | Field | Value |
    |---|---|
@@ -79,11 +82,13 @@ you choose. It keeps one conversation, and it comes with a panel of its own.
    Click **Save**. *You should see* a new panel, **tutor**, and a row `tutor` in the Sessions tab.
 2. Look at the session bar under the **tutor** editor. On the left is the session's chip with its name, then a grey
    plug: the session is stopped. *You should see* the tooltip "Stopped; click to start it" when you rest the pointer
-   on the plug. You do not have to click it: the first prompt starts the session.
+   on the plug. You do not have to click it: the first prompt starts the session. Once the session has a
+   conversation, an arrow follows the plug: it starts the session on a new conversation, so leave it for now.
 
-The **scratch** panel has no session: its session bar shows **no session ▾**. Click it to bind one, or to create a
-new session for that panel. **⌘⇧K** (**Session settings…**) opens the same dialog on the focused panel's session, or
-on a new one when the panel has none.
+The **scratch** panel has no session: its session bar shows **no session ▾**. Click it to create a session named
+after the panel (**New session scratch…**), or to open another session in that session's own panel (**Open tutor**).
+Only a file you opened can be attached to a session that exists (**Attach to tutor**). **⌘⇧K**
+(**Session settings…**) opens the settings of the focused panel's session, or of a new one when the panel has none.
 
 ## 3. A prompt and its transcript
 
@@ -156,8 +161,9 @@ session arrive here." Every session's requests come to this one tab.
 
 Real work runs in parallel: one session on one topic, another on the next.
 
-1. Right-click the **Sessions** tab, choose **New session…**, and fill in Name `reader`, Model `haiku`, Working
-   directory `~/comando-tutorial`. Click **Save**. *You should see* a third panel, **reader**.
+1. Right-click the first icon at the top of the sidebar again (**Sessions**), choose **New session…**, and fill in
+   Name `reader`, Model `haiku`, Working directory `~/comando-tutorial`. Click **Save**. *You should see* a third
+   panel, **reader**.
 2. In the **reader** panel, send:
 
    ```
@@ -172,6 +178,9 @@ Real work runs in parallel: one session on one topic, another on the next.
 
 Both sessions now work at once, each on its own topic, each in its own panel and transcript. The **Session** tab
 always shows the transcript of the session of the panel in front.
+
+To watch both at once, right-click the **reader** tab and choose **Float in a new window**. Each window has its own
+**Session** tab, which follows the panel in front there. **Return to main window**, in the same menu, brings it back.
 
 ## 6. Who works, who waits
 
@@ -195,7 +204,7 @@ Each session bar carries three measures. Click the **tutor** tab and look along 
 | You see | Where | What it tells you |
 |---|---|---|
 | `ctx 41k (4%)`, numbers of your own | session bar, right | how much of the model's context window the conversation fills |
-| a line of times, or "no run yet" | session bar, after the plug | the UTC start, estimated delivery in UTC and elapsed time |
+| a line of times, or "no run yet" | session bar, after the plug and the new-conversation arrow | the UTC start, estimated delivery in UTC and elapsed time |
 | `Claude Session 5% (resets …) · Week 43% (resets …)` | status bar | how much of your plan's allowance is spent, in this session window and this week |
 
 Rest the pointer on the ETA line to see the run's details. Once a run passes the displayed time, the line turns gold and
@@ -237,10 +246,11 @@ panel, stops the session and closes the panel: the end of a piece of work.
 comando also runs SQL, and brings its own database, cdb. This is a bonus, not the point of the walk; skip it if you
 have no use for it.
 
-1. Press **⌘⇧P**, type `machine's`, and press **⏎** on **Start the machine's cdb**. The database button at the tab
-   row's right end does the same.
-2. In the **scratch** panel, the header shows a grey database icon and the name `local cdb`. Click the icon: it turns
-   blue, the panel is connected.
+1. cdb is normally running already: comando starts it about a minute after its own start. To check, press **⌘⇧P** and
+   type `machine's`. Only if the list shows **Start the machine's cdb**, press **⏎** on it. If it shows
+   **Stop the machine's cdb**, or neither, there is nothing to start: press **Esc** and leave cdb running.
+2. In the **scratch** panel, the header shows a database icon and the name `local cdb`. If the icon is grey, click it:
+   it turns blue, the panel is connected. If it is blue already, go on.
 3. Put the caret in this block and press **⌥⏎**:
 
    ```sql
@@ -255,8 +265,8 @@ The databases page (`databases.md` in the docs folder) covers connections, the r
 first. Then it stops the sessions' processes and saves your panels. Start it again: *you should see* your panels, their
 text and their bindings as you left them. Sessions come back stopped, and the next prompt resumes the same conversation.
 
-**Clean up.** Click **Wrap up** on reader's and tutor's session bars. To remove a session for good, focus its panel
-and choose **Remove the session…** in the palette.
+**Clean up.** Click **Wrap up** on reader's and tutor's session bars. To remove a session for good, right-click
+its row in the sidebar and choose **Remove…**.
 
 ## Cheat sheet
 
