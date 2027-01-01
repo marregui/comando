@@ -3,7 +3,7 @@ package dev.marregui.comando.db;
 /**
  * Tunables of the database adapter.
  *
- * @param queryTimeoutSeconds driver-side statement timeout; 0 means none
+ * @param queryTimeoutSeconds panel statement timeout; 0 means none
  * @param maxRows             rows kept per run; the fetch stops there and the run is marked truncated
  * @param maxBytes            about the bytes of rows kept per run; the fetch stops there as at {@code maxRows}
  * @param fetchSize           rows per round trip when streaming a result, which a run of one query does

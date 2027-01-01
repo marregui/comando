@@ -152,8 +152,8 @@ final class Lane implements AutoCloseable {
      * default), after which the run's connection is aborted and its cancel serves nothing.
      */
     private static final int CANCEL_SIGNAL_SECONDS = 2;
-    /** A direct stop can use the same receive margin as a timed-out query, before its connection must be retired. */
-    private static final int DIRECT_CANCEL_MILLIS = QUERY_MARGIN_SECONDS * 1000;
+    /** A tracked cancel gets the query receive margin before the lane must retire the connection. */
+    private static final int CANCEL_RECEIVE_MILLIS = QUERY_MARGIN_SECONDS * 1000;
     private static final String ROLLED_BACK = "The transaction was rolled back, not committed: a statement in it had"
             + " failed, so the server kept none of its changes";
     private static final String HALF_KEPT = "The commit was sent, but a statement of the transaction had failed:"
@@ -200,6 +200,8 @@ final class Lane implements AutoCloseable {
      * that send the cancels and by the thread that closes the lane.
      */
     private volatile Running running;
+    /** Written by the lane; read by cancel and close callers, cancel workers and the abort timer. */
+    private volatile Running awaitingDeadline;
     /**
      * The login under way, or the last one. Written by the lane thread; read by the thread that closes the lane and by
      * the one that asks for a disconnect.
@@ -372,6 +374,9 @@ final class Lane implements AutoCloseable {
                     answer.complete(textRows(rs, 10_000)); // a choice: more columns than a table is read for
                     return;
                 } catch (final SQLException e) {
+                    if (isQueryCancelled(e) || isConnectionError(e) || broken()) {
+                        throw e;
+                    }
                     first = e;
                     failedOnQuestDb = questDb;
                 }
@@ -393,7 +398,11 @@ final class Lane implements AutoCloseable {
                         answer.complete(
                                 new QueryPort.Rows(List.of("column", "type", "nullable"), rows, -1L, false));
                     }
-                } catch (final SQLException _) {
+                } catch (final SQLException e) {
+                    if (isQueryCancelled(e) || isConnectionError(e)) {
+                        e.addSuppressed(first);
+                        throw e;
+                    }
                     answer.completeExceptionally(new IllegalStateException(message(first), first));
                 }
             });
@@ -630,11 +639,14 @@ final class Lane implements AutoCloseable {
         return Statements.split(sql).stream().anyMatch(s -> starts(CONTROL, s));
     }
 
+    private static boolean isQueryCancelled(final SQLException e) {
+        return PSQLState.QUERY_CANCELED.getState().equals(e.getSQLState());
+    }
+
     /**
      * Runs {@code question} for {@code out} on the connection {@code spec} asks for, as the running statement, so that
-     * the lane's close cancels it. The statement timeout's cancel reaches a server that answers, and the driver's
-     * metadata takes none: a network timeout bounds the whole of it, so a server that stopped answering cannot hold the
-     * lane, and the next run opens the connection again if the timeout broke it, which is told as a loss.
+     * the lane's close cancels it. With pgjdbc the lane owns the deadline, including for metadata returned by the
+     * question. The network timeout also bounds a silent server, including during savepoint setup and cleanup.
      *
      * <p>In an open transaction of a server with savepoints the question runs behind one, given up after it. {@code
      * own} is for a question of comando's, {@code sql} for its text: it leaves nothing to keep, so a transaction the
@@ -658,11 +670,8 @@ final class Lane implements AutoCloseable {
                     out.completeExceptionally(closing());
                     return;
                 }
-                final PGConnection directTarget =
-                        out instanceof QueryFuture && connection.isWrapperFor(PGConnection.class)
-                                ? connection.unwrap(PGConnection.class) : null;
-                // The direct deadline uses a cancel we can settle. The network bound still covers its savepoint SQL.
-                if (directTarget == null) {
+                final PGConnection target = deadlineTarget(seconds);
+                if (target == null) {
                     st.setQueryTimeout(seconds);
                 }
                 savepoint = false;
@@ -676,7 +685,7 @@ final class Lane implements AutoCloseable {
                 }
                 final CompletableFuture<QueryPort.Rows> answer = new CompletableFuture<>();
                 try {
-                    if (!answerQuestion(st, out, question, answer, directTarget)) {
+                    if (!answerQuestion(st, out, question, answer, target, seconds)) {
                         endApart(st, true);
                         return;
                     }
@@ -714,69 +723,105 @@ final class Lane implements AutoCloseable {
                                    final CompletableFuture<QueryPort.Rows> out,
                                    final Question question,
                                    final CompletableFuture<QueryPort.Rows> answer,
-                                   final PGConnection directTarget) throws SQLException {
-        if (!(out instanceof final QueryFuture direct)) {
-            question.ask(st, answer);
-            return true;
-        }
-        if (directTarget == null) {
-            if (!direct.start(() -> {})) {
-                return false;
-            }
-            question.ask(st, answer);
-            return true;
-        }
-        return answerDirect(st, direct, question, answer, directTarget);
-    }
-
-    /** Keeps both cancel sends inside the direct SQL, before any savepoint cleanup or later command. */
-    private boolean answerDirect(final Statement sql,
-                                 final QueryFuture direct,
-                                 final Question question,
-                                 final CompletableFuture<QueryPort.Rows> answer,
-                                 final PGConnection target) throws SQLException {
-        final DirectStop stop = new DirectStop(target);
-        final DirectStop expiry = new DirectStop(target);
-        if (!direct.start(stop::request)) {
+                                   final PGConnection target,
+                                   final int seconds) throws SQLException {
+        final QueryFuture direct = out instanceof final QueryFuture query ? query : null;
+        final CancelSend stop = direct != null && target != null ? new CancelSend(target) : null;
+        if (direct != null && !direct.start(stop == null ? () -> {} : stop::request)) {
             return false;
         }
+        try {
+            withDeadline(target, seconds, stop, false, () -> {
+                question.ask(st, answer);
+                return null;
+            }, UnaryOperator.identity());
+        } catch (final SQLException e) {
+            if (stop != null && isConnectionError(e)) {
+                throw new SQLException("The connection was lost before the database answered. Final outcome unknown."
+                        + " Check before retrying a write. " + message(e), e.getSQLState(), e);
+            }
+            throw e;
+        }
+        return true;
+    }
+
+    /** Only pgjdbc's cancel socket gives the lane a receipt. A zero timeout asks for no deadline. */
+    private PGConnection deadlineTarget(final int seconds) throws SQLException {
+        return seconds > 0 && connection.isWrapperFor(PGConnection.class)
+                ? connection.unwrap(PGConnection.class) : null;
+    }
+
+    /** Settles a timed operation's cancel sends before the lane uses its connection again. */
+    private <T> T withDeadline(final PGConnection target,
+                               final int seconds,
+                               final CancelSend stop,
+                               final boolean streamed,
+                               final SqlCall<T> operation,
+                               final UnaryOperator<T> beforeRetire) throws SQLException {
+        if (target == null) {
+            return operation.call();
+        }
+        final CancelSend expiry = new CancelSend(target);
         ScheduledFuture<?> deadline = null;
         Throwable failure = null;
+        T answer = null;
         try {
-            deadline = timer.schedule(expiry::request, querySeconds, TimeUnit.SECONDS);
-            question.ask(sql, answer);
-        } catch (final SQLException e) {
-            final SQLException reported = isConnectionError(e)
-                    ? new SQLException("The connection was lost before the database answered. Final outcome unknown."
-                            + " Check before retrying a write. " + message(e), e.getSQLState(), e)
-                    : e;
-            failure = reported;
-            throw reported;
-        } catch (final RuntimeException | Error e) {
+            deadline = timer.schedule(expiry::request, seconds, TimeUnit.SECONDS);
+            answer = operation.call();
+        } catch (final SQLException | RuntimeException | Error e) {
             failure = e;
             throw e;
         } finally {
             if (deadline != null) {
                 deadline.cancel(false);
             }
-            // Both cancel sends share one wait bound: pgjdbc's connect allowance plus the direct receive allowance.
-            final long waitUntilNanos = System.nanoTime()
-                    + TimeUnit.MILLISECONDS.toNanos(CANCEL_SIGNAL_SECONDS * 1000L + DIRECT_CANCEL_MILLIS);
-            final boolean stopSettled = stop.settled(failure, waitUntilNanos);
-            final boolean expirySettled = expiry.settled(failure, waitUntilNanos);
-            if (!stopSettled || !expirySettled) {
-                if (!broken()) {
-                    noteTransaction(true);
-                }
-                final boolean transactionLost = begun;
-                savepoint = false; // no more SQL on this backend, including savepoint cleanup
-                rethrowError(cleanUp(failure, () -> loseConnection("could not confirm the end of the cancel request")));
-                if (failure == null && transactionLost) {
-                    throw new SQLException(lost);
+            if (!deadlineSettled(stop, expiry, failure)) {
+                try {
+                    if (failure == null) {
+                        answer = beforeRetire.apply(answer);
+                    }
+                } catch (final RuntimeException | Error e) {
+                    failure = e;
+                    throw e;
+                } finally {
+                    retireAfterDeadline(failure, streamed);
                 }
             }
         }
-        return true;
+        return answer;
+    }
+
+    private boolean deadlineSettled(final CancelSend stop, final CancelSend expiry, final Throwable failure) {
+        // Both sends share one wait bound: the driver's connect allowance plus the receive allowance.
+        final long waitUntilNanos = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(CANCEL_SIGNAL_SECONDS * 1000L + CANCEL_RECEIVE_MILLIS);
+        awaitingDeadline = running;
+        try {
+            final boolean stopSettled = stop == null || stop.settled(failure, waitUntilNanos);
+            final boolean expirySettled = expiry.settled(failure, waitUntilNanos);
+            return stopSettled && expirySettled;
+        } finally {
+            awaitingDeadline = null;
+        }
+    }
+
+    private void retireAfterDeadline(final Throwable failure, final boolean streamed) throws SQLException {
+        final boolean question = running.requestId() == NO_REQUEST;
+        if (!streamed && !broken()) {
+            noteTransaction(question);
+        }
+        final boolean transactionLost = begun;
+        savepoint = false; // no more SQL on this backend, including savepoint cleanup
+        final String reason = "could not confirm the end of the cancel request";
+        final String message = transactionLost ? reason + ". The open transaction ended with it" : reason;
+        rethrowError(cleanUp(failure, () -> loseConnection(message)));
+        // A panel run reports the SQL it completed. The connection-loss intent reports the open transaction.
+        if (failure == null && transactionLost && question) {
+            throw new SQLException(lost);
+        }
+        if (failure == null && streamed) {
+            throw new SQLException("The connection was lost before the streamed result completed");
+        }
     }
 
     /**
@@ -1336,7 +1381,11 @@ final class Lane implements AutoCloseable {
                 connection.setAutoCommit(false);
             }
             st = connection.createStatement();
-            st.setQueryTimeout(settings.queryTimeoutSeconds());
+            final int seconds = settings.queryTimeoutSeconds();
+            final PGConnection target = deadlineTarget(seconds);
+            if (target == null) {
+                st.setQueryTimeout(seconds);
+            }
             st.setFetchSize(settings.fetchSize());
             st.setMaxRows(rowLimit(settings.maxRows()));
             final Running run = new Running(requestId, st, connection);
@@ -1352,7 +1401,17 @@ final class Lane implements AutoCloseable {
             }
             final String undone = undone(sql, true);
             noteOpening(sql);
-            final boolean hasRows = st.execute(sql);
+            final boolean cursor = streamed;
+            final PanelAnswer answer = withDeadline(target, seconds, null, streamed,
+                    () -> executePanel(run, sql, cursor, target != null),
+                    rows -> keepBufferedResult(run, sql, startNanos, rows, cursor, undone));
+            if (answer == PanelAnswer.ANSWERED) {
+                return;
+            }
+            if (streamed && requests.isCancelled(requestId)) {
+                tellCancelled(requestId);
+                return;
+            }
             final long execMillis = millisSince(startNanos);
             noteChain(sql);
             if (undone != null) {
@@ -1362,7 +1421,7 @@ final class Lane implements AutoCloseable {
                 reportMoreResults(requestId, st);
                 return;
             }
-            if (!hasRows) {
+            if (answer == PanelAnswer.UPDATE) {
                 final long updates = st.getLargeUpdateCount();
                 commitStreamed();
                 final long totalMillis = millisSince(startNanos);
@@ -1371,7 +1430,9 @@ final class Lane implements AutoCloseable {
                 reportMoreResults(requestId, st);
                 return;
             }
-            if (fetch(requestId, st.getResultSet(), startNanos, execMillis)) {
+            if (connection == null) {
+                resultUnavailable(requestId, startNanos, execMillis, "the connection was retired");
+            } else if (fetch(requestId, st.getResultSet(), startNanos, execMillis)) {
                 reportMoreResults(requestId, st);
             }
         } catch (final SQLException | RuntimeException | Error e) {
@@ -1404,6 +1465,52 @@ final class Lane implements AutoCloseable {
             noteTransaction(false);
             rethrowError(failure);
         }
+    }
+
+    private PanelAnswer executePanel(final Running run,
+                                     final String sql,
+                                     final boolean streamed,
+                                     final boolean tracked) throws SQLException {
+        final boolean hasRows = run.statement().execute(sql);
+        if (tracked && !streamed) {
+            // An abort while awaiting a receipt must not erase the transaction state this answer reported.
+            noteTransaction(false);
+        }
+        return hasRows ? PanelAnswer.ROWS : PanelAnswer.UPDATE;
+    }
+
+    /** Tries to read the buffered rows before retirement, only when there is no transaction or cursor to protect. */
+    private PanelAnswer keepBufferedResult(final Running run,
+                                          final String sql,
+                                          final long startNanos,
+                                          final PanelAnswer answer,
+                                          final boolean streamed,
+                                          final String undone) {
+        if (answer != PanelAnswer.ROWS || streamed || begun || undone != null || broken()
+                || !networkTimeout(CANCEL_RECEIVE_MILLIS)) {
+            return answer;
+        }
+        final Statement st = run.statement();
+        final long execMillis = millisSince(startNanos);
+        try {
+            if (fetch(run.requestId(), st.getResultSet(), startNanos, execMillis)) {
+                reportMoreResults(run.requestId(), st);
+            }
+        } catch (final SQLException e) {
+            resultUnavailable(run.requestId(), startNanos, execMillis, message(e));
+        }
+        noteChain(sql);
+        return PanelAnswer.ANSWERED;
+    }
+
+    /** Reports an executed statement separately from a result the client could not read. */
+    private void resultUnavailable(final long requestId, final long startNanos, final long execMillis,
+                                   final String reason) {
+        final long totalMillis = millisSince(startNanos);
+        tellCompleted(new Intent.SqlCompleted(requestId, 0, -1L, false, execMillis,
+                totalMillis - execMillis, totalMillis));
+        sink.dispatch(new Intent.SqlWarning(requestId, false,
+                "The statement completed, but its result could not be read: " + reason));
     }
 
     /** Tells a run completed as its one end: what fails after it, in the results left or their close, tells none. */
@@ -1442,7 +1549,7 @@ final class Lane implements AutoCloseable {
 
     /** Commits a streamed query, before it is told as completed: what it wrote (a function's rows) may be refused. */
     private void commitStreamed() throws SQLException {
-        if (!connection.getAutoCommit()) {
+        if (connection != null && !connection.getAutoCommit()) {
             stream(null);
             connection.commit();
         }
@@ -1528,6 +1635,9 @@ final class Lane implements AutoCloseable {
 
     /** Cancels the statement, and arms the abort that unblocks one the server does not stop. */
     private void cancelStatement(final Running r) {
+        if (!canCancel(r)) {
+            return;
+        }
         timer.schedule(() -> abortIfStillRunning(r), settings.abortAfterMillis(), TimeUnit.MILLISECONDS);
         cancelUntilEnded(r, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.abortAfterMillis()));
     }
@@ -1540,7 +1650,7 @@ final class Lane implements AutoCloseable {
     private void cancelUntilEnded(final Running r, final long abortNanos) {
         try {
             cancellers.execute(() -> {
-                if (running != r) {
+                if (!canCancel(r)) {
                     return;
                 }
                 try {
@@ -1563,7 +1673,7 @@ final class Lane implements AutoCloseable {
     }
 
     private void abortIfStillRunning(final Running r) {
-        if (running != r) {
+        if (!canCancel(r)) {
             return;
         }
         LOG.log(System.Logger.Level.WARNING, "statement ignored cancel, aborting connection [connection=" + name
@@ -1573,6 +1683,11 @@ final class Lane implements AutoCloseable {
         } catch (final SQLException e) {
             LOG.log(System.Logger.Level.WARNING, "abort failed [connection=" + name + ']', e);
         }
+    }
+
+    /** Closing may end the connection while it waits for a receipt; a panel stop must leave the receipt to settle. */
+    private boolean canCancel(final Running r) {
+        return running == r && (closed || awaitingDeadline != r);
     }
 
     /** Forgets the transaction of a connection that ended, whose end is told or kept in {@link #lost} by the caller. */
@@ -1607,14 +1722,14 @@ final class Lane implements AutoCloseable {
     }
 
     /** One cancel send, which the lane settles before using the connection again. */
-    private final class DirectStop {
+    private final class CancelSend {
 
         /** The caller and lane race to claim the send. If the lane wins, no task can send after this SQL. */
         private final AtomicBoolean claimed = new AtomicBoolean();
         private final FutureTask<Boolean> receipt;
 
-        DirectStop(final PGConnection target) {
-            receipt = new FutureTask<>(() -> CancelSockets.send(target, DIRECT_CANCEL_MILLIS));
+        CancelSend(final PGConnection target) {
+            receipt = new FutureTask<>(() -> CancelSockets.send(target, CANCEL_RECEIVE_MILLIS));
         }
 
         private void request() {
@@ -1640,7 +1755,7 @@ final class Lane implements AutoCloseable {
                 Thread.currentThread().interrupt();
             } catch (final ExecutionException e) {
                 final Throwable cause = e.getCause();
-                LOG.log(System.Logger.Level.WARNING, "direct cancel failed [connection=" + name + ']', e);
+                LOG.log(System.Logger.Level.WARNING, "cancel receipt failed [connection=" + name + ']', e);
                 if (cause instanceof final Error fatal && failure != null && cause != failure) {
                     fatal.addSuppressed(failure);
                 }
@@ -1748,6 +1863,15 @@ final class Lane implements AutoCloseable {
     @FunctionalInterface
     private interface Question {
         void ask(Statement st, CompletableFuture<QueryPort.Rows> answer) throws SQLException;
+    }
+
+    @FunctionalInterface
+    private interface SqlCall<T> {
+        T call() throws SQLException;
+    }
+
+    private enum PanelAnswer {
+        ROWS, UPDATE, ANSWERED
     }
 
     /** A question that waits for the transaction's end, and the future it answers. */

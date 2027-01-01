@@ -272,7 +272,7 @@ public sealed interface Intent {
     record SqlCancelled(long requestId) implements Intent {
     }
 
-    /** The block held more statements than the one shown: how many ran, or that a later one failed. */
+    /** A note about a completed SQL run, such as a later error or result rows the client could not show. */
     record SqlWarning(long requestId, boolean failed, String text) implements Intent {
     }
 

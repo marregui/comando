@@ -163,7 +163,7 @@ final class QueryRules {
         return "The block holds " + statements + " statements; the ones before the failing statement may have run.";
     }
 
-    /** Statements after the first one: the run keeps the note for its status line; a failure is also a notice. */
+    /** Keeps the note on the run and posts it as a warning or error notice. */
     static Transition sqlWarning(final Clock clock, final AppState s, final Intent.SqlWarning i) {
         final Optional<SqlRun> run = s.run(i.requestId());
         if (run.isEmpty()) {

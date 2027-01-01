@@ -461,6 +461,216 @@ class DbAdapterPostgresTest {
         }
     }
 
+    /// A delayed timeout of the information-schema load spares the panel's next statement and open transaction.
+    @Test
+    void aLateCatalogueTimeoutSparesTheUsersTransaction() throws Exception {
+        elsewhere("CREATE TABLE catalogue_cancel (id int)");
+        final ScheduledExecutorService timer = Threads.timedStrand("test-db-timer");
+        final ExecutorService cancellers = Threads.perTask("test-db-cancel");
+        final Requests requests = new Requests(results);
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(4));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement();
+             final Lane lane = new Lane("pg", sink, requests, DbSettings.DEFAULTS, timer, cancellers,
+                     _ -> {}, UnaryOperator.identity(), 2, Lane.DESCRIBE_SECONDS)) {
+            final ConnectionSpec via = via(proxy);
+            requests.queue(1L);
+            lane.execute(1L, via, "BEGIN; INSERT INTO catalogue_cancel VALUES (1)");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("LOCK TABLE ONLY information_schema.columns IN ACCESS EXCLUSIVE MODE");
+            final CompletableFuture<QueryPort.Rows> out = new CompletableFuture<>();
+            final Lane.Load load = new Lane.Load(1L, () -> true, false);
+            assertThat(lane.query(via, DbAdapter.COLUMNS_SQL, DbAdapter.MAX_SCHEMA_ROWS, out, load)).isTrue();
+
+            await("the catalogue's cancel held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            requests.queue(2L);
+            lane.execute(2L, via, "INSERT INTO catalogue_cancel SELECT 2 FROM pg_sleep(4)");
+            requests.queue(3L);
+            lane.execute(3L, via, "COMMIT");
+            final QueryFuture after = new QueryFuture();
+            assertThat(lane.query(via, "SELECT 1", 1, after, null)).isTrue();
+            lock.commit();
+
+            final Schema schema = DbAdapter.fromColumns(out.get(WAIT.toSeconds(), TimeUnit.SECONDS));
+            assertThat(schema.tables()).extracting(Schema.Table::name).contains("catalogue_cancel");
+            assertThat(cell(after)).isEqualTo("1");
+            assertThat(sink.of(Intent.SqlFailed.class)).isEmpty();
+            assertThat(sink.of(Intent.SqlCompleted.class)).extracting(Intent.SqlCompleted::requestId)
+                    .contains(2L, 3L);
+            assertThat(elsewhere("SELECT array_agg(id ORDER BY id) FROM catalogue_cancel")).isEqualTo("{1,2}");
+        } finally {
+            timer.shutdownNow();
+            cancellers.shutdownNow();
+        }
+    }
+
+    /// A configured panel timeout can arrive after its write returns. The lane keeps the next write and the commit.
+    @Test
+    void aLatePanelTimeoutSparesTheNextWrite() throws Exception {
+        elsewhere("CREATE TABLE panel_deadline (id int)");
+        db.close();
+        db = new DbAdapter(sink, results, schemas, new DbSettings(2, 1_000, 500, 60, 1_000L));
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(4));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement()) {
+            final ConnectionSpec via = via(proxy);
+            db.execute(1L, via, "BEGIN; INSERT INTO panel_deadline VALUES (1)");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(179)");
+            db.execute(2L, via, "INSERT INTO panel_deadline SELECT 2 FROM pg_advisory_xact_lock(179)");
+
+            await("the panel timeout held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            final CompletableFuture<QueryPort.Rows> next = db.query(via,
+                    "INSERT INTO panel_deadline SELECT 3 FROM pg_sleep(4)", 1);
+            db.execute(3L, via, "COMMIT");
+            lock.commit();
+
+            assertThat(next.get(WAIT.toSeconds(), TimeUnit.SECONDS).updateCount()).isOne();
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 3L, WAIT);
+            assertThat(elsewhere("SELECT array_agg(id ORDER BY id) FROM panel_deadline")).isEqualTo("{1,2,3}");
+        }
+    }
+
+    /// An unconfirmed timeout keeps a committed write's outcome and retires the backend.
+    @ParameterizedTest
+    @ValueSource(strings = {"", " RETURNING id", " RETURNING id; COMMIT; BEGIN"})
+    void anUnconfirmedPanelTimeoutKeepsTheCommittedAnswer(final String suffix) throws Exception {
+        final String table = switch (suffix) {
+            case "" -> "panel_deadline_retired";
+            case " RETURNING id" -> "panel_deadline_returning";
+            default -> "panel_deadline_began";
+        };
+        elsewhere("CREATE TABLE " + table + " (id int)");
+        db.close();
+        db = new DbAdapter(sink, results, schemas, new DbSettings(2, 1_000, 500, 60, 1_000L));
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(8));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement()) {
+            final ConnectionSpec via = via(proxy);
+            final String pid = cell(db.query(via, "SELECT pg_backend_pid()", 1));
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(180)");
+            db.execute(1L, via, "INSERT INTO " + table + " SELECT 1 FROM pg_advisory_xact_lock(180)" + suffix);
+
+            await("the panel timeout held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            lock.commit();
+            sink.await(Intent.ConnectionLost.class, WAIT);
+            final Intent.SqlCompleted done = sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            if (suffix.isEmpty()) {
+                assertThat(done.updateCount()).isOne();
+            } else if (suffix.endsWith("BEGIN")) {
+                assertThat(done.truncated()).isFalse();
+                assertThat(sink.await(Intent.SqlWarning.class, w -> w.requestId() == 1L, WAIT).text())
+                        .contains("The statement completed, but its result could not be read");
+            } else {
+                assertThat(done.rows()).isOne();
+                assertThat(results.get(1L).getLong(0, 0)).isOne();
+            }
+            assertThat(elsewhere("SELECT array_agg(id) FROM " + table)).isEqualTo("{1}");
+            assertThat(cell(db.query(via, "SELECT pg_backend_pid()", 1))).isNotEqualTo(pid);
+        }
+    }
+
+    /// An unconfirmed cancel reaching metadata lookup warns about missing rows and keeps the write's outcome.
+    @Test
+    void aTimeoutDuringReturningMetadataStillReportsTheWrite() throws Exception {
+        elsewhere("CREATE TABLE returning_deadline (id int)");
+        db.close();
+        db = new DbAdapter(sink, results, schemas, new DbSettings(2, 1_000, 500, 60, 1_000L));
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(8));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Connection catalogue = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement();
+             final Statement holdMetadata = catalogue.createStatement()) {
+            final ConnectionSpec via = via(proxy);
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            catalogue.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            catalogue.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(182)");
+            db.execute(1L, via, "INSERT INTO returning_deadline SELECT 1 FROM pg_advisory_xact_lock(182) RETURNING id");
+            await("the timeout held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            holdMetadata.execute("LOCK TABLE ONLY pg_catalog.pg_attrdef IN ACCESS EXCLUSIVE MODE");
+            lock.commit();
+
+            assertThat(sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT).truncated()).isFalse();
+            assertThat(sink.await(Intent.SqlWarning.class, w -> w.requestId() == 1L, WAIT).text())
+                    .contains("The statement completed, but its result could not be read");
+            catalogue.rollback();
+            assertThat(cell(db.query(via, "SELECT 1", 1))).isEqualTo("1");
+            assertThat(elsewhere("SELECT array_agg(id) FROM returning_deadline")).isEqualTo("{1}");
+        }
+    }
+
+    /// A panel stop while only a timeout receipt is pending cannot abort a write that already finished executing.
+    @Test
+    void aPanelStopWhileWaitingForTheReceiptKeepsTheTransaction() throws Exception {
+        elsewhere("CREATE TABLE panel_receipt (id int)");
+        db.close();
+        db = new DbAdapter(sink, results, schemas, new DbSettings(2, 1_000, 500, 60, 1_000L));
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(4));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement()) {
+            final ConnectionSpec via = via(proxy);
+            final String pid = cell(db.query(via, "SELECT pg_backend_pid()", 1));
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(181)");
+            db.execute(1L, via, "BEGIN; INSERT INTO panel_receipt SELECT 1 FROM pg_advisory_xact_lock(181)");
+
+            await("the panel timeout held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            lock.commit();
+            await("the write has finished on the server").atMost(WAIT).until(() -> "idle in transaction".equals(
+                    elsewhere("SELECT state FROM pg_stat_activity WHERE pid = " + pid)));
+            db.cancel(1L);
+            db.execute(2L, via, "COMMIT");
+
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+            assertThat(elsewhere("SELECT array_agg(id) FROM panel_receipt")).isEqualTo("{1}");
+            assertThat(sink.of(Intent.ConnectionLost.class)).isEmpty();
+        }
+    }
+
+    /// A deadline during the metadata fallback retains the cancellation and leaves the caller's transaction usable.
+    @Test
+    void aDescriptionReportsCancellationOfItsMetadataQuery() throws Exception {
+        elsewhere("CREATE TABLE description_deadline (id int)");
+        final ScheduledExecutorService timer = Threads.timedStrand("test-db-timer");
+        final ExecutorService cancellers = Threads.perTask("test-db-cancel");
+        final Requests requests = new Requests(results);
+        try (final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement();
+             final Lane lane = new Lane("pg", sink, requests, DbSettings.DEFAULTS, timer, cancellers,
+                     _ -> {}, UnaryOperator.identity(), Lane.QUERY_SECONDS, 2)) {
+            requests.queue(1L);
+            lane.execute(1L, spec, "BEGIN; INSERT INTO description_deadline VALUES (1)");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("LOCK TABLE ONLY pg_catalog.pg_description IN ACCESS EXCLUSIVE MODE");
+            final CompletableFuture<QueryPort.Rows> out = new CompletableFuture<>();
+            assertThat(lane.describe(spec, "description_deadline", out, null)).isTrue();
+
+            assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS)).rootCause()
+                    .isInstanceOfSatisfying(SQLException.class,
+                            cancelled -> assertThat(cancelled.getSQLState()).isEqualTo("57014"));
+            lock.rollback();
+            requests.queue(2L);
+            lane.execute(2L, spec, "COMMIT");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+            assertThat(elsewhere("SELECT array_agg(id) FROM description_deadline")).isEqualTo("{1}");
+        } finally {
+            timer.shutdownNow();
+            cancellers.shutdownNow();
+        }
+    }
+
     /// An unanswered cancel retires the backend, while the result of a write that already committed stays successful.
     @Test
     void anUnconfirmedDirectCancelKeepsTheCommittedAnswerAndRetiresTheBackend() throws Exception {

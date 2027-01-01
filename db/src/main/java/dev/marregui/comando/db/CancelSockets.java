@@ -12,7 +12,7 @@ import javax.net.SocketFactory;
 import org.postgresql.PGConnection;
 
 /**
- * Public because pgjdbc loads its socket factory by name. For a direct stop, exposes the peer's EOF that pgjdbc's
+ * Public because pgjdbc loads its socket factory by name. For a tracked cancel, exposes the peer's EOF that pgjdbc's
  * cancel call otherwise cannot distinguish from a swallowed I/O error. Other calls use the default socket factory.
  */
 public final class CancelSockets extends SocketFactory {

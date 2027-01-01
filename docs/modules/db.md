@@ -157,11 +157,14 @@ statement ends as `SqlCancelled`, and the next run opens a fresh one. The driver
 a separate virtual thread, because it can block on the network.
 
 Direct SQL can be withdrawn until execution starts. After it starts, a stop requests cancellation and the future
-keeps the database's answer. With pgjdbc, the lane schedules the execution deadline and sends either stop through
-the connection. Before sending more SQL, including savepoint cleanup, the lane waits for each cancel socket's peer
-to close it. `CancelSockets` lets the lane distinguish closure from a transport error or a timeout. The lane retires
-the connection when closure is unconfirmed, which rolls back an open PostgreSQL transaction. A confirmed commit
-still returns its result.
+keeps the database's answer. With pgjdbc the lane schedules the execution deadline for direct SQL, schema questions
+and panel SQL with a configured timeout. It sends a deadline cancel or an explicit direct stop through the connection.
+Before another run, savepoint cleanup or a cursor fetch, the lane waits for each cancel socket's peer to close it.
+`CancelSockets` distinguishes closure from a transport error or a timeout. When closure is unconfirmed, the lane
+retires the connection. Before retiring a connection with a buffered autocommit result, the lane can use the receive
+margin to read that result. A completed write keeps its update count or buffered result when available. If the driver
+cannot read returned rows, the result warns that the statement completed and its rows are unavailable. The
+connection-loss notice reports if an open transaction ended with the connection.
 
 After a connection is lost with your transaction open, the lane does not send your next `COMMIT` or `ROLLBACK`, unless
 you began another transaction. It tells it as failed: the transaction was not committed or, on a server other than
