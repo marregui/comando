@@ -369,7 +369,7 @@ public final class DbAdapter implements DatabasePort, QueryPort, AutoCloseable {
             final int maxRows,
             final Lane.Load load
     ) {
-        final CompletableFuture<Rows> out = new CompletableFuture<>();
+        final CompletableFuture<Rows> out = load == null ? new QueryFuture() : new CompletableFuture<>();
         if (!onLane(spec.name(), lane -> lane.query(spec, sql, maxRows, out, load))) {
             out.completeExceptionally(closedError());
         }

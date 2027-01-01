@@ -10,11 +10,17 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
@@ -146,6 +152,8 @@ final class Lane implements AutoCloseable {
      * default), after which the run's connection is aborted and its cancel serves nothing.
      */
     private static final int CANCEL_SIGNAL_SECONDS = 2;
+    /** A direct stop can use the same receive margin as a timed-out query, before its connection must be retired. */
+    private static final int DIRECT_CANCEL_MILLIS = QUERY_MARGIN_SECONDS * 1000;
     private static final String ROLLED_BACK = "The transaction was rolled back, not committed: a statement in it had"
             + " failed, so the server kept none of its changes";
     private static final String HALF_KEPT = "The commit was sent, but a statement of the transaction had failed:"
@@ -335,7 +343,11 @@ final class Lane implements AutoCloseable {
             });
         });
         if (accepted && closed) {
-            out.completeExceptionally(new IllegalStateException("connection " + name + " is closed"));
+            if (out instanceof final QueryFuture direct) {
+                direct.failBeforeStart(closing());
+            } else {
+                out.completeExceptionally(closing());
+            }
         }
         return accepted;
     }
@@ -445,6 +457,7 @@ final class Lane implements AutoCloseable {
         props.setProperty("tcpKeepAlive", "true");
         props.setProperty("sslmode", spec.sslMode());
         props.setProperty("cancelSignalTimeout", Integer.toString(CANCEL_SIGNAL_SECONDS));
+        props.setProperty("socketFactory", CancelSockets.class.getName());
         return props;
     }
 
@@ -645,7 +658,13 @@ final class Lane implements AutoCloseable {
                     out.completeExceptionally(closing());
                     return;
                 }
-                st.setQueryTimeout(seconds);
+                final PGConnection directTarget =
+                        out instanceof QueryFuture && connection.isWrapperFor(PGConnection.class)
+                                ? connection.unwrap(PGConnection.class) : null;
+                // The direct deadline uses a cancel we can settle. The network bound still covers its savepoint SQL.
+                if (directTarget == null) {
+                    st.setQueryTimeout(seconds);
+                }
                 savepoint = false;
                 final boolean open = transactionState() == TransactionState.OPEN;
                 if (open && !agents) {
@@ -657,7 +676,10 @@ final class Lane implements AutoCloseable {
                 }
                 final CompletableFuture<QueryPort.Rows> answer = new CompletableFuture<>();
                 try {
-                    question.ask(st, answer);
+                    if (!answerQuestion(st, out, question, answer, directTarget)) {
+                        endApart(st, true);
+                        return;
+                    }
                 } catch (final SQLException | RuntimeException e) {
                     failedOnQuestDb = questDb;
                     endApart(st, true);
@@ -686,6 +708,75 @@ final class Lane implements AutoCloseable {
                 liftNetworkTimeout();
             }
         }
+    }
+
+    private boolean answerQuestion(final Statement st,
+                                   final CompletableFuture<QueryPort.Rows> out,
+                                   final Question question,
+                                   final CompletableFuture<QueryPort.Rows> answer,
+                                   final PGConnection directTarget) throws SQLException {
+        if (!(out instanceof final QueryFuture direct)) {
+            question.ask(st, answer);
+            return true;
+        }
+        if (directTarget == null) {
+            if (!direct.start(() -> {})) {
+                return false;
+            }
+            question.ask(st, answer);
+            return true;
+        }
+        return answerDirect(st, direct, question, answer, directTarget);
+    }
+
+    /** Keeps both cancel sends inside the direct SQL, before any savepoint cleanup or later command. */
+    private boolean answerDirect(final Statement sql,
+                                 final QueryFuture direct,
+                                 final Question question,
+                                 final CompletableFuture<QueryPort.Rows> answer,
+                                 final PGConnection target) throws SQLException {
+        final DirectStop stop = new DirectStop(target);
+        final DirectStop expiry = new DirectStop(target);
+        if (!direct.start(stop::request)) {
+            return false;
+        }
+        ScheduledFuture<?> deadline = null;
+        Throwable failure = null;
+        try {
+            deadline = timer.schedule(expiry::request, querySeconds, TimeUnit.SECONDS);
+            question.ask(sql, answer);
+        } catch (final SQLException e) {
+            final SQLException reported = isConnectionError(e)
+                    ? new SQLException("The connection was lost before the database answered. Final outcome unknown."
+                            + " Check before retrying a write. " + message(e), e.getSQLState(), e)
+                    : e;
+            failure = reported;
+            throw reported;
+        } catch (final RuntimeException | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            if (deadline != null) {
+                deadline.cancel(false);
+            }
+            // Both cancel sends share one wait bound: pgjdbc's connect allowance plus the direct receive allowance.
+            final long waitUntilNanos = System.nanoTime()
+                    + TimeUnit.MILLISECONDS.toNanos(CANCEL_SIGNAL_SECONDS * 1000L + DIRECT_CANCEL_MILLIS);
+            final boolean stopSettled = stop.settled(failure, waitUntilNanos);
+            final boolean expirySettled = expiry.settled(failure, waitUntilNanos);
+            if (!stopSettled || !expirySettled) {
+                if (!broken()) {
+                    noteTransaction(true);
+                }
+                final boolean transactionLost = begun;
+                savepoint = false; // no more SQL on this backend, including savepoint cleanup
+                rethrowError(cleanUp(failure, () -> loseConnection("could not confirm the end of the cancel request")));
+                if (failure == null && transactionLost) {
+                    throw new SQLException(lost);
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -1512,6 +1603,52 @@ final class Lane implements AutoCloseable {
             st.close();
         } catch (final SQLException e) {
             LOG.log(System.Logger.Level.DEBUG, "statement close failed [connection=" + name + ']', e);
+        }
+    }
+
+    /** One cancel send, which the lane settles before using the connection again. */
+    private final class DirectStop {
+
+        /** The caller and lane race to claim the send. If the lane wins, no task can send after this SQL. */
+        private final AtomicBoolean claimed = new AtomicBoolean();
+        private final FutureTask<Boolean> receipt;
+
+        DirectStop(final PGConnection target) {
+            receipt = new FutureTask<>(() -> CancelSockets.send(target, DIRECT_CANCEL_MILLIS));
+        }
+
+        private void request() {
+            if (claimed.compareAndSet(false, true)) {
+                try {
+                    cancellers.execute(receipt);
+                } catch (final RejectedExecutionException _) {
+                    receipt.cancel(false); // the adapter is closing and no packet was sent
+                }
+            }
+        }
+
+        /** True if no cancel was sent or its socket reached EOF. Otherwise the lane must retire the connection. */
+        private boolean settled(final Throwable failure, final long waitUntilNanos) {
+            if (claimed.compareAndSet(false, true)) {
+                return true;
+            }
+            try {
+                return receipt.get(Math.max(0, waitUntilNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+            } catch (final CancellationException _) {
+                return true;
+            } catch (final InterruptedException _) {
+                Thread.currentThread().interrupt();
+            } catch (final ExecutionException e) {
+                final Throwable cause = e.getCause();
+                LOG.log(System.Logger.Level.WARNING, "direct cancel failed [connection=" + name + ']', e);
+                if (cause instanceof final Error fatal && failure != null && cause != failure) {
+                    fatal.addSuppressed(failure);
+                }
+                rethrowError(cause);
+            } catch (final TimeoutException _) {
+                receipt.cancel(false);
+            }
+            return false;
         }
     }
 

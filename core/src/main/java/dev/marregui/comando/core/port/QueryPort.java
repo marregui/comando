@@ -10,6 +10,11 @@ import dev.marregui.comando.core.model.ConnectionSpec;
 /** SQL on behalf of Claude: runs on the connection's lane like the editor's runs, returns capped text rows. */
 public interface QueryPort {
 
+    /**
+     * Queues direct SQL. Cancelling the future returns true if the statement was withdrawn before it started.
+     * For an active statement, cancellation requests a stop and returns false. The future still carries the
+     * database's actual outcome, including a write that completed before the stop took effect.
+     */
     CompletableFuture<Rows> query(ConnectionSpec spec, String sql, int maxRows);
 
     /** Columns of {@code table}: name, type, nullable. */

@@ -124,8 +124,9 @@ each side looks and writes in one step, under the lock.
 One of the two is second, and it sees what the first one wrote. So one of them acts, in every order. The same lock
 orders a result against its release: a result released while it loads does not come back.
 
-The server is a third side, outside the lock. A cancel that reaches it before the statement does is dropped there. So
-the lane sends the cancel again every 100 ms until the run ends or its connection is dropped.
+The server can drop a cancel that reaches it before the statement. For panel runs the lane retries the driver's
+cancel call every 100 ms until the run ends or its abort is due. The driver may suppress repeated attempts for a
+statement that does not stream.
 
 A cancel tells a run that has not started its end at once, on the caller's thread. Closing the lane cancels what runs,
 an agent's query or description included.
@@ -154,6 +155,13 @@ A server can still ignore a cancel. The lane does not wait for good manners. The
 `abortAfterMillis`, 2 000 ms. If the statement is still running, `connection.abort()` drops the connection, the
 statement ends as `SqlCancelled`, and the next run opens a fresh one. The driver's cancel call is itself sent from
 a separate virtual thread, because it can block on the network.
+
+Direct SQL can be withdrawn until execution starts. After it starts, a stop requests cancellation and the future
+keeps the database's answer. With pgjdbc, the lane schedules the execution deadline and sends either stop through
+the connection. Before sending more SQL, including savepoint cleanup, the lane waits for each cancel socket's peer
+to close it. `CancelSockets` lets the lane distinguish closure from a transport error or a timeout. The lane retires
+the connection when closure is unconfirmed, which rolls back an open PostgreSQL transaction. A confirmed commit
+still returns its result.
 
 After a connection is lost with your transaction open, the lane does not send your next `COMMIT` or `ROLLBACK`, unless
 you began another transaction. It tells it as failed: the transaction was not committed or, on a server other than

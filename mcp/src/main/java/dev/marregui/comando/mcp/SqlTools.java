@@ -32,6 +32,9 @@ import dev.marregui.comando.mcp.McpTools.Outcome;
  */
 final class SqlTools {
 
+    /** Keeps the tool's 90 s wait, allowing time beyond a backend's 60 s execution budget. */
+    private static final int SQL_WAIT_SECONDS = 90;
+
     private final IntentSink sink;
     private final Supplier<AppState> state;
     private final QueryPort db;
@@ -71,23 +74,34 @@ final class SqlTools {
         // block may have run its earlier statements
         final boolean ddl = Classifier.anyDdl(sql);
         try {
-            rows = result.get(90, TimeUnit.SECONDS);
+            try {
+                rows = result.get(SQL_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (final TimeoutException _) {
+                final String noResult = "no result within " + SQL_WAIT_SECONDS + " s on " + spec.name();
+                if (result.cancel(false)) {
+                    return Outcome.fail(noResult + "; the statement was withdrawn before execution");
+                }
+                if (!result.isDone()) {
+                    refreshOnCompletion(result, spec, ddl);
+                    return Outcome.fail(noResult
+                            + "; cancellation requested, final outcome unknown. Check before retrying a write");
+                }
+                // The database finished as the wait expired. Read its answer without waiting again.
+                rows = result.get();
+            }
         } catch (final ExecutionException e) {
             if (ddl) {
                 sink.dispatch(new Intent.SchemaChanged(spec.name()));
             }
             return Outcome.fail(e.getCause().getMessage());
-        } catch (final TimeoutException _) {
-            // withdrawn: a statement still queued behind the user's runs will not run after Claude was told it failed
-            result.cancel(false);
-            return Outcome.fail("no result within 90 s on " + spec.name()
-                    + "; a statement still queued behind the user's runs was withdrawn "
-                    + "and will not run; one already running ends at its 60 s statement timeout");
         } catch (final InterruptedException _) {
-            // comando is closing: a statement still queued must not run after the caller was told it failed
-            result.cancel(false);
+            final boolean withdrawn = result.cancel(false);
+            if (!withdrawn) {
+                refreshOnCompletion(result, spec, ddl);
+            }
             Thread.currentThread().interrupt();
-            return Outcome.fail("interrupted");
+            return Outcome.fail(withdrawn ? "interrupted; statement withdrawn before execution"
+                    : "interrupted; final outcome unknown. Check before retrying a write");
         }
         if (ddl) {
             sink.dispatch(new Intent.SchemaChanged(spec.name()));
@@ -168,6 +182,13 @@ final class SqlTools {
     /** The rows as a table view shows them: a SQL NULL stays a null cell, told apart from the text "null". */
     private static List<List<String>> viewRows(final QueryPort.Rows rows) {
         return rows.rows(); // ViewSpec.Table copies each row and keeps its null cells
+    }
+
+    private void refreshOnCompletion(final CompletableFuture<QueryPort.Rows> result,
+                                     final ConnectionSpec spec, final boolean ddl) {
+        if (ddl) {
+            result.whenComplete((_, _) -> sink.dispatch(new Intent.SchemaChanged(spec.name())));
+        }
     }
 
     /**

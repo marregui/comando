@@ -11,8 +11,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,6 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import dev.marregui.comando.core.intent.Intent;
+import dev.marregui.comando.core.loop.Threads;
 import dev.marregui.comando.core.model.ConnectionSpec;
 import dev.marregui.comando.core.port.IntentSink;
 import dev.marregui.comando.core.port.QueryPort;
@@ -356,6 +360,134 @@ class DbAdapterPostgresTest {
         final QueryPort.Rows count = db.query(spec, "SELECT count(*) FROM withdrawn", 1)
                 .get(WAIT.toSeconds(), TimeUnit.SECONDS);
         assertThat(count.rows().getFirst().getFirst()).isEqualTo("0");
+    }
+
+    /// An active write gets a server cancellation, preserves the user's transaction and publishes the real failure.
+    @Test
+    void cancellingAnActiveAgentWritePreservesTheUsersTransaction() throws Exception {
+        elsewhere("CREATE TABLE direct_cancel (id int)");
+        db.execute(93L, spec, "BEGIN; INSERT INTO direct_cancel VALUES (1)");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 93L, WAIT);
+        final String sql = "INSERT INTO direct_cancel SELECT 2 FROM pg_sleep(30)";
+        final CompletableFuture<QueryPort.Rows> out = db.query(spec, sql, 1);
+        await("the write running on the server").atMost(WAIT).until(() -> running(sql));
+
+        assertThat(out.cancel(false)).isFalse();
+        assertThatThrownBy(() -> out.get(10, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class)
+                .rootCause().isInstanceOfSatisfying(SQLException.class,
+                        cancelled -> assertThat(cancelled.getSQLState()).isEqualTo("57014"));
+        db.execute(94L, spec, "COMMIT");
+        sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 94L, WAIT);
+        assertThat(elsewhere("SELECT array_agg(id) FROM direct_cancel")).isEqualTo("{1}");
+    }
+
+    /// Dropping the explicit stop leaves the execution deadline armed and the user's transaction usable.
+    @Test
+    void aDroppedDirectCancelLeavesTheStatementTimeoutArmed() throws Exception {
+        elsewhere("CREATE TABLE dropped_cancel (id int)");
+        final ScheduledExecutorService timer = Threads.timedStrand("test-db-timer");
+        final ExecutorService cancellers = Threads.perTask("test-db-cancel");
+        final Requests requests = new Requests(results);
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ZERO, true);
+             final Lane lane = new Lane("pg", sink, requests, DbSettings.DEFAULTS, timer, cancellers,
+                     _ -> {}, UnaryOperator.identity(), 4, 4)) {
+            final ConnectionSpec via = via(proxy);
+            requests.queue(1L);
+            lane.execute(1L, via, "BEGIN; INSERT INTO dropped_cancel VALUES (1)");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            final String sql = "INSERT INTO dropped_cancel SELECT 2 FROM pg_sleep(30)";
+            final QueryFuture out = new QueryFuture();
+            assertThat(lane.query(via, sql, 1, out, null)).isTrue();
+            await("the write running on the server").atMost(WAIT).until(() -> running(sql));
+
+            assertThat(out.cancel(false)).isFalse();
+            assertThatThrownBy(() -> out.get(WAIT.toSeconds(), TimeUnit.SECONDS))
+                    .rootCause().isInstanceOfSatisfying(SQLException.class,
+                            cancelled -> assertThat(cancelled.getSQLState()).isEqualTo("57014"));
+            requests.queue(2L);
+            lane.execute(2L, via, "COMMIT");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+            assertThat(elsewhere("SELECT array_agg(id) FROM dropped_cancel")).isEqualTo("{1}");
+            assertThat(proxy.cancels()).isEqualTo(2);
+            assertThat(sink.of(Intent.ConnectionLost.class)).isEmpty();
+        } finally {
+            timer.shutdownNow();
+            cancellers.shutdownNow();
+        }
+    }
+
+    /// An explicit or deadline cancel delayed beyond two seconds spares the user's next statement and commit.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aDelayedDirectCancelCannotReachTheUsersNextStatement(final boolean deadline) throws Exception {
+        final String table = deadline ? "late_deadline_cancel" : "late_direct_cancel";
+        elsewhere("CREATE TABLE " + table + " (id int)");
+        final ScheduledExecutorService timer = Threads.timedStrand("test-db-timer");
+        final ExecutorService cancellers = Threads.perTask("test-db-cancel");
+        final Requests requests = new Requests(results);
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(4));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement();
+             final Lane lane = new Lane("pg", sink, requests, DbSettings.DEFAULTS, timer, cancellers,
+                     _ -> {}, UnaryOperator.identity(), deadline ? 2 : Lane.QUERY_SECONDS, Lane.DESCRIBE_SECONDS)) {
+            final ConnectionSpec via = via(proxy);
+            requests.queue(1L);
+            lane.execute(1L, via, "BEGIN; INSERT INTO " + table + " VALUES (1)");
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 1L, WAIT);
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(177)");
+            final String sql = "INSERT INTO " + table + " SELECT 2 FROM pg_advisory_xact_lock(177)";
+            final QueryFuture out = new QueryFuture();
+            assertThat(lane.query(via, sql, 1, out, null)).isTrue();
+
+            if (!deadline) {
+                await("the write waiting on the lock").atMost(WAIT).until(() -> running(sql));
+                assertThat(out.cancel(false)).isFalse();
+            }
+            await("the cancel held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            lock.commit();
+            requests.queue(2L);
+            lane.execute(2L, via, "DO $$ BEGIN PERFORM pg_sleep(4); END $$");
+            requests.queue(3L);
+            lane.execute(3L, via, "COMMIT");
+            assertThat(out.get(WAIT.toSeconds(), TimeUnit.SECONDS).updateCount()).isOne();
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 2L, WAIT);
+            sink.await(Intent.SqlCompleted.class, c -> c.requestId() == 3L, WAIT);
+            assertThat(elsewhere("SELECT array_agg(id ORDER BY id) FROM " + table)).isEqualTo("{1,2}");
+        } finally {
+            timer.shutdownNow();
+            cancellers.shutdownNow();
+        }
+    }
+
+    /// An unanswered cancel retires the backend, while the result of a write that already committed stays successful.
+    @Test
+    void anUnconfirmedDirectCancelKeepsTheCommittedAnswerAndRetiresTheBackend() throws Exception {
+        elsewhere("CREATE TABLE unconfirmed_cancel (id int)");
+        try (final SlowCancelProxy proxy = new SlowCancelProxy(spec.port(), Duration.ofSeconds(8));
+             final Connection lock = DriverManager.getConnection(spec.jdbcUrl(), Lane.driverProperties(spec));
+             final Statement hold = lock.createStatement()) {
+            final ConnectionSpec via = via(proxy);
+            final String pid = db.query(via, "SELECT pg_backend_pid()", 1)
+                    .get(WAIT.toSeconds(), TimeUnit.SECONDS).rows().getFirst().getFirst();
+            lock.setNetworkTimeout(Runnable::run, Math.toIntExact(WAIT.toMillis()));
+            lock.setAutoCommit(false);
+            hold.execute("SELECT pg_advisory_xact_lock(178)");
+            final String sql = "INSERT INTO unconfirmed_cancel SELECT 1 FROM pg_advisory_xact_lock(178)";
+            final CompletableFuture<QueryPort.Rows> out = db.query(via, sql, 1);
+            await("the write waiting on the lock").atMost(WAIT).until(() -> running(sql));
+
+            assertThat(out.cancel(false)).isFalse();
+            await("the cancel held by the proxy").atMost(WAIT).until(() -> proxy.cancels() == 1);
+            lock.commit();
+            assertThat(out.get(WAIT.toSeconds(), TimeUnit.SECONDS).updateCount()).isOne();
+            sink.await(Intent.ConnectionLost.class, WAIT);
+            assertThat(out.cancel(false)).isFalse();
+            assertThat(elsewhere("SELECT array_agg(id) FROM unconfirmed_cancel")).isEqualTo("{1}");
+            assertThat(db.query(via, "SELECT pg_backend_pid()", 1)
+                    .get(WAIT.toSeconds(), TimeUnit.SECONDS).rows().getFirst().getFirst()).isNotEqualTo(pid);
+        }
     }
 
     /// [DbAdapter#loadSchema] discovers a created PostgreSQL table through `information_schema` with its columns in
@@ -893,6 +1025,11 @@ class DbAdapterPostgresTest {
 
         assertThat(cancelled.getCount()).isZero();
         assertThat(backend()).isEqualTo(session);
+    }
+
+    private static ConnectionSpec via(final SlowCancelProxy proxy) {
+        return new ConnectionSpec("pg", "127.0.0.1", proxy.port(), spec.database(), spec.user(), spec.password(), false,
+                "disable");
     }
 
     /// Whether a session of the container's server runs `sql` now, read on a connection of its own.

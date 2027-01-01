@@ -646,9 +646,12 @@ tools, `db_run_sql`, `db_describe` and the `result_` tools ([§3.2](#32-the-tool
 every other tool: what can change something passes a gate first. This section is that gate.
 
 `db_run_sql` runs on the connection's lane, the queue that runs that connection's statements one at a time, behind your
-own runs ([Databases §2](databases.md#2-lanes)). It waits at most 90 s: a statement still queued is then withdrawn, and
-a running one ends at its 60 s statement timeout. Your ⌘. does not stop it. While you have a transaction open, some
-statements are refused, and on QuestDB all.
+own runs ([Databases §2](databases.md#2-lanes)). It waits at most 90 s for an answer. Direct SQL requests a stop after
+60 s of execution. Embedded cdb honours the request at the next cancellation check. A write
+that has begun committing can finish and report its result. At the end of the tool's wait, a statement that has yet
+to start is withdrawn. For an active statement the tool requests cancellation and reports an unknown outcome if the
+database has yet to answer. Check whether a write took effect before retrying. Your ⌘. does not stop direct SQL.
+While you have a transaction open, some statements are refused, and on QuestDB all.
 
 SQL an agent runs in a panel, with `panel_run` or `panel_refresh`, passes the same gate before it reaches the panel:
 the policy below judges the text the panel would run, on the connection the panel is bound to. A write that was

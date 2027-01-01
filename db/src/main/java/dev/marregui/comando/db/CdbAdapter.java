@@ -7,10 +7,12 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
@@ -59,6 +61,8 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
     /** The open databases by folder, with their users; guarded by itself. */
     private final Map<Path, Shared> databases = new HashMap<>();
     private final Path defaultRoot;
+    private final Set<QueryFuture> directQueries = ConcurrentHashMap.newKeySet();
+    private final int querySeconds;
     private final Requests requests;
     private final Runner runner;
     private final SchemaRegistry schemas;
@@ -77,10 +81,11 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             final Path defaultRoot
     ) {
         this(sink, results, schemas, settings, defaultRoot,
-                (db, sql, maxRows, cancel) -> db.run(sql, 0L, maxRows, cancel));
+                (db, sql, maxRows, cancel) -> db.run(sql, 0L, maxRows, cancel), Lane.QUERY_SECONDS);
     }
 
-    /** As the public constructor, with {@code runner} running each statement of {@link #execute}. */
+    /** As the public constructor, with {@code runner} running each panel statement and direct query. */
+    @TestOnly
     CdbAdapter(
             final IntentSink sink,
             final ResultRegistry results,
@@ -89,12 +94,25 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             final Path defaultRoot,
             final Runner runner
     ) {
+        this(sink, results, schemas, settings, defaultRoot, runner, Lane.QUERY_SECONDS);
+    }
+
+    CdbAdapter(
+            final IntentSink sink,
+            final ResultRegistry results,
+            final SchemaRegistry schemas,
+            final DbSettings settings,
+            final Path defaultRoot,
+            final Runner runner,
+            final int querySeconds
+    ) {
         this.sink = sink;
         this.requests = new Requests(results);
         this.schemas = schemas;
         this.settings = settings;
         this.defaultRoot = defaultRoot.toAbsolutePath().normalize();
         this.runner = runner;
+        this.querySeconds = querySeconds;
     }
 
     /** Whether {@code spec} is a cdb connection: its host is {@code cdb} or {@code cdb:<folder>}. */
@@ -153,9 +171,11 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
 
     @Override
     public CompletableFuture<Rows> query(final ConnectionSpec spec, final String sql, final int maxRows) {
-        final CompletableFuture<Rows> out = new CompletableFuture<>();
-        if (!onStrand(spec.name(), strand -> strand.call(spec, out, () -> true, db -> rows(db.run(sql, maxRows))))) {
-            out.completeExceptionally(closedError());
+        final QueryFuture out = new QueryFuture();
+        directQueries.add(out);
+        out.whenComplete((_, _) -> directQueries.remove(out));
+        if (!onStrand(spec.name(), strand -> strand.query(spec, sql, maxRows, out)) || closed) {
+            out.failBeforeStart(closedError());
         }
         return out;
     }
@@ -215,6 +235,12 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             return;
         }
         closed = true;
+        directQueries.forEach(query -> {
+            query.failBeforeStart(closedError());
+            if (!query.isDone()) {
+                query.cancel(false);
+            }
+        });
         // one snapshot: a strand made meanwhile is refused work, as onStrand reads the flag first
         final Map<String, ExecutorService> executors = new LinkedHashMap<>();
         for (final Strand strand : List.copyOf(strands.values())) {
@@ -397,7 +423,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
         boolean queue(Strand strand);
     }
 
-    /** Runs one statement of {@link Strand#execute} on an open database; {@code cancel} stops it at its next page. */
+    /** Runs a panel statement or direct query on an open database, with a token for the engine's stop checks. */
     @FunctionalInterface
     interface Runner {
         CdbResult run(Cdb db, String sql, int maxRows, CdbCancel cancel);
@@ -463,6 +489,31 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             return submit(() -> run(requestId, spec, sql));
         }
 
+        boolean query(final ConnectionSpec spec, final String sql, final int maxRows, final QueryFuture out) {
+            return submit(() -> {
+                if (out.isDone()) {
+                    return;
+                }
+                if (closed) {
+                    out.failBeforeStart(closedError());
+                    return;
+                }
+                try {
+                    final Cdb db = ensureOpen(spec);
+                    if (closed) {
+                        out.failBeforeStart(closedError());
+                        return;
+                    }
+                    final CdbCancel cancel = new CdbCancel();
+                    if (out.start(cancel::cancel)) {
+                        out.complete(directRows(db, sql, maxRows, cancel));
+                    }
+                } catch (final RuntimeException | Error e) {
+                    fail(out, e);
+                }
+            });
+        }
+
         /**
          * Completes {@code out} with {@code call} on the open database; with null, the database not opened, once
          * {@code wanted} says the work was overtaken while it waited.
@@ -481,12 +532,7 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
                     out.complete(null);
                     return;
                 }
-                try {
-                    out.complete(call.apply(ensureOpen(spec)));
-                } catch (final RuntimeException | Error e) {
-                    out.completeExceptionally(new IllegalStateException(message(e), e));
-                    rethrowError(e);
-                }
+                answer(spec, out, call);
             });
         }
 
@@ -503,6 +549,34 @@ public final class CdbAdapter implements DatabasePort, QueryPort, AutoCloseable 
             });
             executor.shutdown();
             return queued;
+        }
+
+        /** The timer requests a cooperative stop. Only the engine can say what happened to a write. */
+        private Rows directRows(final Cdb db, final String sql, final int maxRows, final CdbCancel cancel) {
+            final CompletableFuture<Boolean> deadline = new CompletableFuture<>();
+            deadline.completeOnTimeout(true, querySeconds, TimeUnit.SECONDS).thenAccept(expired -> {
+                if (expired) {
+                    cancel.cancel();
+                }
+            });
+            try {
+                return rows(runner.run(db, sql, maxRows, cancel));
+            } finally {
+                deadline.complete(false);
+            }
+        }
+
+        private <T> void answer(final ConnectionSpec spec, final CompletableFuture<T> out, final DbCall<T> call) {
+            try {
+                out.complete(call.apply(ensureOpen(spec)));
+            } catch (final RuntimeException | Error e) {
+                fail(out, e);
+            }
+        }
+
+        private void fail(final CompletableFuture<?> out, final Throwable e) {
+            out.completeExceptionally(new IllegalStateException(message(e), e));
+            rethrowError(e);
         }
 
         private boolean submit(final Runnable task) {

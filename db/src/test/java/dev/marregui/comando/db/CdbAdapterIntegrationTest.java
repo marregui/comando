@@ -3,15 +3,22 @@ package dev.marregui.comando.db;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import dev.marregui.cdb.Cdb;
 import dev.marregui.cdb.CdbAppender;
+import dev.marregui.cdb.CdbException;
+import dev.marregui.cdb.CdbResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.marregui.comando.core.intent.Intent;
 import dev.marregui.comando.core.model.ConnectionSpec;
@@ -24,6 +31,8 @@ import dev.marregui.comando.core.schema.SchemaRegistry;
 import dev.marregui.comando.testkit.RecordingSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /// [CdbAdapter] over the whole engine, on a database seeded through the appender. Skipped while the engine cannot
 /// open a database.
@@ -37,6 +46,9 @@ class CdbAdapterIntegrationTest {
     private static final Duration WAIT = Duration.ofSeconds(30);
     // 2024-01-01T00:00:00Z in microseconds
     private static final long T0 = 1_704_067_200_000_000L;
+    private static final String UPDATE_FIRST = "UPDATE trades SET qty = 9 WHERE sym = 'AAPL'";
+    private static final String UPDATE_SECOND = "UPDATE trades SET qty = 8 WHERE sym = 'MSFT'";
+    private static final String READ_QUANTITIES = "SELECT qty FROM trades ORDER BY timestamp";
 
     private final ResultRegistry results = new ResultRegistry();
     private final SchemaRegistry schemas = new SchemaRegistry();
@@ -152,5 +164,136 @@ class CdbAdapterIntegrationTest {
                 .get(WAIT.toSeconds(), TimeUnit.SECONDS);
 
         assertThat(rows.rows()).containsExactly(List.of("2"));
+    }
+
+    /// The deadline passes cancellation to the engine, which rejects the write and leaves both rows intact.
+    @Test
+    void theDirectDeadlineCancelsTheEngineWrite() throws Exception {
+        // A shorter execution budget exercises the production timer in this test.
+        final int querySeconds = 1;
+        try (final CdbAdapter adapter = new CdbAdapter(sink, results, schemas, DbSettings.DEFAULTS, home,
+                (db, sql, maxRows, cancel) -> {
+                    if (sql.equals(UPDATE_FIRST)) {
+                        await().atMost(WAIT).until(cancel::cancelled);
+                    }
+                    return db.run(sql, 0L, maxRows, cancel);
+                }, querySeconds)) {
+            assertEngineCancelled(adapter.query(spec, UPDATE_FIRST, 10));
+            final QueryPort.Rows rows = adapter.query(spec, READ_QUANTITIES, 10)
+                    .get(WAIT.toSeconds(), TimeUnit.SECONDS);
+            assertThat(rows.rows()).containsExactly(List.of("3"), List.of("4"));
+        }
+    }
+
+    /// A queued write is withdrawn. Cancellation before commit preserves the old row, and cancellation after
+    /// commit leaves the committed row and its actual update count available.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancellationKeepsTheActualWriteOutcome(final boolean afterCommit) throws Exception {
+        final CountDownLatch reached = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+        try (final CdbAdapter adapter = new CdbAdapter(sink, results, schemas, DbSettings.DEFAULTS, home,
+                (db, sql, maxRows, cancel) -> {
+                    if (!sql.equals(UPDATE_FIRST)) {
+                        return db.run(sql, 0L, maxRows, cancel);
+                    }
+                    if (afterCommit) {
+                        final CdbResult result = db.run(sql, 0L, maxRows, cancel);
+                        reached.countDown();
+                        awaitResume(resume);
+                        return result;
+                    }
+                    reached.countDown();
+                    awaitResume(resume);
+                    return db.run(sql, 0L, maxRows, cancel);
+                })) {
+            final CompletableFuture<QueryPort.Rows> active = adapter.query(spec, UPDATE_FIRST, 10);
+            try {
+                assertThat(reached.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+                final CompletableFuture<QueryPort.Rows> queued = adapter.query(spec, UPDATE_SECOND, 10);
+                assertThat(queued.cancel(false)).isTrue();
+                assertThat(active.cancel(false)).isFalse();
+            } finally {
+                resume.countDown();
+            }
+            if (afterCommit) {
+                assertThat(active.get(WAIT.toSeconds(), TimeUnit.SECONDS).updateCount()).isEqualTo(1L);
+            } else {
+                assertEngineCancelled(active);
+            }
+            final QueryPort.Rows rows = adapter.query(spec, READ_QUANTITIES, 10)
+                    .get(WAIT.toSeconds(), TimeUnit.SECONDS);
+            assertThat(rows.rows()).containsExactly(List.of(afterCommit ? "9" : "3"), List.of("4"));
+        }
+    }
+
+    /// Opening a database is still before execution. A stop withdraws its write, and shutdown answers queued work.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @SuppressWarnings("try") // Shutdown while a write is queued is the operation under test.
+    void aWriteCanStillBeWithdrawnWhileItsDatabaseOpens(final boolean shutdown) throws Exception {
+        final CountDownLatch opening = new CountDownLatch(1);
+        final CountDownLatch resume = new CountDownLatch(1);
+        try (final CdbAdapter adapter = new CdbAdapter(intent -> {
+            if (intent instanceof Intent.ConnectionOpened) {
+                opening.countDown();
+                awaitResume(resume);
+            }
+        }, results, schemas, DbSettings.DEFAULTS, home)) {
+            final CompletableFuture<QueryPort.Rows> first = adapter.query(spec, UPDATE_FIRST, 10);
+            try {
+                assertThat(opening.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+                if (shutdown) {
+                    final CompletableFuture<QueryPort.Rows> queued = adapter.query(spec, UPDATE_SECOND, 10);
+                    adapter.close();
+                    assertThrows(ExecutionException.class, () -> first.get(WAIT.toSeconds(), TimeUnit.SECONDS));
+                    assertThrows(ExecutionException.class, () -> queued.get(WAIT.toSeconds(), TimeUnit.SECONDS));
+                } else {
+                    assertThat(first.cancel(false)).isTrue();
+                }
+            } finally {
+                resume.countDown();
+            }
+        }
+        assertThat(cdb.query(spec, READ_QUANTITIES, 10).get(WAIT.toSeconds(), TimeUnit.SECONDS).rows())
+                .containsExactly(List.of("3"), List.of("4"));
+    }
+
+    /// Closing asks a direct write to stop and preserves the engine's cancellation outcome.
+    @Test
+    @SuppressWarnings("try") // Shutdown during the write is the operation under test.
+    void closingRequestsCancellationOfAnActiveDirectWrite() throws Exception {
+        final CountDownLatch executing = new CountDownLatch(1);
+        try (final CdbAdapter adapter = new CdbAdapter(sink, results, schemas, DbSettings.DEFAULTS, home,
+                (db, sql, maxRows, cancel) -> {
+                    executing.countDown();
+                    await("the adapter's stop request").atMost(WAIT).until(cancel::cancelled);
+                    return db.run(sql, 0L, maxRows, cancel);
+                })) {
+            final CompletableFuture<QueryPort.Rows> write = adapter.query(spec, UPDATE_FIRST, 10);
+            assertThat(executing.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            adapter.close();
+            assertEngineCancelled(write);
+        }
+        assertThat(cdb.query(spec, READ_QUANTITIES, 10).get(WAIT.toSeconds(), TimeUnit.SECONDS).rows())
+                .containsExactly(List.of("3"), List.of("4"));
+    }
+
+    private static void assertEngineCancelled(final CompletableFuture<QueryPort.Rows> result) {
+        final ExecutionException error = assertThrows(ExecutionException.class,
+                () -> result.get(WAIT.toSeconds(), TimeUnit.SECONDS));
+        assertThat(error.getCause().getCause()).isInstanceOfSatisfying(CdbException.class,
+                cancellation -> assertThat(cancellation.isCancellation()).isTrue());
+    }
+
+    private static void awaitResume(final CountDownLatch resume) {
+        try {
+            if (!resume.await(WAIT.toSeconds(), TimeUnit.SECONDS)) {
+                throw new IllegalStateException("test did not release the write");
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("test write interrupted", e);
+        }
     }
 }

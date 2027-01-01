@@ -31,6 +31,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import dev.marregui.comando.core.effect.Effect;
 import dev.marregui.comando.core.intent.EditMode;
@@ -112,12 +114,18 @@ class McpServerTest {
     private volatile String failWith;
     /** The rows every query answers, when set; written and read as {@link #failWith} is. */
     private volatile QueryPort.Rows answer;
+    /** A query future supplied by the test thread, read by the request thread. */
+    private volatile CompletableFuture<QueryPort.Rows> queryResult;
 
     private final QueryPort db = new QueryPort() {
         @Override
         public CompletableFuture<Rows> query(final ConnectionSpec spec, final String sql, final int maxRows) {
             synchronized (queries) {
                 queries.add(spec.name() + ": " + sql);
+            }
+            final CompletableFuture<Rows> result = queryResult;
+            if (result != null) {
+                return result;
             }
             final String failure = failWith;
             if (failure != null) {
@@ -1078,6 +1086,38 @@ class McpServerTest {
         assertThat(text(r)).contains("syntax error at end of input");
         assertThat(sink.of(Intent.SchemaChanged.class)).extracting(Intent.SchemaChanged::connection)
                 .containsExactly("local");
+    }
+
+    /// An expired tool wait distinguishes withdrawal from an unresolved write. A late DDL completion refreshes
+    /// the schema after the tool has replied.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSqlWaitDeadlineReportsWhetherTheWriteWasWithdrawn(final boolean active) throws Exception {
+        final CompletableFuture<QueryPort.Rows> pending = new CompletableFuture<>() {
+            @Override
+            public QueryPort.Rows get(final long timeout, final TimeUnit unit) throws TimeoutException {
+                throw new TimeoutException();
+            }
+
+            @Override
+            public boolean cancel(final boolean mayInterruptIfRunning) {
+                return !active && super.cancel(mayInterruptIfRunning);
+            }
+        };
+        queryResult = pending;
+        final CompletableFuture<JsonNode> call = async("db_run_sql", "{\"sql\":\"CREATE TABLE a (x INT)\"}");
+        server.resolve(sink.await(Intent.ApprovalRequested.class, WAIT).approval(), ApprovalDecision.allowOnce());
+
+        final JsonNode response = call.get(WAIT.toSeconds(), TimeUnit.SECONDS);
+        assertThat(response.path("isError").asBoolean()).isTrue();
+        assertThat(text(response)).contains(active ? "final outcome unknown" : "withdrawn before execution");
+        assertThat(sink.of(Intent.SchemaChanged.class)).isEmpty();
+        if (active) {
+            assertThat(pending.complete(new QueryPort.Rows(List.of(), List.of(), 0L, false))).isTrue();
+            assertThat(sink.await(Intent.SchemaChanged.class, WAIT).connection()).isEqualTo("local");
+        } else {
+            assertThat(pending.isCancelled()).isTrue();
+        }
     }
 
     /// A write on a connection marked production is refused as a tool error naming it, with no approval card.

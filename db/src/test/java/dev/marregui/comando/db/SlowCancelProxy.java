@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * A loopback proxy in front of a Postgres-wire server that passes every connection through as it is, but holds a
- * connection that opens with a cancel request for a while before passing it on: a cancel then takes that long to land,
- * as a remote server's does, so a test can tell a cancel handed off its caller's thread from one made on it.
+ * connection that opens with a cancel request before passing it on. Optionally discards the first cancel with an
+ * orderly close. A test can distinguish delivery after a delay from a cancel that never reaches the server.
  */
 final class SlowCancelProxy implements AutoCloseable {
 
@@ -34,6 +34,7 @@ final class SlowCancelProxy implements AutoCloseable {
 
     private final AtomicInteger cancels = new AtomicInteger();
     private final Duration hold;
+    private final boolean dropFirst;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
     private final ServerSocket server;
     private final int target;
@@ -41,8 +42,13 @@ final class SlowCancelProxy implements AutoCloseable {
             Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("slow-cancel-proxy-", 0).factory());
 
     SlowCancelProxy(final int target, final Duration hold) throws IOException {
+        this(target, hold, false);
+    }
+
+    SlowCancelProxy(final int target, final Duration hold, final boolean dropFirst) throws IOException {
         this.target = target;
         this.hold = hold;
+        this.dropFirst = dropFirst;
         server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         threads.submit(this::accept);
     }
@@ -71,7 +77,7 @@ final class SlowCancelProxy implements AutoCloseable {
         return server.getLocalPort();
     }
 
-    /** How many cancel requests the proxy has held and passed on. */
+    /** How many cancel requests the proxy has received, including one it may discard. */
     int cancels() {
         return cancels.get();
     }
@@ -113,8 +119,13 @@ final class SlowCancelProxy implements AutoCloseable {
             final DataInputStream in = new DataInputStream(client.getInputStream());
             final byte[] head = new byte[HEAD_BYTES];
             in.readFully(head);
-            if (ByteBuffer.wrap(head).getInt(Integer.BYTES) == CANCEL_REQUEST_CODE) {
-                cancels.incrementAndGet();
+            final ByteBuffer header = ByteBuffer.wrap(head);
+            if (header.getInt(Integer.BYTES) == CANCEL_REQUEST_CODE) {
+                if (cancels.incrementAndGet() == 1 && dropFirst) {
+                    // Consume the remainder before closing to model a discarded cancel with an orderly EOF.
+                    in.skipNBytes(header.getInt(0) - HEAD_BYTES);
+                    return;
+                }
                 Thread.sleep(hold);
             }
             final OutputStream toServer = upstream.getOutputStream();
